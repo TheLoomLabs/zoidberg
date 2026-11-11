@@ -2,9 +2,11 @@ package shell
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/TheLoomLabs/zoidberg/engine"
 )
@@ -43,6 +45,18 @@ func TestExec(t *testing.T) {
 	_, _, err := Exec{}.Run(t.Context(), "sh", "-c", "echo oops >&2; exit 3")
 	if want := "sh -c echo oops >&2; exit 3: exit status 3: oops"; err.Error() != want {
 		t.Errorf("message = %q, want %q", err, want)
+	}
+}
+
+func TestExecCanceled(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	_, _, err := Exec{}.Run(ctx, "sleep", "5")
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v, want context.DeadlineExceeded", err)
+	}
+	if _, isExit := errors.AsType[*ExitError](err); isExit {
+		t.Error("a killed command must not look like a non-zero exit")
 	}
 }
 

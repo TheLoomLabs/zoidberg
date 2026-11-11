@@ -46,7 +46,12 @@ func (Exec) Run(ctx context.Context, name string, args ...string) ([]byte, []byt
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()
-	if ee, ok := errors.AsType[*exec.ExitError](err); ok && ctx.Err() == nil {
+	switch ee, isExit := errors.AsType[*exec.ExitError](err); {
+	case err != nil && ctx.Err() != nil:
+		// Killed because ctx ended (for example Ctrl-C): say so, and let
+		// callers match context.Canceled or context.DeadlineExceeded.
+		err = fmt.Errorf("%s: %w: %w", name, ctx.Err(), err)
+	case isExit:
 		err = &ExitError{Argv: append([]string{name}, args...), Code: ee.ExitCode(), Stderr: stderr.Bytes()}
 	}
 	return stdout.Bytes(), stderr.Bytes(), err
