@@ -31,9 +31,10 @@ The idea comes from Maximos Nikiforakis's post
   build its steps from their values. Each set of values gets its own state and lock.
 - **SQL executor.** `sqlexec.Step` builds a step from a check query (done when it returns a
   row) and an apply statement, run on PostgreSQL through `database/sql` and pgx. In queries,
-  values go as bind parameters; quote identifiers such as role names with `sqlexec.Ident`.
-  PostgreSQL doesn't take bind parameters in DDL such as `CREATE ROLE`, so build those from
-  `sqlexec.Ident`-quoted names and fixed SQL only.
+  values go as bind parameters. PostgreSQL doesn't take bind parameters in DDL such as
+  `CREATE ROLE ... PASSWORD`, so quote those values with `sqlexec.Literal`; quote
+  identifiers such as role names with `sqlexec.Ident`. Checks run in a read-only
+  transaction, so they can't change anything.
 - **`config show`.** Every system gets a built-in `<system> config show` that prints its
   non-secret configuration.
 

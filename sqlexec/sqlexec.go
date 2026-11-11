@@ -1,17 +1,21 @@
 // Package sqlexec runs SQL for process steps, on database/sql with the pgx
 // driver for PostgreSQL.
 //
-// In queries and DML (SELECT, INSERT, UPDATE, DELETE), values go as bind
-// parameters ($1, $2, ...), never into the SQL text. Identifiers such as
-// role, database and extension names can't be bound, so quote them with
-// Ident:
+// Never put a value into SQL text as it is. In queries and DML (SELECT,
+// INSERT, UPDATE, DELETE), pass values as bind parameters ($1, $2, ...).
+// PostgreSQL doesn't accept bind parameters in DDL and other utility
+// statements (CREATE ROLE ... PASSWORD $1 is a syntax error), so there quote
+// string values with Literal, and format numbers with strconv. Identifiers
+// such as role, database and extension names can never be bound; quote them
+// with Ident:
 //
 //	sqlexec.Query{SQL: "SELECT 1 FROM pg_roles WHERE rolname = $1", Args: []any{name}}
-//	sqlexec.Query{SQL: "CREATE ROLE " + sqlexec.Ident(name)}
 //
-// PostgreSQL doesn't accept bind parameters in DDL and other utility
-// statements (CREATE ROLE ... PASSWORD $1 is a syntax error), so build those
-// only from Ident-quoted names and fixed SQL.
+//	pw, err := sqlexec.Literal(password)
+//	sqlexec.Query{SQL: "CREATE ROLE " + sqlexec.Ident(name) + " LOGIN PASSWORD " + pw}
+//
+// Check queries run in a read-only transaction, so a check can't change
+// anything, including during a dry run.
 package sqlexec
 
 import (
@@ -19,6 +23,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 
 	"github.com/jackc/pgx/v5"
@@ -59,8 +64,15 @@ func Open(dsn string) (*DB, error) {
 // Close closes the underlying handle.
 func (d *DB) Close() error { return d.DB.Close() }
 
+// Exists runs query in a read-only transaction, so PostgreSQL rejects any
+// write it attempts.
 func (d *DB) Exists(ctx context.Context, query string, args ...any) (bool, error) {
-	rows, err := d.DB.QueryContext(ctx, query, args...)
+	tx, err := d.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback() // nothing to commit
+	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return false, err
 	}
@@ -82,6 +94,23 @@ func (d *DB) Exec(ctx context.Context, stmt string, args ...any) error {
 // gives "app"."users".
 func Ident(parts ...string) string {
 	return pgx.Identifier(parts).Sanitize()
+}
+
+// Literal quotes s as a string literal for SQL text, for values PostgreSQL
+// won't take as bind parameters, such as a role's PASSWORD. It doubles single
+// quotes and, when s holds a backslash, doubles those too and uses the E'...'
+// form, so the result is correct whatever standard_conforming_strings is.
+// PostgreSQL text can't hold a NUL byte, so s with one is an error.
+func Literal(s string) (string, error) {
+	if strings.ContainsRune(s, 0) {
+		return "", errors.New("sqlexec: a SQL literal can't contain a NUL byte")
+	}
+	s = strings.ReplaceAll(s, `'`, `''`)
+	if strings.Contains(s, `\`) {
+		// The leading space keeps E from joining a preceding identifier.
+		return ` E'` + strings.ReplaceAll(s, `\`, `\\`) + `'`, nil
+	}
+	return `'` + s + `'`, nil
 }
 
 // Call is one query or statement a Fake received.

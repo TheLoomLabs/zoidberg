@@ -138,3 +138,24 @@ func TestOpenNeverLeaksPassword(t *testing.T) {
 		t.Errorf("connection error leaks the password: %v", err)
 	}
 }
+
+func TestLiteral(t *testing.T) {
+	tests := []struct{ in, want string }{
+		{"plain", `'plain'`},
+		{"", `''`},
+		{"it's", `'it''s'`},
+		{`back\slash`, ` E'back\\slash'`},
+		{`\'`, ` E'\\'''`},
+		{"'; DROP ROLE x; --", `'''; DROP ROLE x; --'`},
+		{"žluť 日本", `'žluť 日本'`},
+	}
+	for _, tt := range tests {
+		got, err := Literal(tt.in)
+		if err != nil || got != tt.want {
+			t.Errorf("Literal(%q) = %s, %v; want %s", tt.in, got, err, tt.want)
+		}
+	}
+	if _, err := Literal("a\x00b"); err == nil {
+		t.Error("Literal with NUL: want error")
+	}
+}

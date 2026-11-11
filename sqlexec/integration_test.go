@@ -9,8 +9,10 @@ package sqlexec
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -52,7 +54,15 @@ func startPostgres(t *testing.T) *DB {
 		}
 	})
 
-	db, err := Open(fmt.Sprintf("postgres://zoidberg:zoidberg@127.0.0.1:%d/zoidberg?sslmode=disable", port))
+	return openAs(t, port, "zoidberg", "zoidberg")
+}
+
+// openAs opens the test server as user with password.
+func openAs(t *testing.T, port int, user, password string) *DB {
+	t.Helper()
+	u := url.URL{Scheme: "postgres", User: url.UserPassword(user, password),
+		Host: fmt.Sprintf("127.0.0.1:%d", port), Path: "zoidberg", RawQuery: "sslmode=disable"}
+	db, err := Open(u.String())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,10 +70,23 @@ func startPostgres(t *testing.T) *DB {
 	return db
 }
 
+// portOf returns the port the test server listens on.
+func portOf(t *testing.T, db *DB) int {
+	t.Helper()
+	var port int
+	if err := db.DB.QueryRowContext(t.Context(), "SELECT current_setting('port')::int").Scan(&port); err != nil {
+		t.Fatal(err)
+	}
+	return port
+}
+
 // fetchFailed reports whether embedded-postgres failed while downloading its
 // binaries. The library only returns string errors, so this matches their text.
 func fetchFailed(err error) bool {
-	for _, s := range []string{"unable to connect to", "download sha256", "error fetching postgres", "no version found"} {
+	// "unable to connect to <repository URL>" is the download failing; the
+	// library also says "unable to connect to create database ..." when the
+	// server it started is unreachable, which must fail the test instead.
+	for _, s := range []string{"unable to connect to http", "download sha256", "error fetching postgres", "no version found"} {
 		if strings.Contains(err.Error(), s) {
 			return true
 		}
@@ -122,5 +145,95 @@ func TestErrorsFromPostgres(t *testing.T) {
 	}
 	if err := db.Exec(t.Context(), "CREATE ROLE "+Ident("dup")); err == nil || !strings.Contains(err.Error(), "already exists") {
 		t.Errorf("duplicate role: err = %v", err)
+	}
+}
+
+// nastyValues are strings that break naive quoting.
+var nastyValues = []string{
+	"plain", "", "it's", `back\slash`, `\'`, `'\`, "''", "'; DROP ROLE zoidberg; --",
+	`p'w\;--`, "žluť 日本 😀", "line\nbreak", "$1", "$$dollar$$",
+}
+
+// TestLiteralRoundTrip sends each value through Literal and back, with
+// standard_conforming_strings both on and off.
+func TestLiteralRoundTrip(t *testing.T) {
+	db := startPostgres(t)
+	conn, err := db.DB.Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	for _, scs := range []string{"on", "off"} {
+		if _, err := conn.ExecContext(t.Context(), "SET standard_conforming_strings = "+scs); err != nil {
+			t.Fatal(err)
+		}
+		for _, v := range nastyValues {
+			lit, err := Literal(v)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got string
+			if err := conn.QueryRowContext(t.Context(), "SELECT "+lit).Scan(&got); err != nil {
+				t.Errorf("scs=%s %q: SELECT %s: %v", scs, v, lit, err)
+				continue
+			}
+			if got != v {
+				t.Errorf("scs=%s: SELECT %s = %q, want %q", scs, lit, got, v)
+			}
+		}
+	}
+}
+
+// TestLiteralPassword creates login roles whose passwords need quoting in
+// DDL, then logs in as each.
+func TestLiteralPassword(t *testing.T) {
+	db := startPostgres(t)
+	port := portOf(t, db)
+	for i, pw := range []string{`p'w\;--`, "'; DROP ROLE zoidberg; --", `\'`, "žluť 😀"} {
+		role := fmt.Sprintf("login%d", i)
+		lit, err := Literal(pw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Exec(t.Context(), "CREATE ROLE "+Ident(role)+" LOGIN PASSWORD "+lit); err != nil {
+			t.Fatalf("create role with password %q: %v", pw, err)
+		}
+		var who string
+		if err := openAs(t, port, role, pw).DB.QueryRowContext(t.Context(), "SELECT current_user").Scan(&who); err != nil || who != role {
+			t.Errorf("log in as %s with %q: user=%q err=%v", role, pw, who, err)
+		}
+	}
+	if done, err := db.Exists(t.Context(), "SELECT 1 FROM pg_roles WHERE rolname = 'zoidberg'"); err != nil || !done {
+		t.Errorf("the admin role is gone: %v %v", done, err)
+	}
+}
+
+// TestCheckCannotWrite: a check that tries to change something fails, and
+// nothing changes.
+func TestCheckCannotWrite(t *testing.T) {
+	db := startPostgres(t)
+	step := &Step{StepName: "sneaky", CheckQuery: Query{SQL: "CREATE ROLE sneaky"}, Exec: db}
+	if _, err := step.Check(t.Context(), nil); err == nil || !strings.Contains(err.Error(), "read-only transaction") {
+		t.Errorf("write in a check: err = %v, want a read-only error", err)
+	}
+	if done, err := db.Exists(t.Context(), "SELECT 1 FROM pg_roles WHERE rolname = 'sneaky'"); err != nil || done {
+		t.Errorf("role sneaky exists=%v err=%v; the check must not create it", done, err)
+	}
+}
+
+func TestFetchFailed(t *testing.T) {
+	tests := []struct {
+		msg  string
+		want bool
+	}{
+		{"unable to connect to https://repo1.maven.org/maven2", true},
+		{"error fetching postgres: timeout", true},
+		{"unable to connect to create database with custom name zoidberg with the following error client", false},
+		{"could not start postgres using ...", false},
+	}
+	for _, tt := range tests {
+		if got := fetchFailed(errors.New(tt.msg)); got != tt.want {
+			t.Errorf("fetchFailed(%q) = %v, want %v", tt.msg, got, tt.want)
+		}
 	}
 }
