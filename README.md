@@ -34,7 +34,7 @@ The idea comes from Maximos Nikiforakis's post
   values go as bind parameters. PostgreSQL doesn't take bind parameters in DDL such as
   `CREATE ROLE ... PASSWORD`, so quote those values with `sqlexec.Literal`; quote
   identifiers such as role names with `sqlexec.Ident`. Checks run in a read-only
-  transaction, so they can't change anything.
+  transaction, so they can't write data or schema.
 - **`config show`.** Every system gets a built-in `<system> config show` that prints its
   non-secret configuration.
 

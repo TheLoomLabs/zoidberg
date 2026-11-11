@@ -14,8 +14,9 @@
 //	pw, err := sqlexec.Literal(password)
 //	sqlexec.Query{SQL: "CREATE ROLE " + sqlexec.Ident(name) + " LOGIN PASSWORD " + pw}
 //
-// Check queries run in a read-only transaction, so a check can't change
-// anything, including during a dry run.
+// Check queries run in a read-only transaction, so a check can't write data
+// or schema, including during a dry run. Functions with other side effects
+// (pg_reload_conf, for example) still run, so keep checks to plain queries.
 package sqlexec
 
 import (
