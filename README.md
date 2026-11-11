@@ -1,0 +1,198 @@
+# zoidberg
+
+Process as Code for Go. Some operational processes are too odd for infrastructure as code
+and too rare for anyone to remember the runbook. zoidberg turns them into a CLI shaped
+`<tool> {system} {resource} {action}`, so the code is the process and its documentation.
+Each action is an ordered list of steps that check before they change anything, so a run is
+safe to repeat, and a failed run can continue where it stopped.
+
+The idea comes from Maximos Nikiforakis's post
+[Process as Code](https://maximosnikiforakis.gr/posts/process-as-code.html).
+
+## Features
+
+- **Check before apply.** Every step has a `Check` and an `Apply`. A step whose check says
+  it's already done is skipped, so re-running a process is safe.
+- **`--dry-run` (or `--explain`).** Runs each step's check only and prints what would run or
+  be skipped. It never applies a step and writes no state or audit log. Note that the
+  check commands themselves do run, so keep them read-only.
+- **`--resume`.** Progress is saved to a state file after every step. After a failure,
+  `--resume` skips the steps the failed run completed and carries on from the step that
+  failed. Without `--resume`, a run starts fresh and checks every step again.
+- **Run locking.** A second run of the same action while one is in progress fails at once
+  with a clear message instead of interleaving with the first (Unix only).
+- **Audit log.** Every step outcome is appended to a JSON Lines file with the time, run ID,
+  step name, result and error. The file is only ever appended to.
+- **Shell executor.** `shell.Step` builds a step from a check command and an apply command.
+  Commands are argument lists passed straight to the OS; nothing goes through a shell
+  unless a step asks for one explicitly with `sh -c`. A check that exits 0 means done; a
+  non-zero exit means not done.
+- **`config show`.** Every system gets a built-in `<system> config show` that prints its
+  non-secret configuration.
+
+State and the audit log live in `<state-dir>/<system>/<resource>/<action>/` as `state.json`
+and `audit.jsonl`. The state directory defaults to `$XDG_STATE_HOME/<tool>`, or
+`~/.local/state/<tool>` when `XDG_STATE_HOME` is unset. The `--state-dir` flag overrides it.
+
+## Quick start
+
+You need Go 1.27 and a Unix-like OS (Linux or macOS).
+
+```sh
+git clone https://github.com/TheLoomLabs/zoidberg.git
+cd zoidberg
+```
+
+The repository includes a small demo tool. `demo notes site publish` creates a directory,
+writes a page into it and publishes it. The publish step fails unless `DEMO_PUBLISH_OK` is
+set, so you can see a failure and a resume. The demo works in `zoidberg-demo` under your
+temporary directory, so the paths you see may differ from the ones below.
+
+See its configuration:
+
+```console
+$ go run ./examples/demo notes config show
+dir=/tmp/zoidberg-demo
+```
+
+Preview the run. Nothing is changed:
+
+```console
+$ go run ./examples/demo notes site publish --dry-run
+would-apply create-dir
+would-apply write-page
+would-apply publish
+```
+
+Run it. The first two steps succeed and the publish step fails:
+
+```console
+$ go run ./examples/demo notes site publish
+applied     create-dir
+applied     write-page
+failed      publish
+Error: step "publish": apply: sh -c [ -n "$DEMO_PUBLISH_OK" ] || { echo "publish target unavailable (set DEMO_PUBLISH_OK=1)" >&2; exit 1; }; touch "$1" sh /tmp/zoidberg-demo/PUBLISHED: exit status 1: publish target unavailable (set DEMO_PUBLISH_OK=1)
+exit status 1
+```
+
+Fix the cause and resume. The completed steps aren't run again:
+
+```console
+$ DEMO_PUBLISH_OK=1 go run ./examples/demo notes site publish --resume
+resumed     create-dir
+resumed     write-page
+applied     publish
+```
+
+Run it again. Every check now says done, so nothing changes:
+
+```console
+$ go run ./examples/demo notes site publish
+skipped     create-dir
+skipped     write-page
+skipped     publish
+```
+
+The audit log of all three runs is in
+`${XDG_STATE_HOME:-$HOME/.local/state}/demo/notes/site/publish/audit.jsonl`. To start the
+demo over, delete that `publish` directory and the `zoidberg-demo` directory.
+
+## Write your own process
+
+A tool is a Go `main` package that registers systems, resources and actions and hands them to
+`cli.New`. This one becomes `ops app backup create`:
+
+```go
+package main
+
+import (
+	"os"
+
+	"github.com/TheLoomLabs/zoidberg/cli"
+	"github.com/TheLoomLabs/zoidberg/engine"
+	"github.com/TheLoomLabs/zoidberg/shell"
+)
+
+func main() {
+	const dir = "/var/backups/app"
+	archive := dir + "/data.tar.gz"
+
+	app := cli.System{
+		Name:   "app",
+		Short:  "The application server",
+		Config: map[string]string{"backup_dir": dir},
+		Resources: []cli.Resource{{
+			Name:  "backup",
+			Short: "Backups of the app's data",
+			Actions: []cli.Action{{
+				Name:  "create",
+				Short: "Archive the data directory",
+				Steps: []engine.Step{
+					&shell.Step{
+						StepName:  "backup-dir",
+						CheckArgv: []string{"test", "-d", dir},
+						ApplyArgv: []string{"mkdir", "-p", dir},
+					},
+					&shell.Step{
+						StepName:  "archive",
+						CheckArgv: []string{"test", "-f", archive},
+						ApplyArgv: []string{"tar", "-czf", archive, "-C", "/srv/app", "data"},
+					},
+				},
+			}},
+		}},
+	}
+
+	if err := cli.New("ops", app).Execute(); err != nil {
+		os.Exit(1)
+	}
+}
+```
+
+Step names must be unique within an action, because `--resume` finds steps by name. For a
+step that isn't a shell command, implement `engine.Step` directly:
+
+```go
+type Step interface {
+	Name() string
+	Check(ctx context.Context, env *engine.Env) (done bool, err error)
+	Apply(ctx context.Context, env *engine.Env) error
+}
+```
+
+Tests can give `shell.Step` a `shell.Fake` executor in its `Exec` field to record commands
+instead of running them.
+
+## Known limitations
+
+- **Unix only.** The run lock uses `flock`, so runs that write state fail on other
+  platforms.
+- **Interrupts.** The first Ctrl-C (SIGINT or SIGTERM) cancels the run's context: a running
+  shell command is killed, the step is recorded as failed, and `--resume` continues from it.
+  A Go step stops only if it watches its context. A second signal kills the tool at once;
+  the step it interrupted gets no audit line, and `--resume` checks it again.
+- **Child processes.** Commands run in the tool's process group, so a terminal Ctrl-C reaches
+  them and their children, and terminal prompts such as `sudo` and `ssh` work. A signal sent
+  only to the tool's process stops the running command, but processes it started may keep
+  running.
+- **Starting services.** A step may start a background process; the step finishes at most
+  one second after its command exits, and the process keeps running. Its output pipes are
+  closed at that point, so a leftover process that writes to stdout or stderr is killed by
+  SIGPIPE. Redirect a service's output, for example to a log file.
+- **No secrets yet.** `Config` is for non-secret settings only.
+
+## Status
+
+The first milestone is done: the step engine, the command tree, dry-run, resume, locking,
+the audit log and the shell executor. Next, roughly in order:
+
+- a real example process for PostgreSQL (roles, users, extensions);
+- documentation generated from the command tree, and a scaffolder for new actions;
+- more executors (SQL, SSH, HTTP) and secrets resolved at run time;
+- release builds.
+
+The API may still change before the first release.
+
+## License
+
+A license hasn't been chosen yet.
