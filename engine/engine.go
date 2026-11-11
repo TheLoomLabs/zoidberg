@@ -106,8 +106,9 @@ func (e *StepError) Unwrap() error { return e.Err }
 
 // state is the on-disk progress record.
 type state struct {
-	RunID     string   `json:"run_id"`
-	Completed []string `json:"completed"`
+	RunID     string            `json:"run_id"`
+	Completed []string          `json:"completed"`
+	Params    map[string]string `json:"params,omitempty"`
 }
 
 // auditRecord is one line of the audit log.
@@ -142,7 +143,7 @@ func (r *Runner) Run(ctx context.Context, env *Env) error {
 		defer l.Close()
 	}
 
-	st := state{RunID: uuid.New().String(), Completed: []string{}}
+	st := state{RunID: uuid.New().String(), Completed: []string{}, Params: r.Params}
 	if r.Resume {
 		loaded, err := loadState(r.StatePath)
 		if err != nil {
@@ -285,7 +286,7 @@ func loadState(path string) (state, error) {
 // loss leaves either the old or the new state, never a torn file, and a
 // returned nil means the new state is on disk.
 func saveState(path string, st state) error {
-	data, err := json.Marshal(st)
+	data, err := json.Marshal(st, json.Deterministic(true))
 	if err != nil {
 		return err
 	}

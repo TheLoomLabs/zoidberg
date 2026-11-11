@@ -77,8 +77,10 @@ type Action struct {
 	Steps []engine.Step
 
 	Params []Param
-	// Build returns the steps for one set of parameter values. An error stops
-	// the run before any step is checked.
+	// Build returns the steps for one set of parameter values. It gets a copy:
+	// state, locking and the audit always use the values exactly as given,
+	// so changing the map can't change which run a value set belongs to.
+	// An error stops the run before any step is checked.
 	Build func(Values) ([]engine.Step, error)
 }
 
@@ -149,7 +151,7 @@ func actionCmd(tool string, stateDir *string, path []string, act Action) *cobra.
 			steps := act.Steps
 			if act.Build != nil {
 				var err error
-				if steps, err = act.Build(values); err != nil {
+				if steps, err = act.Build(maps.Clone(values)); err != nil {
 					return err
 				}
 			}

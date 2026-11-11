@@ -5,6 +5,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -254,5 +255,50 @@ func TestBadParamRegistrationPanics(t *testing.T) {
 			}()
 			New("tool", System{Name: "s", Resources: []Resource{{Name: "r", Actions: []Action{tt.act}}}})
 		})
+	}
+}
+
+func TestBuildGetsACopy(t *testing.T) {
+	dir := t.TempDir()
+	act := Action{
+		Name:   "create",
+		Params: []Param{{Name: "name", Required: true}},
+		Build: func(v Values) ([]engine.Step, error) {
+			v["name"] = strings.ToLower(v["name"]) // must not change the run's identity
+			v["extra"] = "x"
+			return []engine.Step{&fakeStep{name: "s"}}, nil
+		},
+	}
+	systems := []System{{Name: "pg", Resources: []Resource{{Name: "user", Actions: []Action{act}}}}}
+	out, err := run(t, dir, systems, "pg", "user", "create", "--name", "Alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(out, "with name=Alice\n") {
+		t.Errorf("output = %q, want the values as given", out)
+	}
+	if got, want := actionDirs(t, dir), []string{(Values{"name": "Alice"}).key()}; !slices.Equal(got, want) {
+		t.Errorf("state dirs = %v, want %v (key of the values as given)", got, want)
+	}
+	// Alice and alice are different value sets.
+	if _, err := run(t, dir, systems, "pg", "user", "create", "--name", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	if got := actionDirs(t, dir); len(got) != 2 {
+		t.Errorf("state dirs = %v, want separate Alice and alice", got)
+	}
+}
+
+func TestStateRecordsParams(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := run(t, dir, (&users{}).systems(), "pg", "user", "create", "--name", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "pg", "user", "create", actionDirs(t, dir)[0], "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"params":{"name":"alice","role":"app"}`) {
+		t.Errorf("state.json = %s, want the params", data)
 	}
 }

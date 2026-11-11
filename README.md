@@ -36,7 +36,7 @@ State and the audit log live in `<state-dir>/<system>/<resource>/<action>/` as `
 and `audit.jsonl`. The state directory defaults to `$XDG_STATE_HOME/<tool>`, or
 `~/.local/state/<tool>` when `XDG_STATE_HOME` is unset. The `--state-dir` flag overrides it.
 An action with parameters keeps each set of values in its own subdirectory of that, named by
-a hash of the values.
+a hash of the values; its `state.json` records the values.
 
 ## Quick start
 
@@ -190,8 +190,8 @@ var tenantAdd = cli.Action{
 		{Name: "root", Usage: "directory that holds tenants", Default: "/srv/app/tenants"},
 	},
 	Build: func(v cli.Values) ([]engine.Step, error) {
-		if strings.Contains(v["name"], "/") {
-			return nil, fmt.Errorf("tenant name %q must not contain /", v["name"])
+		if n := v["name"]; n == "." || n == ".." || strings.Contains(n, "/") {
+			return nil, fmt.Errorf("invalid tenant name %q", n)
 		}
 		dir := filepath.Join(v["root"], v["name"])
 		return []engine.Step{
@@ -210,6 +210,11 @@ checked. Every run prints the values it uses (`with name=acme root=/srv/app/tena
 each set of values has its own state, lock and `--resume`: runs for two tenants can go at
 the same time, and resuming one doesn't touch the other. The values are recorded in every
 audit line and end up in shell history, so don't pass secrets as parameters.
+
+Values are used exactly as given: `--root /srv/x` and `--root /srv/x/` are different sets,
+with separate state and locks. Every parameter counts, so a resume must repeat the values
+of the run that failed. `Build` gets a copy of the values, so changing them there doesn't
+change which set a run belongs to.
 
 ## Known limitations
 
