@@ -36,7 +36,7 @@ and `audit.jsonl`. The state directory defaults to `$XDG_STATE_HOME/<tool>`, or
 
 ## Quick start
 
-You need Go 1.27 and a Unix-like OS (Linux or macOS).
+You need Go 1.27.1 or later and a Unix-like OS (Linux or macOS).
 
 ```sh
 git clone https://github.com/TheLoomLabs/zoidberg.git
@@ -136,7 +136,11 @@ func main() {
 					&shell.Step{
 						StepName:  "archive",
 						CheckArgv: []string{"test", "-f", archive},
-						ApplyArgv: []string{"tar", "-czf", archive, "-C", "/srv/app", "data"},
+						// Write to a temporary file and rename it only on success,
+						// so a failed tar never leaves a file the check accepts.
+						ApplyArgv: []string{"sh", "-c",
+							`tar -czf "$1.tmp" -C /srv/app data && mv "$1.tmp" "$1"`,
+							"sh", archive},
 					},
 				},
 			}},
@@ -148,6 +152,10 @@ func main() {
 	}
 }
 ```
+
+A check must only report done when the step's result is complete. If an apply can fail
+halfway, as `tar` can, make it build the result somewhere else and move it into place last;
+otherwise the next run sees the partial result and skips the step.
 
 Step names must be unique within an action, because `--resume` finds steps by name. For a
 step that isn't a shell command, implement `engine.Step` directly:
@@ -167,7 +175,7 @@ of running them.
 
 - **Unix only.** The run lock uses `flock`, so runs that write state fail on other
   platforms.
-- **Interrupts.** The first interrupt (Ctrl-C, or SIGTERM) cancels the run's context: a running
+- **Interrupts.** The first SIGINT (Ctrl-C) or SIGTERM cancels the run's context: a running
   shell command is killed, the step is recorded as failed, and `--resume` continues from it.
   A Go step stops only if it watches its context. A second signal kills the tool at once;
   the step it interrupted gets no audit line, and `--resume` checks it again.
