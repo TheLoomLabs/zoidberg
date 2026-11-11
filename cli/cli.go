@@ -1,0 +1,212 @@
+// Package cli builds a `<tool> {system} {resource} {action}` command tree
+// from registered processes. A tool's own main calls New and executes the
+// returned command:
+//
+//	func main() {
+//		if err := cli.New("mytool", systems...).Execute(); err != nil {
+//			os.Exit(1)
+//		}
+//	}
+//
+// While an action runs, the first SIGINT or SIGTERM cancels its context,
+// which stops the running step and records it as failed. A second signal
+// kills the tool, for a step that doesn't watch its context.
+//
+// Every action command takes:
+//
+//	--dry-run   run each step's Check only and print the plan (alias --explain)
+//	--resume    continue the last run of this action after a failure
+//
+// State and the audit log live in <state-dir>/<system>/<resource>/<action>/
+// as state.json and audit.jsonl. The root flag --state-dir overrides the
+// default $XDG_STATE_HOME/<tool>, or ~/.local/state/<tool> when unset.
+//
+// Every system also gets a built-in `config show` that prints its Config.
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"slices"
+	"syscall"
+
+	"github.com/spf13/cobra"
+
+	"github.com/TheLoomLabs/zoidberg/engine"
+)
+
+// System groups the resources of one system, such as a database cluster.
+type System struct {
+	Name  string
+	Short string
+	// Config is non-secret settings, shown by `config show`.
+	Config    map[string]string
+	Resources []Resource
+}
+
+// Resource groups the actions on one kind of thing in a system.
+type Resource struct {
+	Name    string
+	Short   string
+	Actions []Action
+}
+
+// Action is one process: an ordered list of steps.
+type Action struct {
+	Name  string
+	Short string
+	Steps []engine.Step
+}
+
+// New returns the root command for tool. It panics on an empty, duplicate
+// or reserved name, since those are programming errors in the registration.
+func New(tool string, systems ...System) *cobra.Command {
+	root := &cobra.Command{
+		Use:          tool,
+		SilenceUsage: true,
+	}
+	stateDir := root.PersistentFlags().String("state-dir", "",
+		"directory for run state and audit logs (default $XDG_STATE_HOME/"+tool+")")
+
+	sysNames := names(tool, "help", "completion") // cobra adds these at the root
+	for _, sys := range systems {
+		sysNames.add(sys.Name)
+		sysCmd := group(sys.Name, sys.Short)
+		root.AddCommand(sysCmd)
+
+		resNames := names(sys.Name, "config")
+		sysCmd.AddCommand(configCmd(sys))
+		for _, res := range sys.Resources {
+			resNames.add(res.Name)
+			resCmd := group(res.Name, res.Short)
+			sysCmd.AddCommand(resCmd)
+
+			actNames := names(sys.Name + " " + res.Name)
+			for _, act := range res.Actions {
+				actNames.add(act.Name)
+				resCmd.AddCommand(actionCmd(tool, stateDir, []string{sys.Name, res.Name, act.Name}, act))
+			}
+		}
+	}
+	return root
+}
+
+func actionCmd(tool string, stateDir *string, path []string, act Action) *cobra.Command {
+	var dryRun, resume bool
+	cmd := &cobra.Command{
+		Use:   act.Name,
+		Short: act.Short,
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			base, err := defaultStateDir(tool, *stateDir)
+			if err != nil {
+				return err
+			}
+			dir := filepath.Join(append([]string{base}, path...)...)
+			if !dryRun {
+				if err := os.MkdirAll(dir, 0o700); err != nil {
+					return err
+				}
+			}
+			r := &engine.Runner{Steps: act.Steps, Options: engine.Options{
+				StatePath: filepath.Join(dir, "state.json"),
+				AuditPath: filepath.Join(dir, "audit.jsonl"),
+				Resume:    resume,
+			}}
+			// The first signal cancels the run, so the failed step is recorded
+			// in the audit log and state. stop then restores default handling,
+			// so a second signal kills a step that ignores its context.
+			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			context.AfterFunc(ctx, stop)
+			err = r.Run(ctx, &engine.Env{Out: cmd.OutOrStdout(), DryRun: dryRun})
+			name := fmt.Sprint(path[0], " ", path[1], " ", path[2])
+			switch {
+			case errors.Is(err, engine.ErrNoPreviousRun):
+				return fmt.Errorf("no previous run to resume for %s; run without --resume", name)
+			case errors.Is(err, engine.ErrLocked):
+				return fmt.Errorf("another run of %s is in progress; try again when it finishes", name)
+			}
+			return err
+		},
+	}
+	f := cmd.Flags()
+	f.BoolVar(&dryRun, "dry-run", false, "run each step's Check only and print the plan; change nothing")
+	f.BoolVar(&dryRun, "explain", false, "same as --dry-run")
+	f.BoolVar(&resume, "resume", false, "continue the last run of this action, skipping steps it completed")
+	return cmd
+}
+
+func configCmd(sys System) *cobra.Command {
+	cfg := group("config", "Inspect "+sys.Name+" configuration")
+	cfg.AddCommand(&cobra.Command{
+		Use:   "show",
+		Short: "Print the non-secret configuration",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			for _, k := range slices.Sorted(maps.Keys(sys.Config)) {
+				fmt.Fprintf(cmd.OutOrStdout(), "%s=%s\n", k, sys.Config[k])
+			}
+			return nil
+		},
+	})
+	return cfg
+}
+
+// group is a command that only holds subcommands. Cobra prints help and exits
+// 0 for an unknown subcommand below the root; a typo must fail instead.
+func group(use, short string) *cobra.Command {
+	return &cobra.Command{
+		Use:   use,
+		Short: short,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(args) > 0 {
+				return fmt.Errorf("unknown command %q for %q", args[0], cmd.CommandPath())
+			}
+			return cmd.Help()
+		},
+	}
+}
+
+func defaultStateDir(tool, flag string) (string, error) {
+	if flag != "" {
+		return flag, nil
+	}
+	if xdg := os.Getenv("XDG_STATE_HOME"); xdg != "" {
+		return filepath.Join(xdg, tool), nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("find state dir (set --state-dir): %w", err)
+	}
+	return filepath.Join(home, ".local", "state", tool), nil
+}
+
+// nameSet rejects empty and duplicate names within one command level.
+type nameSet struct {
+	parent string
+	seen   map[string]bool
+}
+
+func names(parent string, reserved ...string) nameSet {
+	s := nameSet{parent: parent, seen: map[string]bool{}}
+	for _, r := range reserved {
+		s.seen[r] = true
+	}
+	return s
+}
+
+func (s nameSet) add(name string) {
+	if name == "" {
+		panic(fmt.Sprintf("cli: %s: empty command name", s.parent))
+	}
+	if s.seen[name] {
+		panic(fmt.Sprintf("cli: %s: duplicate or reserved command name %q", s.parent, name))
+	}
+	s.seen[name] = true
+}

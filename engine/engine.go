@@ -9,6 +9,10 @@
 // Check-before-Applies the rest. The state file is kept after a successful run;
 // the next normal run overwrites it.
 //
+// A non-dry run with a state file holds an exclusive lock on StatePath+".lock"
+// for its whole duration, so a second run of the same process fails fast with
+// ErrLocked instead of interleaving with the first. Locking is unix-only.
+//
 // Every step outcome is appended to an audit log as one JSON line. The log is
 // opened with O_APPEND and never truncated or rewritten.
 //
@@ -46,6 +50,13 @@ type Env struct {
 	// DryRun makes the runner call Check only, never Apply.
 	DryRun bool
 }
+
+var (
+	// ErrNoPreviousRun means Resume was asked for but there is no state file.
+	ErrNoPreviousRun = errors.New("no previous run to resume")
+	// ErrLocked means another run holds the state lock.
+	ErrLocked = errors.New("another run is in progress")
+)
 
 // Result is the outcome of one step, as written to the audit log.
 type Result string
@@ -117,6 +128,14 @@ func (r *Runner) Run(ctx context.Context, env *Env) error {
 	}
 	if err := r.validate(); err != nil {
 		return err
+	}
+
+	if r.StatePath != "" && !env.DryRun {
+		l, err := lock(r.StatePath + ".lock")
+		if err != nil {
+			return err
+		}
+		defer l.Close()
 	}
 
 	st := state{RunID: uuid.New().String(), Completed: []string{}}
@@ -244,6 +263,9 @@ func (r *Runner) clock() time.Time {
 
 func loadState(path string) (state, error) {
 	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return state{}, fmt.Errorf("%w: %s", ErrNoPreviousRun, path)
+	}
 	if err != nil {
 		return state{}, fmt.Errorf("read state: %w", err)
 	}
@@ -254,9 +276,10 @@ func loadState(path string) (state, error) {
 	return st, nil
 }
 
-// saveState replaces the state file atomically: the contents are synced to
-// disk before the rename, so a crash leaves either the old or the new state,
-// never a torn file.
+// saveState replaces the state file atomically and durably: the contents are
+// synced before the rename and the directory after it, so a crash or power
+// loss leaves either the old or the new state, never a torn file, and a
+// returned nil means the new state is on disk.
 func saveState(path string, st state) error {
 	data, err := json.Marshal(st)
 	if err != nil {
@@ -280,6 +303,15 @@ func saveState(path string, st state) error {
 	}
 	if err := os.Rename(tmp.Name(), path); err != nil {
 		return fmt.Errorf("write state: %w", err)
+	}
+	// Sync the directory too, so the rename itself survives a power loss.
+	dir, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return fmt.Errorf("sync state dir: %w", err)
+	}
+	defer dir.Close()
+	if err := dir.Sync(); err != nil {
+		return fmt.Errorf("sync state dir: %w", err)
 	}
 	return nil
 }

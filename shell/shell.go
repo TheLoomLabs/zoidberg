@@ -1,0 +1,151 @@
+// Package shell runs commands for process steps.
+//
+// Commands are argv lists passed straight to the operating system; nothing
+// goes through a shell unless a step asks for one explicitly, for example
+// []string{"sh", "-c", script}.
+package shell
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os/exec"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/TheLoomLabs/zoidberg/engine"
+)
+
+// Executor runs one command and returns its output.
+// A command that runs but exits non-zero returns an *ExitError.
+type Executor interface {
+	Run(ctx context.Context, name string, args ...string) (stdout, stderr []byte, err error)
+}
+
+// ExitError reports a command that ran and exited with a non-zero status.
+type ExitError struct {
+	Argv   []string
+	Code   int
+	Stderr []byte
+}
+
+func (e *ExitError) Error() string {
+	msg := fmt.Sprintf("%s: exit status %d", strings.Join(e.Argv, " "), e.Code)
+	if s := strings.TrimSpace(string(e.Stderr)); s != "" {
+		msg += ": " + s
+	}
+	return msg
+}
+
+// waitDelay is how long Exec waits, after the command exits, for processes it
+// left running to release its output pipes.
+const waitDelay = time.Second
+
+// Exec runs commands with os/exec.
+//
+// Commands stay in the tool's process group, so they can prompt on the
+// terminal (sudo, ssh) and a terminal Ctrl-C reaches them and their children.
+// Cancelling ctx (for example a SIGINT sent only to the tool) kills the
+// command itself; children it started may keep running.
+//
+// A command that exits normally leaves its children running, so a step can
+// start a service. Exec returns at most waitDelay (1s) after the command
+// exits or is killed, and then closes the output pipes: a leftover process
+// that writes to stdout or stderr after that is killed by SIGPIPE. Redirect a
+// service's stdout and stderr, for example to a log file.
+type Exec struct{}
+
+func (Exec) Run(ctx context.Context, name string, args ...string) ([]byte, []byte, error) {
+	var stdout, stderr bytes.Buffer
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	cmd.WaitDelay = waitDelay
+	err := cmd.Run()
+	if errors.Is(err, exec.ErrWaitDelay) && cmd.ProcessState.Success() {
+		// The command succeeded; only a background child still held the pipes.
+		err = nil
+	}
+	switch ee, isExit := errors.AsType[*exec.ExitError](err); {
+	case err != nil && ctx.Err() != nil:
+		// Killed because ctx ended (for example Ctrl-C): say so, and let
+		// callers match context.Canceled or context.DeadlineExceeded.
+		err = fmt.Errorf("%s: %w: %w", name, ctx.Err(), err)
+	case isExit:
+		err = &ExitError{Argv: append([]string{name}, args...), Code: ee.ExitCode(), Stderr: stderr.Bytes()}
+	}
+	return stdout.Bytes(), stderr.Bytes(), err
+}
+
+// Fake records calls and answers them with Func, for tests.
+// A nil Func makes every command succeed with no output.
+type Fake struct {
+	Func func(argv []string) (stdout, stderr []byte, err error)
+
+	mu    sync.Mutex
+	calls [][]string
+}
+
+func (f *Fake) Run(_ context.Context, name string, args ...string) ([]byte, []byte, error) {
+	argv := append([]string{name}, args...)
+	f.mu.Lock()
+	f.calls = append(f.calls, argv)
+	f.mu.Unlock()
+	if f.Func == nil {
+		return nil, nil, nil
+	}
+	return f.Func(argv)
+}
+
+// Calls returns the argv of every command run so far, in order.
+func (f *Fake) Calls() [][]string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([][]string(nil), f.calls...)
+}
+
+// Step is an engine.Step made of two commands.
+//
+// Check runs CheckArgv: exit 0 means done, a non-zero exit means not done,
+// and any other error (for example command not found) fails the step.
+// An empty CheckArgv means never done. Apply runs ApplyArgv and writes its
+// stdout to env.Out.
+type Step struct {
+	StepName  string
+	CheckArgv []string
+	ApplyArgv []string
+	// Exec runs the commands. Nil means Exec{}.
+	Exec Executor
+}
+
+func (s *Step) Name() string { return s.StepName }
+
+func (s *Step) Check(ctx context.Context, _ *engine.Env) (bool, error) {
+	if len(s.CheckArgv) == 0 {
+		return false, nil
+	}
+	_, _, err := s.executor().Run(ctx, s.CheckArgv[0], s.CheckArgv[1:]...)
+	if _, ok := errors.AsType[*ExitError](err); ok {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+func (s *Step) Apply(ctx context.Context, env *engine.Env) error {
+	if len(s.ApplyArgv) == 0 {
+		return errors.New("no apply command")
+	}
+	stdout, _, err := s.executor().Run(ctx, s.ApplyArgv[0], s.ApplyArgv[1:]...)
+	if err == nil && env != nil && env.Out != nil {
+		_, err = env.Out.Write(stdout)
+	}
+	return err
+}
+
+func (s *Step) executor() Executor {
+	if s.Exec == nil {
+		return Exec{}
+	}
+	return s.Exec
+}

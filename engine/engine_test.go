@@ -318,3 +318,54 @@ func TestRunStopsOnCanceledContext(t *testing.T) {
 		t.Error("step ran after cancel")
 	}
 }
+
+func TestResumeWithoutState(t *testing.T) {
+	for _, dryRun := range []bool{false, true} {
+		r := &Runner{Steps: steps(&fakeStep{name: "a"}),
+			Options: Options{StatePath: filepath.Join(t.TempDir(), "state.json"), Resume: true}}
+		if err := r.Run(t.Context(), &Env{DryRun: dryRun}); !errors.Is(err, ErrNoPreviousRun) {
+			t.Errorf("dryRun=%v: err = %v, want ErrNoPreviousRun", dryRun, err)
+		}
+	}
+}
+
+// blockingStep signals started from Apply and waits for release.
+type blockingStep struct {
+	started, release chan struct{}
+}
+
+func (*blockingStep) Name() string                              { return "block" }
+func (*blockingStep) Check(context.Context, *Env) (bool, error) { return false, nil }
+func (b *blockingStep) Apply(context.Context, *Env) error {
+	close(b.started)
+	<-b.release
+	return nil
+}
+
+func TestConcurrentRunIsLocked(t *testing.T) {
+	opts := Options{StatePath: filepath.Join(t.TempDir(), "state.json")}
+	b := &blockingStep{started: make(chan struct{}), release: make(chan struct{})}
+	first := make(chan error, 1)
+	go func() { first <- (&Runner{Steps: []Step{b}, Options: opts}).Run(t.Context(), nil) }()
+	<-b.started
+
+	a := &fakeStep{name: "a"}
+	if err := (&Runner{Steps: steps(a), Options: opts}).Run(t.Context(), nil); !errors.Is(err, ErrLocked) {
+		t.Fatalf("second run: err = %v, want ErrLocked", err)
+	}
+	if a.checks != 0 {
+		t.Error("locked-out run checked a step")
+	}
+	// A dry run only reads, so it doesn't need the lock.
+	if err := (&Runner{Steps: steps(a), Options: opts}).Run(t.Context(), &Env{DryRun: true}); err != nil {
+		t.Fatalf("dry run during a run: %v", err)
+	}
+
+	close(b.release)
+	if err := <-first; err != nil {
+		t.Fatalf("first run: %v", err)
+	}
+	if err := (&Runner{Steps: steps(a), Options: opts}).Run(t.Context(), nil); err != nil {
+		t.Fatalf("run after release: %v", err)
+	}
+}
