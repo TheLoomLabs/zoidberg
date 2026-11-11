@@ -45,11 +45,16 @@ const waitDelay = time.Second
 
 // Exec runs commands with os/exec.
 //
-// On unix each command runs in its own process group, and cancelling ctx
-// kills the whole group. A command that exits normally leaves its children
-// running, so a step can start a service. Exec returns at most waitDelay (1s)
-// after the command itself exits: output a leftover background process writes
-// after that is lost, so redirect a service's output to a file.
+// Commands stay in the tool's process group, so they can prompt on the
+// terminal (sudo, ssh) and a terminal Ctrl-C reaches them and their children.
+// Cancelling ctx (for example a SIGINT sent only to the tool) kills the
+// command itself; children it started may keep running.
+//
+// A command that exits normally leaves its children running, so a step can
+// start a service. Exec returns at most waitDelay (1s) after the command
+// exits or is killed, and then closes the output pipes: a leftover process
+// that writes to stdout or stderr after that is killed by SIGPIPE. Redirect a
+// service's stdout and stderr, for example to a log file.
 type Exec struct{}
 
 func (Exec) Run(ctx context.Context, name string, args ...string) ([]byte, []byte, error) {
@@ -57,7 +62,6 @@ func (Exec) Run(ctx context.Context, name string, args ...string) ([]byte, []byt
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	cmd.WaitDelay = waitDelay
-	isolate(cmd)
 	err := cmd.Run()
 	if errors.Is(err, exec.ErrWaitDelay) && cmd.ProcessState.Success() {
 		// The command succeeded; only a background child still held the pipes.

@@ -8,8 +8,9 @@
 //		}
 //	}
 //
-// While an action runs, SIGINT and SIGTERM cancel its context, which stops
-// the running step and the commands it started.
+// While an action runs, the first SIGINT or SIGTERM cancels its context,
+// which stops the running step and records it as failed. A second signal
+// kills the tool, for a step that doesn't watch its context.
 //
 // Every action command takes:
 //
@@ -24,6 +25,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -116,10 +118,12 @@ func actionCmd(tool string, stateDir *string, path []string, act Action) *cobra.
 				AuditPath: filepath.Join(dir, "audit.jsonl"),
 				Resume:    resume,
 			}}
-			// Commands run in their own process groups, so a terminal Ctrl-C
-			// doesn't reach them; cancelling the context is what stops them.
+			// The first signal cancels the run, so the failed step is recorded
+			// in the audit log and state. stop then restores default handling,
+			// so a second signal kills a step that ignores its context.
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
+			context.AfterFunc(ctx, stop)
 			err = r.Run(ctx, &engine.Env{Out: cmd.OutOrStdout(), DryRun: dryRun})
 			name := fmt.Sprint(path[0], " ", path[1], " ", path[2])
 			switch {

@@ -5,6 +5,7 @@ package shell
 import (
 	"context"
 	"errors"
+	"os"
 	"strconv"
 	"strings"
 	"syscall"
@@ -43,24 +44,35 @@ func TestExecBackgroundChildDoesNotBlock(t *testing.T) {
 	}
 }
 
-func TestExecCancelKillsChildren(t *testing.T) {
+func TestExecCancelReturnsWhileChildRuns(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
 	defer cancel()
 	start := time.Now()
-	// sh waits on its child, so only killing the group stops the child.
+	// sh is killed on cancel; its child keeps the pipes open until WaitDelay.
 	stdout, _, err := Exec{}.Run(ctx, "sh", "-c", "sleep 30 & echo $!; wait")
 	elapsed := time.Since(start)
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("err = %v, want context.DeadlineExceeded", err)
 	}
+	pid := pidOf(t, stdout)
+	t.Cleanup(func() { syscall.Kill(pid, syscall.SIGKILL) })
 	if elapsed > waitDelay+2*time.Second {
 		t.Errorf("cancel took %v to return", elapsed)
 	}
-	pid := pidOf(t, stdout)
-	t.Cleanup(func() { syscall.Kill(pid, syscall.SIGKILL) })
-	for deadline := time.Now().Add(2 * time.Second); alive(pid); time.Sleep(20 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("child of a cancelled command is still running")
-		}
+}
+
+// TestExecKeepsProcessGroup guards terminal prompts: a command in another
+// process group is stopped by SIGTTIN when it reads /dev/tty (sudo, ssh).
+func TestExecKeepsProcessGroup(t *testing.T) {
+	stdout, _, err := Exec{}.Run(t.Context(), "ps", "-o", "pgid=", "-p", strconv.Itoa(os.Getpid()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, _, err := Exec{}.Run(t.Context(), "sh", "-c", `ps -o pgid= -p $$`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := strings.TrimSpace(string(child)), strings.TrimSpace(string(stdout)); got != want {
+		t.Errorf("command process group = %s, want the tool's %s", got, want)
 	}
 }
