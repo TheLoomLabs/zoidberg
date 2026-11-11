@@ -1,0 +1,285 @@
+// Package engine runs a process as an ordered list of idempotent steps.
+//
+// For each step the [Runner] calls Check first and Apply only when Check
+// reports the step is not done, so re-running a process is safe.
+//
+// Progress is written to a state file after every completed step. A normal
+// run starts from a fresh state. A resumed run (Options.Resume) skips the steps
+// that the state file records as completed, without calling Check, and then
+// Check-before-Applies the rest. The state file is kept after a successful run;
+// the next normal run overwrites it.
+//
+// Every step outcome is appended to an audit log as one JSON line. The log is
+// opened with O_APPEND and never truncated or rewritten.
+//
+// Dry-run mode (Env.DryRun) calls only Check, prints whether each step would
+// run or be skipped, and writes neither the state file nor the audit log.
+// With Options.Resume it reads the state file to show the resume plan.
+package engine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"time"
+	"uuid"
+
+	"encoding/json/v2"
+)
+
+// Step is one idempotent unit of a process.
+type Step interface {
+	Name() string
+	// Check reports whether the step's effect is already in place.
+	Check(ctx context.Context, env *Env) (done bool, err error)
+	// Apply makes the step's effect happen.
+	Apply(ctx context.Context, env *Env) error
+}
+
+// Env is what steps and the runner share during a run.
+type Env struct {
+	// Out receives human-readable progress. Nil discards it.
+	Out io.Writer
+	// DryRun makes the runner call Check only, never Apply.
+	DryRun bool
+}
+
+// Result is the outcome of one step, as written to the audit log.
+type Result string
+
+const (
+	Applied    Result = "applied"     // Check said not done; Apply succeeded.
+	Skipped    Result = "skipped"     // Check said done.
+	Resumed    Result = "resumed"     // Recorded as completed by an earlier run; not checked.
+	Failed     Result = "failed"      // Check or Apply returned an error.
+	WouldApply Result = "would-apply" // Dry run: Check said not done.
+	WouldSkip  Result = "would-skip"  // Dry run: Check said done.
+)
+
+// Options configures a Runner.
+type Options struct {
+	// StatePath is the state file used for resume. Empty disables state.
+	StatePath string
+	// AuditPath is the append-only JSONL audit log. Empty disables auditing.
+	AuditPath string
+	// Resume continues the run recorded in StatePath.
+	Resume bool
+}
+
+// Runner executes steps in order.
+type Runner struct {
+	Steps []Step
+	Options
+	// now is replaceable in tests.
+	now func() time.Time
+}
+
+// StepError reports which step stopped a run.
+type StepError struct {
+	Step  string
+	Phase string // "check" or "apply"
+	Err   error
+}
+
+func (e *StepError) Error() string {
+	return fmt.Sprintf("step %q: %s: %v", e.Step, e.Phase, e.Err)
+}
+
+func (e *StepError) Unwrap() error { return e.Err }
+
+// state is the on-disk progress record.
+type state struct {
+	RunID     string   `json:"run_id"`
+	Completed []string `json:"completed"`
+}
+
+// auditRecord is one line of the audit log.
+type auditRecord struct {
+	Time   time.Time `json:"time"`
+	RunID  string    `json:"run_id"`
+	Step   string    `json:"step"`
+	Result Result    `json:"result"`
+	Error  string    `json:"error,omitempty"`
+}
+
+// Run executes the steps. It stops at the first error and returns a
+// *StepError naming the step that failed.
+func (r *Runner) Run(ctx context.Context, env *Env) error {
+	if env == nil {
+		env = &Env{}
+	}
+	out := env.Out
+	if out == nil {
+		out = io.Discard
+	}
+	if err := r.validate(); err != nil {
+		return err
+	}
+
+	st := state{RunID: uuid.New().String(), Completed: []string{}}
+	if r.Resume {
+		loaded, err := loadState(r.StatePath)
+		if err != nil {
+			return err
+		}
+		st = loaded
+	}
+	completed := make(map[string]bool, len(st.Completed))
+	for _, name := range st.Completed {
+		completed[name] = true
+	}
+
+	var audit *os.File
+	if r.AuditPath != "" && !env.DryRun {
+		f, err := os.OpenFile(r.AuditPath, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)
+		if err != nil {
+			return fmt.Errorf("open audit log: %w", err)
+		}
+		defer f.Close()
+		audit = f
+	}
+	record := func(step string, res Result, stepErr error) error {
+		fmt.Fprintf(out, "%-11s %s\n", res, step)
+		if audit == nil {
+			return nil
+		}
+		rec := auditRecord{Time: r.clock(), RunID: st.RunID, Step: step, Result: res}
+		if stepErr != nil {
+			rec.Error = stepErr.Error()
+		}
+		line, err := json.Marshal(rec)
+		if err != nil {
+			return err
+		}
+		if _, err := audit.Write(append(line, '\n')); err != nil {
+			return fmt.Errorf("write audit log: %w", err)
+		}
+		return nil
+	}
+	complete := func(step string) error {
+		if r.StatePath == "" || env.DryRun {
+			return nil
+		}
+		st.Completed = append(st.Completed, step)
+		return saveState(r.StatePath, st)
+	}
+
+	if r.StatePath != "" && !env.DryRun {
+		// A fresh run replaces any earlier state; a resumed run rewrites what it loaded.
+		if err := saveState(r.StatePath, st); err != nil {
+			return err
+		}
+	}
+
+	for _, s := range r.Steps {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		name := s.Name()
+		if completed[name] {
+			if err := record(name, Resumed, nil); err != nil {
+				return err
+			}
+			continue
+		}
+
+		done, err := s.Check(ctx, env)
+		if err != nil {
+			stepErr := &StepError{Step: name, Phase: "check", Err: err}
+			return errors.Join(stepErr, record(name, Failed, err))
+		}
+		switch {
+		case env.DryRun && done:
+			err = record(name, WouldSkip, nil)
+		case env.DryRun:
+			err = record(name, WouldApply, nil)
+		case done:
+			if err = record(name, Skipped, nil); err == nil {
+				err = complete(name)
+			}
+		default:
+			if applyErr := s.Apply(ctx, env); applyErr != nil {
+				stepErr := &StepError{Step: name, Phase: "apply", Err: applyErr}
+				return errors.Join(stepErr, record(name, Failed, applyErr))
+			}
+			if err = record(name, Applied, nil); err == nil {
+				err = complete(name)
+			}
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (r *Runner) validate() error {
+	if r.Resume && r.StatePath == "" {
+		return errors.New("resume needs a state file")
+	}
+	seen := make(map[string]bool, len(r.Steps))
+	for _, s := range r.Steps {
+		name := s.Name()
+		if name == "" {
+			return errors.New("step with empty name")
+		}
+		if seen[name] {
+			// Resume identifies steps by name, so names must be unique.
+			return fmt.Errorf("duplicate step name %q", name)
+		}
+		seen[name] = true
+	}
+	return nil
+}
+
+func (r *Runner) clock() time.Time {
+	if r.now != nil {
+		return r.now()
+	}
+	return time.Now()
+}
+
+func loadState(path string) (state, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return state{}, fmt.Errorf("read state: %w", err)
+	}
+	var st state
+	if err := json.Unmarshal(data, &st); err != nil {
+		return state{}, fmt.Errorf("parse state %s: %w", path, err)
+	}
+	return st, nil
+}
+
+// saveState replaces the state file atomically: the contents are synced to
+// disk before the rename, so a crash leaves either the old or the new state,
+// never a torn file.
+func saveState(path string, st state) error {
+	data, err := json.Marshal(st)
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp*")
+	if err != nil {
+		return fmt.Errorf("write state: %w", err)
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return fmt.Errorf("write state: %w", err)
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return fmt.Errorf("write state: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("write state: %w", err)
+	}
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		return fmt.Errorf("write state: %w", err)
+	}
+	return nil
+}
