@@ -78,6 +78,9 @@ type Options struct {
 	AuditPath string
 	// Resume continues the run recorded in StatePath.
 	Resume bool
+	// Params are the values this run was started with; every audit line
+	// records them.
+	Params map[string]string
 }
 
 // Runner executes steps in order.
@@ -109,11 +112,12 @@ type state struct {
 
 // auditRecord is one line of the audit log.
 type auditRecord struct {
-	Time   time.Time `json:"time"`
-	RunID  string    `json:"run_id"`
-	Step   string    `json:"step"`
-	Result Result    `json:"result"`
-	Error  string    `json:"error,omitempty"`
+	Time   time.Time         `json:"time"`
+	RunID  string            `json:"run_id"`
+	Step   string            `json:"step"`
+	Result Result            `json:"result"`
+	Error  string            `json:"error,omitempty"`
+	Params map[string]string `json:"params,omitempty"`
 }
 
 // Run executes the steps. It stops at the first error and returns a
@@ -165,11 +169,11 @@ func (r *Runner) Run(ctx context.Context, env *Env) error {
 		if audit == nil {
 			return nil
 		}
-		rec := auditRecord{Time: r.clock(), RunID: st.RunID, Step: step, Result: res}
+		rec := auditRecord{Time: r.clock(), RunID: st.RunID, Step: step, Result: res, Params: r.Params}
 		if stepErr != nil {
 			rec.Error = stepErr.Error()
 		}
-		line, err := json.Marshal(rec)
+		line, err := json.Marshal(rec, json.Deterministic(true))
 		if err != nil {
 			return err
 		}

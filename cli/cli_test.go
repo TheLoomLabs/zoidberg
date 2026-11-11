@@ -159,7 +159,8 @@ func TestResumeWithoutPreviousRun(t *testing.T) {
 	for _, extra := range [][]string{nil, {"--dry-run"}} {
 		tr := newTree()
 		args := append([]string{"db", "users", "create", "--resume"}, extra...)
-		out, err := run(t, t.TempDir(), tr.systems, args...)
+		dir := t.TempDir()
+		out, err := run(t, dir, tr.systems, args...)
 		want := "no previous run to resume for db users create; run without --resume"
 		if err == nil || err.Error() != want {
 			t.Fatalf("%v: err = %v, want %q", extra, err, want)
@@ -169,6 +170,9 @@ func TestResumeWithoutPreviousRun(t *testing.T) {
 		}
 		if tr.usersCreate.checks != 0 {
 			t.Error("a step ran")
+		}
+		if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+			t.Errorf("%v: failed resume left %v in the state dir", extra, entries)
 		}
 	}
 }

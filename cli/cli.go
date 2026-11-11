@@ -21,11 +21,17 @@
 // as state.json and audit.jsonl. The root flag --state-dir overrides the
 // default $XDG_STATE_HOME/<tool>, or ~/.local/state/<tool> when unset.
 //
+// An action with parameters (Action.Params and Build) gets one flag per
+// parameter and keeps its state in a subdirectory per set of values, so runs
+// with different values have separate state, locks and resume.
+//
 // Every system also gets a built-in `config show` that prints its Config.
 package cli
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"maps"
@@ -33,6 +39,8 @@ import (
 	"os/signal"
 	"path/filepath"
 	"slices"
+	"strconv"
+	"strings"
 	"syscall"
 
 	"github.com/spf13/cobra"
@@ -57,11 +65,36 @@ type Resource struct {
 }
 
 // Action is one process: an ordered list of steps.
+//
+// A fixed process sets Steps. A process that takes parameters declares them
+// in Params and sets Build instead: each parameter becomes a flag on the
+// action's command, and Build turns the parsed values into the steps. Each
+// set of values has its own state, lock and resume, and the values are
+// recorded in every audit line.
 type Action struct {
 	Name  string
 	Short string
 	Steps []engine.Step
+
+	Params []Param
+	// Build returns the steps for one set of parameter values. An error stops
+	// the run before any step is checked.
+	Build func(Values) ([]engine.Step, error)
 }
+
+// Param declares one action parameter, given as --<Name> <value>.
+// Values come from the command line, so they show up in shell history and
+// the audit log: don't use parameters for secrets.
+type Param struct {
+	Name  string
+	Usage string
+	// Required parameters must be given a non-empty value.
+	Required bool
+	Default  string
+}
+
+// Values maps each declared parameter name to its value.
+type Values map[string]string
 
 // New returns the root command for tool. It panics on an empty, duplicate
 // or reserved name, since those are programming errors in the registration.
@@ -89,6 +122,7 @@ func New(tool string, systems ...System) *cobra.Command {
 			actNames := names(sys.Name + " " + res.Name)
 			for _, act := range res.Actions {
 				actNames.add(act.Name)
+				checkAction(sys.Name+" "+res.Name+" "+act.Name, act)
 				resCmd.AddCommand(actionCmd(tool, stateDir, []string{sys.Name, res.Name, act.Name}, act))
 			}
 		}
@@ -98,25 +132,59 @@ func New(tool string, systems ...System) *cobra.Command {
 
 func actionCmd(tool string, stateDir *string, path []string, act Action) *cobra.Command {
 	var dryRun, resume bool
+	flagValues := make(map[string]*string, len(act.Params))
 	cmd := &cobra.Command{
 		Use:   act.Name,
 		Short: act.Short,
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			name := strings.Join(path, " ")
+			values := make(Values, len(act.Params))
+			for _, p := range act.Params {
+				values[p.Name] = *flagValues[p.Name]
+				if p.Required && values[p.Name] == "" {
+					return fmt.Errorf("%s needs --%s", name, p.Name)
+				}
+			}
+			steps := act.Steps
+			if act.Build != nil {
+				var err error
+				if steps, err = act.Build(values); err != nil {
+					return err
+				}
+			}
+			if len(values) > 0 {
+				name += " (" + values.String() + ")"
+				fmt.Fprintf(cmd.OutOrStdout(), "with %s\n", values)
+			} else {
+				values = nil // a fixed action: no params in the audit
+			}
+
 			base, err := defaultStateDir(tool, *stateDir)
 			if err != nil {
 				return err
 			}
 			dir := filepath.Join(append([]string{base}, path...)...)
+			if len(values) > 0 {
+				// Each set of values gets its own state, lock and audit log.
+				dir = filepath.Join(dir, values.key())
+			}
+			statePath := filepath.Join(dir, "state.json")
+			if _, err := os.Stat(statePath); resume && errors.Is(err, os.ErrNotExist) {
+				// Say so before creating the directory, so a mistyped value
+				// doesn't leave an empty one behind.
+				return fmt.Errorf("no previous run to resume for %s; run without --resume", name)
+			}
 			if !dryRun {
 				if err := os.MkdirAll(dir, 0o700); err != nil {
 					return err
 				}
 			}
-			r := &engine.Runner{Steps: act.Steps, Options: engine.Options{
-				StatePath: filepath.Join(dir, "state.json"),
+			r := &engine.Runner{Steps: steps, Options: engine.Options{
+				StatePath: statePath,
 				AuditPath: filepath.Join(dir, "audit.jsonl"),
 				Resume:    resume,
+				Params:    values,
 			}}
 			// The first signal cancels the run, so the failed step is recorded
 			// in the audit log and state. stop then restores default handling,
@@ -125,7 +193,6 @@ func actionCmd(tool string, stateDir *string, path []string, act Action) *cobra.
 			defer stop()
 			context.AfterFunc(ctx, stop)
 			err = r.Run(ctx, &engine.Env{Out: cmd.OutOrStdout(), DryRun: dryRun})
-			name := fmt.Sprint(path[0], " ", path[1], " ", path[2])
 			switch {
 			case errors.Is(err, engine.ErrNoPreviousRun):
 				return fmt.Errorf("no previous run to resume for %s; run without --resume", name)
@@ -139,7 +206,56 @@ func actionCmd(tool string, stateDir *string, path []string, act Action) *cobra.
 	f.BoolVar(&dryRun, "dry-run", false, "run each step's Check only and print the plan; change nothing")
 	f.BoolVar(&dryRun, "explain", false, "same as --dry-run")
 	f.BoolVar(&resume, "resume", false, "continue the last run of this action, skipping steps it completed")
+	for _, p := range act.Params {
+		usage := p.Usage
+		if p.Required {
+			usage += " (required)"
+		}
+		flagValues[p.Name] = f.String(p.Name, p.Default, usage)
+	}
 	return cmd
+}
+
+// checkAction panics on a registration that can't work.
+func checkAction(name string, act Action) {
+	switch {
+	case act.Build != nil && act.Steps != nil:
+		panic(fmt.Sprintf("cli: %s: set Steps or Build, not both", name))
+	case act.Build == nil && len(act.Params) > 0:
+		panic(fmt.Sprintf("cli: %s: Params need Build", name))
+	}
+	params := names(name, "dry-run", "explain", "resume", "state-dir", "help")
+	for _, p := range act.Params {
+		params.add(p.Name)
+	}
+}
+
+// String formats the values as sorted name=value pairs, quoting values that
+// are empty or contain spaces, quotes or '='.
+func (v Values) String() string {
+	var b strings.Builder
+	for i, k := range slices.Sorted(maps.Keys(v)) {
+		if i > 0 {
+			b.WriteByte(' ')
+		}
+		val := v[k]
+		if val == "" || strings.ContainsAny(val, " \t\n\"'=") {
+			val = strconv.Quote(val)
+		}
+		b.WriteString(k + "=" + val)
+	}
+	return b.String()
+}
+
+// key names the state directory for one set of values: a hash, since values
+// can hold any characters and be of any length.
+func (v Values) key() string {
+	h := sha256.New()
+	for _, k := range slices.Sorted(maps.Keys(v)) {
+		// Command-line values can't contain NUL, so this is unambiguous.
+		h.Write([]byte(k + "\x00" + v[k] + "\x00"))
+	}
+	return hex.EncodeToString(h.Sum(nil))[:16]
 }
 
 func configCmd(sys System) *cobra.Command {

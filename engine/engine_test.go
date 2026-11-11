@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -367,5 +368,30 @@ func TestConcurrentRunIsLocked(t *testing.T) {
 	}
 	if err := (&Runner{Steps: steps(a), Options: opts}).Run(t.Context(), nil); err != nil {
 		t.Fatalf("run after release: %v", err)
+	}
+}
+
+func TestAuditRecordsParams(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	params := map[string]string{"name": "alice", "role": "app"}
+	r := &Runner{Steps: steps(&fakeStep{name: "a"}), Options: Options{AuditPath: path, Params: params}}
+	if err := r.Run(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	r = &Runner{Steps: steps(&fakeStep{name: "b"}), Options: Options{AuditPath: path}}
+	if err := r.Run(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	recs := readAudit(t, path)
+	if !maps.Equal(recs[0].Params, params) {
+		t.Errorf("params = %v, want %v", recs[0].Params, params)
+	}
+	data, _ := os.ReadFile(path)
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	if !strings.Contains(lines[0], `"params":{"name":"alice","role":"app"}`) {
+		t.Errorf("params not written in sorted key order: %s", lines[0])
+	}
+	if strings.Contains(lines[1], "params") {
+		t.Errorf("run without params wrote a params field: %s", lines[1])
 	}
 }

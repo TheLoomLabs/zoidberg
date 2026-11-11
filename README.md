@@ -27,12 +27,16 @@ The idea comes from Maximos Nikiforakis's post
   Commands are argument lists passed straight to the OS; nothing goes through a shell
   unless a step asks for one explicitly with `sh -c`. A check that exits 0 means done; a
   non-zero exit means not done.
+- **Parameters.** An action can declare parameters, which become flags on its command, and
+  build its steps from their values. Each set of values gets its own state and lock.
 - **`config show`.** Every system gets a built-in `<system> config show` that prints its
   non-secret configuration.
 
 State and the audit log live in `<state-dir>/<system>/<resource>/<action>/` as `state.json`
 and `audit.jsonl`. The state directory defaults to `$XDG_STATE_HOME/<tool>`, or
 `~/.local/state/<tool>` when `XDG_STATE_HOME` is unset. The `--state-dir` flag overrides it.
+An action with parameters keeps each set of values in its own subdirectory of that, named by
+a hash of the values.
 
 ## Quick start
 
@@ -170,6 +174,42 @@ type Step interface {
 
 Tests can set a `shell.Step`'s `Exec` field to `&shell.Fake{}` to record commands instead
 of running them.
+
+### Parameters
+
+An action that needs input declares `Params` and builds its steps from the values in
+`Build`, instead of setting `Steps`. Each parameter becomes a flag, so this action runs as
+`ops app tenant add --name acme`:
+
+```go
+var tenantAdd = cli.Action{
+	Name:  "add",
+	Short: "Create a tenant's data directory",
+	Params: []cli.Param{
+		{Name: "name", Usage: "tenant name", Required: true},
+		{Name: "root", Usage: "directory that holds tenants", Default: "/srv/app/tenants"},
+	},
+	Build: func(v cli.Values) ([]engine.Step, error) {
+		if strings.Contains(v["name"], "/") {
+			return nil, fmt.Errorf("tenant name %q must not contain /", v["name"])
+		}
+		dir := filepath.Join(v["root"], v["name"])
+		return []engine.Step{
+			&shell.Step{
+				StepName:  "tenant-dir",
+				CheckArgv: []string{"test", "-d", dir},
+				ApplyArgv: []string{"mkdir", "-p", dir},
+			},
+		}, nil
+	},
+}
+```
+
+A missing required parameter, or an error from `Build`, stops the run before any step is
+checked. Every run prints the values it uses (`with name=acme root=/srv/app/tenants`), and
+each set of values has its own state, lock and `--resume`: runs for two tenants can go at
+the same time, and resuming one doesn't touch the other. The values are recorded in every
+audit line and end up in shell history, so don't pass secrets as parameters.
 
 ## Known limitations
 
