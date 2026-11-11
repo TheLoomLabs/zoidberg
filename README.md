@@ -30,8 +30,10 @@ The idea comes from Maximos Nikiforakis's post
 - **Parameters.** An action can declare parameters, which become flags on its command, and
   build its steps from their values. Each set of values gets its own state and lock.
 - **SQL executor.** `sqlexec.Step` builds a step from a check query (done when it returns a
-  row) and an apply statement, run on PostgreSQL through `database/sql` and pgx. Values go as
-  bind parameters; quote identifiers such as role names with `sqlexec.Ident`.
+  row) and an apply statement, run on PostgreSQL through `database/sql` and pgx. In queries,
+  values go as bind parameters; quote identifiers such as role names with `sqlexec.Ident`.
+  PostgreSQL doesn't take bind parameters in DDL such as `CREATE ROLE`, so build those from
+  `sqlexec.Ident`-quoted names and fixed SQL only.
 - **`config show`.** Every system gets a built-in `<system> config show` that prints its
   non-secret configuration.
 

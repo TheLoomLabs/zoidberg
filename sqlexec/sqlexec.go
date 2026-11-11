@@ -1,12 +1,17 @@
 // Package sqlexec runs SQL for process steps, on database/sql with the pgx
 // driver for PostgreSQL.
 //
-// Values always go as bind parameters ($1, $2, ...), never into the SQL
-// text. Identifiers such as role, database and extension names can't be
-// bound, so quote them with Ident:
+// In queries and DML (SELECT, INSERT, UPDATE, DELETE), values go as bind
+// parameters ($1, $2, ...), never into the SQL text. Identifiers such as
+// role, database and extension names can't be bound, so quote them with
+// Ident:
 //
-//	sqlexec.Query{SQL: "CREATE ROLE " + sqlexec.Ident(name)}
 //	sqlexec.Query{SQL: "SELECT 1 FROM pg_roles WHERE rolname = $1", Args: []any{name}}
+//	sqlexec.Query{SQL: "CREATE ROLE " + sqlexec.Ident(name)}
+//
+// PostgreSQL doesn't accept bind parameters in DDL and other utility
+// statements (CREATE ROLE ... PASSWORD $1 is a syntax error), so build those
+// only from Ident-quoted names and fixed SQL.
 package sqlexec
 
 import (
