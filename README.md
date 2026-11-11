@@ -255,7 +255,8 @@ applied     create-role
 
 Create a login user in that role. The password comes from `PGOPS_PASSWORD`, never from a
 flag, so it stays out of shell history, the output and the audit log; `read -rs` asks for
-it without echoing:
+it without echoing. pgops sends the server only a SCRAM-SHA-256 verifier computed from the
+password, so the password can't end up in the server's log either:
 
 ```console
 $ read -rs PGOPS_PASSWORD && export PGOPS_PASSWORD
@@ -281,17 +282,24 @@ skipped     grant-role
 ```
 
 `require-role` only checks: it makes the run fail, before anything changes, when the group
-role is missing. Creating the user and granting the role are separate steps, so if the
-grant fails, `--resume` continues from it.
+role is missing or is a login role. Creating the user and granting the role are separate
+steps, so if the grant fails, `--resume` continues from it. A dry run, or a resume past
+`create-user`, doesn't need the password.
 
 ```console
 $ ./pgops postgres user create --name bob --role readers
 with name=bob role=readers
 failed      require-role
 Error: step "require-role": check: group role "readers" doesn't exist; create it first with: pgops postgres role create --name readers
+$ ./pgops postgres user create --name bob --role alice
+with name=bob role=alice
+failed      require-role
+Error: step "require-role": check: role "alice" is a login role, not a group role; grant users a role that can't log in
 ```
 
-`user create` doesn't change the password of a user that already exists.
+`user create` doesn't change the password of a user that already exists, and accepts ASCII
+passwords only: PostgreSQL clients normalize other passwords before hashing them, not all
+in the same way.
 
 The example's integration tests start real PostgreSQL servers with
 [embedded-postgres](https://github.com/fergusstrange/embedded-postgres), which downloads

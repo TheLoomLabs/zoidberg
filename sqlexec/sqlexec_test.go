@@ -159,3 +159,26 @@ func TestLiteral(t *testing.T) {
 		t.Error("Literal with NUL: want error")
 	}
 }
+
+func TestScramSHA256(t *testing.T) {
+	v1, err := ScramSHA256("pencil")
+	if err != nil {
+		t.Fatal(err)
+	}
+	v2, _ := ScramSHA256("pencil")
+	parts := strings.Split(v1, "$")
+	if len(parts) != 3 || parts[0] != "SCRAM-SHA-256" || !strings.HasPrefix(parts[1], "4096:") || strings.Count(parts[2], ":") != 1 {
+		t.Errorf("verifier %q isn't SCRAM-SHA-256$<iter>:<salt>$<StoredKey>:<ServerKey>", v1)
+	}
+	if v1 == v2 {
+		t.Error("two verifiers share a salt")
+	}
+	if strings.Contains(v1, "pencil") {
+		t.Error("the verifier contains the password")
+	}
+	for _, bad := range []string{"žluť", "a\x00b"} {
+		if _, err := ScramSHA256(bad); err == nil {
+			t.Errorf("ScramSHA256(%q): want error", bad)
+		}
+	}
+}

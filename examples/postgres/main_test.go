@@ -49,9 +49,7 @@ func TestMissingSettingsFailBeforeConnecting(t *testing.T) {
 		want string
 	}{
 		{"no DSN", nil, []string{"role", "create", "--name", "app"}, "set PGOPS_DSN to the server's connection string"},
-		{"no password", dsn, []string{"user", "create", "--name", "alice", "--role", "app"}, "set PGOPS_PASSWORD to the new user's password"},
 		{"long name", dsn, []string{"role", "create", "--name", strings.Repeat("r", 64)}, "longer than PostgreSQL's 63-byte limit"},
-		{"NUL in password", map[string]string{dsnEnv: "postgres://u@h/db", passwordEnv: "a\x00b"}, []string{"user", "create", "--name", "alice", "--role", "app"}, "NUL"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -69,9 +67,7 @@ func TestMissingSettingsFailBeforeConnecting(t *testing.T) {
 // TestUserCreateSQL checks the statements user create sends, with a role
 // that exists and a user that doesn't.
 func TestUserCreateSQL(t *testing.T) {
-	fake := &sqlexec.Fake{Func: func(c sqlexec.Call) (bool, error) {
-		return c.Exists && strings.Contains(c.SQL, "NOT rolcanlogin"), nil // only the group role exists
-	}}
+	fake := &sqlexec.Fake{Func: groupRoleOnly}
 	env := map[string]string{dsnEnv: "postgres://u@h/db", passwordEnv: "it's s3cret"}
 	out, _, err := run(t, env, fake, "postgres", "user", "create", "--name", "Alice", "--role", "app")
 	if err != nil {
@@ -83,11 +79,78 @@ func TestUserCreateSQL(t *testing.T) {
 			execs = append(execs, c.SQL)
 		}
 	}
-	want := []string{`CREATE ROLE "Alice" LOGIN PASSWORD 'it''s s3cret'`, `GRANT "app" TO "Alice"`}
-	if strings.Join(execs, "\n") != strings.Join(want, "\n") {
-		t.Errorf("statements:\n%s\nwant:\n%s", strings.Join(execs, "\n"), strings.Join(want, "\n"))
+	if len(execs) != 2 ||
+		!strings.HasPrefix(execs[0], `CREATE ROLE "Alice" LOGIN PASSWORD 'SCRAM-SHA-256$4096:`) ||
+		execs[1] != `GRANT "app" TO "Alice"` {
+		t.Errorf("statements:\n%s", strings.Join(execs, "\n"))
 	}
-	if strings.Contains(out, "s3cret") {
-		t.Errorf("output shows the password: %s", out)
+	if strings.Contains(strings.Join(execs, "\n")+out, "s3cret") {
+		t.Errorf("the password reached the server or the output:\n%s\n%s", strings.Join(execs, "\n"), out)
+	}
+}
+
+// TestUserPasswordOnlyWhenCreating: the password is needed only when the
+// user is actually created, and a bad one fails before any statement runs.
+func TestUserPasswordOnlyWhenCreating(t *testing.T) {
+	args := []string{"postgres", "user", "create", "--name", "alice", "--role", "app"}
+	for _, tt := range []struct{ name, password, want string }{
+		{"no password", "", "set PGOPS_PASSWORD to the new user's password"},
+		{"non-ASCII", "žluť", "ASCII passwords without NUL only"},
+		{"NUL", "a\x00b", "ASCII passwords without NUL only"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			fake := &sqlexec.Fake{Func: groupRoleOnly}
+			env := map[string]string{dsnEnv: "postgres://u@h/db", passwordEnv: tt.password}
+			_, _, err := run(t, env, fake, args...)
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("err = %v, want %q", err, tt.want)
+			}
+			for _, c := range fake.Calls() {
+				if !c.Exists {
+					t.Errorf("ran %q", c.SQL)
+				}
+			}
+		})
+	}
+
+	// A dry run doesn't need the password.
+	fake := &sqlexec.Fake{Func: groupRoleOnly}
+	out, _, err := run(t, map[string]string{dsnEnv: "postgres://u@h/db"}, fake, append(args, "--dry-run")...)
+	if want := "with name=alice role=app\nwould-skip  require-role\nwould-apply create-user\nwould-apply grant-role\n"; err != nil || out != want {
+		t.Errorf("dry run without a password = %q, %v; want %q", out, err, want)
+	}
+}
+
+// groupRoleOnly answers checks as if the group role "app" exists and nothing
+// else does.
+func groupRoleOnly(c sqlexec.Call) (bool, error) {
+	return c.Exists && len(c.Args) == 1 && c.Args[0] == "app", nil
+}
+
+func TestRequireRoleMessages(t *testing.T) {
+	tests := []struct {
+		name   string
+		exists func(c sqlexec.Call) bool
+		want   string
+	}{
+		{"missing", func(sqlexec.Call) bool { return false },
+			`group role "app" doesn't exist; create it first with: pgops postgres role create --name app`},
+		{"login role", func(c sqlexec.Call) bool { return !strings.Contains(c.SQL, "NOT rolcanlogin") },
+			`role "app" is a login role, not a group role`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fake := &sqlexec.Fake{Func: func(c sqlexec.Call) (bool, error) { return c.Exists && tt.exists(c), nil }}
+			env := map[string]string{dsnEnv: "postgres://u@h/db", passwordEnv: "pw"}
+			_, _, err := run(t, env, fake, "postgres", "user", "create", "--name", "alice", "--role", "app")
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("err = %v, want %q", err, tt.want)
+			}
+			for _, c := range fake.Calls() {
+				if !c.Exists {
+					t.Errorf("ran %q", c.SQL)
+				}
+			}
+		})
 	}
 }

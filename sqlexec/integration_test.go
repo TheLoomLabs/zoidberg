@@ -7,6 +7,7 @@
 package sqlexec
 
 import (
+	"encoding/base64"
 	"fmt"
 	"strings"
 	"testing"
@@ -167,5 +168,56 @@ func TestCheckCannotWrite(t *testing.T) {
 	}
 	if done, err := db.Exists(t.Context(), "SELECT 1 FROM pg_roles WHERE rolname = 'sneaky'"); err != nil || done {
 		t.Errorf("role sneaky exists=%v err=%v; the check must not create it", done, err)
+	}
+}
+
+// TestScramMatchesPostgres has the server hash each password itself, then
+// checks scramVerifier gives the same verifier for the server's salt.
+func TestScramMatchesPostgres(t *testing.T) {
+	db := startPostgres(t)
+	port := portOf(t, db)
+	for i, pw := range []string{"pencil", `p'w\"; DROP ROLE zoidberg; --`, " spaced  out ", "~!@#$%^&*()_+{}|:<>?"} {
+		lit, _ := Literal(pw)
+		server := fmt.Sprintf("server%d", i)
+		if err := db.Exec(t.Context(), "CREATE ROLE "+Ident(server)+" LOGIN PASSWORD "+lit); err != nil {
+			t.Fatal(err)
+		}
+		var stored string
+		if err := db.DB.QueryRowContext(t.Context(), "SELECT rolpassword FROM pg_authid WHERE rolname = $1", server).Scan(&stored); err != nil {
+			t.Fatal(err)
+		}
+		// stored is SCRAM-SHA-256$<iter>:<salt>$...; recompute it from its salt.
+		var iter int
+		var saltB64 string
+		head, _, _ := strings.Cut(strings.TrimPrefix(stored, "SCRAM-SHA-256$"), "$")
+		if _, err := fmt.Sscanf(strings.Replace(head, ":", " ", 1), "%d %s", &iter, &saltB64); err != nil {
+			t.Fatalf("parse %q: %v", stored, err)
+		}
+		salt, err := base64.StdEncoding.DecodeString(saltB64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if mine, err := scramVerifier(pw, salt, iter); err != nil || mine != stored {
+			t.Errorf("%q: scramVerifier = %s, %v; PostgreSQL stored %s", pw, mine, err, stored)
+		}
+
+		// A role created from ScramSHA256 logs in with the original password,
+		// and the server stores exactly the verifier it was sent.
+		verifier, err := ScramSHA256(pw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		vlit, _ := Literal(verifier)
+		client := fmt.Sprintf("client%d", i)
+		if err := db.Exec(t.Context(), "CREATE ROLE "+Ident(client)+" LOGIN PASSWORD "+vlit); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.DB.QueryRowContext(t.Context(), "SELECT rolpassword FROM pg_authid WHERE rolname = $1", client).Scan(&stored); err != nil || stored != verifier {
+			t.Errorf("%q: pg_authid holds %s, want the verifier %s (err %v)", pw, stored, verifier, err)
+		}
+		var who string
+		if err := openAs(t, port, client, pw).DB.QueryRowContext(t.Context(), "SELECT current_user").Scan(&who); err != nil || who != client {
+			t.Errorf("log in as %s with %q: user=%q err=%v", client, pw, who, err)
+		}
 	}
 }

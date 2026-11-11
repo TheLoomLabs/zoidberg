@@ -141,6 +141,19 @@ func TestRolesUsersExtensions(t *testing.T) {
 	if s.canLogIn("alice", "wrong", "app") {
 		t.Error("alice logged in with the wrong password")
 	}
+	// The server got a SCRAM verifier, never the password.
+	if !s.exists("SELECT 1 FROM pg_authid WHERE rolname = 'alice' AND rolpassword LIKE 'SCRAM-SHA-256$4096:%'") {
+		t.Error("alice's stored password isn't a SCRAM-SHA-256 verifier")
+	}
+
+	// A login role exists but isn't a group role, and the message says so.
+	if _, err := s.pgops(pw, nil, "postgres", "user", "create", "--name", "carol", "--role", "alice"); err == nil ||
+		!strings.Contains(err.Error(), `role "alice" is a login role, not a group role`) {
+		t.Errorf("login role as --role: err = %v", err)
+	}
+	if s.exists("SELECT 1 FROM pg_roles WHERE rolname = 'carol'") {
+		t.Error("carol was created with a login role as her group")
+	}
 
 	// The password appears in no output (checked above) and no state or audit file.
 	filepath.WalkDir(s.stateDir, func(path string, d os.DirEntry, err error) error {

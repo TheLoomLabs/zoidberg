@@ -10,7 +10,8 @@
 //
 // The connection string comes from PGOPS_DSN and a new user's password from
 // PGOPS_PASSWORD. Neither is ever a flag: flags end up in shell history, and
-// parameter values are written to the audit log.
+// parameter values are written to the audit log. The password itself never
+// reaches the server either: pgops sends a SCRAM-SHA-256 verifier.
 package main
 
 import (
@@ -101,16 +102,6 @@ func newTool(getenv func(string) string, connect func(dsn string) (sqlexec.Execu
 								return nil, err
 							}
 						}
-						password := getenv(passwordEnv)
-						if password == "" {
-							return nil, fmt.Errorf("set %s to the new user's password", passwordEnv)
-						}
-						// The password only ever appears in the SQL text, which is
-						// never printed or audited.
-						pw, err := sqlexec.Literal(password)
-						if err != nil {
-							return nil, err
-						}
 						exec, err := db()
 						if err != nil {
 							return nil, err
@@ -121,12 +112,7 @@ func newTool(getenv func(string) string, connect func(dsn string) (sqlexec.Execu
 							&requireRole{exec: exec, role: role},
 							// Two steps with their own checks, so a failure after the
 							// user exists resumes at the grant.
-							&sqlexec.Step{
-								StepName:   "create-user",
-								CheckQuery: sqlexec.Query{SQL: "SELECT 1 FROM pg_roles WHERE rolname = $1", Args: []any{user}},
-								ApplyQuery: sqlexec.Query{SQL: "CREATE ROLE " + sqlexec.Ident(user) + " LOGIN PASSWORD " + pw},
-								Exec:       exec,
-							},
+							&createUser{exec: exec, user: user, password: func() string { return getenv(passwordEnv) }},
 							&sqlexec.Step{
 								StepName: "grant-role",
 								CheckQuery: sqlexec.Query{SQL: `SELECT 1 FROM pg_auth_members m
@@ -173,7 +159,8 @@ func newTool(getenv func(string) string, connect func(dsn string) (sqlexec.Execu
 }
 
 // requireRole is a step that only checks: it is done when the group role
-// exists, and fails the run with a clear message when it doesn't.
+// exists (a role that can't log in), and fails the run with a clear message
+// when it doesn't.
 type requireRole struct {
 	exec sqlexec.Executor
 	role string
@@ -182,18 +169,58 @@ type requireRole struct {
 func (r *requireRole) Name() string { return "require-role" }
 
 func (r *requireRole) Check(ctx context.Context, _ *engine.Env) (bool, error) {
-	ok, err := r.exec.Exists(ctx, "SELECT 1 FROM pg_roles WHERE rolname = $1 AND NOT rolcanlogin", r.role)
+	exists, err := r.exec.Exists(ctx, "SELECT 1 FROM pg_roles WHERE rolname = $1", r.role)
 	if err != nil {
 		return false, err
 	}
-	if !ok {
+	if !exists {
 		return false, fmt.Errorf("group role %q doesn't exist; create it first with: pgops postgres role create --name %s", r.role, r.role)
+	}
+	group, err := r.exec.Exists(ctx, "SELECT 1 FROM pg_roles WHERE rolname = $1 AND NOT rolcanlogin", r.role)
+	if err != nil {
+		return false, err
+	}
+	if !group {
+		return false, fmt.Errorf("role %q is a login role, not a group role; grant users a role that can't log in", r.role)
 	}
 	return true, nil
 }
 
 func (r *requireRole) Apply(context.Context, *engine.Env) error {
 	return errors.New("require-role only checks") // not reached: Check fails instead
+}
+
+// createUser creates a login role. It reads the password only when it has
+// to create the user, so dry runs and resumes past it don't need one, and it
+// sends the server a SCRAM verifier instead of the password: a statement
+// with a cleartext PASSWORD can end up in the server log, for example when
+// it fails.
+type createUser struct {
+	exec     sqlexec.Executor
+	user     string
+	password func() string
+}
+
+func (c *createUser) Name() string { return "create-user" }
+
+func (c *createUser) Check(ctx context.Context, _ *engine.Env) (bool, error) {
+	return c.exec.Exists(ctx, "SELECT 1 FROM pg_roles WHERE rolname = $1", c.user)
+}
+
+func (c *createUser) Apply(ctx context.Context, _ *engine.Env) error {
+	password := c.password()
+	if password == "" {
+		return fmt.Errorf("set %s to the new user's password", passwordEnv)
+	}
+	verifier, err := sqlexec.ScramSHA256(password)
+	if err != nil {
+		return err
+	}
+	pw, err := sqlexec.Literal(verifier)
+	if err != nil {
+		return err
+	}
+	return c.exec.Exec(ctx, "CREATE ROLE "+sqlexec.Ident(c.user)+" LOGIN PASSWORD "+pw)
 }
 
 // checkName rejects names PostgreSQL would silently truncate: it keeps 63
