@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/TheLoomLabs/zoidberg/engine"
 )
@@ -38,14 +39,30 @@ func (e *ExitError) Error() string {
 	return msg
 }
 
+// waitDelay is how long Exec waits, after the command exits, for processes it
+// left running to release its output pipes.
+const waitDelay = time.Second
+
 // Exec runs commands with os/exec.
+//
+// On unix each command runs in its own process group, and cancelling ctx
+// kills the whole group. A command that exits normally leaves its children
+// running, so a step can start a service. Exec returns at most waitDelay (1s)
+// after the command itself exits: output a leftover background process writes
+// after that is lost, so redirect a service's output to a file.
 type Exec struct{}
 
 func (Exec) Run(ctx context.Context, name string, args ...string) ([]byte, []byte, error) {
 	var stdout, stderr bytes.Buffer
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	cmd.WaitDelay = waitDelay
+	isolate(cmd)
 	err := cmd.Run()
+	if errors.Is(err, exec.ErrWaitDelay) && cmd.ProcessState.Success() {
+		// The command succeeded; only a background child still held the pipes.
+		err = nil
+	}
 	switch ee, isExit := errors.AsType[*exec.ExitError](err); {
 	case err != nil && ctx.Err() != nil:
 		// Killed because ctx ended (for example Ctrl-C): say so, and let

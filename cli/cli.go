@@ -3,12 +3,13 @@
 // returned command:
 //
 //	func main() {
-//		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-//		defer stop()
-//		if err := cli.New("mytool", systems...).ExecuteContext(ctx); err != nil {
+//		if err := cli.New("mytool", systems...).Execute(); err != nil {
 //			os.Exit(1)
 //		}
 //	}
+//
+// While an action runs, SIGINT and SIGTERM cancel its context, which stops
+// the running step and the commands it started.
 //
 // Every action command takes:
 //
@@ -27,8 +28,10 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"slices"
+	"syscall"
 
 	"github.com/spf13/cobra"
 
@@ -113,7 +116,11 @@ func actionCmd(tool string, stateDir *string, path []string, act Action) *cobra.
 				AuditPath: filepath.Join(dir, "audit.jsonl"),
 				Resume:    resume,
 			}}
-			err = r.Run(cmd.Context(), &engine.Env{Out: cmd.OutOrStdout(), DryRun: dryRun})
+			// Commands run in their own process groups, so a terminal Ctrl-C
+			// doesn't reach them; cancelling the context is what stops them.
+			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			err = r.Run(ctx, &engine.Env{Out: cmd.OutOrStdout(), DryRun: dryRun})
 			name := fmt.Sprint(path[0], " ", path[1], " ", path[2])
 			switch {
 			case errors.Is(err, engine.ErrNoPreviousRun):

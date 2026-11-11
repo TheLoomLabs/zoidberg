@@ -10,9 +10,7 @@
 package main
 
 import (
-	"context"
 	"os"
-	"os/signal"
 	"path/filepath"
 
 	"github.com/TheLoomLabs/zoidberg/cli"
@@ -59,9 +57,7 @@ func main() {
 		}},
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer stop()
-	if err := cli.New("demo", notes).ExecuteContext(ctx); err != nil {
+	if err := cli.New("demo", notes).Execute(); err != nil {
 		os.Exit(1)
 	}
 }
