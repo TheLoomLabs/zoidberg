@@ -222,6 +222,86 @@ with separate state and locks. Every parameter counts, so a resume must repeat t
 of the run that failed. `Build` gets a copy of the values, so changing them there doesn't
 change which set a run belongs to.
 
+## Example: PostgreSQL
+
+[`examples/postgres`](examples/postgres/main.go) is a small tool, `pgops`, that manages
+PostgreSQL group roles, login users and extensions. Its `main.go` is the process: each
+action's steps, checks and SQL are written out there.
+
+```sh
+go build -o pgops ./examples/postgres
+export PGOPS_DSN='postgres://admin@localhost:5432/app'
+```
+
+`PGOPS_DSN` is the server's connection string. Leave the password out of it: the driver
+reads it from `PGPASSWORD` or `~/.pgpass`. `config show` prints where it connects, never the
+password:
+
+```console
+$ ./pgops postgres config show
+connection=admin@localhost:5432/app
+```
+
+Create a group role, after previewing it:
+
+```console
+$ ./pgops postgres role create --name app --dry-run
+with name=app
+would-apply create-role
+$ ./pgops postgres role create --name app
+with name=app
+applied     create-role
+```
+
+Create a login user in that role. The password comes from `PGOPS_PASSWORD`, never from a
+flag, so it stays out of shell history, the output and the audit log; `read -rs` asks for
+it without echoing:
+
+```console
+$ read -rs PGOPS_PASSWORD && export PGOPS_PASSWORD
+$ ./pgops postgres user create --name alice --role app
+with name=alice role=app
+skipped     require-role
+applied     create-user
+applied     grant-role
+```
+
+Enable an extension in the connected database, and see that running an action again
+changes nothing:
+
+```console
+$ ./pgops postgres extension enable --name pgcrypto
+with name=pgcrypto
+applied     create-extension
+$ ./pgops postgres user create --name alice --role app
+with name=alice role=app
+skipped     require-role
+skipped     create-user
+skipped     grant-role
+```
+
+`require-role` only checks: it makes the run fail, before anything changes, when the group
+role is missing. Creating the user and granting the role are separate steps, so if the
+grant fails, `--resume` continues from it.
+
+```console
+$ ./pgops postgres user create --name bob --role readers
+with name=bob role=readers
+failed      require-role
+Error: step "require-role": check: group role "readers" doesn't exist; create it first with: pgops postgres role create --name readers
+```
+
+`user create` doesn't change the password of a user that already exists.
+
+The example's integration tests start real PostgreSQL servers with
+[embedded-postgres](https://github.com/fergusstrange/embedded-postgres), which downloads
+the PostgreSQL binaries on first use and caches them in `~/.embedded-postgres-go`. They are
+behind a build tag, so `go test ./...` doesn't run them:
+
+```sh
+go test -tags integration ./...
+```
+
 ## Known limitations
 
 - **Unix only.** The run lock uses `flock`, so runs that write state fail on other
@@ -242,12 +322,12 @@ change which set a run belongs to.
 
 ## Status
 
-The first milestone is done: the step engine, the command tree, dry-run, resume, locking,
-the audit log and the shell executor. Next, roughly in order:
+The first two milestones are done: the step engine, the command tree, dry-run, resume,
+locking, the audit log, the shell and SQL executors, action parameters, and the PostgreSQL
+example. Next, roughly in order:
 
-- a real example process for PostgreSQL (roles, users, extensions);
 - documentation generated from the command tree, and a scaffolder for new actions;
-- more executors (SQL, SSH, HTTP) and secrets resolved at run time;
+- more executors (SSH, HTTP) and secrets resolved at run time;
 - release builds.
 
 The API may still change before the first release.

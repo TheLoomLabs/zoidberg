@@ -1,68 +1,31 @@
 //go:build integration
 
-// Integration tests against a real PostgreSQL server, started from the
-// embedded-postgres binaries (downloaded on first use and cached in
-// ~/.embedded-postgres-go). Run them with:
+// Integration tests against a real PostgreSQL server started by pgtest.
+// Run them with:
 //
 //	go test -tags integration ./sqlexec/
 package sqlexec
 
 import (
-	"bytes"
-	"errors"
 	"fmt"
-	"net"
-	"net/url"
-	"path/filepath"
 	"strings"
 	"testing"
 
-	embeddedpostgres "github.com/fergusstrange/embedded-postgres"
-
 	"github.com/TheLoomLabs/zoidberg/engine"
+	"github.com/TheLoomLabs/zoidberg/internal/pgtest"
 )
 
-// startPostgres starts a throwaway server on a free port with its data in
-// t.TempDir() and returns an open DB. It stops the server when the test ends.
-// If the binaries can't be downloaded, the test is skipped.
+// startPostgres starts a throwaway server and returns an open DB for its
+// superuser.
 func startPostgres(t *testing.T) *DB {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	port := l.Addr().(*net.TCPAddr).Port
-	l.Close()
-
-	dir := t.TempDir()
-	var log bytes.Buffer
-	pg := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().
-		Port(uint32(port)).
-		RuntimePath(filepath.Join(dir, "runtime")).
-		DataPath(filepath.Join(dir, "data")).
-		Username("zoidberg").Password("zoidberg").Database("zoidberg").
-		Logger(&log))
-	if err := pg.Start(); err != nil {
-		if fetchFailed(err) {
-			t.Skipf("PostgreSQL binaries could not be downloaded (offline?): %v", err)
-		}
-		t.Fatalf("start PostgreSQL: %v\n%s", err, log.String())
-	}
-	t.Cleanup(func() {
-		if err := pg.Stop(); err != nil {
-			t.Errorf("stop PostgreSQL: %v", err)
-		}
-	})
-
-	return openAs(t, port, "zoidberg", "zoidberg")
+	return openAs(t, pgtest.Start(t), pgtest.Admin, pgtest.Admin)
 }
 
-// openAs opens the test server as user with password.
+// openAs opens the test server at port as user with password.
 func openAs(t *testing.T, port int, user, password string) *DB {
 	t.Helper()
-	u := url.URL{Scheme: "postgres", User: url.UserPassword(user, password),
-		Host: fmt.Sprintf("127.0.0.1:%d", port), Path: "zoidberg", RawQuery: "sslmode=disable"}
-	db, err := Open(u.String())
+	db, err := Open(pgtest.DSN(port, user, password))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,20 +41,6 @@ func portOf(t *testing.T, db *DB) int {
 		t.Fatal(err)
 	}
 	return port
-}
-
-// fetchFailed reports whether embedded-postgres failed while downloading its
-// binaries. The library only returns string errors, so this matches their text.
-func fetchFailed(err error) bool {
-	// "unable to connect to <repository URL>" is the download failing; the
-	// library also says "unable to connect to create database ..." when the
-	// server it started is unreachable, which must fail the test instead.
-	for _, s := range []string{"unable to connect to http", "download sha256", "error fetching postgres", "no version found"} {
-		if strings.Contains(err.Error(), s) {
-			return true
-		}
-	}
-	return false
 }
 
 func TestRoleStepAgainstPostgres(t *testing.T) {
@@ -218,22 +167,5 @@ func TestCheckCannotWrite(t *testing.T) {
 	}
 	if done, err := db.Exists(t.Context(), "SELECT 1 FROM pg_roles WHERE rolname = 'sneaky'"); err != nil || done {
 		t.Errorf("role sneaky exists=%v err=%v; the check must not create it", done, err)
-	}
-}
-
-func TestFetchFailed(t *testing.T) {
-	tests := []struct {
-		msg  string
-		want bool
-	}{
-		{"unable to connect to https://repo1.maven.org/maven2", true},
-		{"error fetching postgres: timeout", true},
-		{"unable to connect to create database with custom name zoidberg with the following error client", false},
-		{"could not start postgres using ...", false},
-	}
-	for _, tt := range tests {
-		if got := fetchFailed(errors.New(tt.msg)); got != tt.want {
-			t.Errorf("fetchFailed(%q) = %v, want %v", tt.msg, got, tt.want)
-		}
 	}
 }

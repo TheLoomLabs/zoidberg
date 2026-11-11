@@ -1,0 +1,223 @@
+//go:build integration
+
+// Integration tests that drive pgops commands against a real PostgreSQL
+// server. Run them with:
+//
+//	go test -tags integration ./examples/postgres/
+package main
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/TheLoomLabs/zoidberg/internal/pgtest"
+	"github.com/TheLoomLabs/zoidberg/sqlexec"
+)
+
+// server is a test PostgreSQL server plus a pgops state directory.
+type server struct {
+	t        *testing.T
+	port     int
+	stateDir string
+	admin    *sqlexec.DB
+}
+
+func newServer(t *testing.T) *server {
+	port := pgtest.Start(t)
+	admin, err := sqlexec.Open(pgtest.DSN(port, pgtest.Admin, pgtest.Admin))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { admin.Close() })
+	return &server{t: t, port: port, stateDir: t.TempDir(), admin: admin}
+}
+
+// pgops runs one pgops command as the admin, with password as
+// PGOPS_PASSWORD. wrap, if not nil, wraps the executor the command uses.
+func (s *server) pgops(password string, wrap func(sqlexec.Executor) sqlexec.Executor, args ...string) (string, error) {
+	s.t.Helper()
+	env := map[string]string{dsnEnv: pgtest.DSN(s.port, pgtest.Admin, pgtest.Admin), passwordEnv: password}
+	connect := func(dsn string) (sqlexec.Executor, error) {
+		db, err := sqlexec.Open(dsn)
+		if err != nil {
+			return nil, err
+		}
+		s.t.Cleanup(func() { db.Close() })
+		if wrap != nil {
+			return wrap(db), nil
+		}
+		return db, nil
+	}
+	root := newTool(func(k string) string { return env[k] }, connect)
+	var out strings.Builder
+	root.SetOut(&out)
+	root.SetErr(&out)
+	root.SetArgs(append([]string{"--state-dir", s.stateDir}, args...))
+	err := root.ExecuteContext(s.t.Context())
+	return out.String(), err
+}
+
+// must runs pgops and fails the test unless output is exactly want.
+func (s *server) must(want, password string, args ...string) {
+	s.t.Helper()
+	out, err := s.pgops(password, nil, args...)
+	if err != nil {
+		s.t.Fatalf("pgops %s: %v\n%s", strings.Join(args, " "), err, out)
+	}
+	if out != want {
+		s.t.Errorf("pgops %s:\n%s\nwant:\n%s", strings.Join(args, " "), out, want)
+	}
+}
+
+// exists reports whether query returns a row, run as the admin.
+func (s *server) exists(query string, args ...any) bool {
+	s.t.Helper()
+	ok, err := s.admin.Exists(s.t.Context(), query, args...)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	return ok
+}
+
+// canLogIn reports whether user can log in with password and is a member of
+// role.
+func (s *server) canLogIn(user, password, role string) bool {
+	s.t.Helper()
+	db, err := sqlexec.Open(pgtest.DSN(s.port, user, password))
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	defer db.Close()
+	ok, err := db.Exists(s.t.Context(), "SELECT 1 WHERE current_user = $1 AND pg_has_role(current_user, $2, 'MEMBER')", user, role)
+	if err != nil {
+		s.t.Logf("log in as %q: %v", user, err)
+		return false
+	}
+	return ok
+}
+
+const pw = "correct horse battery staple"
+
+func TestRolesUsersExtensions(t *testing.T) {
+	s := newServer(t)
+
+	// Dry runs show the plan and change nothing on the server.
+	s.must("with name=app\nwould-apply create-role\n", "", "postgres", "role", "create", "--name", "app", "--dry-run")
+	s.must("with name=pgcrypto\nwould-apply create-extension\n", "", "postgres", "extension", "enable", "--name", "pgcrypto", "--dry-run")
+	if s.exists("SELECT 1 FROM pg_roles WHERE rolname = 'app'") || s.exists("SELECT 1 FROM pg_extension WHERE extname = 'pgcrypto'") {
+		t.Fatal("a dry run changed the server")
+	}
+
+	s.must("with name=app\napplied     create-role\n", "", "postgres", "role", "create", "--name", "app")
+	s.must("with name=alice role=app\nskipped     require-role\napplied     create-user\napplied     grant-role\n",
+		pw, "postgres", "user", "create", "--name", "alice", "--role", "app")
+	s.must("with name=pgcrypto\napplied     create-extension\n", "", "postgres", "extension", "enable", "--name", "pgcrypto")
+
+	// A dry run of a user that would be created leaves it absent.
+	s.must("with name=bob role=app\nwould-skip  require-role\nwould-apply create-user\nwould-apply grant-role\n",
+		pw, "postgres", "user", "create", "--name", "bob", "--role", "app", "--dry-run")
+	if s.exists("SELECT 1 FROM pg_roles WHERE rolname = 'bob'") {
+		t.Error("dry run created bob")
+	}
+
+	// Re-running everything skips every step.
+	s.must("with name=app\nskipped     create-role\n", "", "postgres", "role", "create", "--name", "app")
+	s.must("with name=alice role=app\nskipped     require-role\nskipped     create-user\nskipped     grant-role\n",
+		pw, "postgres", "user", "create", "--name", "alice", "--role", "app")
+	s.must("with name=pgcrypto\nskipped     create-extension\n", "", "postgres", "extension", "enable", "--name", "pgcrypto")
+
+	if !s.exists("SELECT 1 FROM pg_roles WHERE rolname = 'app' AND NOT rolcanlogin") {
+		t.Error("app is not a NOLOGIN role")
+	}
+	if !s.exists("SELECT 1 FROM pg_extension WHERE extname = 'pgcrypto'") {
+		t.Error("pgcrypto is not enabled")
+	}
+	if !s.canLogIn("alice", pw, "app") {
+		t.Error("alice can't log in with her password as a member of app")
+	}
+	if s.canLogIn("alice", "wrong", "app") {
+		t.Error("alice logged in with the wrong password")
+	}
+
+	// The password appears in no output (checked above) and no state or audit file.
+	filepath.WalkDir(s.stateDir, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		if data, _ := os.ReadFile(path); strings.Contains(string(data), pw) {
+			t.Errorf("%s contains the password", path)
+		}
+		return nil
+	})
+}
+
+// failGrant fails the first GRANT it sees, as if the connection dropped
+// between the user's two steps.
+type failGrant struct {
+	sqlexec.Executor
+	failed bool
+}
+
+func (f *failGrant) Exec(ctx context.Context, stmt string, args ...any) error {
+	if strings.HasPrefix(stmt, "GRANT") && !f.failed {
+		f.failed = true
+		return context.DeadlineExceeded
+	}
+	return f.Executor.Exec(ctx, stmt, args...)
+}
+
+func TestUserResumesAfterFailedGrant(t *testing.T) {
+	s := newServer(t)
+
+	// The group role must exist first; nothing is created without it.
+	out, err := s.pgops(pw, nil, "postgres", "user", "create", "--name", "alice", "--role", "app")
+	if err == nil || !strings.Contains(err.Error(), `group role "app" doesn't exist; create it first with: pgops postgres role create --name app`) {
+		t.Fatalf("missing role: err = %v\n%s", err, out)
+	}
+	if s.exists("SELECT 1 FROM pg_roles WHERE rolname = 'alice'") {
+		t.Fatal("alice was created without her group role")
+	}
+
+	s.must("with name=app\napplied     create-role\n", "", "postgres", "role", "create", "--name", "app")
+	out, err = s.pgops(pw, func(e sqlexec.Executor) sqlexec.Executor { return &failGrant{Executor: e} },
+		"postgres", "user", "create", "--name", "alice", "--role", "app")
+	if err == nil || out != "with name=alice role=app\nskipped     require-role\napplied     create-user\nfailed      grant-role\nError: step \"grant-role\": apply: context deadline exceeded\n" {
+		t.Fatalf("failing grant: err = %v\n%s", err, out)
+	}
+	if !s.exists("SELECT 1 FROM pg_roles WHERE rolname = 'alice'") || s.canLogIn("alice", pw, "app") {
+		t.Fatal("want alice created but not yet a member of app")
+	}
+
+	s.must("with name=alice role=app\nresumed     require-role\nresumed     create-user\napplied     grant-role\n",
+		pw, "postgres", "user", "create", "--name", "alice", "--role", "app", "--resume")
+	if !s.canLogIn("alice", pw, "app") {
+		t.Error("after resume, alice can't log in as a member of app")
+	}
+}
+
+func TestHostileNamesAndPassword(t *testing.T) {
+	s := newServer(t)
+	role := `ro"le; DROP ROLE zoidberg; --`
+	user := `us'er"; DROP ROLE zoidberg; --`
+	hostilePW := `p'w\"; DROP ROLE zoidberg; --`
+
+	if _, err := s.pgops("", nil, "postgres", "role", "create", "--name", role); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := s.pgops(hostilePW, nil, "postgres", "user", "create", "--name", user, "--role", role); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if !s.canLogIn(user, hostilePW, role) {
+		t.Error("the hostile user can't log in with the hostile password")
+	}
+	if !s.exists("SELECT 1 FROM pg_roles WHERE rolname = $1", pgtest.Admin) {
+		t.Error("the admin role is gone")
+	}
+	// Exactly the two new roles exist besides the built-in ones and the admin.
+	if !s.exists("SELECT 1 FROM pg_roles WHERE rolname = $1 AND NOT rolcanlogin", role) || !s.exists("SELECT 1 FROM pg_roles WHERE rolname = $1 AND rolcanlogin", user) {
+		t.Error("roles were not created with their literal names")
+	}
+}

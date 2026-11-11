@@ -1,0 +1,219 @@
+// Command pgops manages PostgreSQL roles, users and extensions as a process:
+//
+//	pgops postgres role create --name app
+//	pgops postgres user create --name alice --role app
+//	pgops postgres extension enable --name pgcrypto
+//
+// Every action checks before it changes anything, so re-running it is safe,
+// --dry-run shows what would happen, and a run that fails part-way continues
+// with --resume.
+//
+// The connection string comes from PGOPS_DSN and a new user's password from
+// PGOPS_PASSWORD. Neither is ever a flag: flags end up in shell history, and
+// parameter values are written to the audit log.
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/spf13/cobra"
+
+	"github.com/TheLoomLabs/zoidberg/cli"
+	"github.com/TheLoomLabs/zoidberg/engine"
+	"github.com/TheLoomLabs/zoidberg/sqlexec"
+)
+
+const (
+	dsnEnv      = "PGOPS_DSN"
+	passwordEnv = "PGOPS_PASSWORD"
+)
+
+func main() {
+	connect := func(dsn string) (sqlexec.Executor, error) { return sqlexec.Open(dsn) }
+	if err := newTool(os.Getenv, connect).Execute(); err != nil {
+		os.Exit(1)
+	}
+}
+
+// newTool builds the pgops command tree. getenv and connect are parameters so
+// tests can supply their own environment and database.
+func newTool(getenv func(string) string, connect func(dsn string) (sqlexec.Executor, error)) *cobra.Command {
+	// db connects on first use, so `config show` and --help work without a
+	// server.
+	db := func() (sqlexec.Executor, error) {
+		dsn := getenv(dsnEnv)
+		if dsn == "" {
+			return nil, fmt.Errorf("set %s to the server's connection string", dsnEnv)
+		}
+		return connect(dsn)
+	}
+
+	postgres := cli.System{
+		Name:   "postgres",
+		Short:  "Roles, users and extensions on a PostgreSQL server",
+		Config: map[string]string{"connection": describeDSN(getenv(dsnEnv))},
+		Resources: []cli.Resource{
+			{
+				Name:  "role",
+				Short: "Group roles, which hold privileges and can't log in",
+				Actions: []cli.Action{{
+					Name:   "create",
+					Short:  "Create a NOLOGIN group role",
+					Params: []cli.Param{{Name: "name", Usage: "role name", Required: true}},
+					Build: func(v cli.Values) ([]engine.Step, error) {
+						name := v["name"]
+						if err := checkName(name); err != nil {
+							return nil, err
+						}
+						exec, err := db()
+						if err != nil {
+							return nil, err
+						}
+						return []engine.Step{
+							&sqlexec.Step{
+								StepName:   "create-role",
+								CheckQuery: sqlexec.Query{SQL: "SELECT 1 FROM pg_roles WHERE rolname = $1", Args: []any{name}},
+								ApplyQuery: sqlexec.Query{SQL: "CREATE ROLE " + sqlexec.Ident(name) + " NOLOGIN"},
+								Exec:       exec,
+							},
+						}, nil
+					},
+				}},
+			},
+			{
+				Name:  "user",
+				Short: "Login roles for people and applications",
+				Actions: []cli.Action{{
+					Name:  "create",
+					Short: "Create a login role with a password and grant it a group role (password from " + passwordEnv + ")",
+					Params: []cli.Param{
+						{Name: "name", Usage: "user name", Required: true},
+						{Name: "role", Usage: "existing group role to grant", Required: true},
+					},
+					Build: func(v cli.Values) ([]engine.Step, error) {
+						user, role := v["name"], v["role"]
+						for _, n := range []string{user, role} {
+							if err := checkName(n); err != nil {
+								return nil, err
+							}
+						}
+						password := getenv(passwordEnv)
+						if password == "" {
+							return nil, fmt.Errorf("set %s to the new user's password", passwordEnv)
+						}
+						// The password only ever appears in the SQL text, which is
+						// never printed or audited.
+						pw, err := sqlexec.Literal(password)
+						if err != nil {
+							return nil, err
+						}
+						exec, err := db()
+						if err != nil {
+							return nil, err
+						}
+						return []engine.Step{
+							// Fails the run, before anything changes, if the group
+							// role is missing.
+							&requireRole{exec: exec, role: role},
+							// Two steps with their own checks, so a failure after the
+							// user exists resumes at the grant.
+							&sqlexec.Step{
+								StepName:   "create-user",
+								CheckQuery: sqlexec.Query{SQL: "SELECT 1 FROM pg_roles WHERE rolname = $1", Args: []any{user}},
+								ApplyQuery: sqlexec.Query{SQL: "CREATE ROLE " + sqlexec.Ident(user) + " LOGIN PASSWORD " + pw},
+								Exec:       exec,
+							},
+							&sqlexec.Step{
+								StepName: "grant-role",
+								CheckQuery: sqlexec.Query{SQL: `SELECT 1 FROM pg_auth_members m
+									JOIN pg_roles r ON r.oid = m.roleid
+									JOIN pg_roles u ON u.oid = m.member
+									WHERE r.rolname = $1 AND u.rolname = $2`, Args: []any{role, user}},
+								ApplyQuery: sqlexec.Query{SQL: "GRANT " + sqlexec.Ident(role) + " TO " + sqlexec.Ident(user)},
+								Exec:       exec,
+							},
+						}, nil
+					},
+				}},
+			},
+			{
+				Name:  "extension",
+				Short: "Extensions in the connected database",
+				Actions: []cli.Action{{
+					Name:   "enable",
+					Short:  "Create an extension in the connected database",
+					Params: []cli.Param{{Name: "name", Usage: "extension name, such as pgcrypto", Required: true}},
+					Build: func(v cli.Values) ([]engine.Step, error) {
+						name := v["name"]
+						if err := checkName(name); err != nil {
+							return nil, err
+						}
+						exec, err := db()
+						if err != nil {
+							return nil, err
+						}
+						return []engine.Step{
+							&sqlexec.Step{
+								StepName:   "create-extension",
+								CheckQuery: sqlexec.Query{SQL: "SELECT 1 FROM pg_extension WHERE extname = $1", Args: []any{name}},
+								ApplyQuery: sqlexec.Query{SQL: "CREATE EXTENSION " + sqlexec.Ident(name)},
+								Exec:       exec,
+							},
+						}, nil
+					},
+				}},
+			},
+		},
+	}
+	return cli.New("pgops", postgres)
+}
+
+// requireRole is a step that only checks: it is done when the group role
+// exists, and fails the run with a clear message when it doesn't.
+type requireRole struct {
+	exec sqlexec.Executor
+	role string
+}
+
+func (r *requireRole) Name() string { return "require-role" }
+
+func (r *requireRole) Check(ctx context.Context, _ *engine.Env) (bool, error) {
+	ok, err := r.exec.Exists(ctx, "SELECT 1 FROM pg_roles WHERE rolname = $1 AND NOT rolcanlogin", r.role)
+	if err != nil {
+		return false, err
+	}
+	if !ok {
+		return false, fmt.Errorf("group role %q doesn't exist; create it first with: pgops postgres role create --name %s", r.role, r.role)
+	}
+	return true, nil
+}
+
+func (r *requireRole) Apply(context.Context, *engine.Env) error {
+	return errors.New("require-role only checks") // not reached: Check fails instead
+}
+
+// checkName rejects names PostgreSQL would silently truncate: it keeps 63
+// bytes of an identifier, so a check for the full name would never match.
+func checkName(name string) error {
+	if len(name) > 63 {
+		return fmt.Errorf("name %q is longer than PostgreSQL's 63-byte limit", name)
+	}
+	return nil
+}
+
+// describeDSN shows which server and database a DSN points at, without its
+// password.
+func describeDSN(dsn string) string {
+	if dsn == "" {
+		return "not set (" + dsnEnv + ")"
+	}
+	cfg, err := pgx.ParseConfig(dsn)
+	if err != nil {
+		return "invalid (" + dsnEnv + ")"
+	}
+	return fmt.Sprintf("%s@%s:%d/%s", cfg.User, cfg.Host, cfg.Port, cfg.Database)
+}
