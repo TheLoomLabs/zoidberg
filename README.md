@@ -160,14 +160,14 @@ type Step interface {
 }
 ```
 
-Tests can give `shell.Step` a `shell.Fake` executor in its `Exec` field to record commands
-instead of running them.
+Tests can set a `shell.Step`'s `Exec` field to `&shell.Fake{}` to record commands instead
+of running them.
 
 ## Known limitations
 
 - **Unix only.** The run lock uses `flock`, so runs that write state fail on other
   platforms.
-- **Interrupts.** The first Ctrl-C (SIGINT or SIGTERM) cancels the run's context: a running
+- **Interrupts.** The first interrupt (Ctrl-C, or SIGTERM) cancels the run's context: a running
   shell command is killed, the step is recorded as failed, and `--resume` continues from it.
   A Go step stops only if it watches its context. A second signal kills the tool at once;
   the step it interrupted gets no audit line, and `--resume` checks it again.
