@@ -29,6 +29,9 @@ The idea comes from Maximos Nikiforakis's post
   non-zero exit means not done.
 - **Parameters.** An action can declare parameters, which become flags on its command, and
   build its steps from their values. Each set of values gets its own state and lock.
+- **SQL executor.** `sqlexec.Step` builds a step from a check query (done when it returns a
+  row) and an apply statement, run on PostgreSQL through `database/sql` and pgx. Values go as
+  bind parameters; quote identifiers such as role names with `sqlexec.Ident`.
 - **`config show`.** Every system gets a built-in `<system> config show` that prints its
   non-secret configuration.
 

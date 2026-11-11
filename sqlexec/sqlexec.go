@@ -1,0 +1,165 @@
+// Package sqlexec runs SQL for process steps, on database/sql with the pgx
+// driver for PostgreSQL.
+//
+// Values always go as bind parameters ($1, $2, ...), never into the SQL
+// text. Identifiers such as role, database and extension names can't be
+// bound, so quote them with Ident:
+//
+//	sqlexec.Query{SQL: "CREATE ROLE " + sqlexec.Ident(name)}
+//	sqlexec.Query{SQL: "SELECT 1 FROM pg_roles WHERE rolname = $1", Args: []any{name}}
+package sqlexec
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"sync"
+
+	"github.com/jackc/pgx/v5"
+	_ "github.com/jackc/pgx/v5/stdlib" // registers the "pgx" driver
+
+	"github.com/TheLoomLabs/zoidberg/engine"
+)
+
+// Executor runs queries for steps.
+type Executor interface {
+	// Exists reports whether query returns at least one row.
+	Exists(ctx context.Context, query string, args ...any) (bool, error)
+	// Exec runs a statement.
+	Exec(ctx context.Context, stmt string, args ...any) error
+}
+
+// DB is an Executor over a database/sql handle.
+type DB struct {
+	DB *sql.DB
+}
+
+// Open connects lazily to the PostgreSQL server described by dsn, a URL
+// (postgres://...) or a key=value connection string. The DSN may hold a
+// password, so it never appears in errors.
+func Open(dsn string) (*DB, error) {
+	// Validate first: pgx's parse errors can quote the DSN, so they are not
+	// passed on.
+	if _, err := pgx.ParseConfig(dsn); err != nil {
+		return nil, errors.New("sqlexec: invalid connection string")
+	}
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		return nil, errors.New("sqlexec: invalid connection string")
+	}
+	return &DB{DB: db}, nil
+}
+
+// Close closes the underlying handle.
+func (d *DB) Close() error { return d.DB.Close() }
+
+func (d *DB) Exists(ctx context.Context, query string, args ...any) (bool, error) {
+	rows, err := d.DB.QueryContext(ctx, query, args...)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	found := rows.Next()
+	if err := rows.Err(); err != nil {
+		return false, err
+	}
+	return found, rows.Close()
+}
+
+func (d *DB) Exec(ctx context.Context, stmt string, args ...any) error {
+	_, err := d.DB.ExecContext(ctx, stmt, args...)
+	return err
+}
+
+// Ident quotes an identifier, such as a role or database name, for use in
+// SQL text. Pass several parts for a qualified name: Ident("app", "users")
+// gives "app"."users".
+func Ident(parts ...string) string {
+	return pgx.Identifier(parts).Sanitize()
+}
+
+// Call is one query or statement a Fake received.
+type Call struct {
+	Exists bool // true for Exists, false for Exec
+	SQL    string
+	Args   []any
+}
+
+// Fake records calls and answers them with Func, for tests.
+// A nil Func makes every Exists report false and every Exec succeed.
+type Fake struct {
+	Func func(Call) (exists bool, err error)
+
+	mu    sync.Mutex
+	calls []Call
+}
+
+func (f *Fake) Exists(_ context.Context, query string, args ...any) (bool, error) {
+	return f.call(Call{Exists: true, SQL: query, Args: args})
+}
+
+func (f *Fake) Exec(_ context.Context, stmt string, args ...any) error {
+	_, err := f.call(Call{SQL: stmt, Args: args})
+	return err
+}
+
+func (f *Fake) call(c Call) (bool, error) {
+	f.mu.Lock()
+	f.calls = append(f.calls, c)
+	f.mu.Unlock()
+	if f.Func == nil {
+		return false, nil
+	}
+	return f.Func(c)
+}
+
+// Calls returns every call so far, in order.
+func (f *Fake) Calls() []Call {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]Call(nil), f.calls...)
+}
+
+// Query is SQL text with its bind parameters.
+type Query struct {
+	SQL  string
+	Args []any
+}
+
+// Step is an engine.Step made of a check query and an apply statement.
+//
+// The step is done when CheckQuery returns at least one row; an empty
+// CheckQuery means never done. Apply runs ApplyQuery.
+type Step struct {
+	StepName   string
+	CheckQuery Query
+	ApplyQuery Query
+	Exec       Executor
+}
+
+func (s *Step) Name() string { return s.StepName }
+
+func (s *Step) Check(ctx context.Context, _ *engine.Env) (bool, error) {
+	if s.CheckQuery.SQL == "" {
+		return false, nil
+	}
+	if s.Exec == nil {
+		return false, errors.New("no SQL executor")
+	}
+	done, err := s.Exec.Exists(ctx, s.CheckQuery.SQL, s.CheckQuery.Args...)
+	if err != nil {
+		return false, fmt.Errorf("check query: %w", err)
+	}
+	return done, nil
+}
+
+func (s *Step) Apply(ctx context.Context, _ *engine.Env) error {
+	if s.ApplyQuery.SQL == "" {
+		return errors.New("no apply statement")
+	}
+	if s.Exec == nil {
+		return errors.New("no SQL executor")
+	}
+	return s.Exec.Exec(ctx, s.ApplyQuery.SQL, s.ApplyQuery.Args...)
+}

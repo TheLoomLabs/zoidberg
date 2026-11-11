@@ -1,0 +1,140 @@
+package sqlexec
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/TheLoomLabs/zoidberg/engine"
+)
+
+func TestIdent(t *testing.T) {
+	tests := []struct {
+		parts []string
+		want  string
+	}{
+		{[]string{"alice"}, `"alice"`},
+		{[]string{"Alice"}, `"Alice"`},
+		{[]string{`bad"; DROP ROLE x; --`}, `"bad""; DROP ROLE x; --"`},
+		{[]string{"app", "users"}, `"app"."users"`},
+	}
+	for _, tt := range tests {
+		if got := Ident(tt.parts...); got != tt.want {
+			t.Errorf("Ident(%q) = %s, want %s", tt.parts, got, tt.want)
+		}
+	}
+}
+
+func TestStepCheck(t *testing.T) {
+	broken := errors.New("connection refused")
+	tests := []struct {
+		name     string
+		check    Query
+		exists   bool
+		err      error
+		wantDone bool
+		wantErr  error
+		wantCall bool
+	}{
+		{"row means done", Query{SQL: "SELECT 1 FROM pg_roles WHERE rolname = $1", Args: []any{"alice"}}, true, nil, true, nil, true},
+		{"no row means not done", Query{SQL: "SELECT 1", Args: nil}, false, nil, false, nil, true},
+		{"error fails", Query{SQL: "SELECT 1"}, false, broken, false, broken, true},
+		{"no check is never done", Query{}, false, nil, false, nil, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fake := &Fake{Func: func(Call) (bool, error) { return tt.exists, tt.err }}
+			s := &Step{StepName: "s", CheckQuery: tt.check, Exec: fake}
+			done, err := s.Check(t.Context(), &engine.Env{})
+			if done != tt.wantDone || !errors.Is(err, tt.wantErr) {
+				t.Fatalf("Check = %v, %v; want %v, %v", done, err, tt.wantDone, tt.wantErr)
+			}
+			calls := fake.Calls()
+			if !tt.wantCall {
+				if len(calls) != 0 {
+					t.Errorf("calls = %v, want none", calls)
+				}
+				return
+			}
+			if len(calls) != 1 || !calls[0].Exists || calls[0].SQL != tt.check.SQL || !slices.Equal(calls[0].Args, tt.check.Args) {
+				t.Errorf("calls = %+v, want one Exists of %+v", calls, tt.check)
+			}
+		})
+	}
+}
+
+func TestStepApply(t *testing.T) {
+	fake := &Fake{}
+	stmt := "CREATE ROLE " + Ident("alice") + " LOGIN"
+	s := &Step{StepName: "s", ApplyQuery: Query{SQL: stmt}, Exec: fake}
+	if err := s.Apply(t.Context(), &engine.Env{}); err != nil {
+		t.Fatal(err)
+	}
+	if calls := fake.Calls(); len(calls) != 1 || calls[0].Exists || calls[0].SQL != stmt {
+		t.Errorf("calls = %+v", calls)
+	}
+
+	for _, s := range []*Step{{StepName: "no stmt", Exec: fake}, {StepName: "no exec", ApplyQuery: Query{SQL: "SELECT 1"}}} {
+		if err := s.Apply(t.Context(), nil); err == nil {
+			t.Errorf("%s: want error", s.StepName)
+		}
+	}
+	if _, err := (&Step{StepName: "no exec", CheckQuery: Query{SQL: "SELECT 1"}}).Check(t.Context(), nil); err == nil {
+		t.Error("check without executor: want error")
+	}
+}
+
+// TestStepThroughRunner runs fake SQL steps through the engine: the role
+// step is applied once, then skipped.
+func TestStepThroughRunner(t *testing.T) {
+	created := false
+	fake := &Fake{Func: func(c Call) (bool, error) {
+		if c.Exists {
+			return created, nil
+		}
+		created = true
+		return false, nil
+	}}
+	step := &Step{
+		StepName:   "role",
+		CheckQuery: Query{SQL: "SELECT 1 FROM pg_roles WHERE rolname = $1", Args: []any{"alice"}},
+		ApplyQuery: Query{SQL: "CREATE ROLE " + Ident("alice")},
+		Exec:       fake,
+	}
+	for i, want := range []string{"applied     role\n", "skipped     role\n"} {
+		var out strings.Builder
+		if err := (&engine.Runner{Steps: []engine.Step{step}}).Run(t.Context(), &engine.Env{Out: &out}); err != nil {
+			t.Fatal(err)
+		}
+		if out.String() != want {
+			t.Errorf("run %d = %q, want %q", i, out.String(), want)
+		}
+	}
+}
+
+func TestOpenNeverLeaksPassword(t *testing.T) {
+	const secret = "s3cr3t-pw"
+	if _, err := Open("postgres://u:" + secret + "@localhost:notaport/db"); err == nil || strings.Contains(err.Error(), secret) {
+		t.Errorf("bad DSN: err = %v", err)
+	}
+
+	// A valid DSN for a server that isn't there: the error from the first
+	// query must not carry the password either.
+	db, err := Open("postgres://u:" + secret + "@127.0.0.1:1/db?connect_timeout=2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	_, err = db.Exists(ctx, "SELECT 1")
+	if err == nil {
+		t.Fatal("want a connection error")
+	}
+	if strings.Contains(err.Error(), secret) {
+		t.Errorf("connection error leaks the password: %v", err)
+	}
+}
