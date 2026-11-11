@@ -254,9 +254,10 @@ func loadState(path string) (state, error) {
 	return st, nil
 }
 
-// saveState replaces the state file atomically: the contents are synced to
-// disk before the rename, so a crash leaves either the old or the new state,
-// never a torn file.
+// saveState replaces the state file atomically and durably: the contents are
+// synced before the rename and the directory after it, so a crash or power
+// loss leaves either the old or the new state, never a torn file, and a
+// returned nil means the new state is on disk.
 func saveState(path string, st state) error {
 	data, err := json.Marshal(st)
 	if err != nil {
@@ -280,6 +281,15 @@ func saveState(path string, st state) error {
 	}
 	if err := os.Rename(tmp.Name(), path); err != nil {
 		return fmt.Errorf("write state: %w", err)
+	}
+	// Sync the directory too, so the rename itself survives a power loss.
+	dir, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return fmt.Errorf("sync state dir: %w", err)
+	}
+	defer dir.Close()
+	if err := dir.Sync(); err != nil {
+		return fmt.Errorf("sync state dir: %w", err)
 	}
 	return nil
 }
