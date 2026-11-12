@@ -13,12 +13,20 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/spf13/cobra"
+
 	"github.com/TheLoomLabs/zoidberg/cli"
 	"github.com/TheLoomLabs/zoidberg/engine"
 	"github.com/TheLoomLabs/zoidberg/shell"
 )
 
 func main() {
+	if err := newTool().Execute(); err != nil {
+		os.Exit(1)
+	}
+}
+
+func newTool() *cobra.Command {
 	dir := filepath.Join(os.TempDir(), "zoidberg-demo")
 	page := filepath.Join(dir, "index.html")
 	published := filepath.Join(dir, "PUBLISHED")
@@ -57,7 +65,5 @@ func main() {
 		}},
 	}
 
-	if err := cli.New("demo", notes).Execute(); err != nil {
-		os.Exit(1)
-	}
+	return cli.New("demo", notes)
 }

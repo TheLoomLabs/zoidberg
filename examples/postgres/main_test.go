@@ -154,3 +154,20 @@ func TestRequireRoleMessages(t *testing.T) {
 		})
 	}
 }
+
+// TestDocs fails when DOCS.md no longer matches the code. To update it:
+// go run ./examples/postgres docs > examples/postgres/DOCS.md
+//
+// It runs with a DSN that holds a password, as a user would: the docs must
+// be the same without one, and must not show it.
+func TestDocs(t *testing.T) {
+	for _, env := range []map[string]string{nil, {dsnEnv: "postgres://admin:s3cret@db.example/app"}} {
+		_, connected, err := run(t, env, &sqlexec.Fake{}, "docs", "--check", "DOCS.md")
+		if err != nil {
+			t.Errorf("env %v: %v", env, err)
+		}
+		if connected {
+			t.Errorf("env %v: docs connected to the database", env)
+		}
+	}
+}

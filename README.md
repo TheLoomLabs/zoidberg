@@ -37,6 +37,10 @@ The idea comes from Maximos Nikiforakis's post
   transaction, so they can't write data or schema.
 - **`config show`.** Every system gets a built-in `<system> config show` that prints its
   non-secret configuration.
+- **Generated docs.** `<tool> docs` prints Markdown documentation for the whole tool: every
+  action's command line, parameters and steps, taken from the code and never from config or
+  the environment. `<tool> docs --check DOCS.md` fails when a committed copy is out of date,
+  so a test can keep it current. See [`examples/postgres/DOCS.md`](examples/postgres/DOCS.md).
 
 State and the audit log live in `<state-dir>/<system>/<resource>/<action>/` as `state.json`
 and `audit.jsonl`. The state directory defaults to `$XDG_STATE_HOME/<tool>`, or
@@ -222,6 +226,9 @@ with separate state and locks. Every parameter counts, so a resume must repeat t
 of the run that failed. `Build` gets a copy of the values, so changing them there doesn't
 change which set a run belongs to.
 
+`Build` must not have side effects. `docs` calls it with placeholder values to list an
+action's steps, so connecting, reading files or running commands belongs in the steps.
+
 ## Example: PostgreSQL
 
 [`examples/postgres`](examples/postgres/main.go) is a small tool, `pgops`, that manages
@@ -332,9 +339,9 @@ go test -tags integration ./...
 
 The first two milestones are done: the step engine, the command tree, dry-run, resume,
 locking, the audit log, the shell and SQL executors, action parameters, and the PostgreSQL
-example. Next, roughly in order:
+example. Generated documentation is done too. Next, roughly in order:
 
-- documentation generated from the command tree, and a scaffolder for new actions;
+- a scaffolder for new actions;
 - more executors (SSH, HTTP) and secrets resolved at run time;
 - release builds.
 

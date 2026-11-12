@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sync"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/spf13/cobra"
@@ -43,8 +44,8 @@ func main() {
 // newTool builds the pgops command tree. getenv and connect are parameters so
 // tests can supply their own environment and database.
 func newTool(getenv func(string) string, connect func(dsn string) (sqlexec.Executor, error)) *cobra.Command {
-	// db connects on first use, so `config show` and --help work without a
-	// server.
+	// db opens the connection. Steps call it through connectOnUse, so
+	// `config show`, `docs` and --help work without a server or PGOPS_DSN.
 	db := func() (sqlexec.Executor, error) {
 		dsn := getenv(dsnEnv)
 		if dsn == "" {
@@ -70,10 +71,7 @@ func newTool(getenv func(string) string, connect func(dsn string) (sqlexec.Execu
 						if err := checkName(name); err != nil {
 							return nil, err
 						}
-						exec, err := db()
-						if err != nil {
-							return nil, err
-						}
+						exec := connectOnUse(db)
 						return []engine.Step{
 							&sqlexec.Step{
 								StepName:   "create-role",
@@ -102,10 +100,7 @@ func newTool(getenv func(string) string, connect func(dsn string) (sqlexec.Execu
 								return nil, err
 							}
 						}
-						exec, err := db()
-						if err != nil {
-							return nil, err
-						}
+						exec := connectOnUse(db)
 						return []engine.Step{
 							// Fails the run, before anything changes, if the group
 							// role is missing.
@@ -138,10 +133,7 @@ func newTool(getenv func(string) string, connect func(dsn string) (sqlexec.Execu
 						if err := checkName(name); err != nil {
 							return nil, err
 						}
-						exec, err := db()
-						if err != nil {
-							return nil, err
-						}
+						exec := connectOnUse(db)
 						return []engine.Step{
 							&sqlexec.Step{
 								StepName:   "create-extension",
@@ -156,6 +148,33 @@ func newTool(getenv func(string) string, connect func(dsn string) (sqlexec.Execu
 		},
 	}
 	return cli.New("pgops", postgres)
+}
+
+// connectOnUse returns an Executor that calls open the first time a step
+// uses it. Build stays free of side effects, as cli requires, and a missing
+// or invalid PGOPS_DSN fails the first step instead.
+func connectOnUse(open func() (sqlexec.Executor, error)) sqlexec.Executor {
+	return &lazyDB{open: sync.OnceValues(open)}
+}
+
+type lazyDB struct {
+	open func() (sqlexec.Executor, error)
+}
+
+func (l *lazyDB) Exists(ctx context.Context, query string, args ...any) (bool, error) {
+	db, err := l.open()
+	if err != nil {
+		return false, err
+	}
+	return db.Exists(ctx, query, args...)
+}
+
+func (l *lazyDB) Exec(ctx context.Context, stmt string, args ...any) error {
+	db, err := l.open()
+	if err != nil {
+		return err
+	}
+	return db.Exec(ctx, stmt, args...)
 }
 
 // requireRole is a step that only checks: it is done when the group role

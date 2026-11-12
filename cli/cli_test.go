@@ -250,6 +250,7 @@ func TestBadRegistrationPanics(t *testing.T) {
 		{"reserved config resource", []System{{Name: "s", Resources: []Resource{{Name: "config", Actions: act}}}}},
 		{"duplicate system", []System{{Name: "s"}, {Name: "s"}}},
 		{"system named help", []System{{Name: "help"}}},
+		{"system named docs", []System{{Name: "docs"}}},
 		{"duplicate action", []System{{Name: "s", Resources: []Resource{{Name: "r", Actions: []Action{{Name: "a"}, {Name: "a"}}}}}}},
 		{"empty resource name", []System{{Name: "s", Resources: []Resource{{Actions: act}}}}},
 	}

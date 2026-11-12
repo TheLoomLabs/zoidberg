@@ -26,6 +26,12 @@
 // with different values have separate state, locks and resume.
 //
 // Every system also gets a built-in `config show` that prints its Config.
+//
+// `<tool> docs` prints Markdown documentation for the whole tool: every
+// action's command line, parameters and steps. `<tool> docs --check FILE`
+// fails when FILE differs from it, so a test can keep committed docs current.
+// To list a parameterized action's steps, docs calls Build with placeholder
+// values, which is why Build must not have side effects.
 package cli
 
 import (
@@ -81,6 +87,10 @@ type Action struct {
 	// state, locking and the audit always use the values exactly as given,
 	// so changing the map can't change which run a value set belongs to.
 	// An error stops the run before any step is checked.
+	//
+	// Build must not have side effects: no connections, files or commands.
+	// `docs` calls it with placeholder values to list the steps. Do that work
+	// in the steps, which run only when the action does.
 	Build func(Values) ([]engine.Step, error)
 }
 
@@ -108,7 +118,8 @@ func New(tool string, systems ...System) *cobra.Command {
 	stateDir := root.PersistentFlags().String("state-dir", "",
 		"directory for run state and audit logs (default $XDG_STATE_HOME/"+tool+")")
 
-	sysNames := names(tool, "help", "completion") // cobra adds these at the root
+	sysNames := names(tool, "help", "completion", "docs") // cobra adds help and completion
+	root.AddCommand(docsCmd(tool, systems))
 	for _, sys := range systems {
 		sysNames.add(sys.Name)
 		sysCmd := group(sys.Name, sys.Short)
