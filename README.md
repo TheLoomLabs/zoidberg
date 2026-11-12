@@ -163,6 +163,9 @@ The project has:
 Once zoidberg is published, `go install github.com/TheLoomLabs/zoidberg/cmd/zoidberg@latest`
 installs the command, and `zoidberg init ops` without `--replace` requires the version you
 installed.
+While the repository is private, Go fetches it only with your GitHub access: set
+`GOPRIVATE=github.com/TheLoomLabs/*` and `go mod tidy` in a project made without `--replace`
+uses the latest `main`.
 
 ## Write your own process
 
