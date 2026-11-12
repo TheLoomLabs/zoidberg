@@ -111,6 +111,59 @@ The audit log of all three runs is in
 `${XDG_STATE_HOME:-$HOME/.local/state}/demo/notes/site/publish/audit.jsonl`. To start the
 demo over, delete that `publish` directory and the `zoidberg-demo` directory.
 
+## Start a new tool
+
+`zoidberg init` creates a project for a new tool, and `zoidberg new` adds an action to it.
+Until zoidberg is published, install the command from a clone, and build new projects against
+that clone with `--replace`:
+
+```sh
+git clone https://github.com/TheLoomLabs/zoidberg.git
+cd zoidberg && go install ./cmd/zoidberg && cd ..
+```
+
+Create a tool called `ops`, next to the clone:
+
+```console
+$ zoidberg init ops --replace ./zoidberg
+created ops
+next: cd ops && go mod tidy
+then add an action: zoidberg new <system> <resource> <action>
+$ cd ops
+$ go mod tidy
+```
+
+Add an action. Each action gets its own file with a stub whose one step fails until you
+replace it, so an unfinished process can't succeed by accident:
+
+```console
+$ zoidberg new app backup run
+created app_backup_run_action.go and updated registry.go
+next: write its steps, then update the docs: go run . docs > DOCS.md
+$ go run . app backup run --dry-run
+would-apply todo
+$ go run . app backup run
+failed      todo
+Error: step "todo": apply: app backup run is not implemented yet
+exit status 1
+```
+
+The project has:
+
+- `main.go`, which is yours: it holds the descriptions of systems and resources, and
+  zoidberg never edits it;
+- one `<system>_<resource>_<action>_action.go` per action, where you write its steps;
+- `registry.go`, which `zoidberg new` regenerates from the `// zoidberg:action` lines in the
+  action files. Don't edit it: to remove an action, delete its file and its line in
+  `registry.go`;
+- `todo.go`, the failing stand-in step;
+- `DOCS.md` and a test that fails when it no longer matches the code. After adding or
+  changing actions, regenerate it with `go run . docs > DOCS.md`.
+
+Once zoidberg is published, `go install github.com/TheLoomLabs/zoidberg/cmd/zoidberg@latest`
+installs the command, and `zoidberg init ops` without `--replace` requires the version you
+installed.
+
 ## Write your own process
 
 A tool is a Go `main` package that registers systems, resources and actions and hands them to
@@ -339,9 +392,9 @@ go test -tags integration ./...
 
 The first two milestones are done: the step engine, the command tree, dry-run, resume,
 locking, the audit log, the shell and SQL executors, action parameters, and the PostgreSQL
-example. Generated documentation is done too. Next, roughly in order:
+example. Generated documentation and the `zoidberg` command that starts new tools are done
+too. Next, roughly in order:
 
-- a scaffolder for new actions;
 - more executors (SSH, HTTP) and secrets resolved at run time;
 - release builds.
 

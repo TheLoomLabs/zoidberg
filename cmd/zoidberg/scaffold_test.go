@@ -1,0 +1,274 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestCheckAction(t *testing.T) {
+	tests := []struct {
+		a    action
+		want string // "" for valid
+	}{
+		{action{System: "app", Resource: "backup", Name: "run"}, ""},
+		{action{System: "db2", Resource: "set-password", Name: "run-now-1"}, ""},
+		{action{System: "app", Resource: "docs", Name: "config"}, ""}, // reserved only at other levels
+		{action{System: "", Resource: "r", Name: "a"}, `system name ""`},
+		{action{System: "App", Resource: "r", Name: "a"}, `system name "App"`},
+		{action{System: "1app", Resource: "r", Name: "a"}, `system name "1app"`},
+		{action{System: "s", Resource: "a_b", Name: "a"}, `resource name "a_b"`},
+		{action{System: "s", Resource: "r", Name: "a--b"}, `action name "a--b"`},
+		{action{System: "s", Resource: "r", Name: "a-"}, `action name "a-"`},
+		{action{System: "s", Resource: "r", Name: "x y"}, `action name "x y"`},
+		{action{System: "help", Resource: "r", Name: "a"}, `system name "help" is reserved`},
+		{action{System: "completion", Resource: "r", Name: "a"}, `system name "completion" is reserved`},
+		{action{System: "docs", Resource: "r", Name: "a"}, `system name "docs" is reserved`},
+		{action{System: "s", Resource: "config", Name: "a"}, `resource name "config" is reserved`},
+	}
+	for _, tt := range tests {
+		err := checkAction(tt.a)
+		switch {
+		case tt.want == "" && err != nil:
+			t.Errorf("%s: %v", tt.a.path(), err)
+		case tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)):
+			t.Errorf("%q: err = %v, want %q", tt.a.path(), err, tt.want)
+		}
+	}
+}
+
+func TestFunc(t *testing.T) {
+	a := action{System: "db", Resource: "set-password", Name: "run-2"}
+	if got := a.Func(); got != "dbSetPasswordRun2" {
+		t.Errorf("Func = %q", got)
+	}
+}
+
+func TestGoVersionMatchesGoMod(t *testing.T) {
+	mod, err := os.ReadFile("../../go.mod")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(mod), "\ngo "+goVersion+"\n") {
+		t.Errorf("goVersion %s isn't the go line of zoidberg's go.mod", goVersion)
+	}
+}
+
+func TestInitProject(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "ops")
+	if err := initProject(dir, project{Tool: "ops", Module: "example.com/ops", Version: "v1.2.3"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"go.mod", "main.go", "main_test.go", "todo.go", "registry.go", "DOCS.md"} {
+		if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
+			t.Error(err)
+		}
+	}
+	mod := read(t, dir, "go.mod")
+	for _, want := range []string{"module example.com/ops\n", "go " + goVersion + "\n", "require github.com/TheLoomLabs/zoidberg v1.2.3\n"} {
+		if !strings.Contains(mod, want) {
+			t.Errorf("go.mod:\n%s\nwant %q", mod, want)
+		}
+	}
+	if doc := read(t, dir, "DOCS.md"); !strings.HasPrefix(doc, "# ops\n") {
+		t.Errorf("DOCS.md:\n%s", doc)
+	}
+	if reg := read(t, dir, "registry.go"); !strings.Contains(reg, "return nil") {
+		t.Errorf("empty registry:\n%s", reg)
+	}
+
+	// No version: go mod tidy chooses it.
+	dir2 := filepath.Join(t.TempDir(), "ops")
+	if err := initProject(dir2, project{Tool: "ops", Module: "ops"}); err != nil {
+		t.Fatal(err)
+	}
+	if mod := read(t, dir2, "go.mod"); strings.Contains(mod, "require") {
+		t.Errorf("go.mod without a version:\n%s", mod)
+	}
+}
+
+func TestInitReplace(t *testing.T) {
+	repo, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(t.TempDir(), "ops")
+	if err := initProject(dir, project{Tool: "ops", Module: "ops", Version: "v1.2.3", Replace: "../.."}); err != nil {
+		t.Fatal(err)
+	}
+	mod := read(t, dir, "go.mod")
+	for _, want := range []string{"require github.com/TheLoomLabs/zoidberg v0.0.0\n", "replace github.com/TheLoomLabs/zoidberg => \"" + repo + "\"\n"} {
+		if !strings.Contains(mod, want) {
+			t.Errorf("go.mod:\n%s\nwant %q", mod, want)
+		}
+	}
+	err = initProject(filepath.Join(t.TempDir(), "ops"), project{Tool: "ops", Module: "ops", Replace: t.TempDir()})
+	if err == nil || !strings.Contains(err.Error(), "is not a zoidberg checkout") {
+		t.Errorf("replace with a non-checkout: err = %v", err)
+	}
+}
+
+func TestInitRefuses(t *testing.T) {
+	nonEmpty := t.TempDir()
+	if err := os.WriteFile(filepath.Join(nonEmpty, "keep"), []byte("mine"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct{ name, dir, tool, module, want string }{
+		{"non-empty dir", nonEmpty, "ops", "ops", "is not empty"},
+		{"bad tool name", filepath.Join(t.TempDir(), "x"), "Ops", "ops", `tool name "Ops"`},
+		{"bad module", filepath.Join(t.TempDir(), "x"), "ops", "a b", `module path "a b"`},
+		{"empty module", filepath.Join(t.TempDir(), "x"), "ops", "", `module path ""`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := initProject(tt.dir, project{Tool: tt.tool, Module: tt.module})
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("err = %v, want %q", err, tt.want)
+			}
+		})
+	}
+	if got := read(t, nonEmpty, "keep"); got != "mine" {
+		t.Errorf("existing file changed to %q", got)
+	}
+	if entries, _ := os.ReadDir(nonEmpty); len(entries) != 1 {
+		t.Errorf("init wrote into a non-empty dir: %d entries", len(entries))
+	}
+
+	// An empty directory is fine.
+	if err := initProject(t.TempDir(), project{Tool: "ops", Module: "ops"}); err != nil {
+		t.Errorf("empty dir: %v", err)
+	}
+}
+
+func TestNewAction(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "ops")
+	if err := initProject(dir, project{Tool: "ops", Module: "ops"}); err != nil {
+		t.Fatal(err)
+	}
+	add := func(s, r, a string) (string, error) {
+		return newAction(dir, action{System: s, Resource: r, Name: a})
+	}
+	for _, a := range [][3]string{{"db", "dump", "create"}, {"app", "backup", "run"}, {"app", "backup", "verify"}, {"app", "logs", "rotate"}} {
+		if _, err := add(a[0], a[1], a[2]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	file, err := add("app", "set-up", "now")
+	if err != nil || file != "app_set-up_now_action.go" {
+		t.Fatalf("file = %q, %v", file, err)
+	}
+	stub := read(t, dir, file)
+	for _, want := range []string{marker + "app set-up now\n", "func appSetUpNow() cli.Action {", `Name:  "now",`, `todo("app set-up now"),`} {
+		if !strings.Contains(stub, want) {
+			t.Errorf("stub:\n%s\nwant %q", stub, want)
+		}
+	}
+
+	// Actions merge into one tree per system and resource, in name order.
+	reg := read(t, dir, "registry.go")
+	order := []string{`Name:  "app"`, `Name:  "backup"`, "appBackupRun()", "appBackupVerify()",
+		`Name:  "logs"`, "appLogsRotate()", `Name:  "set-up"`, "appSetUpNow()", `Name:  "db"`, "dbDumpCreate()"}
+	last := -1
+	for _, s := range order {
+		i := strings.Index(reg, s)
+		if i < last {
+			t.Fatalf("registry: %q missing or out of order:\n%s", s, reg)
+		}
+		last = i
+	}
+	if n := strings.Count(reg, `Name:  "app"`); n != 1 {
+		t.Errorf("system app appears %d times", n)
+	}
+
+	// A hand edit to the registry is replaced by the next new.
+	if err := os.WriteFile(filepath.Join(dir, "registry.go"), []byte("hand edit"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := add("app", "logs", "ship"); err != nil {
+		t.Fatal(err)
+	}
+	if reg := read(t, dir, "registry.go"); !strings.Contains(reg, "appLogsShip()") || !strings.Contains(reg, "dbDumpCreate()") {
+		t.Errorf("regenerated registry:\n%s", reg)
+	}
+}
+
+func TestNewActionRefuses(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "ops")
+	if err := initProject(dir, project{Tool: "ops", Module: "ops"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := newAction(dir, action{System: "app", Resource: "backup", Name: "run"}); err != nil {
+		t.Fatal(err)
+	}
+	// A file in the way, without a marker line.
+	taken := filepath.Join(dir, "app_backup_verify_action.go")
+	if err := os.WriteFile(taken, []byte("package main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stub := read(t, dir, "app_backup_run_action.go")
+	reg := read(t, dir, "registry.go")
+
+	tests := []struct {
+		name string
+		dir  string
+		a    action
+		want string
+	}{
+		{"existing action", dir, action{System: "app", Resource: "backup", Name: "run"}, "app backup run already exists, in app_backup_run_action.go"},
+		{"file in the way", dir, action{System: "app", Resource: "backup", Name: "verify"}, "file exists"},
+		{"bad name", dir, action{System: "help", Resource: "r", Name: "a"}, `system name "help" is reserved`},
+		{"not a project", t.TempDir(), action{System: "a", Resource: "b", Name: "c"}, "no registry.go in"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := newAction(tt.dir, tt.a)
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("err = %v, want %q", err, tt.want)
+			}
+		})
+	}
+	if read(t, dir, "app_backup_run_action.go") != stub || read(t, dir, "registry.go") != reg {
+		t.Error("a refused new changed the project")
+	}
+	if got := read(t, dir, "app_backup_verify_action.go"); got != "package main\n" {
+		t.Errorf("file in the way was overwritten: %q", got)
+	}
+
+	// "app backup-run x" and "app-backup run x" both map to appBackupRunX.
+	if _, err := newAction(dir, action{System: "app", Resource: "backup-run", Name: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := newAction(dir, action{System: "app-backup", Resource: "run", Name: "x"})
+	if err == nil || !strings.Contains(err.Error(), "same Go function name appBackupRunX") {
+		t.Errorf("Go name clash: err = %v", err)
+	}
+}
+
+func TestScanRejectsBadMarker(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "ops")
+	if err := initProject(dir, project{Tool: "ops", Module: "ops"}); err != nil {
+		t.Fatal(err)
+	}
+	for content, want := range map[string]string{
+		"package main\n\n" + marker + "app backup\n":      "should name a system, a resource and an action",
+		"package main\n\n" + marker + "help backup run\n": `system name "help" is reserved`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, "x.go"), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_, err := newAction(dir, action{System: "a", Resource: "b", Name: "c"})
+		if err == nil || !strings.Contains(err.Error(), "x.go: ") || !strings.Contains(err.Error(), want) {
+			t.Errorf("err = %v, want x.go and %q", err, want)
+		}
+	}
+}
+
+func read(t *testing.T, dir, name string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(dir, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}

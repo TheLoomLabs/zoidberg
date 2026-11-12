@@ -1,0 +1,416 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"errors"
+	"fmt"
+	"go/format"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"text/template"
+
+	"github.com/TheLoomLabs/zoidberg/cli"
+)
+
+const (
+	modulePath = "github.com/TheLoomLabs/zoidberg"
+	// goVersion is the go line of zoidberg's own go.mod, the oldest Go a new
+	// project can build with. A test keeps the two the same.
+	goVersion = "1.27.1"
+	registry  = "registry.go"
+	marker    = "// zoidberg:action "
+)
+
+// nameRE matches the names zoidberg gives commands: lower-case words joined
+// by hyphens, like "set-password". Each one maps to a unique Go name part.
+var nameRE = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
+
+// checkName rejects a name that isn't a plain command name, or that cli.New
+// reserves at this level.
+func checkName(kind, name string, reserved ...string) error {
+	if !nameRE.MatchString(name) {
+		return fmt.Errorf("%s name %q: use lower-case letters, digits and single hyphens, starting with a letter", kind, name)
+	}
+	if slices.Contains(reserved, name) {
+		return fmt.Errorf("%s name %q is reserved for a built-in command", kind, name)
+	}
+	return nil
+}
+
+// action is one action in a project, from its stub file's marker line.
+type action struct {
+	System, Resource, Name string
+	File                   string
+}
+
+func (a action) path() string { return a.System + " " + a.Resource + " " + a.Name }
+
+// Func is the stub's Go function: appBackupRun for app backup run.
+func (a action) Func() string {
+	var b strings.Builder
+	for i, part := range strings.FieldsFunc(a.path(), func(r rune) bool { return r == ' ' || r == '-' }) {
+		if i > 0 {
+			part = strings.ToUpper(part[:1]) + part[1:]
+		}
+		b.WriteString(part)
+	}
+	return b.String()
+}
+
+func checkAction(a action) error {
+	return errors.Join(
+		checkName("system", a.System, "help", "completion", "docs"),
+		checkName("resource", a.Resource, "config"),
+		checkName("action", a.Name),
+	)
+}
+
+// project is what init needs to know about a new tool.
+type project struct {
+	Tool, Module string
+	// Version is the zoidberg version to require, or "" to leave the choice
+	// to go mod tidy.
+	Version string
+	// Replace, when set, is a zoidberg checkout to build against instead of
+	// a published version.
+	Replace string
+}
+
+// initProject creates a new tool project in dir, which must be missing or
+// empty.
+func initProject(dir string, p project) error {
+	if err := checkName("tool", p.Tool); err != nil {
+		return err
+	}
+	if p.Module == "" || strings.ContainsAny(p.Module, " \t\n\"'`") {
+		return fmt.Errorf("module path %q: use a path such as example.com/%s", p.Module, p.Tool)
+	}
+	if p.Replace != "" {
+		abs, err := filepath.Abs(p.Replace)
+		if err != nil {
+			return err
+		}
+		if _, err := os.Stat(filepath.Join(abs, "cli", "cli.go")); err != nil {
+			return fmt.Errorf("%s is not a zoidberg checkout", p.Replace)
+		}
+		// A replaced module still needs a require; its version isn't used.
+		p.Replace, p.Version = abs, "v0.0.0"
+	}
+	switch entries, err := os.ReadDir(dir); {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
+		return err
+	case len(entries) > 0:
+		return fmt.Errorf("%s is not empty; choose a new directory", dir)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+
+	data := struct {
+		project
+		Go, Zoidberg string
+	}{p, goVersion, modulePath}
+	files := map[string]*template.Template{"go.mod": goModTmpl, "main.go": mainTmpl, "main_test.go": mainTestTmpl, "todo.go": todoTmpl}
+	for name, tmpl := range files {
+		if err := render(filepath.Join(dir, name), tmpl, data); err != nil {
+			return err
+		}
+	}
+	if err := writeRegistry(dir, nil); err != nil {
+		return err
+	}
+	// The docs of a tool with no actions yet, from the same generator the
+	// tool's own `docs` command uses.
+	var doc bytes.Buffer
+	root := cli.New(p.Tool)
+	root.SetOut(&doc)
+	root.SetArgs([]string{"docs"})
+	if err := root.Execute(); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, "DOCS.md"), doc.Bytes(), 0o644)
+}
+
+// newAction adds a stub action to the project in dir and rewrites its
+// registry. It returns the stub's file name.
+func newAction(dir string, a action) (string, error) {
+	if err := checkAction(a); err != nil {
+		return "", err
+	}
+	if _, err := os.Stat(filepath.Join(dir, registry)); err != nil {
+		return "", fmt.Errorf("no %s in %s; run zoidberg new inside a project made by zoidberg init", registry, dir)
+	}
+	actions, err := scan(dir)
+	if err != nil {
+		return "", err
+	}
+	a.File = strings.ReplaceAll(a.path(), " ", "_") + "_action.go"
+	for _, b := range actions {
+		switch {
+		case b.path() == a.path():
+			return "", fmt.Errorf("%s already exists, in %s", a.path(), b.File)
+		case b.Func() == a.Func():
+			return "", fmt.Errorf("%s and %s (in %s) would have the same Go function name %s; choose another name",
+				a.path(), b.path(), b.File, a.Func())
+		}
+	}
+
+	// Write the stub only if no file has its name, then the registry.
+	var src bytes.Buffer
+	if err := stubTmpl.Execute(&src, a); err != nil {
+		return "", err
+	}
+	out, err := format.Source(src.Bytes())
+	if err != nil {
+		return "", err
+	}
+	f, err := os.OpenFile(filepath.Join(dir, a.File), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return "", err
+	}
+	_, err = f.Write(out)
+	if err := errors.Join(err, f.Close()); err != nil {
+		return "", err
+	}
+	return a.File, writeRegistry(dir, append(actions, a))
+}
+
+// scan reads the marker line of every action file in dir.
+func scan(dir string) ([]action, error) {
+	files, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	if err != nil {
+		return nil, err
+	}
+	var actions []action
+	for _, file := range files {
+		if strings.HasSuffix(file, "_test.go") {
+			continue
+		}
+		f, err := os.Open(file)
+		if err != nil {
+			return nil, err
+		}
+		sc := bufio.NewScanner(f)
+		for sc.Scan() {
+			rest, ok := strings.CutPrefix(sc.Text(), marker)
+			if !ok {
+				continue
+			}
+			name := filepath.Base(file)
+			fields := strings.Fields(rest)
+			if len(fields) != 3 {
+				f.Close()
+				return nil, fmt.Errorf("%s: %q should name a system, a resource and an action", name, sc.Text())
+			}
+			a := action{System: fields[0], Resource: fields[1], Name: fields[2], File: name}
+			if err := checkAction(a); err != nil {
+				f.Close()
+				return nil, fmt.Errorf("%s: %w", name, err)
+			}
+			actions = append(actions, a)
+		}
+		err = errors.Join(sc.Err(), f.Close())
+		if err != nil {
+			return nil, err
+		}
+	}
+	return actions, nil
+}
+
+type resourceGroup struct {
+	System, Name string
+	Actions      []action
+}
+
+type systemGroup struct {
+	Name      string
+	Resources []*resourceGroup
+}
+
+// writeRegistry writes registry.go: every action, grouped into systems and
+// resources, in name order.
+func writeRegistry(dir string, actions []action) error {
+	slices.SortFunc(actions, func(a, b action) int { return strings.Compare(a.path(), b.path()) })
+	var systems []*systemGroup
+	for _, a := range actions {
+		if len(systems) == 0 || systems[len(systems)-1].Name != a.System {
+			systems = append(systems, &systemGroup{Name: a.System})
+		}
+		sys := systems[len(systems)-1]
+		if len(sys.Resources) == 0 || sys.Resources[len(sys.Resources)-1].Name != a.Resource {
+			sys.Resources = append(sys.Resources, &resourceGroup{System: a.System, Name: a.Resource})
+		}
+		res := sys.Resources[len(sys.Resources)-1]
+		res.Actions = append(res.Actions, a)
+	}
+	return render(filepath.Join(dir, registry), registryTmpl, systems)
+}
+
+// render executes tmpl and writes the result, gofmt'd when it is Go.
+func render(file string, tmpl *template.Template, data any) error {
+	var b bytes.Buffer
+	if err := tmpl.Execute(&b, data); err != nil {
+		return err
+	}
+	out := b.Bytes()
+	if strings.HasSuffix(file, ".go") {
+		var err error
+		if out, err = format.Source(out); err != nil {
+			return fmt.Errorf("format %s: %w", filepath.Base(file), err)
+		}
+	}
+	return os.WriteFile(file, out, 0o644)
+}
+
+var goModTmpl = template.Must(template.New("go.mod").Parse(`module {{.Module}}
+
+go {{.Go}}
+{{- if .Version}}
+
+require {{.Zoidberg}} {{.Version}}
+{{- end}}
+{{- if .Replace}}
+
+replace {{.Zoidberg}} => {{printf "%q" .Replace}}
+{{- end}}
+`))
+
+var mainTmpl = template.Must(template.New("main.go").Parse(`// Command {{.Tool}} runs its processes as commands:
+//
+//	{{.Tool}} <system> <resource> <action> [--dry-run] [--resume]
+//
+// Add an action with: zoidberg new <system> <resource> <action>
+package main
+
+import (
+	"os"
+
+	"{{.Zoidberg}}/cli"
+)
+
+const name = "{{.Tool}}"
+
+// descriptions holds the --help and DOCS.md text for systems, keyed by name
+// ("app"), and for resources, keyed by system and resource ("app backup").
+// zoidberg never edits this file.
+var descriptions = map[string]string{}
+
+func main() {
+	if err := cli.New(name, systems()...).Execute(); err != nil {
+		os.Exit(1)
+	}
+}
+`))
+
+var mainTestTmpl = template.Must(template.New("main_test.go").Parse(`package main
+
+import (
+	"io"
+	"testing"
+
+	"{{.Zoidberg}}/cli"
+)
+
+// TestDocs fails when DOCS.md no longer matches the code. To update it:
+// go run . docs > DOCS.md
+func TestDocs(t *testing.T) {
+	root := cli.New(name, systems()...)
+	root.SetOut(io.Discard)
+	root.SetErr(io.Discard) // the test reports the error
+	root.SetArgs([]string{"docs", "--check", "DOCS.md"})
+	if err := root.ExecuteContext(t.Context()); err != nil {
+		t.Error(err)
+	}
+}
+`))
+
+var todoTmpl = template.Must(template.New("todo.go").Parse(`package main
+
+import (
+	"context"
+	"fmt"
+
+	"{{.Zoidberg}}/engine"
+)
+
+// todo stands in for steps that aren't written yet. Its check never passes
+// and applying it fails, so an unfinished action can't succeed.
+func todo(action string) engine.Step { return todoStep{action} }
+
+type todoStep struct{ action string }
+
+func (todoStep) Name() string { return "todo" }
+
+func (todoStep) Check(context.Context, *engine.Env) (bool, error) { return false, nil }
+
+func (s todoStep) Apply(context.Context, *engine.Env) error {
+	return fmt.Errorf("%s is not implemented yet", s.action)
+}
+`))
+
+var stubTmpl = template.Must(template.New("stub").Parse(`package main
+
+import (
+	"` + modulePath + `/cli"
+	"` + modulePath + `/engine"
+)
+
+` + marker + `{{.System}} {{.Resource}} {{.Name}}
+
+// {{.Func}} is the {{.System}} {{.Resource}} {{.Name}} action. Replace the
+// todo step with the process's steps; each one's check runs before its apply.
+func {{.Func}}() cli.Action {
+	return cli.Action{
+		Name:  "{{.Name}}",
+		Short: "TODO: say what this action does",
+		Steps: []engine.Step{
+			todo("{{.System}} {{.Resource}} {{.Name}}"),
+		},
+	}
+}
+`))
+
+var registryTmpl = template.Must(template.New("registry.go").Parse(`// Code generated by zoidberg new. DO NOT EDIT.
+
+// zoidberg new rewrites this file from the "` + marker + `" lines in
+// this directory, so edits here are lost. To remove an action, delete its
+// file and its entry below.
+
+package main
+
+import "` + modulePath + `/cli"
+
+func systems() []cli.System {
+{{- if not .}}
+	return nil
+{{- else}}
+	return []cli.System{
+	{{- range .}}
+		{
+			Name:  "{{.Name}}",
+			Short: descriptions["{{.Name}}"],
+			Resources: []cli.Resource{
+			{{- range .Resources}}
+				{
+					Name:  "{{.Name}}",
+					Short: descriptions["{{.System}} {{.Name}}"],
+					Actions: []cli.Action{
+					{{- range .Actions}}
+						{{.Func}}(),
+					{{- end}}
+					},
+				},
+			{{- end}}
+			},
+		},
+	{{- end}}
+	}
+{{- end}}
+}
+`))
