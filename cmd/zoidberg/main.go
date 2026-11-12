@@ -54,11 +54,16 @@ func command() *cobra.Command {
 		Short: "Add a stub action to the tool in the current directory",
 		Args:  cobra.ExactArgs(3),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			file, err := newAction(".", action{System: args[0], Resource: args[1], Name: args[2]})
+			file, existing, err := newAction(".", action{System: args[0], Resource: args[1], Name: args[2]})
 			if err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "created %s and updated %s\nnext: write its steps, then update the docs: go run . docs > DOCS.md\n", file, registry)
+			if existing {
+				fmt.Fprintf(cmd.OutOrStdout(), "registered existing %s in %s\n", file, registry)
+			} else {
+				fmt.Fprintf(cmd.OutOrStdout(), "created %s and updated %s\n", file, registry)
+			}
+			fmt.Fprintln(cmd.OutOrStdout(), "next: write its steps, then update the docs: go run . docs > DOCS.md")
 			return nil
 		},
 	}

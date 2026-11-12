@@ -138,47 +138,66 @@ func initProject(dir string, p project) error {
 }
 
 // newAction adds a stub action to the project in dir and rewrites its
-// registry. It returns the stub's file name.
-func newAction(dir string, a action) (string, error) {
+// registry. It returns the stub's file name, and whether that file already
+// existed and was only missing from the registry.
+func newAction(dir string, a action) (string, bool, error) {
 	if err := checkAction(a); err != nil {
-		return "", err
+		return "", false, err
 	}
-	if _, err := os.Stat(filepath.Join(dir, registry)); err != nil {
-		return "", fmt.Errorf("no %s in %s; run zoidberg new inside a project made by zoidberg init", registry, dir)
+	reg, err := os.ReadFile(filepath.Join(dir, registry))
+	if err != nil {
+		return "", false, fmt.Errorf("no %s in %s; run zoidberg new inside a project made by zoidberg init", registry, dir)
 	}
 	actions, err := scan(dir)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	a.File = strings.ReplaceAll(a.path(), " ", "_") + "_action.go"
 	for _, b := range actions {
 		switch {
+		case b.path() == a.path() && bytes.Contains(reg, []byte("\t"+a.Func()+"(),")):
+			return "", false, fmt.Errorf("%s already exists, in %s", a.path(), b.File)
 		case b.path() == a.path():
-			return "", fmt.Errorf("%s already exists, in %s", a.path(), b.File)
+			// Its file was written but the registry wasn't, for example
+			// because another zoidberg new rewrote it at the same time.
+			return b.File, true, writeRegistry(dir, actions)
 		case b.Func() == a.Func():
-			return "", fmt.Errorf("%s and %s (in %s) would have the same Go function name %s; choose another name",
+			return "", false, fmt.Errorf("%s and %s (in %s) would have the same Go function name %s; choose another name",
 				a.path(), b.path(), b.File, a.Func())
 		}
 	}
 
-	// Write the stub only if no file has its name, then the registry.
+	// Write the stub only if no file has its name.
 	var src bytes.Buffer
 	if err := stubTmpl.Execute(&src, a); err != nil {
-		return "", err
+		return "", false, err
 	}
 	out, err := format.Source(src.Bytes())
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
-	f, err := os.OpenFile(filepath.Join(dir, a.File), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	stub := filepath.Join(dir, a.File)
+	f, err := os.OpenFile(stub, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	_, err = f.Write(out)
 	if err := errors.Join(err, f.Close()); err != nil {
-		return "", err
+		os.Remove(stub)
+		return "", false, err
 	}
-	return a.File, writeRegistry(dir, append(actions, a))
+
+	// Scan again, so the registry also gets actions that another zoidberg
+	// new added meanwhile. Without the registry the stub is useless: remove
+	// it, so running the same command again starts over.
+	if actions, err = scan(dir); err == nil {
+		err = writeRegistry(dir, actions)
+	}
+	if err != nil {
+		os.Remove(stub)
+		return "", false, err
+	}
+	return a.File, false, nil
 }
 
 // scan reads the marker line of every action file in dir.

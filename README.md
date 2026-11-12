@@ -115,7 +115,8 @@ demo over, delete that `publish` directory and the `zoidberg-demo` directory.
 
 `zoidberg init` creates a project for a new tool, and `zoidberg new` adds an action to it.
 Until zoidberg is published, install the command from a clone, and build new projects against
-that clone with `--replace`:
+that clone with `--replace`. It writes the clone's absolute path into the project's `go.mod`,
+so that `go.mod` is for local testing, not for sharing:
 
 ```sh
 git clone https://github.com/TheLoomLabs/zoidberg.git
@@ -155,7 +156,8 @@ The project has:
 - one `<system>_<resource>_<action>_action.go` per action, where you write its steps;
 - `registry.go`, which `zoidberg new` regenerates from the `// zoidberg:action` lines in the
   action files. Don't edit it: to remove an action, delete its file and its line in
-  `registry.go`;
+  `registry.go`. If an action's file exists but the registry lacks it, running the same
+  `zoidberg new` again registers it;
 - `todo.go`, the failing stand-in step;
 - `DOCS.md` and a test that fails when it no longer matches the code. After adding or
   changing actions, regenerate it with `go run . docs > DOCS.md`.

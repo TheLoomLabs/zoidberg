@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -146,15 +148,15 @@ func TestNewAction(t *testing.T) {
 	if err := initProject(dir, project{Tool: "ops", Module: "ops"}); err != nil {
 		t.Fatal(err)
 	}
-	add := func(s, r, a string) (string, error) {
-		return newAction(dir, action{System: s, Resource: r, Name: a})
+	addTo := func(s, r, a string) (string, error) {
+		return add(dir, action{System: s, Resource: r, Name: a})
 	}
 	for _, a := range [][3]string{{"db", "dump", "create"}, {"app", "backup", "run"}, {"app", "backup", "verify"}, {"app", "logs", "rotate"}} {
-		if _, err := add(a[0], a[1], a[2]); err != nil {
+		if _, err := addTo(a[0], a[1], a[2]); err != nil {
 			t.Fatal(err)
 		}
 	}
-	file, err := add("app", "set-up", "now")
+	file, err := addTo("app", "set-up", "now")
 	if err != nil || file != "app_set-up_now_action.go" {
 		t.Fatalf("file = %q, %v", file, err)
 	}
@@ -185,7 +187,7 @@ func TestNewAction(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "registry.go"), []byte("hand edit"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := add("app", "logs", "ship"); err != nil {
+	if _, err := addTo("app", "logs", "ship"); err != nil {
 		t.Fatal(err)
 	}
 	if reg := read(t, dir, "registry.go"); !strings.Contains(reg, "appLogsShip()") || !strings.Contains(reg, "dbDumpCreate()") {
@@ -198,7 +200,7 @@ func TestNewActionRefuses(t *testing.T) {
 	if err := initProject(dir, project{Tool: "ops", Module: "ops"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := newAction(dir, action{System: "app", Resource: "backup", Name: "run"}); err != nil {
+	if _, err := add(dir, action{System: "app", Resource: "backup", Name: "run"}); err != nil {
 		t.Fatal(err)
 	}
 	// A file in the way, without a marker line.
@@ -222,7 +224,7 @@ func TestNewActionRefuses(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := newAction(tt.dir, tt.a)
+			_, err := add(tt.dir, tt.a)
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Errorf("err = %v, want %q", err, tt.want)
 			}
@@ -236,10 +238,10 @@ func TestNewActionRefuses(t *testing.T) {
 	}
 
 	// "app backup-run x" and "app-backup run x" both map to appBackupRunX.
-	if _, err := newAction(dir, action{System: "app", Resource: "backup-run", Name: "x"}); err != nil {
+	if _, err := add(dir, action{System: "app", Resource: "backup-run", Name: "x"}); err != nil {
 		t.Fatal(err)
 	}
-	_, err := newAction(dir, action{System: "app-backup", Resource: "run", Name: "x"})
+	_, err := add(dir, action{System: "app-backup", Resource: "run", Name: "x"})
 	if err == nil || !strings.Contains(err.Error(), "same Go function name appBackupRunX") {
 		t.Errorf("Go name clash: err = %v", err)
 	}
@@ -257,10 +259,89 @@ func TestScanRejectsBadMarker(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, "x.go"), []byte(content), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		_, err := newAction(dir, action{System: "a", Resource: "b", Name: "c"})
+		_, err := add(dir, action{System: "a", Resource: "b", Name: "c"})
 		if err == nil || !strings.Contains(err.Error(), "x.go: ") || !strings.Contains(err.Error(), want) {
 			t.Errorf("err = %v, want x.go and %q", err, want)
 		}
+	}
+}
+
+// add is newAction for tests that don't care whether the file existed.
+func add(dir string, a action) (string, error) {
+	file, _, err := newAction(dir, a)
+	return file, err
+}
+
+// TestNewRegistersExisting covers an action file the registry lacks, as when
+// two zoidberg new runs rewrite the registry at once.
+func TestNewRegistersExisting(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "ops")
+	if err := initProject(dir, project{Tool: "ops", Module: "ops"}); err != nil {
+		t.Fatal(err)
+	}
+	a := action{System: "app", Resource: "backup", Name: "run"}
+	if _, err := add(dir, a); err != nil {
+		t.Fatal(err)
+	}
+	stub := read(t, dir, "app_backup_run_action.go")
+	if err := writeRegistry(dir, nil); err != nil { // lose it from the registry
+		t.Fatal(err)
+	}
+
+	file, existing, err := newAction(dir, a)
+	if err != nil || !existing || file != "app_backup_run_action.go" {
+		t.Fatalf("newAction = %q, %v, %v; want the existing file", file, existing, err)
+	}
+	if reg := read(t, dir, "registry.go"); !strings.Contains(reg, "appBackupRun(),") {
+		t.Errorf("registry:\n%s", reg)
+	}
+	if read(t, dir, "app_backup_run_action.go") != stub {
+		t.Error("the existing file changed")
+	}
+	// Now it is registered, so the same command refuses.
+	if _, err := add(dir, a); err == nil || !strings.Contains(err.Error(), "already exists") {
+		t.Errorf("err = %v, want already exists", err)
+	}
+	// A registered action whose Go name ends another's isn't mistaken for it.
+	if _, err := add(dir, action{System: "myapp", Resource: "backup", Name: "run"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeRegistry(dir, []action{{System: "myapp", Resource: "backup", Name: "run"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, existing, err := newAction(dir, a); err != nil || !existing {
+		t.Errorf("with only myapp registered: existing = %v, err = %v", existing, err)
+	}
+}
+
+func TestNewRemovesStubWhenRegistryFails(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root can write a read-only file")
+	}
+	dir := filepath.Join(t.TempDir(), "ops")
+	if err := initProject(dir, project{Tool: "ops", Module: "ops"}); err != nil {
+		t.Fatal(err)
+	}
+	reg := filepath.Join(dir, "registry.go")
+	if err := os.Chmod(reg, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	a := action{System: "app", Resource: "backup", Name: "run"}
+	if _, err := add(dir, a); err == nil {
+		t.Fatal("new succeeded with a read-only registry")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "app_backup_run_action.go")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("stub left behind: %v", err)
+	}
+	// Once the registry is writable, the same command works.
+	if err := os.Chmod(reg, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := add(dir, a); err != nil {
+		t.Errorf("retry: %v", err)
+	}
+	if !strings.Contains(read(t, dir, "registry.go"), "appBackupRun(),") {
+		t.Error("retry didn't register the action")
 	}
 }
 
