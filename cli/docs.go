@@ -55,7 +55,7 @@ func markdown(tool string, systems []System) string {
 	p("Every action checks each step before changing anything. Every action takes `--dry-run` "+
 		"(alias `--explain`) to show the plan without changing anything, and `--resume` to continue "+
 		"a failed run. `--state-dir` sets where run state and audit logs go "+
-		"(default `$XDG_STATE_HOME/%s`).\n\n", tool)
+		"(default `$XDG_STATE_HOME/%s`, or `~/.local/state/%s` when that is unset).\n\n", tool, tool)
 
 	for _, sys := range systems {
 		p("## %s\n\n", sys.Name)
@@ -139,9 +139,11 @@ func code(s string) string {
 }
 
 // firstDiff returns the first line (from 1) where a and b differ, with each
-// side's line quoted, or "end of file" where one side has ended.
+// side's line quoted, or "end of file" where one side has ended. When only
+// the final newline differs, it says which side has one.
 func firstDiff(a, b string) (int, string, string) {
-	al, bl := strings.Split(a, "\n"), strings.Split(b, "\n")
+	al := strings.Split(strings.TrimSuffix(a, "\n"), "\n")
+	bl := strings.Split(strings.TrimSuffix(b, "\n"), "\n")
 	show := func(lines []string, i int) string {
 		if i < len(lines) {
 			return fmt.Sprintf("%q", lines[i])
@@ -153,5 +155,11 @@ func firstDiff(a, b string) (int, string, string) {
 			return i + 1, x, y
 		}
 	}
-	return 0, "", "" // a == b
+	newline := func(s string) string {
+		if strings.HasSuffix(s, "\n") {
+			return "a final newline"
+		}
+		return "no final newline"
+	}
+	return len(al), newline(a), newline(b)
 }
