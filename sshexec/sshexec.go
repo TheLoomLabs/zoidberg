@@ -77,6 +77,10 @@ const maxOutput = 1 << 20
 //
 // The command and the remote stderr appear in errors, and so in the audit
 // log: don't put secrets in commands.
+//
+// Runs may share a Client across goroutines. A Run cancelled while the
+// server doesn't answer gives up the shared connection, which ends the
+// other runs on it too.
 type Client struct {
 	// Addr is host or host:port; the port defaults to 22.
 	Addr string
@@ -84,7 +88,9 @@ type Client struct {
 	// KnownHosts is the known_hosts file to check host keys against.
 	// Empty means ~/.ssh/known_hosts.
 	KnownHosts string
-	// KeyFile is a private key to offer after the agent's keys.
+	// KeyFile is a private key to offer after the agent's keys. Servers
+	// allow a few attempts (OpenSSH: 6), so an agent holding many other
+	// keys can use them up before KeyFile is offered.
 	KeyFile string
 	// PassphraseRef is a secret reference for KeyFile's passphrase. It is
 	// resolved only if the key is encrypted and the server accepts it.
