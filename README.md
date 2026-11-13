@@ -61,7 +61,7 @@ a hash of the values; its `state.json` records the values.
 
 ## Quick start
 
-You need Go 1.27.1 or later and a Unix-like OS (Linux or macOS).
+You need Go 1.27.4 or later and a Unix-like OS (Linux or macOS).
 
 ```sh
 git clone https://github.com/TheLoomLabs/zoidberg.git
