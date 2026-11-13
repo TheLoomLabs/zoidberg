@@ -437,3 +437,21 @@ func TestAllowedChangeIsRecorded(t *testing.T) {
 		t.Fatalf("resume after an allowed change: %v", err)
 	}
 }
+
+// An error or a param with bytes that aren't valid UTF-8 still gets its
+// audit line, with U+FFFD in their place.
+func TestAuditKeepsInvalidUTF8(t *testing.T) {
+	r := runner(t, &fakeStep{name: "s", applyErr: &os.PathError{Op: "open", Path: "bad\xffname", Err: os.ErrNotExist}})
+	r.Params = map[string]string{"file": "x\xfey"}
+	err := r.Run(t.Context(), &Env{})
+	if err == nil || strings.Contains(err.Error(), "jsontext") {
+		t.Fatalf("err = %v, want only the step's error", err)
+	}
+	recs := wantResults(t, r, Failed)
+	if !strings.Contains(recs[0].Error, "bad\ufffdname") || recs[0].Params["file"] != "x\ufffdy" {
+		t.Errorf("audit record: %+v", recs[0])
+	}
+	if !strings.Contains(readFile(t, r.StatePath), "x\ufffdy") {
+		t.Errorf("state: %s", readFile(t, r.StatePath))
+	}
+}

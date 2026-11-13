@@ -36,6 +36,7 @@ import (
 	"unicode/utf8"
 	"uuid"
 
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 )
 
@@ -260,7 +261,10 @@ func (r *Runner) Run(ctx context.Context, env *Env) error {
 		if stepErr != nil {
 			rec.Error = stepErr.Error()
 		}
-		line, err := json.Marshal(rec, json.Deterministic(true))
+		// An error or a param can hold bytes that aren't valid UTF-8, such
+		// as a Linux file name; the line is written with U+FFFD in their
+		// place rather than lost.
+		line, err := json.Marshal(rec, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
 		if err != nil {
 			return err
 		}
@@ -423,7 +427,10 @@ func loadState(path string) (state, error) {
 // returned nil means the new state is on disk.
 func saveState(path string, st state) error {
 	st.Saved = saveOutputs(st.Outputs)
-	data, err := json.Marshal(st, json.Deterministic(true))
+	// Outputs are already encoded to round-trip. Params are recorded for
+	// people only (a resume uses its own), so bytes in them that aren't valid
+	// UTF-8 are written as U+FFFD rather than failing the save.
+	data, err := json.Marshal(st, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
 	if err != nil {
 		return err
 	}
