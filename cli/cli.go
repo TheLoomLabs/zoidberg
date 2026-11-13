@@ -163,6 +163,9 @@ func actionCmd(tool string, stateDir *string, path []string, act Action) *cobra.
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			name := strings.Join(path, " ")
+			if allowChanged && !resume {
+				return errors.New("--allow-changed only applies with --resume")
+			}
 			values := make(Values, len(act.Params))
 			for _, p := range act.Params {
 				values[p.Name] = *flagValues[p.Name]
@@ -226,7 +229,9 @@ func actionCmd(tool string, stateDir *string, path []string, act Action) *cobra.
 			case errors.Is(err, engine.ErrNoPreviousRun):
 				return fmt.Errorf("no previous run to resume for %s; run without --resume", name)
 			case errors.Is(err, engine.ErrChanged):
-				return fmt.Errorf("the steps of %s changed since its last run started (%w); run without --resume to start over, or add --allow-changed to continue anyway", name, err)
+				changed, _ := errors.AsType[*engine.ChangedError](err)
+				return fmt.Errorf("the steps of %s changed since its last run started (fingerprint %s, now %s); run without --resume to start over, or add --allow-changed to continue anyway",
+					name, changed.Started, changed.Now)
 			case errors.Is(err, engine.ErrLocked):
 				return fmt.Errorf("another run of %s is in progress; try again when it finishes", name)
 			}

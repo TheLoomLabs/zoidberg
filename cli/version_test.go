@@ -24,8 +24,13 @@ func TestResumeRefusesChangedProcess(t *testing.T) {
 	broken.applyErr = nil
 
 	out, err := run(t, dir, versioned("2", broken), "db", "users", "drop", "--resume")
-	if err == nil || !strings.Contains(err.Error(), "changed since its last run started") || !strings.Contains(err.Error(), "--allow-changed") {
+	if err == nil || !strings.Contains(err.Error(), "changed since its last run started (fingerprint ") ||
+		!strings.Contains(err.Error(), "--allow-changed") || strings.Contains(err.Error(), "the process changed") {
 		t.Fatalf("err = %v\n%s", err, out)
+	}
+	if _, err := run(t, dir, versioned("2", broken), "db", "users", "drop", "--allow-changed"); err == nil ||
+		!strings.Contains(err.Error(), "only applies with --resume") {
+		t.Errorf("--allow-changed without --resume: err = %v", err)
 	}
 	if out, err := run(t, dir, versioned("2", broken), "db", "users", "drop", "--resume", "--allow-changed"); err != nil {
 		t.Fatalf("%v\n%s", err, out)

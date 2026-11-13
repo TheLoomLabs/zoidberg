@@ -217,8 +217,9 @@ func TestResumeAfterProcessChange(t *testing.T) {
 			change(r)
 			r.Resume = true
 			err := r.Run(t.Context(), &Env{})
-			if !errors.Is(err, ErrChanged) {
-				t.Fatalf("err = %v, want ErrChanged", err)
+			changed, ok := errors.AsType[*ChangedError](err)
+			if !ok || !errors.Is(err, ErrChanged) || changed.Started == changed.Now || changed.Started == "" {
+				t.Fatalf("err = %v, want a *ChangedError with both fingerprints", err)
 			}
 			if first.checks != 1 {
 				t.Error("a refused resume checked a step")

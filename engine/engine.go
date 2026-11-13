@@ -214,7 +214,7 @@ func (r *Runner) Run(ctx context.Context, env *Env) error {
 		case loaded.Process == "":
 			fmt.Fprintf(prompt, "warning: the run being resumed didn't record its process, so changes to its steps can't be detected\n")
 		case loaded.Process != process && !r.AllowChanged:
-			return fmt.Errorf("%w (fingerprint %s, now %s)", ErrChanged, loaded.Process, process)
+			return &ChangedError{Started: loaded.Process, Now: process}
 		case loaded.Process != process:
 			fmt.Fprintf(prompt, "warning: the process changed since the run started (fingerprint %s, now %s); resuming anyway\n", loaded.Process, process)
 		}

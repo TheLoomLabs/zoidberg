@@ -12,8 +12,19 @@ import (
 var ErrNoOutput = errors.New("output not set")
 
 // ErrChanged means Resume found that the action's steps or Version changed
-// since the run started. Options.AllowChanged resumes anyway.
+// since the run started. Options.AllowChanged resumes anyway. The error
+// Run returns is a *ChangedError.
 var ErrChanged = errors.New("the process changed since the run started")
+
+// ChangedError is ErrChanged with the fingerprint that started the run and
+// the current one.
+type ChangedError struct{ Started, Now string }
+
+func (e *ChangedError) Error() string {
+	return fmt.Sprintf("%v (fingerprint %s, now %s)", ErrChanged, e.Started, e.Now)
+}
+
+func (e *ChangedError) Is(target error) bool { return target == ErrChanged }
 
 // SetOutput saves value as the running step's output key, for later steps
 // to read with Output. Outputs are kept in the state file with the step's
@@ -26,7 +37,8 @@ var ErrChanged = errors.New("the process changed since the run started")
 // A Check that finds the step done should set the step's outputs too, from
 // what is already there: a fresh run skips the step after its Check, and
 // later steps still need the outputs. In a dry run, only outputs that
-// Checks set exist.
+// Checks set exist. A gate's plan may run a Check before its step's turn,
+// so a Check should only set outputs from what already exists.
 func (e *Env) SetOutput(key, value string) {
 	if e.outputs == nil {
 		e.outputs = map[string]map[string]string{}
