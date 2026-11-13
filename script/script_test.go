@@ -324,8 +324,8 @@ head -c %d /dev/zero | tr '\0' a >&2; printf 'SECRETVALUE42' >&2; exit 0`, limit
 		}
 		for name, text := range map[string]string{"stdout": out.String(), "stderr": prompt.String()} {
 			// Ending in "a[redacted]" means no start of the secret is shown.
-			if !strings.HasSuffix(text, "a[redacted]") {
-				t.Errorf("k=%d %s ends %q", k, name, text[len(text)-20:])
+			if !strings.HasSuffix(text, "a[redacted]\n[output cut at 1 MiB]\n") {
+				t.Errorf("k=%d %s ends %q", k, name, text[len(text)-50:])
 			}
 		}
 	}

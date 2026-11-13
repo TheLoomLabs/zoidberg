@@ -125,8 +125,8 @@ func (s *Step) run(ctx context.Context, env *engine.Env, phase string) (int, err
 	stdout, stderr, err := s.executor().RunEnv(ctx, vars, s.Path, append(slices.Clone(s.Args), phase)...)
 	// Output at the limit was cut there, maybe through a secret.
 	forms := redact.Forms(secrets)
-	shownOut := redact.TextCut(string(stdout), forms, len(stdout) >= limit.Max)
-	shownErr := redact.TextCut(string(stderr), forms, len(stderr) >= limit.Max)
+	shownOut := shown(stdout, forms)
+	shownErr := shown(stderr, forms)
 	if env != nil {
 		// stdout to the run's output, stderr to the operator (stderr in the
 		// cli), as when the script runs in a terminal.
@@ -167,6 +167,15 @@ func (s *Step) run(ctx context.Context, env *engine.Env, phase string) (int, err
 		return 0, fmt.Errorf("%s %s: %w", s.Path, phase, err)
 	}
 	return code, nil
+}
+
+// shown is what may be shown of a script's stdout or stderr: redacted, and
+// saying so when it was cut at the limit, maybe through a secret.
+func shown(b []byte, forms []string) string {
+	if len(b) < limit.Max {
+		return redact.Text(string(b), forms)
+	}
+	return redact.TextCut(string(b), forms, true) + "\n[output cut at 1 MiB]\n"
 }
 
 // environ returns the variables for the script and the secret values in
