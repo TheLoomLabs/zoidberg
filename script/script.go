@@ -55,6 +55,7 @@ import (
 	"strings"
 
 	"github.com/TheLoomLabs/zoidberg/engine"
+	"github.com/TheLoomLabs/zoidberg/internal/limit"
 	"github.com/TheLoomLabs/zoidberg/internal/redact"
 	"github.com/TheLoomLabs/zoidberg/secret"
 	"github.com/TheLoomLabs/zoidberg/shell"
@@ -122,15 +123,18 @@ func (s *Step) run(ctx context.Context, env *engine.Env, phase string) (int, err
 	vars = append(vars, "ZOIDBERG_OUTPUT_FILE="+f.Name())
 
 	stdout, stderr, err := s.executor().RunEnv(ctx, vars, s.Path, append(slices.Clone(s.Args), phase)...)
+	// Output at the limit was cut there, maybe through a secret.
 	forms := redact.Forms(secrets)
+	shownOut := redact.TextCut(string(stdout), forms, len(stdout) >= limit.Max)
+	shownErr := redact.TextCut(string(stderr), forms, len(stderr) >= limit.Max)
 	if env != nil {
 		// stdout to the run's output, stderr to the operator (stderr in the
 		// cli), as when the script runs in a terminal.
 		if env.Out != nil {
-			io.WriteString(env.Out, redact.Text(string(stdout), forms))
+			io.WriteString(env.Out, shownOut)
 		}
 		if w := cmp.Or[io.Writer](env.Prompt, env.Out); w != nil {
-			io.WriteString(w, redact.Text(string(stderr), forms))
+			io.WriteString(w, shownErr)
 		}
 	}
 
@@ -145,7 +149,7 @@ func (s *Step) run(ctx context.Context, env *engine.Env, phase string) (int, err
 	case code == 1 && phase == "check":
 	case code != 0:
 		msg := fmt.Sprintf("%s %s: %s", s.Path, phase, how)
-		if e := strings.TrimSpace(redact.Text(string(stderr), forms)); e != "" {
+		if e := strings.TrimSpace(shownErr); e != "" {
 			if len(e) > maxErrorText {
 				// The error goes into the audit log: keep its end, which
 				// usually says what went wrong.
@@ -184,6 +188,14 @@ func (s *Step) environ(ctx context.Context, env *engine.Env) ([]string, []string
 	}
 	for step, kv := range env.Outputs() {
 		for key, value := range kv {
+			// Any step can set an output; a script gets it as an environment
+			// variable, which can't hold NUL and, on Linux, 128 KiB.
+			switch {
+			case strings.ContainsRune(key, 0) || strings.ContainsRune(value, 0):
+				return nil, nil, fmt.Errorf("output %q of step %q holds a NUL byte, which a script can't get", key, step)
+			case len(value) > maxValue:
+				return nil, nil, fmt.Errorf("output %q of step %q is longer than %d bytes, which a script can't get", key, step, maxValue)
+			}
 			if err := add("ZOIDBERG_OUTPUT_"+envName(step)+"_"+envName(key), value, fmt.Sprintf("output %q of step %q", key, step)); err != nil {
 				return nil, nil, err
 			}

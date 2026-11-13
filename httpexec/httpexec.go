@@ -243,19 +243,9 @@ func (s *Step) resolver() secret.Resolver {
 // [redacted], and also a secret form cut off at the end when the read
 // stopped at its limit; then it keeps at most max bytes.
 func visible(body []byte, forms []string, max int) string {
-	s := redact.Text(string(body), forms)
-	if len(forms) > 0 && len(body) >= maxBody+len(forms[0]) {
-		// The read stopped at its limit, maybe inside a secret.
-	cut:
-		for _, f := range forms {
-			for n := len(f) - 1; n > 0; n-- {
-				if strings.HasSuffix(s, f[:n]) {
-					s = s[:len(s)-n] + "[redacted]"
-					break cut
-				}
-			}
-		}
-	}
+	// The read stops at maxBody plus the longest form, so a secret inside
+	// the first maxBody bytes is whole; past that, it may be cut.
+	s := redact.TextCut(string(body), forms, len(forms) > 0 && len(body) >= maxBody+len(forms[0]))
 	s = strings.TrimSpace(s)
 	if len(s) > max {
 		s = s[:max] + "..."

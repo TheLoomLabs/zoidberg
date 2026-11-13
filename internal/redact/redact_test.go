@@ -12,3 +12,16 @@ func TestText(t *testing.T) {
 		t.Errorf("Text without forms = %q", got)
 	}
 }
+
+func TestTextCut(t *testing.T) {
+	forms := Forms([]string{"SECRETVALUE42"})
+	if got := TextCut("aaaSECRE", forms, true); got != "aaa[redacted]" {
+		t.Errorf("cut = %q", got)
+	}
+	if got := TextCut("aaaSECRE", forms, false); got != "aaaSECRE" {
+		t.Errorf("not cut = %q", got)
+	}
+	if got := TextCut("a SECRETVALUE42 b", forms, true); got != "a [redacted] b" {
+		t.Errorf("whole = %q", got)
+	}
+}

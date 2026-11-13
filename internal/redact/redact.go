@@ -54,6 +54,25 @@ func Text(s string, forms []string) string {
 	return s
 }
 
+// TextCut is Text for text that was cut off at the end, such as output
+// kept only up to a limit: a secret the cut went through is no longer whole,
+// so when cut is true, the start of a form at the very end is replaced by
+// [redacted] too.
+func TextCut(s string, forms []string, cut bool) string {
+	s = Text(s, forms)
+	if !cut {
+		return s
+	}
+	for _, f := range forms { // longest first, so the longest start is taken
+		for n := len(f) - 1; n > 0; n-- {
+			if strings.HasSuffix(s, f[:n]) {
+				return s[:len(s)-n] + "[redacted]"
+			}
+		}
+	}
+	return s
+}
+
 // StripControl removes terminal control characters other than newline and
 // tab.
 func StripControl(s string) string {

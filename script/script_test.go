@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/TheLoomLabs/zoidberg/engine"
+	"github.com/TheLoomLabs/zoidberg/internal/limit"
 	"github.com/TheLoomLabs/zoidberg/secret"
 	"github.com/TheLoomLabs/zoidberg/shell"
 )
@@ -305,4 +307,44 @@ func TestKilledBySignal(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "check: killed by signal killed") {
 		t.Errorf("err = %v", err)
 	}
+}
+
+// Output kept only up to the limit can end inside a secret; the part
+// before the cut is redacted too.
+func TestSecretCutByLimitRedacted(t *testing.T) {
+	for _, k := range []int{1, 5, 12} { // bytes of the secret before the cut
+		path := writeScript(t, fmt.Sprintf(`head -c %d /dev/zero | tr '\0' a; printf 'SECRETVALUE42'
+head -c %d /dev/zero | tr '\0' a >&2; printf 'SECRETVALUE42' >&2; exit 0`, limit.Max-k, limit.Max-k))
+		s := &Step{StepName: "s", Path: path,
+			Secrets:  map[string]string{"API_TOKEN": "env:TOKEN"},
+			Resolver: secret.Fake{"env:TOKEN": "SECRETVALUE42"}}
+		var out, prompt bytes.Buffer
+		if _, err := s.Check(t.Context(), &engine.Env{Out: &out, Prompt: &prompt}); err != nil {
+			t.Fatal(err)
+		}
+		for name, text := range map[string]string{"stdout": out.String(), "stderr": prompt.String()} {
+			// Ending in "a[redacted]" means no start of the secret is shown.
+			if !strings.HasSuffix(text, "a[redacted]") {
+				t.Errorf("k=%d %s ends %q", k, name, text[len(text)-20:])
+			}
+		}
+	}
+}
+
+// An output that a Go step set with a NUL byte fails the script step that
+// would get it, naming the output.
+func TestGoOutputWithNULNamed(t *testing.T) {
+	_, err := run(t, nil, nulStep{}, &Step{StepName: "s", Path: "/bin/true", Exec: &shell.Fake{}})
+	if err == nil || !strings.Contains(err.Error(), `output "k" of step "go" holds a NUL byte, which a script can't get`) {
+		t.Errorf("err = %v", err)
+	}
+}
+
+type nulStep struct{}
+
+func (nulStep) Name() string                                     { return "go" }
+func (nulStep) Check(context.Context, *engine.Env) (bool, error) { return false, nil }
+func (nulStep) Apply(_ context.Context, env *engine.Env) error {
+	env.SetOutput("k", "a\x00b")
+	return nil
 }
