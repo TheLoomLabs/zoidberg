@@ -41,6 +41,10 @@ The idea comes from Maximos Nikiforakis's post
   action's command line, parameters and steps, taken from the code and never from config or
   the environment. `<tool> docs --check DOCS.md` fails when a committed copy is out of date,
   so a test can keep it current. See [`examples/postgres/DOCS.md`](examples/postgres/DOCS.md).
+- **Secret references.** `secret.Local` resolves `env:NAME`, `keychain:service/account`
+  (macOS Keychain) and `op://vault/item/field` (1Password CLI) to the secret they name. Resolve
+  them in a step's `Check` or `Apply`, so `docs`, `--help` and `config show` never prompt for
+  Keychain or 1Password access, and keep the value out of errors, output and state.
 
 State and the audit log live in `<state-dir>/<system>/<resource>/<action>/` as `state.json`
 and `audit.jsonl`. The state directory defaults to `$XDG_STATE_HOME/<tool>`, or
@@ -332,6 +336,20 @@ applied     create-user
 applied     grant-role
 ```
 
+`PGOPS_DSN` and `PGOPS_PASSWORD` can each hold a secret reference instead of the value. A
+value that starts with `env:`, `keychain:` or `op://` is resolved when a step needs it; any
+other value is used as it is. To keep a new user's password in the macOS Keychain, store it
+once, with Keychain Access or with `security add-generic-password -s pgops -a alice -w`
+(`-w` given last makes `security` ask for the password), then refer to it:
+
+```sh
+export PGOPS_PASSWORD=keychain:pgops/alice
+./pgops postgres user create --name alice --role app
+```
+
+`config show` prints a reference, not the secret, and only the step that creates the user
+reads the password.
+
 Enable an extension in the connected database, and see that running an action again
 changes nothing:
 
@@ -391,16 +409,18 @@ go test -tags integration ./...
   one second after its command exits, and the process keeps running. Its output pipes are
   closed at that point, so a leftover process that writes to stdout or stderr is killed by
   SIGPIPE. Redirect a service's output, for example to a log file.
-- **No secrets yet.** `Config` is for non-secret settings only.
+- **Secrets.** `Config` is for non-secret settings only; resolve secrets from references in
+  steps. `op://` references need the 1Password CLI (`op`), and have only been tested against
+  a stand-in for it so far.
 
 ## Status
 
 The first two milestones are done: the step engine, the command tree, dry-run, resume,
 locking, the audit log, the shell and SQL executors, action parameters, and the PostgreSQL
-example. Generated documentation and the `zoidberg` command that starts new tools are done
-too. Next, roughly in order:
+example. Generated documentation, the `zoidberg` command that starts new tools, and secret
+references are done too. Next, roughly in order:
 
-- more executors (SSH, HTTP) and secrets resolved at run time;
+- more executors (SSH, HTTP);
 - release builds.
 
 The API may still change before the first release.

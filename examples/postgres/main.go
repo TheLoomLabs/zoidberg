@@ -12,6 +12,12 @@
 // PGOPS_PASSWORD. Neither is ever a flag: flags end up in shell history, and
 // parameter values are written to the audit log. The password itself never
 // reaches the server either: pgops sends a SCRAM-SHA-256 verifier.
+//
+// Either variable may hold a secret reference instead of the value: one that
+// starts with env:, keychain: or op:// is resolved when a step needs it, for
+// example PGOPS_PASSWORD=keychain:pgops/new-user. Any other value is used as
+// it is. A value that starts with one of those prefixes literally can be
+// passed through env:, for example PGOPS_PASSWORD=env:MY_PASSWORD.
 package main
 
 import (
@@ -26,6 +32,7 @@ import (
 
 	"github.com/TheLoomLabs/zoidberg/cli"
 	"github.com/TheLoomLabs/zoidberg/engine"
+	"github.com/TheLoomLabs/zoidberg/secret"
 	"github.com/TheLoomLabs/zoidberg/sqlexec"
 )
 
@@ -36,18 +43,36 @@ const (
 
 func main() {
 	connect := func(dsn string) (sqlexec.Executor, error) { return sqlexec.Open(dsn) }
-	if err := newTool(os.Getenv, connect).Execute(); err != nil {
+	if err := newTool(os.Getenv, &secret.Local{}, connect).Execute(); err != nil {
 		os.Exit(1)
 	}
 }
 
-// newTool builds the pgops command tree. getenv and connect are parameters so
-// tests can supply their own environment and database.
-func newTool(getenv func(string) string, connect func(dsn string) (sqlexec.Executor, error)) *cobra.Command {
+// newTool builds the pgops command tree. getenv, secrets and connect are
+// parameters so tests can supply their own environment, secrets and
+// database.
+func newTool(getenv func(string) string, secrets secret.Resolver, connect func(dsn string) (sqlexec.Executor, error)) *cobra.Command {
+	// setting reads a variable, resolving it when it is a secret reference.
+	// Only steps call it, so `config show`, `docs` and --help never resolve
+	// a reference or prompt for Keychain or 1Password access.
+	setting := func(ctx context.Context, name string) (string, error) {
+		value := getenv(name)
+		if !secret.IsRef(value) {
+			return value, nil
+		}
+		value, err := secrets.Resolve(ctx, value)
+		if err != nil {
+			return "", fmt.Errorf("%s: %w", name, err)
+		}
+		return value, nil
+	}
 	// db opens the connection. Steps call it through connectOnUse, so
 	// `config show`, `docs` and --help work without a server or PGOPS_DSN.
-	db := func() (sqlexec.Executor, error) {
-		dsn := getenv(dsnEnv)
+	db := func(ctx context.Context) (sqlexec.Executor, error) {
+		dsn, err := setting(ctx, dsnEnv)
+		if err != nil {
+			return nil, err
+		}
 		if dsn == "" {
 			return nil, fmt.Errorf("set %s to the server's connection string", dsnEnv)
 		}
@@ -107,7 +132,7 @@ func newTool(getenv func(string) string, connect func(dsn string) (sqlexec.Execu
 							&requireRole{exec: exec, role: role},
 							// Two steps with their own checks, so a failure after the
 							// user exists resumes at the grant.
-							&createUser{exec: exec, user: user, password: func() string { return getenv(passwordEnv) }},
+							&createUser{exec: exec, user: user, password: func(ctx context.Context) (string, error) { return setting(ctx, passwordEnv) }},
 							&sqlexec.Step{
 								StepName: "grant-role",
 								CheckQuery: sqlexec.Query{SQL: `SELECT 1 FROM pg_auth_members m
@@ -153,16 +178,26 @@ func newTool(getenv func(string) string, connect func(dsn string) (sqlexec.Execu
 // connectOnUse returns an Executor that calls open the first time a step
 // uses it. Build stays free of side effects, as cli requires, and a missing
 // or invalid PGOPS_DSN fails the first step instead.
-func connectOnUse(open func() (sqlexec.Executor, error)) sqlexec.Executor {
-	return &lazyDB{open: sync.OnceValues(open)}
+func connectOnUse(open func(context.Context) (sqlexec.Executor, error)) sqlexec.Executor {
+	return &lazyDB{open: open}
 }
 
 type lazyDB struct {
-	open func() (sqlexec.Executor, error)
+	open func(context.Context) (sqlexec.Executor, error)
+	once sync.Once
+	db   sqlexec.Executor
+	err  error
+}
+
+// get opens the connection once, with the context of the first step that
+// needs it.
+func (l *lazyDB) get(ctx context.Context) (sqlexec.Executor, error) {
+	l.once.Do(func() { l.db, l.err = l.open(ctx) })
+	return l.db, l.err
 }
 
 func (l *lazyDB) Exists(ctx context.Context, query string, args ...any) (bool, error) {
-	db, err := l.open()
+	db, err := l.get(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -170,7 +205,7 @@ func (l *lazyDB) Exists(ctx context.Context, query string, args ...any) (bool, e
 }
 
 func (l *lazyDB) Exec(ctx context.Context, stmt string, args ...any) error {
-	db, err := l.open()
+	db, err := l.get(ctx)
 	if err != nil {
 		return err
 	}
@@ -217,7 +252,7 @@ func (r *requireRole) Apply(context.Context, *engine.Env) error {
 type createUser struct {
 	exec     sqlexec.Executor
 	user     string
-	password func() string
+	password func(context.Context) (string, error)
 }
 
 func (c *createUser) Name() string { return "create-user" }
@@ -227,7 +262,10 @@ func (c *createUser) Check(ctx context.Context, _ *engine.Env) (bool, error) {
 }
 
 func (c *createUser) Apply(ctx context.Context, _ *engine.Env) error {
-	password := c.password()
+	password, err := c.password(ctx)
+	if err != nil {
+		return err
+	}
 	if password == "" {
 		return fmt.Errorf("set %s to the new user's password", passwordEnv)
 	}
@@ -252,10 +290,14 @@ func checkName(name string) error {
 }
 
 // describeDSN shows which server and database a DSN points at, without its
-// password.
+// password. For a secret reference, it shows the reference: resolving it
+// here could prompt for Keychain or 1Password access.
 func describeDSN(dsn string) string {
-	if dsn == "" {
+	switch {
+	case dsn == "":
 		return "not set (" + dsnEnv + ")"
+	case secret.IsRef(dsn):
+		return dsn
 	}
 	cfg, err := pgx.ParseConfig(dsn)
 	if err != nil {

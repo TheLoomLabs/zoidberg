@@ -1,22 +1,42 @@
 package main
 
 import (
+	"context"
+	"errors"
+	"runtime"
 	"strings"
 	"testing"
 
+	"github.com/TheLoomLabs/zoidberg/secret"
+	"github.com/TheLoomLabs/zoidberg/shell"
 	"github.com/TheLoomLabs/zoidberg/sqlexec"
 )
 
 // run runs pgops with env and a fake database, and returns its output,
-// whether it connected, and its error.
+// whether it connected, and its error. env: references resolve from env;
+// other references fail, so a unit test never reads the Keychain or op.
 func run(t *testing.T, env map[string]string, fake *sqlexec.Fake, args ...string) (string, bool, error) {
 	t.Helper()
-	connected := false
-	connect := func(string) (sqlexec.Executor, error) {
-		connected = true
+	secrets := &secret.Local{
+		LookupEnv: func(k string) (string, bool) { v, ok := env[k]; return v, ok },
+		Exec: &shell.Fake{Func: func(argv []string) ([]byte, []byte, error) {
+			return nil, nil, errors.New("unit tests run no commands")
+		}},
+	}
+	out, dsn, err := runWith(t, env, secrets, fake, args...)
+	return out, dsn != nil, err
+}
+
+// runWith is run with its own secrets. It returns the DSN pgops connected
+// with, or nil if it didn't connect.
+func runWith(t *testing.T, env map[string]string, secrets secret.Resolver, fake *sqlexec.Fake, args ...string) (string, *string, error) {
+	t.Helper()
+	var connected *string
+	connect := func(dsn string) (sqlexec.Executor, error) {
+		connected = &dsn
 		return fake, nil
 	}
-	root := newTool(func(k string) string { return env[k] }, connect)
+	root := newTool(func(k string) string { return env[k] }, secrets, connect)
 	var out strings.Builder
 	root.SetOut(&out)
 	root.SetErr(&out)
@@ -24,6 +44,103 @@ func run(t *testing.T, env map[string]string, fake *sqlexec.Fake, args ...string
 	err := root.ExecuteContext(t.Context())
 	return out.String(), connected, err
 }
+
+// TestReferences: PGOPS_DSN and PGOPS_PASSWORD may hold references, which
+// are resolved when a step needs them.
+func TestReferences(t *testing.T) {
+	env := map[string]string{
+		dsnEnv: "keychain:pgops/dsn", passwordEnv: "op://Ops/alice/password",
+	}
+	secrets := secret.Fake{"keychain:pgops/dsn": "postgres://u:dbs3cret@h/db", "op://Ops/alice/password": "it's s3cret"}
+	fake := &sqlexec.Fake{Func: groupRoleOnly}
+	out, dsn, err := runWith(t, env, secrets, fake, "postgres", "user", "create", "--name", "alice", "--role", "app")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if dsn == nil || *dsn != "postgres://u:dbs3cret@h/db" {
+		t.Errorf("connected with %v, want the resolved DSN", dsn)
+	}
+	var execs []string
+	for _, c := range fake.Calls() {
+		if !c.Exists {
+			execs = append(execs, c.SQL)
+		}
+	}
+	if len(execs) != 2 || !strings.HasPrefix(execs[0], `CREATE ROLE "alice" LOGIN PASSWORD 'SCRAM-SHA-256$4096:`) {
+		t.Errorf("statements:\n%s", strings.Join(execs, "\n"))
+	}
+	if all := strings.Join(execs, "\n") + out; strings.Contains(all, "s3cret") {
+		t.Errorf("a secret reached the server or the output:\n%s", all)
+	}
+
+	// A plain value that isn't a reference is used as it is.
+	env[passwordEnv] = "keychain-less password"
+	if _, _, err := runWith(t, env, secrets, &sqlexec.Fake{Func: groupRoleOnly}, "postgres", "user", "create", "--name", "bob", "--role", "app"); err != nil {
+		t.Errorf("plain password: %v", err)
+	}
+}
+
+func TestReferenceErrors(t *testing.T) {
+	tests := []struct {
+		name string
+		env  map[string]string
+		want string
+	}{
+		{"password", map[string]string{dsnEnv: "postgres://u@h/db", passwordEnv: "env:NEW_PASSWORD"},
+			"PGOPS_PASSWORD: env:NEW_PASSWORD: the variable is not set"},
+		{"DSN", map[string]string{dsnEnv: "env:DSN", passwordEnv: "pw"}, "PGOPS_DSN: env:DSN: the variable is not set"},
+		{"keychain", map[string]string{dsnEnv: "postgres://u@h/db", passwordEnv: "keychain:pgops/alice"},
+			"PGOPS_PASSWORD: keychain:pgops/alice: unit tests run no commands"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if runtime.GOOS != "darwin" && tt.name == "keychain" {
+				t.Skip("macOS only")
+			}
+			fake := &sqlexec.Fake{Func: groupRoleOnly}
+			_, _, err := run(t, tt.env, fake, "postgres", "user", "create", "--name", "alice", "--role", "app")
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("err = %v, want %q", err, tt.want)
+			}
+			for _, c := range fake.Calls() {
+				if !c.Exists {
+					t.Errorf("ran %q", c.SQL)
+				}
+			}
+		})
+	}
+}
+
+// TestNoResolveWithoutSteps: docs, config show, --help and a dry run that
+// doesn't create the user never resolve a reference, so they never prompt.
+func TestNoResolveWithoutSteps(t *testing.T) {
+	env := map[string]string{dsnEnv: "keychain:pgops/dsn", passwordEnv: "op://Ops/alice/password"}
+	never := resolverFunc(func(_ context.Context, ref string) (string, error) {
+		t.Errorf("resolved %s", ref)
+		return "", errors.New("not here")
+	})
+	for _, args := range [][]string{
+		{"docs"}, {"--help"}, {"postgres", "--help"}, {"postgres", "user", "create", "--help"},
+	} {
+		if _, _, err := runWith(t, env, never, &sqlexec.Fake{}, args...); err != nil {
+			t.Errorf("%v: %v", args, err)
+		}
+	}
+	out, _, err := runWith(t, env, never, &sqlexec.Fake{}, "postgres", "config", "show")
+	if err != nil || out != "connection=keychain:pgops/dsn\n" {
+		t.Errorf("config show = %q, %v", out, err)
+	}
+	// The DSN is resolved to check the server, the password isn't.
+	secrets := secret.Fake{"keychain:pgops/dsn": "postgres://u@h/db"}
+	if out, _, err := runWith(t, env, secrets, &sqlexec.Fake{Func: groupRoleOnly},
+		"postgres", "user", "create", "--name", "alice", "--role", "app", "--dry-run"); err != nil {
+		t.Errorf("dry run: %v\n%s", err, out)
+	}
+}
+
+type resolverFunc func(context.Context, string) (string, error)
+
+func (f resolverFunc) Resolve(ctx context.Context, ref string) (string, error) { return f(ctx, ref) }
 
 func TestConfigShowHidesPassword(t *testing.T) {
 	tests := []struct{ dsn, want string }{

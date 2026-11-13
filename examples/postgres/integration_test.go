@@ -10,10 +10,13 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/TheLoomLabs/zoidberg/internal/pgtest"
+	"github.com/TheLoomLabs/zoidberg/secret"
+	"github.com/TheLoomLabs/zoidberg/shell"
 	"github.com/TheLoomLabs/zoidberg/sqlexec"
 )
 
@@ -23,6 +26,8 @@ type server struct {
 	port     int
 	stateDir string
 	admin    *sqlexec.DB
+	// keychain, if set, is the keychain file keychain: references read.
+	keychain string
 }
 
 func newServer(t *testing.T) *server {
@@ -37,9 +42,15 @@ func newServer(t *testing.T) *server {
 
 // pgops runs one pgops command as the admin, with password as
 // PGOPS_PASSWORD. wrap, if not nil, wraps the executor the command uses.
+// env: references resolve from the variables here; PGOPS_TEST_PASSWORD
+// holds pw.
 func (s *server) pgops(password string, wrap func(sqlexec.Executor) sqlexec.Executor, args ...string) (string, error) {
 	s.t.Helper()
-	env := map[string]string{dsnEnv: pgtest.DSN(s.port, pgtest.Admin, pgtest.Admin), passwordEnv: password}
+	env := map[string]string{dsnEnv: pgtest.DSN(s.port, pgtest.Admin, pgtest.Admin), passwordEnv: password, "PGOPS_TEST_PASSWORD": pw}
+	secrets := &secret.Local{
+		LookupEnv: func(k string) (string, bool) { v, ok := env[k]; return v, ok },
+		Keychain:  s.keychain,
+	}
 	connect := func(dsn string) (sqlexec.Executor, error) {
 		db, err := sqlexec.Open(dsn)
 		if err != nil {
@@ -51,7 +62,7 @@ func (s *server) pgops(password string, wrap func(sqlexec.Executor) sqlexec.Exec
 		}
 		return db, nil
 	}
-	root := newTool(func(k string) string { return env[k] }, connect)
+	root := newTool(func(k string) string { return env[k] }, secrets, connect)
 	var out strings.Builder
 	root.SetOut(&out)
 	root.SetErr(&out)
@@ -180,6 +191,42 @@ func (f *failGrant) Exec(ctx context.Context, stmt string, args ...any) error {
 		return context.DeadlineExceeded
 	}
 	return f.Executor.Exec(ctx, stmt, args...)
+}
+
+// TestPasswordFromReference creates users whose passwords come from secret
+// references: an environment variable and, on macOS, a Keychain item in a
+// temporary keychain (never the user's own).
+func TestPasswordFromReference(t *testing.T) {
+	s := newServer(t)
+	s.must("with name=app\napplied     create-role\n", "", "postgres", "role", "create", "--name", "app")
+
+	s.must("with name=alice role=app\nskipped     require-role\napplied     create-user\napplied     grant-role\n",
+		"env:PGOPS_TEST_PASSWORD", "postgres", "user", "create", "--name", "alice", "--role", "app")
+	if !s.canLogIn("alice", pw, "app") {
+		t.Error("alice can't log in with the password from env:PGOPS_TEST_PASSWORD")
+	}
+
+	if runtime.GOOS != "darwin" {
+		return
+	}
+	s.keychain = filepath.Join(t.TempDir(), "test.keychain-db")
+	security := func(args ...string) {
+		t.Helper()
+		if _, _, err := (shell.Exec{}).Run(t.Context(), "/usr/bin/security", args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	security("create-keychain", "-p", "test", s.keychain)
+	t.Cleanup(func() {
+		_, _, _ = (shell.Exec{}).Run(context.Background(), "/usr/bin/security", "delete-keychain", s.keychain)
+	})
+	const bobPW = "Keychain pa55word"
+	security("add-generic-password", "-s", "pgops-test", "-a", "bob", "-w", bobPW, "-A", s.keychain)
+	s.must("with name=bob role=app\nskipped     require-role\napplied     create-user\napplied     grant-role\n",
+		"keychain:pgops-test/bob", "postgres", "user", "create", "--name", "bob", "--role", "app")
+	if !s.canLogIn("bob", bobPW, "app") {
+		t.Error("bob can't log in with the password from the Keychain")
+	}
 }
 
 func TestUserResumesAfterFailedGrant(t *testing.T) {

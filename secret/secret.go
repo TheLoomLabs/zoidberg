@@ -1,0 +1,196 @@
+// Package secret resolves references to secrets at run time, so a process
+// never keeps a secret in its code, config or state. A reference names where
+// the secret lives:
+//
+//	env:PGOPS_PASSWORD            the environment variable PGOPS_PASSWORD
+//	keychain:pgops/admin          the macOS Keychain item with service pgops, account admin
+//	op://Ops/pg-admin/password    a 1Password secret reference, read with the op CLI
+//
+// Resolve a reference in a step's Check or Apply, not when the action is
+// registered or built, so `docs`, `--help` and `config show` never prompt for
+// Keychain or 1Password access. A reference itself isn't secret and may be
+// shown; the value it resolves to must never reach an error, log, audit line,
+// state file or output.
+package secret
+
+import (
+	"context"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"runtime"
+	"strings"
+
+	"github.com/TheLoomLabs/zoidberg/shell"
+)
+
+// Resolver turns a reference into the secret it names.
+type Resolver interface {
+	Resolve(ctx context.Context, ref string) (string, error)
+}
+
+// IsRef reports whether s starts with a scheme Local resolves: env:,
+// keychain: or op://.
+func IsRef(s string) bool {
+	for _, scheme := range []string{"env:", "keychain:", "op://"} {
+		if strings.HasPrefix(s, scheme) {
+			return true
+		}
+	}
+	return false
+}
+
+// Local resolves references on this machine: from the environment, the
+// macOS Keychain (/usr/bin/security) and the 1Password CLI (op).
+//
+// An empty secret is an error, from every source: it is almost always a
+// variable or item that wasn't filled in.
+type Local struct {
+	// Exec runs security and op. Nil means shell.Exec{}.
+	Exec shell.Executor
+	// LookupEnv reads env: references. Nil means os.LookupEnv.
+	LookupEnv func(string) (string, bool)
+	// Keychain is a keychain file to search instead of the user's keychain
+	// search list, such as a temporary keychain in tests.
+	Keychain string
+}
+
+// goos is runtime.GOOS, replaceable by tests.
+var goos = runtime.GOOS
+
+// Resolve returns the secret ref names. Its errors may contain ref, never
+// the secret.
+func (l *Local) Resolve(ctx context.Context, ref string) (string, error) {
+	var (
+		value string
+		err   error
+	)
+	switch {
+	case strings.HasPrefix(ref, "env:"):
+		value, err = l.env(strings.TrimPrefix(ref, "env:"))
+	case strings.HasPrefix(ref, "keychain:"):
+		value, err = l.keychain(ctx, strings.TrimPrefix(ref, "keychain:"))
+	case strings.HasPrefix(ref, "op://"):
+		value, err = l.onePassword(ctx, ref)
+	default:
+		// Don't quote it: a secret passed by mistake must not end up in
+		// the error.
+		return "", errors.New("not a secret reference: use env:NAME, keychain:service/account or op://vault/item/field")
+	}
+	switch {
+	case err != nil:
+		return "", fmt.Errorf("%s: %w", ref, err)
+	case value == "":
+		return "", fmt.Errorf("%s: the secret is empty", ref)
+	}
+	return value, nil
+}
+
+func (l *Local) env(name string) (string, error) {
+	if name == "" || strings.ContainsAny(name, "= \t\n") {
+		return "", errors.New("use env:NAME with a variable name")
+	}
+	lookup := l.LookupEnv
+	if lookup == nil {
+		lookup = os.LookupEnv
+	}
+	value, ok := lookup(name)
+	if !ok {
+		return "", errors.New("the variable is not set")
+	}
+	return value, nil
+}
+
+func (l *Local) keychain(ctx context.Context, item string) (string, error) {
+	service, account, ok := strings.Cut(item, "/")
+	if !ok || service == "" || account == "" {
+		return "", errors.New("use keychain:service/account")
+	}
+	if goos != "darwin" {
+		return "", errors.New("keychain: only available on macOS")
+	}
+	// -g prints the password on stderr, quoted when it is printable ASCII
+	// and in hex otherwise. -w would print either form bare, so a password
+	// that looks like hex couldn't be told apart from one in hex.
+	argv := []string{"find-generic-password", "-s", service, "-a", account, "-g"}
+	if l.Keychain != "" {
+		argv = append(argv, l.Keychain)
+	}
+	_, stderr, err := l.run(ctx, "/usr/bin/security", argv...)
+	if exit, ok := errors.AsType[*shell.ExitError](err); ok && exit.Code == 44 {
+		return "", errors.New("no such Keychain item")
+	}
+	if err != nil {
+		return "", err
+	}
+	return keychainPassword(stderr)
+}
+
+// keychainPassword finds the password in the output of security -g:
+//
+//	password: "printable"
+//	password: 0x70612073732F77C3B67264  "pa ss/w\303\266rd"
+func keychainPassword(out []byte) (string, error) {
+	for line := range strings.Lines(string(out)) {
+		rest, ok := strings.CutPrefix(strings.TrimSuffix(line, "\n"), "password: ")
+		if !ok {
+			continue
+		}
+		if hexValue, ok := strings.CutPrefix(rest, "0x"); ok {
+			hexValue, _, _ = strings.Cut(hexValue, " ")
+			b, err := hex.DecodeString(hexValue)
+			if err != nil {
+				break
+			}
+			return string(b), nil
+		}
+		if len(rest) >= 2 && strings.HasPrefix(rest, `"`) && strings.HasSuffix(rest, `"`) {
+			return rest[1 : len(rest)-1], nil
+		}
+		if rest == "" {
+			return "", nil
+		}
+		break
+	}
+	// Don't include the output: it may hold the password.
+	return "", errors.New("can't read the password from the output of security")
+}
+
+func (l *Local) onePassword(ctx context.Context, ref string) (string, error) {
+	// op://vault/item/field, or op://vault/item/section/field.
+	path, _, _ := strings.Cut(strings.TrimPrefix(ref, "op://"), "?")
+	parts := strings.Split(path, "/")
+	if len(parts) < 3 || len(parts) > 4 || strings.Contains(path, "//") || strings.HasSuffix(path, "/") {
+		return "", errors.New("use op://vault/item/field or op://vault/item/section/field")
+	}
+	out, _, err := l.run(ctx, "op", "read", "--no-newline", ref)
+	if errors.Is(err, exec.ErrNotFound) {
+		return "", errors.New("the 1Password CLI (op) is not installed")
+	}
+	return string(out), err
+}
+
+// run runs a command and returns its output, which holds the secret, so it
+// never goes into an error. A non-zero exit gives *shell.ExitError, whose
+// stderr is an error message: security and op print no secret when they
+// fail.
+func (l *Local) run(ctx context.Context, name string, args ...string) ([]byte, []byte, error) {
+	executor := l.Exec
+	if executor == nil {
+		executor = shell.Exec{}
+	}
+	return executor.Run(ctx, name, args...)
+}
+
+// Fake resolves references from a map, for tests.
+type Fake map[string]string
+
+func (f Fake) Resolve(_ context.Context, ref string) (string, error) {
+	value, ok := f[ref]
+	if !ok {
+		return "", fmt.Errorf("%s: no such secret", ref)
+	}
+	return value, nil
+}
