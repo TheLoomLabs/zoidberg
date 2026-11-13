@@ -414,7 +414,7 @@ The contract:
   Scripts stay in the tool's process group so that `sudo` or `ssh` in them can still ask for a
   password on the terminal.
 - Only the first 1 MiB of a script's stdout and of its stderr is kept and shown, followed by
-  `[output cut at 1 MiB]` when there was more.
+  `[output cut at 1 MiB]` when it reached the limit.
 
 [`examples/script`](examples/script) sends a greeting with two scripts: `write-greeting.sh`
 outputs the file it wrote, and `upload.sh` reads that output and an API token:
