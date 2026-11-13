@@ -5,9 +5,12 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -194,6 +197,91 @@ func TestEchoedSecrets(t *testing.T) {
 			t.Errorf("pad %d: err ends %q", pad, err.Error()[max(0, len(err.Error())-60):])
 		}
 		srv.Close()
+	}
+}
+
+// TestRedaction covers echoes that the plain replacement misses.
+func TestRedaction(t *testing.T) {
+	const tricky = `p"ass\word/with+chars é`
+	jsonForm := `p\"ass\\word/with+chars é`
+	tests := []struct {
+		name    string
+		secrets []string // resolved values of headers A, B, ...
+		body    string   // the server's response
+		leaks   []string // must not appear
+		want    string   // must appear
+	}{
+		{"go quoted", []string{tricky}, "got " + strconv.Quote(tricky), []string{`ass\\word`, "word/with"}, "got \"[redacted]\""},
+		{"json", []string{tricky}, `{"got":"` + jsonForm + `"}`, []string{`ass\\word`, "word/with"}, `{"got":"[redacted]"}`},
+		{"json with \\/", []string{tricky}, `{"got":"` + strings.ReplaceAll(jsonForm, "/", `\/`) + `"}`, []string{"with+chars"}, `{"got":"[redacted]"}`},
+		{"query escaped", []string{tricky}, "token=" + url.QueryEscape(tricky), []string{"with%2Bchars"}, "token=[redacted]"},
+		{"path escaped", []string{tricky}, "/x/" + url.PathEscape(tricky), []string{"with+chars"}, "/x/[redacted]"},
+		{"overlapping", []string{"abc123", "abc123-LONGER-PART-9x"}, "token=abc123-LONGER-PART-9x and abc123", []string{"LONGER", "abc1"}, "token=[redacted] and [redacted]"},
+		{"control characters", []string{"k"}, "red \x1b[31mtext\x00 bell\a tab\tnew\nline \u0085x", []string{"\x1b", "\x00", "\a", "\u0085"}, "red [31mtext bell tab\tnew\nline x"},
+		{"no false end", []string{"t0ken"}, "created item t", nil, "created item t"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resolved := secret.Fake{}
+			var headers []SecretHeader
+			for i, v := range tt.secrets {
+				ref := fmt.Sprint("env:S", i)
+				resolved[ref] = v
+				headers = append(headers, SecretHeader{Name: fmt.Sprint("X-S", i), Ref: ref})
+			}
+			for _, status := range []int{http.StatusOK, http.StatusBadRequest} {
+				fake := &Fake{Func: func(*http.Request) (*http.Response, error) { return Response(status, tt.body), nil }}
+				var out bytes.Buffer
+				err := (&Step{ApplyRequest: Request{URL: "http://api.example/x", SecretHeaders: headers}, Exec: fake, Secrets: resolved}).
+					Apply(t.Context(), &engine.Env{Out: &out})
+				shown := out.String()
+				if status != http.StatusOK {
+					shown = fmt.Sprint(err)
+				}
+				for _, leak := range tt.leaks {
+					if strings.Contains(shown, leak) {
+						t.Errorf("%d: shows %q: %q", status, leak, shown)
+					}
+				}
+				if !strings.Contains(shown, tt.want) {
+					t.Errorf("%d: got %q, want it to contain %q", status, shown, tt.want)
+				}
+			}
+		})
+	}
+}
+
+// TestRedactionAtReadLimit: a secret that starts just before the 1 MiB read
+// limit of an apply body is read whole and redacted, or redacted where the
+// read stopped inside it.
+func TestRedactionAtReadLimit(t *testing.T) {
+	const key = "Zq9#Kw-0123456789-abcdefghij"
+	for _, before := range []int{3, 6, 13, 27, 40} {
+		body := strings.Repeat("p", maxBody-before) + key + strings.Repeat("q", 100)
+		fake := &Fake{Func: func(*http.Request) (*http.Response, error) { return Response(http.StatusOK, body), nil }}
+		var out bytes.Buffer
+		s := &Step{ApplyRequest: Request{URL: "http://api.example/x", SecretHeaders: []SecretHeader{{Name: "X-K", Ref: "env:K"}}},
+			Exec: fake, Secrets: secret.Fake{"env:K": key}}
+		if err := s.Apply(t.Context(), &engine.Env{Out: &out}); err != nil {
+			t.Fatal(err)
+		}
+		// The cut at maxBody may also split the [redacted] marker.
+		if strings.Contains(out.String(), key[:3]) || !strings.Contains(out.String(), "[re") {
+			t.Errorf("%d bytes before the limit: output ends %q", before, out.String()[max(0, out.Len()-60):])
+		}
+	}
+	// A body cut by the limit, with a secret elsewhere, ends where it was
+	// cut, without a false [redacted].
+	body := strings.Repeat("p", 2*maxBody)
+	fake := &Fake{Func: func(*http.Request) (*http.Response, error) { return Response(http.StatusOK, body), nil }}
+	var out bytes.Buffer
+	s := &Step{ApplyRequest: Request{URL: "http://api.example/x", SecretHeaders: []SecretHeader{{Name: "X-K", Ref: "env:K"}}},
+		Exec: fake, Secrets: secret.Fake{"env:K": key}}
+	if err := s.Apply(t.Context(), &engine.Env{Out: &out}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out.String(), "[redacted]") {
+		t.Errorf("false redaction at the cut: ends %q", out.String()[out.Len()-30:])
 	}
 }
 

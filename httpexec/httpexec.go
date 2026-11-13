@@ -5,20 +5,31 @@
 // from secret references, resolved when the request is sent, and neither
 // header values nor resolved secrets ever appear in errors.
 //
-// Redirects are followed only within the same scheme and host, at most ten
-// times; a redirect anywhere else is an error. Go's client already drops
-// Authorization on a cross-host redirect, but not other headers such as an
-// API key, so httpexec doesn't follow those at all.
+// Redirects are followed only within the same scheme and host, at most 9
+// times as in Go's default client; a redirect anywhere else is an error.
+// Go's client already drops Authorization on a cross-host redirect, but not
+// other headers such as an API key, so httpexec doesn't follow those at all.
+// The rule lives in NewClient's client: a Step with its own Exec follows
+// whatever that executor does.
+//
+// Response text in errors and output has every secret the request sent
+// replaced by [redacted], as is and in its JSON, Go-quoted and URL-escaped
+// forms, and terminal control characters other than newline and tab
+// removed.
 package httpexec
 
 import (
 	"bytes"
+	"cmp"
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -47,7 +58,7 @@ func NewClient() *http.Client {
 
 func sameOrigin(req *http.Request, via []*http.Request) error {
 	if len(via) >= 10 {
-		return errors.New("stopped after 10 redirects")
+		return errors.New("stopped after 9 redirects")
 	}
 	first := via[0].URL
 	if req.URL.Scheme != first.Scheme || req.URL.Host != first.Host {
@@ -126,7 +137,8 @@ type Step struct {
 	// that answers a read only to POST. The check must still change
 	// nothing.
 	UnsafeCheck bool
-	// Exec sends the requests. Nil means NewClient's client.
+	// Exec sends the requests. Nil means NewClient's client. Another
+	// executor also replaces its redirect rule.
 	Exec Executor
 	// Secrets resolves SecretHeaders. Nil means &secret.Local{}.
 	Secrets secret.Resolver
@@ -147,7 +159,7 @@ func (s *Step) Check(ctx context.Context, _ *engine.Env) (bool, error) {
 		return false, err
 	}
 	if s.Done != nil {
-		return s.Done(status, body)
+		return s.Done(status, body[:min(len(body), maxBody)])
 	}
 	return status != http.StatusNotFound, nil
 }
@@ -159,14 +171,16 @@ func (s *Step) Apply(ctx context.Context, env *engine.Env) error {
 	_, body, secrets, err := s.send(ctx, s.ApplyRequest, nil)
 	if err == nil && env != nil && env.Out != nil && len(body) > 0 {
 		// The server may echo a header back, as debug endpoints do.
-		out := strings.TrimRight(redact(string(body), secrets), "\n")
+		out := strings.TrimRight(visible(body, secrets, maxBody), "\n")
 		_, err = io.WriteString(env.Out, out+"\n")
 	}
 	return err
 }
 
-// send sends r and returns its status, its body and the secrets it sent,
-// for redacting. A status outside 2xx is a *StatusError unless ok accepts
+// send sends r and returns its status, its body and the forms of the
+// secrets it sent, for visible. The body is read up to maxBody plus the
+// longest form, so that a secret starting before maxBody is read whole and
+// can be redacted. A status outside 2xx is a *StatusError unless ok accepts
 // it.
 func (s *Step) send(ctx context.Context, r Request, ok func(status int) bool) (int, []byte, []string, error) {
 	var bodyReader io.Reader
@@ -200,7 +214,12 @@ func (s *Step) send(ctx context.Context, r Request, ok func(status int) bool) (i
 		return 0, nil, nil, err // *url.Error, with any password removed from the URL
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))
+	forms := secretForms(secrets)
+	longest := 0
+	if len(forms) > 0 {
+		longest = len(forms[0])
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, int64(maxBody+longest)))
 	if err != nil {
 		return 0, nil, nil, fmt.Errorf("%s %s: read response: %w", req.Method, req.URL.Redacted(), err)
 	}
@@ -208,11 +227,10 @@ func (s *Step) send(ctx context.Context, r Request, ok func(status int) bool) (i
 		return 0, nil, nil, &StatusError{
 			Method: req.Method, URL: req.URL.Redacted(),
 			StatusCode: resp.StatusCode, Status: resp.Status,
-			// Redact before cutting, or a secret across the cut is missed.
-			Body: truncate(redact(string(body), secrets)),
+			Body: visible(body, forms, 512),
 		}
 	}
-	return resp.StatusCode, body, secrets, nil
+	return resp.StatusCode, body, forms, nil
 }
 
 func (s *Step) resolver() secret.Resolver {
@@ -222,22 +240,63 @@ func (s *Step) resolver() secret.Resolver {
 	return s.Secrets
 }
 
-// truncate keeps the start of a body for an error message.
-func truncate(body string) string {
-	const max = 512
-	s := strings.TrimSpace(body)
-	if len(s) > max {
-		s = s[:max] + "..."
+// secretForms returns each secret as a server may echo it back: as is, and
+// escaped for JSON (also with \/ for /), Go strings and URLs. The longest
+// come first, so a secret that contains another is replaced whole.
+func secretForms(secrets []string) []string {
+	var forms []string
+	for _, s := range secrets {
+		if s == "" {
+			continue
+		}
+		forms = append(forms, s, strings.Trim(strconv.Quote(s), `"`), url.QueryEscape(s), url.PathEscape(s))
+		if j, err := json.Marshal(s); err == nil { // fails on invalid UTF-8
+			js := string(j[1 : len(j)-1])
+			forms = append(forms, js, strings.ReplaceAll(js, "/", `\/`))
+		}
 	}
-	return s
+	slices.Sort(forms)
+	forms = slices.Compact(forms)
+	slices.SortStableFunc(forms, func(a, b string) int { return cmp.Compare(len(b), len(a)) })
+	return forms
 }
 
-// redact replaces each secret in s, in case the server echoed one back.
-func redact(s string, secrets []string) string {
-	for _, secret := range secrets {
-		if secret != "" {
-			s = strings.ReplaceAll(s, secret, "[redacted]")
+// visible makes response text safe to show: it replaces every secret form
+// by [redacted], and also a secret form cut off at the end when the read
+// stopped at its limit; it removes terminal control characters and keeps at
+// most max bytes.
+func visible(body []byte, forms []string, max int) string {
+	s := string(body)
+	for _, f := range forms {
+		s = strings.ReplaceAll(s, f, "[redacted]")
+	}
+	if len(forms) == 0 || len(body) < maxBody+len(forms[0]) {
+		return clean(s, max)
+	}
+	// The read stopped at its limit, maybe inside a secret.
+cut:
+	for _, f := range forms {
+		for n := len(f) - 1; n > 0; n-- {
+			if strings.HasSuffix(s, f[:n]) {
+				s = s[:len(s)-n] + "[redacted]"
+				break cut
+			}
 		}
+	}
+	return clean(s, max)
+}
+
+// clean removes terminal control characters other than newline and tab,
+// and keeps at most max bytes.
+func clean(s string, max int) string {
+	s = strings.Map(func(r rune) rune {
+		if r < 0x20 && r != '\n' && r != '\t' || r == 0x7f || r >= 0x80 && r < 0xa0 {
+			return -1
+		}
+		return r
+	}, strings.TrimSpace(s))
+	if len(s) > max {
+		s = s[:max] + "..."
 	}
 	return s
 }

@@ -322,12 +322,15 @@ steps := []engine.Step{
 
 Set `Done` to decide from the status and body instead, for example to wait for a field to
 read `"ready"`. Each request times out after 30 seconds, and cancelling the run aborts it.
-Redirects are followed only to the same scheme and host; a redirect anywhere else, even from
-`http` to `https` on the same host, is an error, so headers such as an API key never reach
-another host. Use the final URL instead. A failed request's error has the
-status and the start of the body, and an apply prints the response body; in both, any secret
-the request sent is replaced by `[redacted]`.
-There are no retries yet.
+Redirects are followed only to the same scheme and host, at most 9 as in Go's default
+client; a redirect anywhere else, even from `http` to `https` on the same host, is an error,
+so headers such as an API key never reach another host. Use the final URL instead. That rule
+is in the default client: a step with its own `Exec` follows whatever that executor does.
+
+A failed request's error has the status and the start of the body, and an apply prints the
+response body. In both, every secret the request sent is replaced by `[redacted]`, also in its
+JSON, Go-quoted and URL-escaped forms, and terminal control characters other than newline and
+tab are removed. There are no retries yet.
 
 ## Example: PostgreSQL
 
