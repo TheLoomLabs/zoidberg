@@ -1,10 +1,14 @@
 package engine
 
 import (
+	"cmp"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
+	"unicode/utf8"
 )
 
 // ErrNoOutput means a step asked for an output that isn't set: the step
@@ -30,16 +34,25 @@ func (e *ChangedError) Is(target error) bool { return target == ErrChanged }
 // to read with Output. Outputs are kept in the state file with the step's
 // progress, so a resumed run still has the outputs of the steps it skips.
 //
-// The state file is plain text: never put a secret in an output. Save a
-// secret reference (such as keychain:service/account) instead and resolve
-// it where it's used.
+// Outputs carry IDs, names, paths and secret references, never secret
+// values: the state file is plain text. Save a reference (such as
+// keychain:service/account) and let the step that needs the secret resolve
+// it. A run that finishes drops the outputs from the state file, since only
+// a resume needs them. Keep outputs small: the state is rewritten after
+// every step. Any string round-trips exactly, including bytes that aren't
+// valid UTF-8.
 //
 // A Check that finds the step done should set the step's outputs too, from
 // what is already there: a fresh run skips the step after its Check, and
 // later steps still need the outputs. In a dry run, only outputs that
 // Checks set exist. A gate's plan may run a Check before its step's turn,
 // so a Check should only set outputs from what already exists.
+//
+// On a nil Env, SetOutput does nothing.
 func (e *Env) SetOutput(key, value string) {
+	if e == nil {
+		return
+	}
 	if e.outputs == nil {
 		e.outputs = map[string]map[string]string{}
 	}
@@ -51,20 +64,31 @@ func (e *Env) SetOutput(key, value string) {
 
 // Output returns the output key that step set earlier in this run, or in
 // the run it resumes. An output that isn't set is an error wrapping
-// ErrNoOutput that names the step and the key.
+// ErrNoOutput that names the step and the key. A nil Env has no outputs.
 func (e *Env) Output(step, key string) (string, error) {
+	if e == nil {
+		return "", noOutputError{step: step, key: key}
+	}
 	v, ok := e.outputs[step][key]
 	if !ok {
-		return "", noOutputError{step, key}
+		return "", noOutputError{step, key, e.ran[step]}
 	}
 	return v, nil
 }
 
-// noOutputError is ErrNoOutput for one step and key.
-type noOutputError struct{ step, key string }
+// noOutputError is ErrNoOutput for one step and key. ran says the step
+// completed in this run (or the one it resumes) without setting it.
+type noOutputError struct {
+	step, key string
+	ran       bool
+}
 
 func (e noOutputError) Error() string {
-	return fmt.Sprintf("step %q has not set output %q", e.step, e.key)
+	msg := fmt.Sprintf("step %q has not set output %q", e.step, e.key)
+	if e.ran {
+		msg += "; it ran, so it doesn't set that output, or its Check reports done without setting it"
+	}
+	return msg
 }
 
 func (e noOutputError) Is(target error) bool { return target == ErrNoOutput }
@@ -78,4 +102,56 @@ func fingerprint(version string, steps []Step) string {
 		fmt.Fprintf(h, "%d:%s", len(s.Name()), s.Name())
 	}
 	return hex.EncodeToString(h.Sum(nil))[:16]
+}
+
+// savedOutput is one output as the state file stores it. JSON strings must
+// be valid UTF-8, so an output whose key or value isn't is stored in base64.
+type savedOutput struct {
+	Step   string `json:"step"`
+	Key    string `json:"key"`
+	Value  string `json:"value"`
+	Base64 bool   `json:"base64,omitzero"`
+}
+
+// saveOutputs lists outputs in a stable order for the state file.
+func saveOutputs(outputs map[string]map[string]string) []savedOutput {
+	var saved []savedOutput
+	for step, kv := range outputs {
+		for key, value := range kv {
+			o := savedOutput{Step: step, Key: key, Value: value}
+			if !utf8.ValidString(key) || !utf8.ValidString(value) {
+				o.Key = base64.StdEncoding.EncodeToString([]byte(key))
+				o.Value = base64.StdEncoding.EncodeToString([]byte(value))
+				o.Base64 = true
+			}
+			saved = append(saved, o)
+		}
+	}
+	slices.SortFunc(saved, func(a, b savedOutput) int {
+		return cmp.Or(cmp.Compare(a.Step, b.Step), cmp.Compare(a.Key, b.Key))
+	})
+	return saved
+}
+
+// loadOutputs turns saved outputs back into the map steps use.
+func loadOutputs(saved []savedOutput) (map[string]map[string]string, error) {
+	outputs := map[string]map[string]string{}
+	for _, o := range saved {
+		if o.Base64 {
+			key, err := base64.StdEncoding.DecodeString(o.Key)
+			if err != nil {
+				return nil, fmt.Errorf("output of step %q: %w", o.Step, err)
+			}
+			value, err := base64.StdEncoding.DecodeString(o.Value)
+			if err != nil {
+				return nil, fmt.Errorf("output of step %q: %w", o.Step, err)
+			}
+			o.Key, o.Value = string(key), string(value)
+		}
+		if outputs[o.Step] == nil {
+			outputs[o.Step] = map[string]string{}
+		}
+		outputs[o.Step][o.Key] = o.Value
+	}
+	return outputs, nil
 }

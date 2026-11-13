@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -119,29 +120,174 @@ func TestMissingOutput(t *testing.T) {
 	wantResults(t, r, Applied, Failed)
 }
 
-// Output values go to the state file, which is why they must never be
-// secrets, and nowhere else: not the audit log, not the output.
-func TestOutputsOnlyInState(t *testing.T) {
+// Output values go to the state file while a resume may need them, and
+// nowhere else: not the audit log, not the output. A run that finishes
+// drops them, which is also why they must never be secret values.
+func TestOutputsInStateUntilSuccess(t *testing.T) {
 	create := &outStep{name: "create", id: "value-xyzzy"}
-	use := &outStep{name: "use", needs: [][2]string{{"create", "id"}}}
-	r := runner(t, create, use)
+	broken := &fakeStep{name: "broken", applyErr: errors.New("boom")}
+	r := runner(t, create, broken)
 	var out bytes.Buffer
+	if err := r.Run(t.Context(), &Env{Out: &out}); err == nil {
+		t.Fatal("want the first run to fail")
+	}
+	if stateFile := readFile(t, r.StatePath); !strings.Contains(stateFile, `{"step":"create","key":"id","value":"value-xyzzy"}`) {
+		t.Errorf("a failed run's state lacks the output:\n%s", stateFile)
+	}
+
+	broken.applyErr = nil
+	r.Resume = true
 	if err := r.Run(t.Context(), &Env{Out: &out}); err != nil {
 		t.Fatal(err)
 	}
-	stateFile, err := os.ReadFile(r.StatePath)
+	if stateFile := readFile(t, r.StatePath); strings.Contains(stateFile, "xyzzy") || strings.Contains(stateFile, "outputs") {
+		t.Errorf("a finished run's state keeps outputs:\n%s", stateFile)
+	}
+	if strings.Contains(readFile(t, r.AuditPath), "xyzzy") || strings.Contains(out.String(), "xyzzy") {
+		t.Errorf("an output value leaked:\naudit:\n%s\noutput:\n%s", readFile(t, r.AuditPath), out.String())
+	}
+}
+
+func readFile(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(stateFile), `"create":{"id":"value-xyzzy"}`) {
-		t.Errorf("state lacks the output:\n%s", stateFile)
+	return string(b)
+}
+
+// Any string round-trips through the state file, such as a Linux file name
+// that isn't valid UTF-8, in a key or a value.
+func TestOutputsAnyBytes(t *testing.T) {
+	values := map[string]string{
+		"name":       "bad\xff\xfebytes.txt",
+		"bad\xffkey": "fine",
+		"nul":        "a\x00b",
+		"lines":      "one\ntwo",
+		"empty":      "",
+		"separator":  "a\u2028b",
 	}
-	auditFile, err := os.ReadFile(r.AuditPath)
-	if err != nil {
+	set := &setAll{values: values}
+	broken := &fakeStep{name: "broken", applyErr: errors.New("boom")}
+	check := &readAll{keys: values}
+	r := runner(t, set, broken, check)
+	if err := r.Run(t.Context(), &Env{}); err == nil || !strings.Contains(err.Error(), "boom") {
+		t.Fatalf("err = %v, want broken to fail (the state save must not)", err)
+	}
+	wantResults(t, r, Applied, Failed)
+
+	broken.applyErr = nil
+	r.Resume = true
+	if err := r.Run(t.Context(), &Env{}); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(auditFile), "xyzzy") || strings.Contains(out.String(), "xyzzy") {
-		t.Errorf("an output value leaked:\naudit:\n%s\noutput:\n%s", auditFile, out.String())
+	if set.applies != 1 {
+		t.Errorf("set applied %d times, want 1", set.applies)
+	}
+	for k, want := range values {
+		if got := check.got[k]; got != want {
+			t.Errorf("output %q = %q, want %q", k, got, want)
+		}
+	}
+}
+
+type setAll struct {
+	values  map[string]string
+	applies int
+}
+
+func (*setAll) Name() string                              { return "set" }
+func (*setAll) Check(context.Context, *Env) (bool, error) { return false, nil }
+func (s *setAll) Apply(_ context.Context, env *Env) error {
+	s.applies++
+	for k, v := range s.values {
+		env.SetOutput(k, v)
+	}
+	return nil
+}
+
+type readAll struct {
+	keys map[string]string
+	got  map[string]string
+}
+
+func (*readAll) Name() string                              { return "read" }
+func (*readAll) Check(context.Context, *Env) (bool, error) { return false, nil }
+func (s *readAll) Apply(_ context.Context, env *Env) error {
+	s.got = map[string]string{}
+	for k := range s.keys {
+		v, err := env.Output("set", k)
+		if err != nil {
+			return err
+		}
+		s.got[k] = v
+	}
+	return nil
+}
+
+// A crash during a state write leaves a temporary copy, which can hold
+// outputs; the next run removes it.
+func TestStaleStateTempsRemoved(t *testing.T) {
+	r := runner(t, &fakeStep{name: "only"})
+	stale := r.StatePath + ".tmp123456"
+	if err := os.WriteFile(stale, []byte(`{"outputs":"old"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(filepath.Dir(r.StatePath), "unrelated.tmp1")
+	if err := os.WriteFile(other, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Run(t.Context(), &Env{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(stale); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("stale temp file still there: %v", err)
+	}
+	if _, err := os.Stat(other); err != nil {
+		t.Errorf("an unrelated file was removed: %v", err)
+	}
+}
+
+func TestOutputsOnNilEnv(t *testing.T) {
+	var env *Env
+	env.SetOutput("k", "v") // no panic
+	if _, err := env.Output("s", "k"); !errors.Is(err, ErrNoOutput) {
+		t.Errorf("err = %v, want ErrNoOutput", err)
+	}
+}
+
+// A step that ran but didn't set the output gets a hint, which points at
+// the usual cause: a Check that reports done without setting it.
+func TestMissingOutputOfStepThatRan(t *testing.T) {
+	setter := &outStep{name: "setter", done: true} // sets only "id"
+	use := &outStep{name: "use", needs: [][2]string{{"setter", "other"}}}
+	err := runner(t, setter, use).Run(t.Context(), &Env{})
+	if err == nil || !strings.Contains(err.Error(), "it ran, so") {
+		t.Errorf("err = %v, want the hint", err)
+	}
+	// The same after a resume, for a step it skips.
+	broken := &fakeStep{name: "broken", applyErr: errors.New("boom")}
+	r := runner(t, &outStep{name: "setter", id: "x"}, broken, &outStep{name: "use", needs: [][2]string{{"setter", "other"}}})
+	if err := r.Run(t.Context(), &Env{}); err == nil {
+		t.Fatal("want the first run to fail")
+	}
+	broken.applyErr, r.Resume = nil, true
+	if err := r.Run(t.Context(), &Env{}); err == nil || !strings.Contains(err.Error(), "it ran, so") {
+		t.Errorf("after resume: err = %v, want the hint", err)
+	}
+
+	use = &outStep{name: "use", needs: [][2]string{{"later", "id"}}}
+	err = runner(t, use, &outStep{name: "later", id: "x"}).Run(t.Context(), &Env{})
+	if err == nil || strings.Contains(err.Error(), "it ran") {
+		t.Errorf("err = %v, want no hint for a step that hasn't run", err)
+	}
+}
+
+func TestStepNameMustBeUTF8(t *testing.T) {
+	err := runner(t, &fakeStep{name: "bad\xff"}).Run(t.Context(), &Env{})
+	if err == nil || !strings.Contains(err.Error(), "not valid UTF-8") {
+		t.Errorf("err = %v", err)
 	}
 }
 

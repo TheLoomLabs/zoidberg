@@ -31,7 +31,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
+	"unicode/utf8"
 	"uuid"
 
 	"encoding/json/v2"
@@ -77,6 +79,7 @@ type Env struct {
 	// step being checked or applied. The runner sets both.
 	outputs map[string]map[string]string
 	step    string
+	ran     map[string]bool // steps completed so far, for missing-output errors
 }
 
 var (
@@ -156,8 +159,10 @@ type state struct {
 	// Process is the fingerprint of the process that started the run.
 	// Runs started before fingerprints were recorded have none.
 	Process string `json:"process,omitempty"`
-	// Outputs are the steps' outputs, by step name and then key.
-	Outputs map[string]map[string]string `json:"outputs,omitempty"`
+	// Outputs are the steps' outputs, by step name and then key. The file
+	// stores them as Saved, which can hold any string.
+	Outputs map[string]map[string]string `json:"-"`
+	Saved   []savedOutput                `json:"outputs,omitempty"`
 }
 
 // auditRecord is one line of the audit log.
@@ -196,6 +201,10 @@ func (r *Runner) Run(ctx context.Context, env *Env) error {
 			return err
 		}
 		defer l.Close()
+		// The lock is held, so no other run is writing: a temporary state
+		// file left here was left by a run that crashed mid-write, and it
+		// holds a copy of that run's outputs.
+		removeStaleTemps(r.StatePath)
 	}
 
 	prompt := env.Prompt
@@ -225,6 +234,7 @@ func (r *Runner) Run(ctx context.Context, env *Env) error {
 		st.Outputs = map[string]map[string]string{}
 	}
 	env.outputs = st.Outputs
+	env.ran = map[string]bool{}
 	completed := make(map[string]bool, len(st.Completed))
 	for _, name := range st.Completed {
 		completed[name] = true
@@ -266,8 +276,12 @@ func (r *Runner) Run(ctx context.Context, env *Env) error {
 		if r.StatePath == "" || env.DryRun {
 			return nil
 		}
+		env.ran[step] = true
 		st.Completed = append(st.Completed, step)
-		return saveState(r.StatePath, st)
+		if err := saveState(r.StatePath, st); err != nil {
+			return fmt.Errorf("step %q: %w", step, err)
+		}
+		return nil
 	}
 
 	if r.StatePath != "" && !env.DryRun {
@@ -289,6 +303,7 @@ func (r *Runner) Run(ctx context.Context, env *Env) error {
 		}
 		name := s.Name()
 		if completed[name] {
+			env.ran[name] = true
 			if err := record(name, Resumed, nil); err != nil {
 				return err
 			}
@@ -343,6 +358,14 @@ func (r *Runner) Run(ctx context.Context, env *Env) error {
 			return err
 		}
 	}
+	if r.StatePath != "" && !env.DryRun {
+		// Only a resume needs the outputs, and a finished run has nothing to
+		// resume: don't leave them on disk.
+		st.Outputs = nil
+		if err := saveState(r.StatePath, st); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -355,6 +378,10 @@ func (r *Runner) validate() error {
 		name := s.Name()
 		if name == "" {
 			return errors.New("step with empty name")
+		}
+		if !utf8.ValidString(name) {
+			// The state and audit log are JSON, which needs valid UTF-8.
+			return fmt.Errorf("step name %q is not valid UTF-8", name)
 		}
 		if seen[name] {
 			// Resume identifies steps by name, so names must be unique.
@@ -384,6 +411,9 @@ func loadState(path string) (state, error) {
 	if err := json.Unmarshal(data, &st); err != nil {
 		return state{}, fmt.Errorf("parse state %s: %w", path, err)
 	}
+	if st.Outputs, err = loadOutputs(st.Saved); err != nil {
+		return state{}, fmt.Errorf("parse state %s: %w", path, err)
+	}
 	return st, nil
 }
 
@@ -392,6 +422,7 @@ func loadState(path string) (state, error) {
 // loss leaves either the old or the new state, never a torn file, and a
 // returned nil means the new state is on disk.
 func saveState(path string, st state) error {
+	st.Saved = saveOutputs(st.Outputs)
 	data, err := json.Marshal(st, json.Deterministic(true))
 	if err != nil {
 		return err
@@ -425,4 +456,19 @@ func saveState(path string, st state) error {
 		return fmt.Errorf("sync state dir: %w", err)
 	}
 	return nil
+}
+
+// removeStaleTemps deletes temporary state files that a crashed run left
+// next to path. Errors are ignored: a leftover file is only clutter.
+func removeStaleTemps(path string) {
+	dir, prefix := filepath.Dir(path), filepath.Base(path)+".tmp"
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), prefix) {
+			os.Remove(filepath.Join(dir, e.Name()))
+		}
+	}
 }

@@ -352,8 +352,12 @@ func (s *latestStep) Apply(_ context.Context, env *engine.Env) error {
   skipped     link-latest
   ```
 
-- The state file is plain text, so never put a secret in an output. Output a secret reference,
-  such as `keychain:service/account`, and resolve it in the step that needs it.
+- Outputs carry IDs, names, paths and secret references, never secret values: the state file
+  is plain text. Output a reference such as `keychain:service/account` and resolve it in the
+  step that needs the secret.
+- Only a resume needs the outputs, so a run that finishes removes them from the state file.
+  Keep them small (IDs and paths, not file contents): the state is rewritten after every step.
+  Any string round-trips, including file names that aren't valid UTF-8.
 
 The state and every audit line also record the process's fingerprint: a hash of the step
 names in order and the action's `Version`, if set. `--resume` refuses to continue a run that
