@@ -2,3 +2,6 @@
 *.test
 *.out
 /zoidberg
+/postgres
+/demo
+/pgops

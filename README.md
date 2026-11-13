@@ -336,14 +336,16 @@ applied     create-user
 applied     grant-role
 ```
 
-`PGOPS_DSN` and `PGOPS_PASSWORD` can each hold a secret reference instead of the value. A
-value that starts with `env:`, `keychain:` or `op://` is resolved when a step needs it; any
-other value is used as it is. To keep a new user's password in the macOS Keychain, store it
+`PGOPS_DSN` and `PGOPS_PASSWORD` are always used as they are. To keep either secret
+somewhere else, set `PGOPS_DSN_REF` or `PGOPS_PASSWORD_REF` instead, to a secret reference
+(`env:NAME`, `keychain:service/account` or `op://vault/item/field`); setting both a variable
+and its `_REF` is an error. To keep a new user's password in the macOS Keychain, store it
 once, with Keychain Access or with `security add-generic-password -s pgops -a alice -w`
 (`-w` given last makes `security` ask for the password), then refer to it:
 
 ```sh
-export PGOPS_PASSWORD=keychain:pgops/alice
+unset PGOPS_PASSWORD
+export PGOPS_PASSWORD_REF=keychain:pgops/alice
 ./pgops postgres user create --name alice --role app
 ```
 

@@ -36,7 +36,7 @@ Login roles for people and applications
 
 #### postgres user create
 
-Create a login role with a password and grant it a group role (password from PGOPS_PASSWORD)
+Create a login role with a password and grant it a group role (password from PGOPS_PASSWORD or PGOPS_PASSWORD_REF)
 
 ```sh
 pgops postgres user create --name <name> --role <role>

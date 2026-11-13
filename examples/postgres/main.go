@@ -13,11 +13,10 @@
 // parameter values are written to the audit log. The password itself never
 // reaches the server either: pgops sends a SCRAM-SHA-256 verifier.
 //
-// Either variable may hold a secret reference instead of the value: one that
-// starts with env:, keychain: or op:// is resolved when a step needs it, for
-// example PGOPS_PASSWORD=keychain:pgops/new-user. Any other value is used as
-// it is. A value that starts with one of those prefixes literally can be
-// passed through env:, for example PGOPS_PASSWORD=env:MY_PASSWORD.
+// Both are always used as they are. To keep either secret elsewhere, set
+// PGOPS_DSN_REF or PGOPS_PASSWORD_REF instead, to a secret reference such as
+// keychain:pgops/new-user, env:NAME or op://vault/item/field: it is resolved
+// when a step needs it. Setting both a variable and its _REF is an error.
 package main
 
 import (
@@ -39,6 +38,7 @@ import (
 const (
 	dsnEnv      = "PGOPS_DSN"
 	passwordEnv = "PGOPS_PASSWORD"
+	refSuffix   = "_REF" // PGOPS_DSN_REF, PGOPS_PASSWORD_REF
 )
 
 func main() {
@@ -52,17 +52,20 @@ func main() {
 // parameters so tests can supply their own environment, secrets and
 // database.
 func newTool(getenv func(string) string, secrets secret.Resolver, connect func(dsn string) (sqlexec.Executor, error)) *cobra.Command {
-	// setting reads a variable, resolving it when it is a secret reference.
-	// Only steps call it, so `config show`, `docs` and --help never resolve
-	// a reference or prompt for Keychain or 1Password access.
+	// setting returns the value of name, or resolves the reference in
+	// name_REF. Only steps call it, so `config show`, `docs` and --help never
+	// resolve a reference or prompt for Keychain or 1Password access.
 	setting := func(ctx context.Context, name string) (string, error) {
-		value := getenv(name)
-		if !secret.IsRef(value) {
+		value, ref := getenv(name), getenv(name+refSuffix)
+		switch {
+		case value != "" && ref != "":
+			return "", fmt.Errorf("set %s or %s, not both", name, name+refSuffix)
+		case ref == "":
 			return value, nil
 		}
-		value, err := secrets.Resolve(ctx, value)
+		value, err := secrets.Resolve(ctx, ref)
 		if err != nil {
-			return "", fmt.Errorf("%s: %w", name, err)
+			return "", fmt.Errorf("%s: %w", name+refSuffix, err)
 		}
 		return value, nil
 	}
@@ -74,7 +77,7 @@ func newTool(getenv func(string) string, secrets secret.Resolver, connect func(d
 			return nil, err
 		}
 		if dsn == "" {
-			return nil, fmt.Errorf("set %s to the server's connection string", dsnEnv)
+			return nil, fmt.Errorf("set %s to the server's connection string, or %s to a reference to it", dsnEnv, dsnEnv+refSuffix)
 		}
 		return connect(dsn)
 	}
@@ -82,7 +85,7 @@ func newTool(getenv func(string) string, secrets secret.Resolver, connect func(d
 	postgres := cli.System{
 		Name:   "postgres",
 		Short:  "Roles, users and extensions on a PostgreSQL server",
-		Config: map[string]string{"connection": describeDSN(getenv(dsnEnv))},
+		Config: map[string]string{"connection": describeDSN(getenv(dsnEnv), getenv(dsnEnv+refSuffix))},
 		Resources: []cli.Resource{
 			{
 				Name:  "role",
@@ -113,7 +116,7 @@ func newTool(getenv func(string) string, secrets secret.Resolver, connect func(d
 				Short: "Login roles for people and applications",
 				Actions: []cli.Action{{
 					Name:  "create",
-					Short: "Create a login role with a password and grant it a group role (password from " + passwordEnv + ")",
+					Short: "Create a login role with a password and grant it a group role (password from " + passwordEnv + " or " + passwordEnv + refSuffix + ")",
 					Params: []cli.Param{
 						{Name: "name", Usage: "user name", Required: true},
 						{Name: "role", Usage: "existing group role to grant", Required: true},
@@ -267,7 +270,7 @@ func (c *createUser) Apply(ctx context.Context, _ *engine.Env) error {
 		return err
 	}
 	if password == "" {
-		return fmt.Errorf("set %s to the new user's password", passwordEnv)
+		return fmt.Errorf("set %s to the new user's password, or %s to a reference to it", passwordEnv, passwordEnv+refSuffix)
 	}
 	verifier, err := sqlexec.ScramSHA256(password)
 	if err != nil {
@@ -290,14 +293,19 @@ func checkName(name string) error {
 }
 
 // describeDSN shows which server and database a DSN points at, without its
-// password. For a secret reference, it shows the reference: resolving it
-// here could prompt for Keychain or 1Password access.
-func describeDSN(dsn string) string {
+// password. For a reference, it shows the reference: resolving it here could
+// prompt for Keychain or 1Password access.
+func describeDSN(dsn, ref string) string {
 	switch {
+	case dsn != "" && ref != "":
+		return "both " + dsnEnv + " and " + dsnEnv + refSuffix + " are set"
+	case ref != "" && !secret.IsRef(ref):
+		// Maybe a DSN set in the wrong variable: don't show it.
+		return "not a secret reference (" + dsnEnv + refSuffix + ")"
+	case ref != "":
+		return ref + " (" + dsnEnv + refSuffix + ")"
 	case dsn == "":
-		return "not set (" + dsnEnv + ")"
-	case secret.IsRef(dsn):
-		return dsn
+		return "not set (" + dsnEnv + " or " + dsnEnv + refSuffix + ")"
 	}
 	cfg, err := pgx.ParseConfig(dsn)
 	if err != nil {

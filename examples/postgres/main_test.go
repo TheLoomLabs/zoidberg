@@ -45,11 +45,11 @@ func runWith(t *testing.T, env map[string]string, secrets secret.Resolver, fake 
 	return out.String(), connected, err
 }
 
-// TestReferences: PGOPS_DSN and PGOPS_PASSWORD may hold references, which
-// are resolved when a step needs them.
+// TestReferences: PGOPS_DSN_REF and PGOPS_PASSWORD_REF hold references,
+// which are resolved when a step needs them.
 func TestReferences(t *testing.T) {
 	env := map[string]string{
-		dsnEnv: "keychain:pgops/dsn", passwordEnv: "op://Ops/alice/password",
+		dsnEnv + "_REF": "keychain:pgops/dsn", passwordEnv + "_REF": "op://Ops/alice/password",
 	}
 	secrets := secret.Fake{"keychain:pgops/dsn": "postgres://u:dbs3cret@h/db", "op://Ops/alice/password": "it's s3cret"}
 	fake := &sqlexec.Fake{Func: groupRoleOnly}
@@ -73,10 +73,27 @@ func TestReferences(t *testing.T) {
 		t.Errorf("a secret reached the server or the output:\n%s", all)
 	}
 
-	// A plain value that isn't a reference is used as it is.
-	env[passwordEnv] = "keychain-less password"
-	if _, _, err := runWith(t, env, secrets, &sqlexec.Fake{Func: groupRoleOnly}, "postgres", "user", "create", "--name", "bob", "--role", "app"); err != nil {
-		t.Errorf("plain password: %v", err)
+}
+
+// TestPlainValuesAreLiteral: PGOPS_DSN and PGOPS_PASSWORD are never read as
+// references, even when they look like one.
+func TestPlainValuesAreLiteral(t *testing.T) {
+	never := resolverFunc(func(_ context.Context, ref string) (string, error) {
+		t.Errorf("resolved %s", ref)
+		return "", errors.New("not here")
+	})
+	env := map[string]string{dsnEnv: "postgres://u@h/db", passwordEnv: "op://really/my/password"}
+	fake := &sqlexec.Fake{Func: groupRoleOnly}
+	out, _, err := runWith(t, env, never, fake, "postgres", "user", "create", "--name", "alice", "--role", "app")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	created := false
+	for _, c := range fake.Calls() {
+		created = created || strings.HasPrefix(c.SQL, `CREATE ROLE "alice" LOGIN PASSWORD 'SCRAM-SHA-256$`)
+	}
+	if !created {
+		t.Errorf("alice wasn't created: %v", fake.Calls())
 	}
 }
 
@@ -86,11 +103,17 @@ func TestReferenceErrors(t *testing.T) {
 		env  map[string]string
 		want string
 	}{
-		{"password", map[string]string{dsnEnv: "postgres://u@h/db", passwordEnv: "env:NEW_PASSWORD"},
-			"PGOPS_PASSWORD: env:NEW_PASSWORD: the variable is not set"},
-		{"DSN", map[string]string{dsnEnv: "env:DSN", passwordEnv: "pw"}, "PGOPS_DSN: env:DSN: the variable is not set"},
-		{"keychain", map[string]string{dsnEnv: "postgres://u@h/db", passwordEnv: "keychain:pgops/alice"},
-			"PGOPS_PASSWORD: keychain:pgops/alice: unit tests run no commands"},
+		{"password", map[string]string{dsnEnv: "postgres://u@h/db", passwordEnv + "_REF": "env:NEW_PASSWORD"},
+			"PGOPS_PASSWORD_REF: env:NEW_PASSWORD: the variable is not set"},
+		{"DSN", map[string]string{dsnEnv + "_REF": "env:DSN", passwordEnv: "pw"}, "PGOPS_DSN_REF: env:DSN: the variable is not set"},
+		{"keychain", map[string]string{dsnEnv: "postgres://u@h/db", passwordEnv + "_REF": "keychain:pgops/alice"},
+			"PGOPS_PASSWORD_REF: keychain:pgops/alice: unit tests run no commands"},
+		{"not a reference", map[string]string{dsnEnv: "postgres://u@h/db", passwordEnv + "_REF": "hunter2"},
+			"PGOPS_PASSWORD_REF: not a secret reference"},
+		{"both passwords", map[string]string{dsnEnv: "postgres://u@h/db", passwordEnv: "hunter2", passwordEnv + "_REF": "env:X"},
+			"set PGOPS_PASSWORD or PGOPS_PASSWORD_REF, not both"},
+		{"both DSNs", map[string]string{dsnEnv: "postgres://u:hunter2@h/db", dsnEnv + "_REF": "env:X"},
+			"set PGOPS_DSN or PGOPS_DSN_REF, not both"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -101,6 +124,9 @@ func TestReferenceErrors(t *testing.T) {
 			_, _, err := run(t, tt.env, fake, "postgres", "user", "create", "--name", "alice", "--role", "app")
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Errorf("err = %v, want %q", err, tt.want)
+			}
+			if err != nil && strings.Contains(err.Error(), "hunter2") {
+				t.Errorf("the error shows a value: %v", err)
 			}
 			for _, c := range fake.Calls() {
 				if !c.Exists {
@@ -114,7 +140,7 @@ func TestReferenceErrors(t *testing.T) {
 // TestNoResolveWithoutSteps: docs, config show, --help and a dry run that
 // doesn't create the user never resolve a reference, so they never prompt.
 func TestNoResolveWithoutSteps(t *testing.T) {
-	env := map[string]string{dsnEnv: "keychain:pgops/dsn", passwordEnv: "op://Ops/alice/password"}
+	env := map[string]string{dsnEnv + "_REF": "keychain:pgops/dsn", passwordEnv + "_REF": "op://Ops/alice/password"}
 	never := resolverFunc(func(_ context.Context, ref string) (string, error) {
 		t.Errorf("resolved %s", ref)
 		return "", errors.New("not here")
@@ -127,7 +153,7 @@ func TestNoResolveWithoutSteps(t *testing.T) {
 		}
 	}
 	out, _, err := runWith(t, env, never, &sqlexec.Fake{}, "postgres", "config", "show")
-	if err != nil || out != "connection=keychain:pgops/dsn\n" {
+	if err != nil || out != "connection=keychain:pgops/dsn (PGOPS_DSN_REF)\n" {
 		t.Errorf("config show = %q, %v", out, err)
 	}
 	// The DSN is resolved to check the server, the password isn't.
@@ -146,7 +172,7 @@ func TestConfigShowHidesPassword(t *testing.T) {
 	tests := []struct{ dsn, want string }{
 		{"postgres://admin:s3cret@db.example:6432/app", "connection=admin@db.example:6432/app\n"},
 		{"host=db.example user=admin password=s3cret dbname=app", "connection=admin@db.example:5432/app\n"},
-		{"", "connection=not set (PGOPS_DSN)\n"},
+		{"", "connection=not set (PGOPS_DSN or PGOPS_DSN_REF)\n"},
 		{"postgres://admin:s3cret@db.example:notaport/app", "connection=invalid (PGOPS_DSN)\n"},
 	}
 	for _, tt := range tests {
@@ -154,6 +180,21 @@ func TestConfigShowHidesPassword(t *testing.T) {
 		if err != nil || out != tt.want {
 			t.Errorf("dsn %q: config show = %q, %v; want %q", tt.dsn, out, err, tt.want)
 		}
+	}
+	refs := []struct{ ref, want string }{
+		{"keychain:pgops/dsn", "connection=keychain:pgops/dsn (PGOPS_DSN_REF)\n"},
+		// A DSN in the wrong variable isn't shown.
+		{"postgres://admin:s3cret@db.example/app", "connection=not a secret reference (PGOPS_DSN_REF)\n"},
+	}
+	for _, tt := range refs {
+		out, _, err := run(t, map[string]string{dsnEnv + "_REF": tt.ref}, nil, "postgres", "config", "show")
+		if err != nil || out != tt.want {
+			t.Errorf("ref %q: config show = %q, %v; want %q", tt.ref, out, err, tt.want)
+		}
+	}
+	out, _, err := run(t, map[string]string{dsnEnv: "postgres://admin:s3cret@h/db", dsnEnv + "_REF": "env:X"}, nil, "postgres", "config", "show")
+	if want := "connection=both PGOPS_DSN and PGOPS_DSN_REF are set\n"; err != nil || out != want {
+		t.Errorf("both set: config show = %q, %v; want %q", out, err, want)
 	}
 }
 

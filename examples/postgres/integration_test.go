@@ -28,6 +28,8 @@ type server struct {
 	admin    *sqlexec.DB
 	// keychain, if set, is the keychain file keychain: references read.
 	keychain string
+	// passwordRef, if set, is PGOPS_PASSWORD_REF.
+	passwordRef string
 }
 
 func newServer(t *testing.T) *server {
@@ -46,7 +48,7 @@ func newServer(t *testing.T) *server {
 // holds pw.
 func (s *server) pgops(password string, wrap func(sqlexec.Executor) sqlexec.Executor, args ...string) (string, error) {
 	s.t.Helper()
-	env := map[string]string{dsnEnv: pgtest.DSN(s.port, pgtest.Admin, pgtest.Admin), passwordEnv: password, "PGOPS_TEST_PASSWORD": pw}
+	env := map[string]string{dsnEnv: pgtest.DSN(s.port, pgtest.Admin, pgtest.Admin), passwordEnv: password, passwordEnv + "_REF": s.passwordRef, "PGOPS_TEST_PASSWORD": pw}
 	secrets := &secret.Local{
 		LookupEnv: func(k string) (string, bool) { v, ok := env[k]; return v, ok },
 		Keychain:  s.keychain,
@@ -200,8 +202,9 @@ func TestPasswordFromReference(t *testing.T) {
 	s := newServer(t)
 	s.must("with name=app\napplied     create-role\n", "", "postgres", "role", "create", "--name", "app")
 
+	s.passwordRef = "env:PGOPS_TEST_PASSWORD"
 	s.must("with name=alice role=app\nskipped     require-role\napplied     create-user\napplied     grant-role\n",
-		"env:PGOPS_TEST_PASSWORD", "postgres", "user", "create", "--name", "alice", "--role", "app")
+		"", "postgres", "user", "create", "--name", "alice", "--role", "app")
 	if !s.canLogIn("alice", pw, "app") {
 		t.Error("alice can't log in with the password from env:PGOPS_TEST_PASSWORD")
 	}
@@ -222,8 +225,9 @@ func TestPasswordFromReference(t *testing.T) {
 	})
 	const bobPW = "Keychain pa55word"
 	security("add-generic-password", "-s", "pgops-test", "-a", "bob", "-w", bobPW, "-A", s.keychain)
+	s.passwordRef = "keychain:pgops-test/bob"
 	s.must("with name=bob role=app\nskipped     require-role\napplied     create-user\napplied     grant-role\n",
-		"keychain:pgops-test/bob", "postgres", "user", "create", "--name", "bob", "--role", "app")
+		"", "postgres", "user", "create", "--name", "bob", "--role", "app")
 	if !s.canLogIn("bob", bobPW, "app") {
 		t.Error("bob can't log in with the password from the Keychain")
 	}
