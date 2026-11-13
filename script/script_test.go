@@ -238,3 +238,48 @@ func TestNames(t *testing.T) {
 		}
 	}
 }
+
+// A ZOIDBERG_ variable from the caller's environment never reaches the
+// script, so it can't pass for this run's parameter or output.
+func TestInheritedVariablesDropped(t *testing.T) {
+	t.Setenv("ZOIDBERG_OUTPUT_WRITE_GREETING_PATH", "/from/outside")
+	t.Setenv("ZOIDBERG_PARAM_NAME", "outsider")
+	t.Setenv("ZOIDBERG_TEST_OTHER", "x")
+	t.Setenv("KEEP_ME", "kept")
+	path := writeScript(t, `[ "$1" = check ] && exit 1
+echo "path=${ZOIDBERG_OUTPUT_WRITE_GREETING_PATH:-unset} name=${ZOIDBERG_PARAM_NAME:-unset} other=${ZOIDBERG_TEST_OTHER:-unset} keep=${KEEP_ME:-unset}"
+`)
+	out, err := run(t, map[string]string{"name": "ada"}, &Step{StepName: "s", Path: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "path=unset name=ada other=unset keep=kept\n") {
+		t.Errorf("output:\n%s", out)
+	}
+}
+
+// Only the end of a long stderr goes into the error, which the audit log
+// records.
+func TestLongStderrCut(t *testing.T) {
+	path := writeScript(t, `head -c 100000 /dev/zero | tr '\0' x >&2; echo " the cause" >&2; exit 3`)
+	_, err := (&Step{StepName: "s", Path: path}).Check(t.Context(), &engine.Env{})
+	if err == nil || len(err.Error()) > maxErrorText+200 || !strings.HasSuffix(err.Error(), "the cause") {
+		t.Errorf("err (%d bytes) ends %q", len(err.Error()), err.Error()[max(0, len(err.Error())-40):])
+	}
+}
+
+// stdout goes to the run's output and stderr to the operator, as a script
+// run in a terminal would print them.
+func TestStderrToPrompt(t *testing.T) {
+	path := writeScript(t, `echo "to stdout"; echo "to stderr with $API_TOKEN" >&2; exit 0`)
+	s := &Step{StepName: "s", Path: path,
+		Secrets:  map[string]string{"API_TOKEN": "env:TOKEN"},
+		Resolver: secret.Fake{"env:TOKEN": "tok-123"}}
+	var out, prompt bytes.Buffer
+	if _, err := s.Check(t.Context(), &engine.Env{Out: &out, Prompt: &prompt}); err != nil {
+		t.Fatal(err)
+	}
+	if out.String() != "to stdout\n" || prompt.String() != "to stderr with [redacted]\n" {
+		t.Errorf("out %q, prompt %q", out.String(), prompt.String())
+	}
+}

@@ -385,7 +385,8 @@ The contract:
 - `<script> check` exits 0 when the step is done and 1 when it isn't; any other exit is an
   error. `<script> apply` exits 0 on success; any other exit is an error. `Args` go between
   the path and the word, as in `Path: "python3", Args: []string{"rotate.py"}`.
-- The script gets these environment variables on top of the tool's own:
+- The script gets the tool's environment, without any `ZOIDBERG_` variables it inherited, plus
+  these:
 
   | Variable | Value |
   |---|---|
@@ -402,8 +403,8 @@ The contract:
   write the outputs too, as any check should. An output that contains one of the step's
   secrets is refused.
 - Secrets reach the script only through its environment, never its command line, which other
-  users of the machine can see. The script's stdout and then its stderr are shown once it
-  exits, with its secrets replaced by `[redacted]`, and so are errors.
+  users of the machine can see. Once it exits, its stdout goes to the tool's stdout and its
+  stderr to the tool's stderr, with its secrets replaced by `[redacted]`, and so do errors.
 - Cancelling the run (Ctrl-C) stops the script, as it stops shell commands.
 
 [`examples/script`](examples/script) sends a greeting with two scripts: `write-greeting.sh`

@@ -56,10 +56,11 @@ type Env struct {
 	// DryRun makes the runner call Check only, never Apply. It never asks
 	// the operator anything.
 	DryRun bool
-	// Prompt receives what the operator reads before answering a manual
-	// step or gate: its instruction or plan and the question. Nil means
-	// Out. The cli sets it to stderr, so redirecting stdout never hides what
-	// is being confirmed, and stdout carries only the step results.
+	// Prompt receives messages for the operator rather than results: what
+	// they read before answering a manual step or gate (its instruction or
+	// plan and the question), warnings, and the stderr of scripts that steps
+	// run. Nil means Out. The cli sets it to stderr, so redirecting stdout
+	// never hides what is being confirmed, and stdout carries the results.
 	Prompt io.Writer
 	// In is where the operator's answers to manual steps and gates come
 	// from, one line each. Nil means nobody can answer (input is not a

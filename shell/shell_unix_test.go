@@ -77,13 +77,21 @@ func TestExecKeepsProcessGroup(t *testing.T) {
 	}
 }
 
-// RunEnv adds variables to the tool's environment, which the command still
-// gets, without putting them on its command line.
+// RunEnv gives the command exactly env, without putting it on its command
+// line; nil keeps the tool's environment.
 func TestRunEnv(t *testing.T) {
 	t.Setenv("ZOIDBERG_TEST_INHERITED", "kept")
-	out, _, err := Exec{}.RunEnv(t.Context(), []string{"ZOIDBERG_TEST_ADDED=added"},
-		"sh", "-c", `echo "$ZOIDBERG_TEST_ADDED $ZOIDBERG_TEST_INHERITED"`)
+	script := `echo "${ZOIDBERG_TEST_ADDED:-unset} ${ZOIDBERG_TEST_INHERITED:-unset}"`
+	out, _, err := Exec{}.RunEnv(t.Context(), []string{"ZOIDBERG_TEST_ADDED=added"}, "/bin/sh", "-c", script)
+	if err != nil || string(out) != "added unset\n" {
+		t.Errorf("exact env: out = %q, err = %v", out, err)
+	}
+	out, _, err = Exec{}.RunEnv(t.Context(), append(os.Environ(), "ZOIDBERG_TEST_ADDED=added"), "/bin/sh", "-c", script)
 	if err != nil || string(out) != "added kept\n" {
-		t.Errorf("out = %q, err = %v", out, err)
+		t.Errorf("added to the tool's env: out = %q, err = %v", out, err)
+	}
+	out, _, err = Exec{}.RunEnv(t.Context(), nil, "/bin/sh", "-c", script)
+	if err != nil || string(out) != "unset kept\n" {
+		t.Errorf("nil env: out = %q, err = %v", out, err)
 	}
 }

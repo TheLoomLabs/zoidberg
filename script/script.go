@@ -7,7 +7,8 @@
 //	<script> check   exit 0: done; exit 1: not done; anything else is an error
 //	<script> apply   exit 0: success; anything else is an error
 //
-// The script gets these environment variables on top of the tool's own:
+// The script gets the tool's environment, without any ZOIDBERG_ variables
+// it inherited (from a shell, or from an outer run), plus these:
 //
 //	ZOIDBERG_PARAM_<NAME>         each of the action's parameters
 //	ZOIDBERG_OUTPUT_<STEP>_<KEY>  each output earlier steps set
@@ -26,13 +27,15 @@
 // refused.
 //
 // Secrets reach the script only through the environment, never its command
-// line, which other users of the machine can see. The script's stdout and
-// stderr are written to the run's output after it exits (stdout first),
-// with the step's secrets replaced by [redacted], and so are errors.
+// line, which other users of the machine can see. After the script exits,
+// its stdout is written to env.Out and its stderr to env.Prompt (stderr in
+// the cli), both with the step's secrets replaced by [redacted], and so are
+// errors.
 package script
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -86,6 +89,9 @@ func (s *Step) Apply(ctx context.Context, env *engine.Env) error {
 // maxOutputFile is the most of the output file that is read.
 const maxOutputFile = 1 << 20
 
+// maxErrorText is the most of the script's stderr kept in an error.
+const maxErrorText = 4096
+
 // run runs the script for phase and returns its exit code: 0, or 1 for a
 // check that says not done. Any other outcome is an error.
 func (s *Step) run(ctx context.Context, env *engine.Env, phase string) (int, error) {
@@ -106,9 +112,15 @@ func (s *Step) run(ctx context.Context, env *engine.Env, phase string) (int, err
 
 	stdout, stderr, err := s.executor().RunEnv(ctx, vars, s.Path, append(slices.Clone(s.Args), phase)...)
 	forms := redact.Forms(secrets)
-	if env != nil && env.Out != nil {
-		io.WriteString(env.Out, redact.Text(string(stdout), forms))
-		io.WriteString(env.Out, redact.Text(string(stderr), forms))
+	if env != nil {
+		// stdout to the run's output, stderr to the operator (stderr in the
+		// cli), as when the script runs in a terminal.
+		if env.Out != nil {
+			io.WriteString(env.Out, redact.Text(string(stdout), forms))
+		}
+		if w := cmp.Or[io.Writer](env.Prompt, env.Out); w != nil {
+			io.WriteString(w, redact.Text(string(stderr), forms))
+		}
 	}
 
 	code := 0
@@ -120,6 +132,11 @@ func (s *Step) run(ctx context.Context, env *engine.Env, phase string) (int, err
 	case code != 0:
 		msg := fmt.Sprintf("%s %s: exit status %d", s.Path, phase, code)
 		if e := strings.TrimSpace(redact.Text(string(stderr), forms)); e != "" {
+			if len(e) > maxErrorText {
+				// The error goes into the audit log: keep its end, which
+				// usually says what went wrong.
+				e = "..." + strings.ToValidUTF8(e[len(e)-maxErrorText:], "")
+			}
 			msg += ": " + e
 		}
 		return 0, errors.New(msg)
@@ -173,6 +190,13 @@ func (s *Step) environ(ctx context.Context, env *engine.Env) ([]string, []string
 		secrets = append(secrets, value)
 	}
 	var list []string
+	for _, kv := range os.Environ() {
+		// Only this run sets ZOIDBERG_ variables: an inherited one would look
+		// like this run's parameter or output.
+		if !strings.HasPrefix(kv, "ZOIDBERG_") {
+			list = append(list, kv)
+		}
+	}
 	for _, name := range slices.Sorted(maps.Keys(vars)) {
 		list = append(list, name+"="+vars[name])
 	}
