@@ -72,6 +72,11 @@ type Env struct {
 	In io.Reader
 	// Yes passes every Gate without asking. It doesn't answer Manual steps.
 	Yes bool
+
+	// outputs holds the steps' outputs by step name, then key; step is the
+	// step being checked or applied. The runner sets both.
+	outputs map[string]map[string]string
+	step    string
 }
 
 var (
@@ -91,6 +96,9 @@ const (
 	Failed     Result = "failed"      // Check or Apply returned an error.
 	WouldApply Result = "would-apply" // Dry run: Check said not done.
 	WouldSkip  Result = "would-skip"  // Dry run: Check said done.
+	// Unknown is a dry run's result for a step whose Check needs an output
+	// that only an earlier step's Apply would set.
+	Unknown Result = "unknown"
 
 	// Manual steps and gates.
 	Confirmed Result = "confirmed" // The operator answered yes, or Env.Yes passed a gate.
@@ -109,6 +117,14 @@ type Options struct {
 	// Params are the values this run was started with; every audit line
 	// records them.
 	Params map[string]string
+	// Version is the process's version, set by its author. With the step
+	// names in order it makes the process fingerprint that the state and
+	// every audit line record. Change it when steps keep their names but
+	// change what they do, so a resume started by the old process is caught.
+	Version string
+	// AllowChanged resumes a run even though the process fingerprint
+	// changed since it started. Without it, Resume fails with ErrChanged.
+	AllowChanged bool
 }
 
 // Runner executes steps in order.
@@ -137,6 +153,11 @@ type state struct {
 	RunID     string            `json:"run_id"`
 	Completed []string          `json:"completed"`
 	Params    map[string]string `json:"params,omitempty"`
+	// Process is the fingerprint of the process that started the run.
+	// Runs started before fingerprints were recorded have none.
+	Process string `json:"process,omitempty"`
+	// Outputs are the steps' outputs, by step name and then key.
+	Outputs map[string]map[string]string `json:"outputs,omitempty"`
 }
 
 // auditRecord is one line of the audit log.
@@ -151,6 +172,8 @@ type auditRecord struct {
 	User string `json:"user,omitempty"`
 	// Yes means Env.Yes passed a gate without asking.
 	Yes bool `json:"yes,omitzero"`
+	// Process is the fingerprint of the process that ran the step.
+	Process string `json:"process,omitempty"`
 }
 
 // Run executes the steps. It stops at the first error and returns a
@@ -175,14 +198,33 @@ func (r *Runner) Run(ctx context.Context, env *Env) error {
 		defer l.Close()
 	}
 
-	st := state{RunID: uuid.New().String(), Completed: []string{}, Params: r.Params}
+	prompt := env.Prompt
+	if prompt == nil {
+		prompt = out
+	}
+
+	process := fingerprint(r.Version, r.Steps)
+	st := state{RunID: uuid.New().String(), Completed: []string{}, Params: r.Params, Process: process}
 	if r.Resume {
 		loaded, err := loadState(r.StatePath)
 		if err != nil {
 			return err
 		}
+		switch {
+		case loaded.Process == "":
+			fmt.Fprintf(prompt, "warning: the run being resumed didn't record its process, so changes to its steps can't be detected\n")
+		case loaded.Process != process && !r.AllowChanged:
+			return fmt.Errorf("%w (fingerprint %s, now %s)", ErrChanged, loaded.Process, process)
+		case loaded.Process != process:
+			fmt.Fprintf(prompt, "warning: the process changed since the run started (fingerprint %s, now %s); resuming anyway\n", loaded.Process, process)
+		}
 		st = loaded
+		st.Process = process
 	}
+	if st.Outputs == nil {
+		st.Outputs = map[string]map[string]string{}
+	}
+	env.outputs = st.Outputs
 	completed := make(map[string]bool, len(st.Completed))
 	for _, name := range st.Completed {
 		completed[name] = true
@@ -204,7 +246,7 @@ func (r *Runner) Run(ctx context.Context, env *Env) error {
 		if audit == nil {
 			return nil
 		}
-		rec.Time, rec.RunID, rec.Params = r.clock(), st.RunID, r.Params
+		rec.Time, rec.RunID, rec.Params, rec.Process = r.clock(), st.RunID, r.Params, process
 		if stepErr != nil {
 			rec.Error = stepErr.Error()
 		}
@@ -235,10 +277,6 @@ func (r *Runner) Run(ctx context.Context, env *Env) error {
 		}
 	}
 
-	prompt := env.Prompt
-	if prompt == nil {
-		prompt = out
-	}
 	var in *answers // reads only while a step asks, which dry-run never does
 	if env.In != nil {
 		in = newAnswers(env.In)
@@ -257,7 +295,13 @@ func (r *Runner) Run(ctx context.Context, env *Env) error {
 			continue
 		}
 
+		env.step = name
 		done, err := s.Check(ctx, env)
+		if err != nil && env.DryRun && errors.Is(err, ErrNoOutput) {
+			// An earlier step's Apply would set it; a dry run can't know.
+			fmt.Fprintf(out, "%-11s %s (%v yet)\n", Unknown, name, err)
+			continue
+		}
 		if err != nil {
 			stepErr := &StepError{Step: name, Phase: "check", Err: err}
 			return errors.Join(stepErr, record(name, Failed, err))

@@ -195,6 +195,7 @@ func ask(ctx context.Context, env *Env, prompt io.Writer, in *answers, q questio
 // shows it. A step whose Check fails is shown with the error, since it may
 // depend on a step before it that hasn't run yet.
 func plan(ctx context.Context, env *Env, out io.Writer, rest []Step) {
+	defer func(step string) { env.step = step }(env.step)
 	for _, s := range rest {
 		q, asks := s.(question)
 		if asks {
@@ -202,10 +203,11 @@ func plan(ctx context.Context, env *Env, out io.Writer, rest []Step) {
 				return
 			}
 		}
+		env.step = s.Name()
 		done, err := s.Check(ctx, env)
 		switch {
 		case err != nil:
-			fmt.Fprintf(out, "    %-11s %s (check failed: %v)\n", "unknown", s.Name(), err)
+			fmt.Fprintf(out, "    %-11s %s (check failed: %v)\n", Unknown, s.Name(), err)
 		case done:
 			fmt.Fprintf(out, "    %-11s %s\n", WouldSkip, s.Name())
 		case asks:
