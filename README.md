@@ -39,6 +39,9 @@ The idea comes from Maximos Nikiforakis's post
   2xx, not done on 404) and an apply request (fails unless 2xx). Checks may only use GET or
   HEAD unless a step says otherwise. Headers can come from secret references, and neither
   header values nor secrets appear in errors.
+- **SSH executor.** `sshexec.Step` runs a check command and an apply command on a remote host
+  over SSH, with host keys checked against `known_hosts`, and ssh-agent or a key file for the
+  login. `sshexec.Quote` quotes arguments for the remote shell.
 - **`config show`.** Every system gets a built-in `<system> config show` that prints its
   non-secret configuration.
 - **Generated docs.** `<tool> docs` prints Markdown documentation for the whole tool: every
@@ -332,6 +335,41 @@ response body. In both, every secret the request sent is replaced by `[redacted]
 common escaped forms (JSON, Go-quoted, URL-escaped), and terminal control characters other than newline and
 tab are removed. There are no retries yet.
 
+### SSH steps
+
+An `sshexec.Step` runs commands on a remote host. Like `shell.Step`, a check that exits 0
+means done:
+
+```go
+web1 := &sshexec.Client{
+	Addr:          "web1.example.com",
+	User:          "ops",
+	KeyFile:       "/home/ops/.ssh/id_ed25519",
+	PassphraseRef: "keychain:ssh/id_ed25519",
+}
+unit := "nginx.service"
+
+steps := []engine.Step{
+	&sshexec.Step{
+		StepName:     "enable-nginx",
+		CheckCommand: sshexec.Quote("systemctl", "is-enabled", "--quiet", unit),
+		ApplyCommand: sshexec.Quote("sudo", "-n", "systemctl", "enable", "--now", unit),
+		Exec:         web1,
+	},
+}
+```
+
+SSH runs a command as one string, through the remote user's shell, so build every command
+with `sshexec.Quote`: it quotes each argument, and a value such as a file name can't run as
+shell code. The host key must already be in `~/.ssh/known_hosts` (or the file named by
+`KnownHosts`); an unknown or changed key is an error, and zoidberg never adds one. The login
+tries the keys in ssh-agent (`SSH_AUTH_SOCK`) first, then `KeyFile`; an encrypted key's
+passphrase is read from `PassphraseRef` only when the agent's keys were refused. A client
+connects on its first command and reuses the connection. Cancelling the run closes the
+session, which stops the command on OpenSSH servers. A non-zero exit gives an
+`*sshexec.ExitError` with the remote stderr. Not supported yet: copying files (SFTP), jump
+hosts, and reading `~/.ssh/config`.
+
 ## Example: PostgreSQL
 
 [`examples/postgres`](examples/postgres/main.go) is a small tool, `pgops`, that manages
@@ -461,10 +499,7 @@ go test -tags integration ./...
 The first two milestones are done: the step engine, the command tree, dry-run, resume,
 locking, the audit log, the shell and SQL executors, action parameters, and the PostgreSQL
 example. Generated documentation, the `zoidberg` command that starts new tools, secret
-references and the HTTP executor are done too. Next, roughly in order:
-
-- an SSH executor;
-- release builds.
+references, and the HTTP and SSH executors are done too. Next: release builds.
 
 The API may still change before the first release.
 

@@ -1,0 +1,465 @@
+package sshexec
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/pem"
+	"errors"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/agent"
+	"golang.org/x/crypto/ssh/knownhosts"
+
+	"github.com/TheLoomLabs/zoidberg/engine"
+	"github.com/TheLoomLabs/zoidberg/secret"
+)
+
+// server is an SSH server on 127.0.0.1 that runs each exec request with the
+// local sh. Commands still running when their session closes are killed
+// and counted.
+type server struct {
+	addr     string
+	hostKey  ssh.Signer
+	accepted atomic.Int32
+	killed   atomic.Int32
+}
+
+func newServer(t *testing.T, authorized ...ssh.PublicKey) *server {
+	t.Helper()
+	s := &server{hostKey: newSigner(t)}
+	config := &ssh.ServerConfig{PublicKeyCallback: func(_ ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
+		for _, a := range authorized {
+			if bytes.Equal(a.Marshal(), key.Marshal()) {
+				return nil, nil
+			}
+		}
+		return nil, errors.New("key not authorized")
+	}}
+	config.AddHostKey(s.hostKey)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	s.addr = ln.Addr().String()
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			s.accepted.Add(1)
+			go s.serve(conn, config)
+		}
+	}()
+	return s
+}
+
+func (s *server) serve(conn net.Conn, config *ssh.ServerConfig) {
+	defer conn.Close()
+	_, chans, reqs, err := ssh.NewServerConn(conn, config)
+	if err != nil {
+		return
+	}
+	go ssh.DiscardRequests(reqs)
+	for nc := range chans {
+		if nc.ChannelType() != "session" {
+			nc.Reject(ssh.UnknownChannelType, "")
+			continue
+		}
+		ch, reqs, err := nc.Accept()
+		if err != nil {
+			continue
+		}
+		go s.session(ch, reqs)
+	}
+}
+
+func (s *server) session(ch ssh.Channel, reqs <-chan *ssh.Request) {
+	defer ch.Close()
+	var cmd *exec.Cmd
+	var done chan struct{} // nil until a command starts
+	for {
+		select {
+		case req, ok := <-reqs:
+			if !ok { // the client closed the session
+				if cmd != nil {
+					select {
+					case <-done:
+					default:
+						cmd.Process.Kill()
+						s.killed.Add(1)
+					}
+				}
+				return
+			}
+			if req.Type != "exec" || cmd != nil {
+				req.Reply(false, nil)
+				continue
+			}
+			var p struct{ Command string }
+			if err := ssh.Unmarshal(req.Payload, &p); err != nil {
+				req.Reply(false, nil)
+				continue
+			}
+			cmd = exec.Command("sh", "-c", p.Command)
+			cmd.Stdout, cmd.Stderr = ch, ch.Stderr()
+			err := cmd.Start()
+			req.Reply(err == nil, nil)
+			if err != nil {
+				return
+			}
+			done = make(chan struct{})
+			go func() { cmd.Wait(); close(done) }()
+		case <-done:
+			status := struct{ Status uint32 }{uint32(cmd.ProcessState.ExitCode())}
+			ch.SendRequest("exit-status", false, ssh.Marshal(&status))
+			return
+		}
+	}
+}
+
+// knownHosts writes a known_hosts file naming key for addr.
+func knownHosts(t *testing.T, addr string, key ssh.PublicKey) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "known_hosts")
+	line := knownhosts.Line([]string{knownhosts.Normalize(addr)}, key)
+	if err := os.WriteFile(path, []byte(line+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func newKey(t *testing.T) ed25519.PrivateKey {
+	t.Helper()
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return key
+}
+
+func newSigner(t *testing.T) ssh.Signer {
+	t.Helper()
+	signer, err := ssh.NewSignerFromKey(newKey(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return signer
+}
+
+func publicKey(t *testing.T, key ed25519.PrivateKey) ssh.PublicKey {
+	t.Helper()
+	pub, err := ssh.NewPublicKey(key.Public())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pub
+}
+
+// startAgent serves an ssh-agent holding keys and points SSH_AUTH_SOCK at it.
+func startAgent(t *testing.T, keys ...ed25519.PrivateKey) {
+	t.Helper()
+	keyring := agent.NewKeyring()
+	for _, k := range keys {
+		if err := keyring.Add(agent.AddedKey{PrivateKey: k}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A unix socket path must be short: t.TempDir's can be too long on macOS.
+	dir, err := os.MkdirTemp("", "agent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "s")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() { agent.ServeAgent(keyring, conn); conn.Close() }()
+		}
+	}()
+	t.Setenv("SSH_AUTH_SOCK", sock)
+}
+
+// noAgent makes sure the tests never use the agent of whoever runs them.
+func noAgent(t *testing.T) { t.Setenv("SSH_AUTH_SOCK", "") }
+
+// writeKey writes key to a file, encrypted when passphrase isn't empty.
+func writeKey(t *testing.T, key ed25519.PrivateKey, passphrase string) string {
+	t.Helper()
+	var block *pem.Block
+	var err error
+	if passphrase == "" {
+		block, err = ssh.MarshalPrivateKey(key, "")
+	} else {
+		block, err = ssh.MarshalPrivateKeyWithPassphrase(key, "", []byte(passphrase))
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "id_ed25519")
+	if err := os.WriteFile(path, pem.EncodeToMemory(block), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestRunWithAgent(t *testing.T) {
+	key := newKey(t)
+	startAgent(t, key)
+	srv := newServer(t, publicKey(t, key))
+	c := &Client{Addr: srv.addr, User: "ops", KnownHosts: knownHosts(t, srv.addr, srv.hostKey.PublicKey())}
+	t.Cleanup(func() { c.Close() })
+
+	out, _, err := c.Run(t.Context(), "echo hello")
+	if err != nil || string(out) != "hello\n" {
+		t.Fatalf("Run = %q, %v", out, err)
+	}
+	_, stderr, err := c.Run(t.Context(), "echo oops >&2; exit 3")
+	exit, ok := errors.AsType[*ExitError](err)
+	if !ok || exit.Code != 3 || string(stderr) != "oops\n" || !strings.Contains(err.Error(), "exit status 3: oops") {
+		t.Errorf("non-zero exit: %v, stderr %q", err, stderr)
+	}
+	if n := srv.accepted.Load(); n != 1 {
+		t.Errorf("connected %d times, want 1 (the connection is reused)", n)
+	}
+}
+
+func TestKeyFile(t *testing.T) {
+	noAgent(t)
+	key := newKey(t)
+	srv := newServer(t, publicKey(t, key))
+	hosts := knownHosts(t, srv.addr, srv.hostKey.PublicKey())
+	run := func(c *Client) error {
+		t.Helper()
+		c.Addr, c.User, c.KnownHosts = srv.addr, "ops", hosts
+		defer c.Close()
+		_, _, err := c.Run(t.Context(), "true")
+		return err
+	}
+
+	if err := run(&Client{KeyFile: writeKey(t, key, "")}); err != nil {
+		t.Errorf("plain key: %v", err)
+	}
+	encrypted := writeKey(t, key, "correct horse")
+	if err := run(&Client{KeyFile: encrypted, PassphraseRef: "env:PASS", Secrets: secret.Fake{"env:PASS": "correct horse"}}); err != nil {
+		t.Errorf("encrypted key: %v", err)
+	}
+	err := run(&Client{KeyFile: encrypted, PassphraseRef: "env:PASS", Secrets: secret.Fake{"env:PASS": "wrong battery"}})
+	if err == nil || !strings.Contains(err.Error(), "wrong passphrase") || strings.Contains(err.Error(), "battery") {
+		t.Errorf("wrong passphrase: %v", err)
+	}
+	if err := run(&Client{KeyFile: encrypted}); err == nil || !strings.Contains(err.Error(), "is encrypted; set PassphraseRef") {
+		t.Errorf("no passphrase: %v", err)
+	}
+}
+
+// TestAgentFirst: when the agent's key works, the key file's passphrase is
+// never resolved.
+func TestAgentFirst(t *testing.T) {
+	key := newKey(t)
+	startAgent(t, key)
+	srv := newServer(t, publicKey(t, key))
+	never := resolverFunc(func(_ context.Context, ref string) (string, error) {
+		t.Errorf("resolved %s", ref)
+		return "", errors.New("not here")
+	})
+	c := &Client{Addr: srv.addr, User: "ops", KnownHosts: knownHosts(t, srv.addr, srv.hostKey.PublicKey()),
+		KeyFile: writeKey(t, newKey(t), "pw"), PassphraseRef: "env:PASS", Secrets: never}
+	t.Cleanup(func() { c.Close() })
+	if _, _, err := c.Run(t.Context(), "true"); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestHostKeys(t *testing.T) {
+	key := newKey(t)
+	startAgent(t, key)
+	srv := newServer(t, publicKey(t, key))
+	tests := []struct{ name, knownHosts, want string }{
+		{"unknown", knownHosts(t, "127.0.0.1:1", srv.hostKey.PublicKey()), "unknown host key"},
+		{"empty file", emptyFile(t), "unknown host key"},
+		{"changed", knownHosts(t, srv.addr, newSigner(t).PublicKey()), "host key CHANGED"},
+		{"missing file", filepath.Join(t.TempDir(), "nope"), "read known_hosts"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := &Client{Addr: srv.addr, User: "ops", KnownHosts: tt.knownHosts}
+			_, _, err := c.Run(t.Context(), "true")
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("err = %v, want %q", err, tt.want)
+			}
+		})
+	}
+}
+
+func emptyFile(t *testing.T) string {
+	path := filepath.Join(t.TempDir(), "known_hosts")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// TestDefaultKnownHosts reads ~/.ssh/known_hosts, with HOME pointed at a
+// temporary directory.
+func TestDefaultKnownHosts(t *testing.T) {
+	key := newKey(t)
+	startAgent(t, key)
+	srv := newServer(t, publicKey(t, key))
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if err := os.Mkdir(filepath.Join(home, ".ssh"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	line := knownhosts.Line([]string{knownhosts.Normalize(srv.addr)}, srv.hostKey.PublicKey())
+	if err := os.WriteFile(filepath.Join(home, ".ssh", "known_hosts"), []byte(line+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := &Client{Addr: srv.addr, User: "ops"}
+	t.Cleanup(func() { c.Close() })
+	if _, _, err := c.Run(t.Context(), "true"); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestRefusedKeys(t *testing.T) {
+	startAgent(t, newKey(t))
+	srv := newServer(t) // authorizes nothing
+	c := &Client{Addr: srv.addr, User: "ops", KnownHosts: knownHosts(t, srv.addr, srv.hostKey.PublicKey())}
+	_, _, err := c.Run(t.Context(), "true")
+	if err == nil || !strings.Contains(err.Error(), "the server refused every key") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestCancel(t *testing.T) {
+	key := newKey(t)
+	startAgent(t, key)
+	srv := newServer(t, publicKey(t, key))
+	c := &Client{Addr: srv.addr, User: "ops", KnownHosts: knownHosts(t, srv.addr, srv.hostKey.PublicKey())}
+	t.Cleanup(func() { c.Close() })
+
+	ctx, cancel := context.WithCancel(t.Context())
+	time.AfterFunc(200*time.Millisecond, cancel)
+	start := time.Now()
+	_, _, err := c.Run(ctx, "exec sleep 10")
+	if !errors.Is(err, context.Canceled) || time.Since(start) > 3*time.Second {
+		t.Errorf("err = %v after %v", err, time.Since(start))
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for srv.killed.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if srv.killed.Load() != 1 {
+		t.Error("the remote command was still running after its session closed")
+	}
+	// The connection still works for the next run.
+	if out, _, err := c.Run(t.Context(), "echo again"); err != nil || string(out) != "again\n" {
+		t.Errorf("after cancel: %q, %v", out, err)
+	}
+}
+
+// TestQuote runs hostile arguments through a real remote shell and checks
+// they arrive as they were, and that none of them ran as code.
+func TestQuote(t *testing.T) {
+	key := newKey(t)
+	startAgent(t, key)
+	srv := newServer(t, publicKey(t, key))
+	c := &Client{Addr: srv.addr, User: "ops", KnownHosts: knownHosts(t, srv.addr, srv.hostKey.PublicKey())}
+	t.Cleanup(func() { c.Close() })
+	marker := filepath.Join(t.TempDir(), "pwned")
+	args := []string{
+		"plain", "two words", "", "'", "''", `"`, `\`, `\'`, "$HOME", "${HOME}", "$(touch " + marker + ")",
+		"`touch " + marker + "`", "; touch " + marker, "| touch " + marker, "&& touch " + marker, "*", "~",
+		"line\nbreak", "tab\there", "-n", "--", "it's", "é ünï", "#comment", "a'b\"c$d`e\\f",
+	}
+	out, _, err := c.Run(t.Context(), "printf '%s\\0' "+Quote(args...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
+	if len(got) != len(args) {
+		t.Fatalf("got %d arguments, want %d: %q", len(got), len(args), got)
+	}
+	for i := range args {
+		if got[i] != args[i] {
+			t.Errorf("argument %d: got %q, want %q", i, got[i], args[i])
+		}
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Error("an argument ran as shell code")
+	}
+}
+
+func TestStep(t *testing.T) {
+	fake := &Fake{Func: func(cmd string) ([]byte, []byte, error) {
+		if strings.HasPrefix(cmd, "'test'") {
+			return nil, nil, &ExitError{Code: 1}
+		}
+		return []byte("restarted\n"), nil, nil
+	}}
+	s := &Step{StepName: "restart", CheckCommand: Quote("test", "-f", "/run/ok"), ApplyCommand: Quote("systemctl", "restart", "app"), Exec: fake}
+	if done, err := s.Check(t.Context(), nil); done || err != nil {
+		t.Errorf("Check = %v, %v", done, err)
+	}
+	var out bytes.Buffer
+	if err := s.Apply(t.Context(), &engine.Env{Out: &out}); err != nil || out.String() != "restarted\n" {
+		t.Errorf("Apply: %v, %q", err, out.String())
+	}
+	if calls := fake.Calls(); len(calls) != 2 || calls[1] != "'systemctl' 'restart' 'app'" {
+		t.Errorf("calls = %q", calls)
+	}
+	// Any error other than an exit status fails the check.
+	failing := &Step{CheckCommand: "true", Exec: &Fake{Func: func(string) ([]byte, []byte, error) { return nil, nil, errors.New("host key CHANGED") }}}
+	if _, err := failing.Check(t.Context(), nil); err == nil {
+		t.Error("a connection error counted as not done")
+	}
+	if done, err := (&Step{Exec: &Fake{}}).Check(t.Context(), nil); done || err != nil {
+		t.Errorf("no check: %v, %v", done, err)
+	}
+}
+
+func TestConcurrentRuns(t *testing.T) {
+	key := newKey(t)
+	startAgent(t, key)
+	srv := newServer(t, publicKey(t, key))
+	c := &Client{Addr: srv.addr, User: "ops", KnownHosts: knownHosts(t, srv.addr, srv.hostKey.PublicKey())}
+	t.Cleanup(func() { c.Close() })
+	var wg sync.WaitGroup
+	for i := range 5 {
+		wg.Go(func() {
+			if out, _, err := c.Run(t.Context(), Quote("echo", string(rune('a'+i)))); err != nil || len(out) != 2 {
+				t.Errorf("run %d: %q, %v", i, out, err)
+			}
+		})
+	}
+	wg.Wait()
+	if n := srv.accepted.Load(); n != 1 {
+		t.Errorf("connected %d times, want 1", n)
+	}
+}
+
+type resolverFunc func(context.Context, string) (string, error)
+
+func (f resolverFunc) Resolve(ctx context.Context, ref string) (string, error) { return f(ctx, ref) }
