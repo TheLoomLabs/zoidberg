@@ -12,39 +12,38 @@ import (
 )
 
 // On a real terminal, a "yes" typed before the question is shown is
-// discarded: only what is typed after it answers.
+// discarded, and an answer written the moment the question appears is kept,
+// however fast it comes.
 func TestTypeAheadDiscarded(t *testing.T) {
-	controller, tty := openPTY(t)
-	go bufio.NewReader(controller).WriteTo(discardWriter{}) // drain the echo
+	for i := range 30 {
+		controller, tty := openPTY(t)
+		go bufio.NewReader(controller).WriteTo(discardWriter{}) // drain the echo
 
-	in := terminal(tty)
-	if in == nil {
-		t.Fatal("a pseudo-terminal doesn't count as a terminal")
-	}
-	if _, err := controller.WriteString("yes\n"); err != nil { // typed ahead
-		t.Fatal(err)
-	}
-	time.Sleep(100 * time.Millisecond) // let the line reach the terminal's input
-
-	var prompt strings.Builder
-	asked := make(chan struct{})
-	r := &engine.Runner{Steps: []engine.Step{&engine.Gate{StepName: "destroy", Summary: "Deletes everything."}}}
-	done := make(chan error)
-	go func() {
-		done <- r.Run(t.Context(), &engine.Env{Prompt: notify{&prompt, asked}, In: in})
-	}()
-	<-asked
-	time.Sleep(100 * time.Millisecond) // the read has started and discarded "yes"
-	if _, err := controller.WriteString("no\n"); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case err := <-done:
-		if err == nil || !strings.Contains(err.Error(), "not confirmed") {
-			t.Errorf("err = %v: the gate took the typed-ahead yes", err)
+		in := terminal(tty)
+		if in == nil {
+			t.Fatal("a pseudo-terminal doesn't count as a terminal")
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("the run didn't take the answer")
+		if _, err := controller.WriteString("yes\n"); err != nil { // typed ahead
+			t.Fatal(err)
+		}
+		time.Sleep(10 * time.Millisecond) // let it reach the terminal's input
+
+		// The answer is written as soon as the question is, before the
+		// engine starts reading.
+		answer := func() { controller.WriteString("no\n") }
+		r := &engine.Runner{Steps: []engine.Step{&engine.Gate{StepName: "destroy", Summary: "Deletes everything."}}}
+		done := make(chan error)
+		go func() {
+			done <- r.Run(t.Context(), &engine.Env{Prompt: onQuestion{answer}, In: in})
+		}()
+		select {
+		case err := <-done:
+			if err == nil || !strings.Contains(err.Error(), "not confirmed") {
+				t.Fatalf("run %d: err = %v: the gate took the typed-ahead yes", i, err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("run %d: the answer was lost; the run is still waiting", i)
+		}
 	}
 }
 
@@ -52,16 +51,12 @@ type discardWriter struct{}
 
 func (discardWriter) Write(p []byte) (int, error) { return len(p), nil }
 
-// notify closes asked once the question is written.
-type notify struct {
-	b     *strings.Builder
-	asked chan struct{}
-}
+// onQuestion calls answer as soon as a question is written.
+type onQuestion struct{ answer func() }
 
-func (n notify) Write(p []byte) (int, error) {
-	n.b.Write(p)
-	if strings.Contains(string(p), "Proceed?") {
-		close(n.asked)
+func (q onQuestion) Write(p []byte) (int, error) {
+	if strings.Contains(string(p), "stops the run: ") {
+		q.answer()
 	}
 	return len(p), nil
 }

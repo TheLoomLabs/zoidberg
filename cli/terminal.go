@@ -20,20 +20,13 @@ func terminal(in io.Reader) io.Reader {
 	if !term.IsTerminal(int(f.Fd())) {
 		return nil
 	}
-	return flushing{f, discardInput}
+	return tty{f}
 }
 
-// flushing reads a terminal after discarding what was typed before the
-// read, so a "yes" typed while an earlier step ran can't answer a question
-// the operator hasn't seen yet. The engine reads only once the question is
-// shown.
-type flushing struct {
-	f       *os.File
-	discard func(fd int) error
-}
+// tty is stdin when it is a terminal. The engine calls Discard just before
+// each question, so a "yes" typed while an earlier step ran can't answer a
+// question the operator hasn't seen yet, and an answer typed after the
+// question appears is never dropped.
+type tty struct{ *os.File }
 
-func (t flushing) Read(p []byte) (int, error) {
-	// Best effort: if discarding fails, the read still works.
-	_ = t.discard(int(t.f.Fd()))
-	return t.f.Read(p)
-}
+func (t tty) Discard() error { return discardInput(int(t.Fd())) }

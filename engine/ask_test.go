@@ -307,3 +307,36 @@ func TestEndlessAnswerIsCut(t *testing.T) {
 		t.Errorf("a 5000-byte answer: err = %v, want a failure", err)
 	}
 }
+
+// discarding records what had been shown when Discard was called.
+type discarding struct {
+	io.Reader
+	prompt *bytes.Buffer
+	at     []string
+}
+
+func (d *discarding) Discard() error {
+	d.at = append(d.at, d.prompt.String())
+	return nil
+}
+
+// Input typed earlier is dropped just before each question: after the
+// instruction and the plan, before the question itself, so an answer to
+// the question is never dropped.
+func TestDiscardBeforeQuestion(t *testing.T) {
+	var prompt bytes.Buffer
+	in := &discarding{Reader: strings.NewReader("yes\nyes\n"), prompt: &prompt}
+	r := runner(t, &Gate{StepName: "go"}, &Manual{StepName: "by-hand", Instruction: "Do it."})
+	if err := r.Run(t.Context(), &Env{Prompt: &prompt, In: in}); err != nil {
+		t.Fatal(err)
+	}
+	if len(in.at) != 2 {
+		t.Fatalf("Discard called %d times, want 2", len(in.at))
+	}
+	if first := in.at[0]; !strings.HasSuffix(first, "    would-ask   by-hand\n") {
+		t.Errorf("first Discard after %q, want it right after the plan", first)
+	}
+	if second := in.at[1]; !strings.HasSuffix(second, "    Do it.\n") {
+		t.Errorf("second Discard after %q, want it right after the instruction", second)
+	}
+}

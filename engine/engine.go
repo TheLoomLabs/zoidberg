@@ -62,6 +62,10 @@ type Env struct {
 	// from, one line each. Nil means nobody can answer (input is not a
 	// terminal): a step that needs an answer then fails at once.
 	//
+	// If In has a method Discard() error, the runner calls it just before
+	// showing each question, to drop input typed earlier; the cli's
+	// terminal input discards what is waiting on the terminal.
+	//
 	// When ctx is cancelled during a question, the read of In stays pending
 	// until a line arrives and that line is lost; a program that goes on
 	// reading In after a cancelled run should give the run its own reader.

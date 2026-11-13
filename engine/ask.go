@@ -71,6 +71,9 @@ type question interface {
 	question() (text string, gate bool)
 }
 
+// discarder is an Env.In that can drop input typed before a question.
+type discarder interface{ Discard() error }
+
 var errNotByRunner = errors.New("this step asks the operator; only engine.Runner can run it")
 
 // ErrRefused means the operator answered a manual step or a gate with
@@ -169,6 +172,9 @@ func ask(ctx context.Context, env *Env, prompt io.Writer, in *answers, q questio
 			plan(ctx, env, prompt, rest)
 		}
 		question = "Proceed? Type yes to go on; anything else stops the run: "
+	}
+	if d, ok := env.In.(discarder); ok {
+		_ = d.Discard() // best effort: if it fails, earlier input may answer
 	}
 	fmt.Fprint(prompt, question)
 	line, err := in.read(ctx)
