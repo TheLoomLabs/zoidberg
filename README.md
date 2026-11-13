@@ -18,7 +18,10 @@ The idea comes from Maximos Nikiforakis's post
   check commands themselves do run, so keep them read-only.
 - **`--resume`.** Progress is saved to a state file after every step. After a failure,
   `--resume` skips the steps the failed run completed and carries on from the step that
-  failed. Without `--resume`, a run starts fresh and checks every step again.
+  failed. Without `--resume`, a run starts fresh and checks every step again. If the action's
+  steps changed since the run started, `--resume` refuses unless given `--allow-changed`.
+- **Outputs between steps.** A step can save named outputs, such as an ID it created, for
+  later steps to read. They are kept with the run's state, so `--resume` still has them.
 - **Manual steps and confirmations.** `engine.Manual` prints an instruction and waits for the
   operator to type yes, so a runbook can become a process before every step is automated.
   `engine.Gate` shows what is about to happen and asks before going on. `--yes` passes gates,
@@ -305,6 +308,58 @@ type Step interface {
 
 Tests can set a `shell.Step`'s `Exec` field to `&shell.Fake{}` to record commands instead
 of running them.
+
+### Passing data between steps
+
+A step saves an output with `env.SetOutput(key, value)`, and a later step reads it with
+`env.Output(step, key)`. The demo's `notes site archive` copies the page to a file named by a
+hash of its content and outputs its path; `link-latest` writes that path into `LATEST`:
+
+```go
+func (s *archiveStep) Apply(_ context.Context, env *engine.Env) error {
+	// ... copy the page to path ...
+	env.SetOutput("path", path)
+	return nil
+}
+
+func (s *latestStep) Apply(_ context.Context, env *engine.Env) error {
+	path, err := env.Output("archive", "path")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(s.file, []byte(path+"\n"), 0o644)
+}
+```
+
+- Outputs are saved in the state file after each step, so `--resume` has the outputs of the
+  steps it skips.
+- A run that isn't resumed skips a done step after its `Check`, so a `Check` that reports
+  done should set the step's outputs from what is already there. The archive step's `Check`
+  does: it sets `path` when the copy exists.
+- Reading an output that isn't set fails the step with an error naming the step and the key.
+- A dry run has only the outputs that checks set. A step whose check needs an output that
+  only an apply would set shows as `unknown`:
+
+  ```console
+  $ go run ./examples/demo notes site archive --dry-run
+  would-apply archive
+  unknown     link-latest (step "archive" has not set output "path" yet)
+  $ go run ./examples/demo notes site archive
+  applied     archive
+  applied     link-latest
+  $ go run ./examples/demo notes site archive
+  skipped     archive
+  skipped     link-latest
+  ```
+
+- The state file is plain text, so never put a secret in an output. Output a secret reference,
+  such as `keychain:service/account`, and resolve it in the step that needs it.
+
+The state and every audit line also record the process's fingerprint: a hash of the step
+names in order and the action's `Version`, if set. `--resume` refuses to continue a run that
+a different fingerprint started, unless given `--allow-changed`, since the completed steps it
+skips may no longer be the ones that ran. Change `Version` when steps keep their names but
+change what they do.
 
 ### Manual steps and confirmations
 

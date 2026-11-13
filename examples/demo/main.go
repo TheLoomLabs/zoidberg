@@ -12,9 +12,17 @@
 // anything, and one of its steps is done by hand:
 //
 //	go run ./examples/demo notes site unpublish
+//
+// `demo notes site archive` passes data from one step to the next: archive
+// saves a copy of the page and outputs its path, and link-latest records it.
+//
+//	go run ./examples/demo notes site archive
 package main
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 
@@ -35,6 +43,7 @@ func newTool() *cobra.Command {
 	dir := filepath.Join(os.TempDir(), "zoidberg-demo")
 	page := filepath.Join(dir, "index.html")
 	published := filepath.Join(dir, "PUBLISHED")
+	archive := &archiveStep{page: page, dir: filepath.Join(dir, "archive")}
 
 	notes := cli.System{
 		Name:   "notes",
@@ -88,9 +97,90 @@ func newTool() *cobra.Command {
 						ApplyArgv: []string{"rm", "-rf", dir},
 					},
 				},
+			}, {
+				Name:    "archive",
+				Short:   "Save a copy of the page and point LATEST at it",
+				Version: "1",
+				Steps: []engine.Step{
+					archive,
+					&latestStep{file: filepath.Join(dir, "LATEST"), from: archive.Name()},
+				},
 			}},
 		}},
 	}
 
 	return cli.New("demo", notes)
+}
+
+// archiveStep copies the page to archive/<hash of its content>.html and
+// outputs that path as "path". Its Check sets the output too, when the copy
+// already exists, so a run that skips the step still passes the path on.
+type archiveStep struct{ page, dir string }
+
+func (s *archiveStep) Name() string { return "archive" }
+
+func (s *archiveStep) path() (string, error) {
+	content, err := os.ReadFile(s.page)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(content)
+	return filepath.Join(s.dir, hex.EncodeToString(sum[:6])+".html"), nil
+}
+
+func (s *archiveStep) Check(_ context.Context, env *engine.Env) (bool, error) {
+	path, err := s.path()
+	if err != nil {
+		return false, err
+	}
+	if _, err := os.Stat(path); err != nil {
+		return false, nil
+	}
+	env.SetOutput("path", path)
+	return true, nil
+}
+
+func (s *archiveStep) Apply(_ context.Context, env *engine.Env) error {
+	path, err := s.path()
+	if err != nil {
+		return err
+	}
+	content, err := os.ReadFile(s.page)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(s.dir, 0o755); err != nil {
+		return err
+	}
+	// Write a temporary file and rename it, so a failed copy never looks done.
+	if err := os.WriteFile(path+".tmp", content, 0o644); err != nil {
+		return err
+	}
+	if err := os.Rename(path+".tmp", path); err != nil {
+		return err
+	}
+	env.SetOutput("path", path)
+	return nil
+}
+
+// latestStep writes the path that step from output as "path" into file.
+type latestStep struct{ file, from string }
+
+func (s *latestStep) Name() string { return "link-latest" }
+
+func (s *latestStep) Check(_ context.Context, env *engine.Env) (bool, error) {
+	path, err := env.Output(s.from, "path")
+	if err != nil {
+		return false, err
+	}
+	have, err := os.ReadFile(s.file)
+	return err == nil && string(have) == path+"\n", nil
+}
+
+func (s *latestStep) Apply(_ context.Context, env *engine.Env) error {
+	path, err := env.Output(s.from, "path")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(s.file, []byte(path+"\n"), 0o644)
 }

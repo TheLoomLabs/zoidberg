@@ -17,6 +17,7 @@
 //	--dry-run   run each step's Check only and print the plan (alias --explain)
 //	--resume    continue the last run of this action after a failure
 //	--yes       pass confirmation gates without asking
+//	--allow-changed  with --resume: continue even though the action's steps changed
 //
 // Manual steps and gates ([engine.Manual], [engine.Gate]) read the
 // operator's answer from stdin. When stdin is not a terminal they fail at
@@ -87,6 +88,10 @@ type Action struct {
 	Name  string
 	Short string
 	Steps []engine.Step
+	// Version is the process's version. It is part of the fingerprint that
+	// --resume compares with the run it continues, with the step names in
+	// order. Change it when steps keep their names but change what they do.
+	Version string
 
 	Params []Param
 	// Build returns the steps for one set of parameter values. It gets a copy:
@@ -150,7 +155,7 @@ func New(tool string, systems ...System) *cobra.Command {
 }
 
 func actionCmd(tool string, stateDir *string, path []string, act Action) *cobra.Command {
-	var dryRun, resume, yes bool
+	var dryRun, resume, yes, allowChanged bool
 	flagValues := make(map[string]*string, len(act.Params))
 	cmd := &cobra.Command{
 		Use:   act.Name,
@@ -200,10 +205,12 @@ func actionCmd(tool string, stateDir *string, path []string, act Action) *cobra.
 				}
 			}
 			r := &engine.Runner{Steps: steps, Options: engine.Options{
-				StatePath: statePath,
-				AuditPath: filepath.Join(dir, "audit.jsonl"),
-				Resume:    resume,
-				Params:    values,
+				StatePath:    statePath,
+				AuditPath:    filepath.Join(dir, "audit.jsonl"),
+				Resume:       resume,
+				Params:       values,
+				Version:      act.Version,
+				AllowChanged: allowChanged,
 			}}
 			// The first signal cancels the run, so the failed step is recorded
 			// in the audit log and state. stop then restores default handling,
@@ -218,6 +225,8 @@ func actionCmd(tool string, stateDir *string, path []string, act Action) *cobra.
 			switch {
 			case errors.Is(err, engine.ErrNoPreviousRun):
 				return fmt.Errorf("no previous run to resume for %s; run without --resume", name)
+			case errors.Is(err, engine.ErrChanged):
+				return fmt.Errorf("the steps of %s changed since its last run started (%w); run without --resume to start over, or add --allow-changed to continue anyway", name, err)
 			case errors.Is(err, engine.ErrLocked):
 				return fmt.Errorf("another run of %s is in progress; try again when it finishes", name)
 			}
@@ -228,6 +237,7 @@ func actionCmd(tool string, stateDir *string, path []string, act Action) *cobra.
 	f.BoolVar(&dryRun, "dry-run", false, "run each step's Check only and print the plan; change nothing")
 	f.BoolVar(&dryRun, "explain", false, "same as --dry-run")
 	f.BoolVar(&resume, "resume", false, "continue the last run of this action, skipping steps it completed")
+	f.BoolVar(&allowChanged, "allow-changed", false, "with --resume: continue even though the action's steps changed since the run started")
 	f.BoolVar(&yes, "yes", false, "pass confirmation gates without asking; manual steps still need a person")
 	for _, p := range act.Params {
 		usage := p.Usage
@@ -247,7 +257,7 @@ func checkAction(name string, act Action) {
 	case act.Build == nil && len(act.Params) > 0:
 		panic(fmt.Sprintf("cli: %s: Params need Build", name))
 	}
-	params := names(name, "dry-run", "explain", "resume", "yes", "state-dir", "help")
+	params := names(name, "dry-run", "explain", "resume", "yes", "allow-changed", "state-dir", "help")
 	for _, p := range act.Params {
 		params.add(p.Name)
 	}
