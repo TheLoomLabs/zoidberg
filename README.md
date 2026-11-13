@@ -322,9 +322,11 @@ steps := []engine.Step{
 
 Set `Done` to decide from the status and body instead, for example to wait for a field to
 read `"ready"`. Each request times out after 30 seconds, and cancelling the run aborts it.
-Redirects are followed only to the same scheme and host; a redirect anywhere else is an error,
-so headers such as an API key never reach another host. A failed request's error has the
-status and the start of the body, with any secret the request sent replaced by `[redacted]`.
+Redirects are followed only to the same scheme and host; a redirect anywhere else, even from
+`http` to `https` on the same host, is an error, so headers such as an API key never reach
+another host. Use the final URL instead. A failed request's error has the
+status and the start of the body, and an apply prints the response body; in both, any secret
+the request sent is replaced by `[redacted]`.
 There are no retries yet.
 
 ## Example: PostgreSQL

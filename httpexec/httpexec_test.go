@@ -164,6 +164,39 @@ func TestApplyFailure(t *testing.T) {
 	}
 }
 
+// TestEchoedSecrets: a server that echoes a header back must not get the
+// secret into the error (also across the 512-byte cut) or the output.
+func TestEchoedSecrets(t *testing.T) {
+	const key = "TOPSECRET-0123456789abcdef"
+	// "Bearer " plus the key starts at pad; the error keeps 512 bytes, so
+	// pads 480 to 497 cut it after 8 to 25 of the key's 26 characters.
+	for _, pad := range []int{0, 480, 490, 497, 505, 600} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			status := http.StatusOK
+			if r.Method == http.MethodPost {
+				status = http.StatusInternalServerError
+			}
+			w.WriteHeader(status)
+			w.Write([]byte(strings.Repeat("x", pad) + r.Header.Get("Authorization") + "\n"))
+		}))
+		auth := []SecretHeader{{Name: "Authorization", Prefix: "Bearer ", Ref: "env:K"}}
+		var out bytes.Buffer
+		s := &Step{ApplyRequest: Request{Method: http.MethodPut, URL: srv.URL, SecretHeaders: auth}, Secrets: secret.Fake{"env:K": key}}
+		if err := s.Apply(t.Context(), &engine.Env{Out: &out}); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(out.String(), key[:6]) || !strings.Contains(out.String(), "Bearer [redacted]") {
+			t.Errorf("pad %d: output %q", pad, out.String()[max(0, out.Len()-60):])
+		}
+		s.ApplyRequest.Method = http.MethodPost
+		err := s.Apply(t.Context(), nil)
+		if err == nil || strings.Contains(err.Error(), key[:6]) {
+			t.Errorf("pad %d: err ends %q", pad, err.Error()[max(0, len(err.Error())-60):])
+		}
+		srv.Close()
+	}
+}
+
 func TestSecretResolvedWhenSent(t *testing.T) {
 	calls := 0
 	resolver := resolverFunc(func(_ context.Context, ref string) (string, error) {

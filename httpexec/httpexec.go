@@ -92,7 +92,7 @@ type StatusError struct {
 	StatusCode  int
 	Status      string
 	// Body is the start of the response body, with any secret the request
-	// used replaced by [redacted].
+	// sent replaced by [redacted].
 	Body string
 }
 
@@ -112,7 +112,9 @@ func (e *StatusError) Error() string {
 // or HEAD unless UnsafeCheck is set. An empty CheckRequest.URL means never
 // done.
 //
-// Apply sends ApplyRequest and fails unless the status is 2xx.
+// Apply sends ApplyRequest, fails unless the status is 2xx, and writes the
+// response body to env.Out with any secret the request sent replaced by
+// [redacted].
 type Step struct {
 	StepName     string
 	CheckRequest Request
@@ -140,7 +142,7 @@ func (s *Step) Check(ctx context.Context, _ *engine.Env) (bool, error) {
 	if m := req.method(); !s.UnsafeCheck && m != http.MethodGet && m != http.MethodHead {
 		return false, fmt.Errorf("check uses %s; checks must not change anything: use GET or HEAD, or set UnsafeCheck", m)
 	}
-	status, body, err := s.send(ctx, req, func(status int) bool { return s.Done != nil || status == http.StatusNotFound })
+	status, body, _, err := s.send(ctx, req, func(status int) bool { return s.Done != nil || status == http.StatusNotFound })
 	if err != nil {
 		return false, err
 	}
@@ -154,16 +156,19 @@ func (s *Step) Apply(ctx context.Context, env *engine.Env) error {
 	if s.ApplyRequest.URL == "" {
 		return errors.New("no apply request")
 	}
-	_, body, err := s.send(ctx, s.ApplyRequest, nil)
+	_, body, secrets, err := s.send(ctx, s.ApplyRequest, nil)
 	if err == nil && env != nil && env.Out != nil && len(body) > 0 {
-		_, err = env.Out.Write(append(bytes.TrimRight(body, "\n"), '\n'))
+		// The server may echo a header back, as debug endpoints do.
+		out := strings.TrimRight(redact(string(body), secrets), "\n")
+		_, err = io.WriteString(env.Out, out+"\n")
 	}
 	return err
 }
 
-// send sends r and returns its status and body. A status outside 2xx is a
-// *StatusError unless ok accepts it.
-func (s *Step) send(ctx context.Context, r Request, ok func(status int) bool) (int, []byte, error) {
+// send sends r and returns its status, its body and the secrets it sent,
+// for redacting. A status outside 2xx is a *StatusError unless ok accepts
+// it.
+func (s *Step) send(ctx context.Context, r Request, ok func(status int) bool) (int, []byte, []string, error) {
 	var bodyReader io.Reader
 	if r.Body != nil {
 		bodyReader = bytes.NewReader(r.Body)
@@ -171,7 +176,7 @@ func (s *Step) send(ctx context.Context, r Request, ok func(status int) bool) (i
 	req, err := http.NewRequestWithContext(ctx, r.method(), r.URL, bodyReader)
 	if err != nil {
 		// Its message can quote the URL; keep it short and plain.
-		return 0, nil, fmt.Errorf("%s request: invalid URL or method", r.method())
+		return 0, nil, nil, fmt.Errorf("%s request: invalid URL or method", r.method())
 	}
 	for name, value := range r.Header {
 		req.Header.Set(name, value)
@@ -180,7 +185,7 @@ func (s *Step) send(ctx context.Context, r Request, ok func(status int) bool) (i
 	for _, h := range r.SecretHeaders {
 		value, err := s.resolver().Resolve(ctx, h.Ref)
 		if err != nil {
-			return 0, nil, fmt.Errorf("header %s: %w", h.Name, err)
+			return 0, nil, nil, fmt.Errorf("header %s: %w", h.Name, err)
 		}
 		req.Header.Set(h.Name, h.Prefix+value)
 		secrets = append(secrets, value)
@@ -192,21 +197,22 @@ func (s *Step) send(ctx context.Context, r Request, ok func(status int) bool) (i
 	}
 	resp, err := exec.Do(req)
 	if err != nil {
-		return 0, nil, err // *url.Error, with any password removed from the URL
+		return 0, nil, nil, err // *url.Error, with any password removed from the URL
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))
 	if err != nil {
-		return 0, nil, fmt.Errorf("%s %s: read response: %w", req.Method, req.URL.Redacted(), err)
+		return 0, nil, nil, fmt.Errorf("%s %s: read response: %w", req.Method, req.URL.Redacted(), err)
 	}
 	if resp.StatusCode/100 != 2 && (ok == nil || !ok(resp.StatusCode)) {
-		return 0, nil, &StatusError{
+		return 0, nil, nil, &StatusError{
 			Method: req.Method, URL: req.URL.Redacted(),
 			StatusCode: resp.StatusCode, Status: resp.Status,
-			Body: redact(truncate(body), secrets),
+			// Redact before cutting, or a secret across the cut is missed.
+			Body: truncate(redact(string(body), secrets)),
 		}
 	}
-	return resp.StatusCode, body, nil
+	return resp.StatusCode, body, secrets, nil
 }
 
 func (s *Step) resolver() secret.Resolver {
@@ -217,9 +223,9 @@ func (s *Step) resolver() secret.Resolver {
 }
 
 // truncate keeps the start of a body for an error message.
-func truncate(body []byte) string {
+func truncate(body string) string {
 	const max = 512
-	s := strings.TrimSpace(string(body))
+	s := strings.TrimSpace(body)
 	if len(s) > max {
 		s = s[:max] + "..."
 	}
