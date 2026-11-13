@@ -19,6 +19,9 @@
 // Dry-run mode (Env.DryRun) calls only Check, prints whether each step would
 // run or be skipped, and writes neither the state file nor the audit log.
 // With Options.Resume it reads the state file to show the resume plan.
+//
+// A [Manual] step or a [Gate] asks the operator, reading the answer from
+// Env.In; see their docs.
 package engine
 
 import (
@@ -47,8 +50,15 @@ type Step interface {
 type Env struct {
 	// Out receives human-readable progress. Nil discards it.
 	Out io.Writer
-	// DryRun makes the runner call Check only, never Apply.
+	// DryRun makes the runner call Check only, never Apply. It never asks
+	// the operator anything.
 	DryRun bool
+	// In is where the operator's answers to manual steps and gates come
+	// from, one line each. Nil means nobody can answer (input is not a
+	// terminal): a step that needs an answer then fails at once.
+	In io.Reader
+	// Yes passes every Gate without asking. It doesn't answer Manual steps.
+	Yes bool
 }
 
 var (
@@ -68,6 +78,11 @@ const (
 	Failed     Result = "failed"      // Check or Apply returned an error.
 	WouldApply Result = "would-apply" // Dry run: Check said not done.
 	WouldSkip  Result = "would-skip"  // Dry run: Check said done.
+
+	// Manual steps and gates.
+	Confirmed Result = "confirmed" // The operator answered yes, or Env.Yes passed a gate.
+	Refused   Result = "refused"   // The operator answered something else; the run stopped.
+	WouldAsk  Result = "would-ask" // Dry run: the step would ask the operator.
 )
 
 // Options configures a Runner.
@@ -119,6 +134,10 @@ type auditRecord struct {
 	Result Result            `json:"result"`
 	Error  string            `json:"error,omitempty"`
 	Params map[string]string `json:"params,omitempty"`
+	// User is the OS user who answered a manual step or gate.
+	User string `json:"user,omitempty"`
+	// Yes means Env.Yes passed a gate without asking.
+	Yes bool `json:"yes,omitzero"`
 }
 
 // Run executes the steps. It stops at the first error and returns a
@@ -165,12 +184,14 @@ func (r *Runner) Run(ctx context.Context, env *Env) error {
 		defer f.Close()
 		audit = f
 	}
-	record := func(step string, res Result, stepErr error) error {
-		fmt.Fprintf(out, "%-11s %s\n", res, step)
+	// write prints a step's result and appends it to the audit log; rec
+	// brings the step, the result and who answered, if anyone did.
+	write := func(rec auditRecord, stepErr error) error {
+		fmt.Fprintf(out, "%-11s %s\n", rec.Result, rec.Step)
 		if audit == nil {
 			return nil
 		}
-		rec := auditRecord{Time: r.clock(), RunID: st.RunID, Step: step, Result: res, Params: r.Params}
+		rec.Time, rec.RunID, rec.Params = r.clock(), st.RunID, r.Params
 		if stepErr != nil {
 			rec.Error = stepErr.Error()
 		}
@@ -182,6 +203,9 @@ func (r *Runner) Run(ctx context.Context, env *Env) error {
 			return fmt.Errorf("write audit log: %w", err)
 		}
 		return nil
+	}
+	record := func(step string, res Result, stepErr error) error {
+		return write(auditRecord{Step: step, Result: res}, stepErr)
 	}
 	complete := func(step string) error {
 		if r.StatePath == "" || env.DryRun {
@@ -198,7 +222,13 @@ func (r *Runner) Run(ctx context.Context, env *Env) error {
 		}
 	}
 
-	for _, s := range r.Steps {
+	var in *answers // reads only while a step asks, which dry-run never does
+	if env.In != nil {
+		in = newAnswers(env.In)
+		defer in.close()
+	}
+
+	for i, s := range r.Steps {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -215,13 +245,28 @@ func (r *Runner) Run(ctx context.Context, env *Env) error {
 			stepErr := &StepError{Step: name, Phase: "check", Err: err}
 			return errors.Join(stepErr, record(name, Failed, err))
 		}
+		q, asks := s.(question)
 		switch {
 		case env.DryRun && done:
 			err = record(name, WouldSkip, nil)
+		case env.DryRun && asks:
+			if err = record(name, WouldAsk, nil); err == nil {
+				text, _ := q.question()
+				indent(out, text)
+			}
 		case env.DryRun:
 			err = record(name, WouldApply, nil)
 		case done:
 			if err = record(name, Skipped, nil); err == nil {
+				err = complete(name)
+			}
+		case asks:
+			rec, askErr := ask(ctx, env, out, in, q, r.Steps[i+1:])
+			if askErr != nil {
+				stepErr := &StepError{Step: name, Phase: "ask", Err: askErr}
+				return errors.Join(stepErr, write(rec, askErr))
+			}
+			if err = write(rec, nil); err == nil {
 				err = complete(name)
 			}
 		default:

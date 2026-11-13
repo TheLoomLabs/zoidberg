@@ -1,0 +1,238 @@
+package engine
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/user"
+	"strings"
+)
+
+// Manual is a step a person does by hand. The run prints Instruction and
+// waits for the operator to type yes; any other answer stops the run as a
+// failure, and --resume asks again. --yes doesn't answer it: a manual step
+// always needs a person, or a Done that reports the work is done.
+//
+// Manual steps let a runbook become a process before every step is
+// automated: write the steps that can't be automated yet as Manual, and
+// replace them one at a time.
+type Manual struct {
+	StepName string
+	// Instruction says what to do. It may span several lines.
+	Instruction string
+	// Done, if set, reports whether the manual work is already done. When it
+	// is, the step is skipped without asking.
+	Done func(ctx context.Context, env *Env) (bool, error)
+}
+
+func (m *Manual) Name() string { return m.StepName }
+
+func (m *Manual) Check(ctx context.Context, env *Env) (bool, error) {
+	if m.Done == nil {
+		return false, nil
+	}
+	return m.Done(ctx, env)
+}
+
+// Apply fails: the Runner asks the operator instead of calling it.
+func (m *Manual) Apply(context.Context, *Env) error { return errNotByRunner }
+
+func (m *Manual) question() (string, bool) { return m.Instruction, false }
+
+// Gate asks the operator to confirm before the run goes on, so a run that
+// changes something important is never one keystroke away. It shows Summary,
+// or when that is empty, the plan of the steps up to the next gate: each
+// one's Check, as --dry-run shows it. Any answer but yes stops the run as a
+// failure. Env.Yes passes every gate without asking.
+type Gate struct {
+	StepName string
+	// Summary says what the following steps will do. It may span several lines.
+	Summary string
+}
+
+func (g *Gate) Name() string { return g.StepName }
+
+// Check reports not done: a gate asks on every run, except a resumed run
+// that already passed it.
+func (g *Gate) Check(context.Context, *Env) (bool, error) { return false, nil }
+
+// Apply fails: the Runner asks the operator instead of calling it.
+func (g *Gate) Apply(context.Context, *Env) error { return errNotByRunner }
+
+func (g *Gate) question() (string, bool) { return g.Summary, true }
+
+// question is a step the Runner answers by asking the operator: a Manual
+// step or a Gate. It returns the text to show and whether it is a gate.
+type question interface {
+	Step
+	question() (text string, gate bool)
+}
+
+var errNotByRunner = errors.New("this step asks the operator; only engine.Runner can run it")
+
+// ErrRefused means the operator answered a manual step or a gate with
+// something other than yes.
+var ErrRefused = errors.New("not confirmed")
+
+// errNoInput explains why a step that needs an answer can't get one.
+type errNoInput struct{ gate bool }
+
+func (e errNoInput) Error() string {
+	if e.gate {
+		return "a gate needs confirmation, but input is not a terminal; rerun with --yes to pass gates"
+	}
+	return "a manual step needs a person to confirm it, but input is not a terminal"
+}
+
+// answers reads the operator's answers from env.In one line at a time, and
+// only while a step is asking: a read left waiting on the terminal would
+// take a line typed for a command a later step runs, such as a password.
+type answers struct {
+	want  chan struct{}
+	lines chan answer
+}
+
+type answer struct {
+	line string
+	err  error
+}
+
+func newAnswers(in io.Reader) *answers {
+	a := &answers{want: make(chan struct{}), lines: make(chan answer)}
+	go func() {
+		r := bufio.NewReader(in)
+		for range a.want {
+			line, err := r.ReadString('\n')
+			if line != "" {
+				err = nil // a last line without a newline still counts
+			}
+			a.lines <- answer{line, err}
+		}
+	}()
+	return a
+}
+
+// read returns the next line. Cancelling ctx returns at once; the read then
+// stays blocked until a line arrives, which only matters to a run that is
+// ending anyway.
+func (a *answers) read(ctx context.Context) (string, error) {
+	select {
+	case a.want <- struct{}{}:
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+	select {
+	case ans := <-a.lines:
+		if errors.Is(ans.err, io.EOF) {
+			return "", errors.New("no answer: input ended")
+		}
+		return ans.line, ans.err
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+}
+
+// close ends the reader once no read is waiting.
+func (a *answers) close() { close(a.want) }
+
+// ask runs a manual step or gate whose Check said not done, and returns the
+// audit record of the answer. rest is the steps after it, for a gate's plan.
+// An error means the step failed: rec.Result is Refused or Failed.
+func ask(ctx context.Context, env *Env, out io.Writer, in *answers, q question, rest []Step) (auditRecord, error) {
+	text, gate := q.question()
+	rec := auditRecord{Step: q.Name(), Result: Failed}
+	if gate && env.Yes {
+		rec.Result, rec.User, rec.Yes = Confirmed, operator(), true
+		return rec, nil
+	}
+	if in == nil {
+		return rec, errNoInput{gate}
+	}
+
+	fmt.Fprintf(out, "%-11s %s\n", "asking", q.Name())
+	indent(out, text)
+	prompt := "Type yes when this is done; anything else stops the run: "
+	if gate {
+		if text == "" {
+			plan(ctx, env, out, rest)
+		}
+		prompt = "Proceed? Type yes to go on; anything else stops the run: "
+	}
+	fmt.Fprint(out, prompt)
+	line, err := in.read(ctx)
+	if err != nil {
+		fmt.Fprintln(out)
+		return rec, err
+	}
+	rec.User = operator()
+	if !confirmed(line) {
+		rec.Result = Refused
+		return rec, ErrRefused
+	}
+	rec.Result = Confirmed
+	return rec, nil
+}
+
+// plan shows what the steps up to the next gate would do, as --dry-run
+// shows it. A step whose Check fails is shown with the error, since it may
+// depend on a step before it that hasn't run yet.
+func plan(ctx context.Context, env *Env, out io.Writer, rest []Step) {
+	for _, s := range rest {
+		q, asks := s.(question)
+		if asks {
+			if _, gate := q.question(); gate {
+				return
+			}
+		}
+		done, err := s.Check(ctx, env)
+		switch {
+		case err != nil:
+			fmt.Fprintf(out, "    %-11s %s (check failed: %v)\n", "unknown", s.Name(), err)
+		case done:
+			fmt.Fprintf(out, "    %-11s %s\n", WouldSkip, s.Name())
+		case asks:
+			fmt.Fprintf(out, "    %-11s %s\n", WouldAsk, s.Name())
+		default:
+			fmt.Fprintf(out, "    %-11s %s\n", WouldApply, s.Name())
+		}
+	}
+}
+
+// operator names who answered, for the audit log.
+func operator() string {
+	if u, err := user.Current(); err == nil && u.Username != "" {
+		return u.Username
+	}
+	if name := os.Getenv("USER"); name != "" {
+		return name
+	}
+	return "unknown"
+}
+
+// confirmed reports whether an answer is yes.
+func confirmed(line string) bool {
+	switch strings.ToLower(strings.TrimSpace(line)) {
+	case "y", "yes":
+		return true
+	}
+	return false
+}
+
+// indent writes text with each line indented, so it stands apart from the
+// step results around it.
+func indent(out io.Writer, text string) {
+	text = strings.TrimRight(text, "\n")
+	if text == "" {
+		return
+	}
+	for line := range strings.SplitSeq(text, "\n") {
+		if line == "" {
+			fmt.Fprintln(out)
+		} else {
+			fmt.Fprintf(out, "    %s\n", line)
+		}
+	}
+}

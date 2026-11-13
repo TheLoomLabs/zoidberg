@@ -1,0 +1,260 @@
+package engine
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// runner returns a Runner with state and audit files in a temp dir.
+func runner(t *testing.T, s ...Step) *Runner {
+	dir := t.TempDir()
+	return &Runner{Steps: s, Options: Options{
+		StatePath: filepath.Join(dir, "state.json"),
+		AuditPath: filepath.Join(dir, "audit.jsonl"),
+	}}
+}
+
+// noRead fails the test if anything reads it.
+type noRead struct{ t *testing.T }
+
+func (r noRead) Read([]byte) (int, error) {
+	r.t.Error("input was read")
+	return 0, io.EOF
+}
+
+func wantResults(t *testing.T, r *Runner, want ...Result) []auditRecord {
+	t.Helper()
+	recs := readAudit(t, r.AuditPath)
+	if got := results(recs); !slices.Equal(got, want) {
+		t.Errorf("audit results = %v, want %v", got, want)
+	}
+	return recs
+}
+
+func TestManualAndGateConfirmed(t *testing.T) {
+	after := &fakeStep{name: "after"}
+	r := runner(t,
+		&Manual{StepName: "rotate", Instruction: "Rotate the key.\n\nThen tell the team."},
+		&Gate{StepName: "go", Summary: "Restarts production."},
+		after)
+	var out bytes.Buffer
+	if err := r.Run(t.Context(), &Env{Out: &out, In: strings.NewReader("yes\n Y \n")}); err != nil {
+		t.Fatal(err)
+	}
+	if after.applies != 1 {
+		t.Errorf("after applied %d times, want 1", after.applies)
+	}
+	want := "asking      rotate\n    Rotate the key.\n\n    Then tell the team.\n" +
+		"Type yes when this is done; anything else stops the run: confirmed   rotate\n" +
+		"asking      go\n    Restarts production.\n" +
+		"Proceed? Type yes to go on; anything else stops the run: confirmed   go\n" +
+		"applied     after\n"
+	if out.String() != want {
+		t.Errorf("output:\n%s\nwant:\n%s", out.String(), want)
+	}
+	recs := wantResults(t, r, Confirmed, Confirmed, Applied)
+	for _, rec := range recs[:2] {
+		if rec.User != operator() || rec.User == "" || rec.Yes {
+			t.Errorf("%s: user %q, yes %v; want user %q, no yes", rec.Step, rec.User, rec.Yes, operator())
+		}
+	}
+	if recs[2].User != "" {
+		t.Errorf("an applied step records user %q", recs[2].User)
+	}
+}
+
+func TestRefuseThenResume(t *testing.T) {
+	before, after := &fakeStep{name: "before"}, &fakeStep{name: "after"}
+	r := runner(t, before, &Manual{StepName: "by-hand", Instruction: "Do it."}, after)
+
+	err := r.Run(t.Context(), &Env{In: strings.NewReader("not yet\n")})
+	stepErr, ok := errors.AsType[*StepError](err)
+	if !ok || stepErr.Step != "by-hand" || stepErr.Phase != "ask" || !errors.Is(err, ErrRefused) {
+		t.Fatalf("err = %v, want a refused ask of by-hand", err)
+	}
+	if after.checks != 0 {
+		t.Error("the run went on after a refusal")
+	}
+	recs := wantResults(t, r, Applied, Refused)
+	if recs[1].User != operator() || recs[1].Error == "" {
+		t.Errorf("refusal record: %+v", recs[1])
+	}
+	if strings.Contains(recs[1].Error, "not yet") {
+		t.Error("the audit log records the typed answer")
+	}
+
+	r.Resume = true
+	if err := r.Run(t.Context(), &Env{In: strings.NewReader("yes\n")}); err != nil {
+		t.Fatal(err)
+	}
+	wantResults(t, r, Applied, Refused, Resumed, Confirmed, Applied)
+	if before.applies != 1 || after.applies != 1 {
+		t.Errorf("applies: before %d, after %d; want 1 each", before.applies, after.applies)
+	}
+}
+
+func TestManualDoneSkipsAsking(t *testing.T) {
+	calls := 0
+	r := runner(t, &Manual{StepName: "by-hand", Instruction: "Do it.",
+		Done: func(context.Context, *Env) (bool, error) { calls++; return true, nil }})
+	if err := r.Run(t.Context(), &Env{In: noRead{t}}); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 {
+		t.Errorf("Done called %d times, want 1", calls)
+	}
+	wantResults(t, r, Skipped)
+
+	// A failing Done fails the step's check, as any Check does.
+	r = runner(t, &Manual{StepName: "by-hand",
+		Done: func(context.Context, *Env) (bool, error) { return false, errors.New("boom") }})
+	err := r.Run(t.Context(), &Env{In: noRead{t}})
+	if stepErr, ok := errors.AsType[*StepError](err); !ok || stepErr.Phase != "check" {
+		t.Errorf("err = %v, want a check error", err)
+	}
+}
+
+func TestYesPassesGatesNotManualSteps(t *testing.T) {
+	after := &fakeStep{name: "after"}
+	r := runner(t, &Gate{StepName: "go"}, &Manual{StepName: "by-hand"}, after)
+	var out bytes.Buffer
+	err := r.Run(t.Context(), &Env{Out: &out, Yes: true})
+	if stepErr, ok := errors.AsType[*StepError](err); !ok || stepErr.Step != "by-hand" || !strings.Contains(err.Error(), "not a terminal") {
+		t.Fatalf("err = %v, want by-hand to fail for lack of input", err)
+	}
+	recs := wantResults(t, r, Confirmed, Failed)
+	if !recs[0].Yes || recs[0].User != operator() {
+		t.Errorf("gate record: %+v, want yes and the user", recs[0])
+	}
+	if strings.Contains(out.String(), "asking") {
+		t.Errorf("--yes asked:\n%s", out.String())
+	}
+
+	// With someone at the terminal, --yes still leaves the manual step to them.
+	r = runner(t, &Gate{StepName: "go"}, &Manual{StepName: "by-hand"}, after)
+	if err := r.Run(t.Context(), &Env{Yes: true, In: strings.NewReader("yes\n")}); err != nil {
+		t.Fatal(err)
+	}
+	recs = wantResults(t, r, Confirmed, Confirmed, Applied)
+	if !recs[0].Yes || recs[1].Yes {
+		t.Errorf("yes flags: gate %v, manual %v; want true, false", recs[0].Yes, recs[1].Yes)
+	}
+}
+
+func TestDryRunNeverAsks(t *testing.T) {
+	var out bytes.Buffer
+	r := runner(t,
+		&Gate{StepName: "go", Summary: "Restarts production."},
+		&Manual{StepName: "by-hand", Instruction: "Line one.\nLine two."},
+		&Manual{StepName: "checked", Done: func(context.Context, *Env) (bool, error) { return true, nil }})
+	if err := r.Run(t.Context(), &Env{Out: &out, DryRun: true, In: noRead{t}}); err != nil {
+		t.Fatal(err)
+	}
+	want := "would-ask   go\n    Restarts production.\n" +
+		"would-ask   by-hand\n    Line one.\n    Line two.\n" +
+		"would-skip  checked\n"
+	if out.String() != want {
+		t.Errorf("output:\n%s\nwant:\n%s", out.String(), want)
+	}
+}
+
+func TestNoInputFailsFast(t *testing.T) {
+	for _, s := range []Step{&Gate{StepName: "go"}, &Manual{StepName: "by-hand"}} {
+		r := runner(t, s)
+		err := r.Run(t.Context(), &Env{})
+		if _, ok := errors.AsType[*StepError](err); !ok || !strings.Contains(err.Error(), "not a terminal") {
+			t.Errorf("%s: err = %v", s.Name(), err)
+		}
+		wantResults(t, r, Failed)
+	}
+	if err := runner(t, &Gate{StepName: "go"}).Run(t.Context(), &Env{}); !strings.Contains(err.Error(), "--yes") {
+		t.Errorf("a gate's error doesn't mention --yes: %v", err)
+	}
+
+	r := runner(t, &Manual{StepName: "by-hand"})
+	if err := r.Run(t.Context(), &Env{In: strings.NewReader("")}); err == nil || !strings.Contains(err.Error(), "input ended") {
+		t.Errorf("empty input: err = %v", err)
+	}
+	wantResults(t, r, Failed)
+}
+
+func TestCancelWhileAsking(t *testing.T) {
+	pr, pw := io.Pipe() // never written: the answer never comes
+	defer pw.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	time.AfterFunc(50*time.Millisecond, cancel)
+	r := runner(t, &Manual{StepName: "by-hand"})
+	done := make(chan error)
+	go func() { done <- r.Run(ctx, &Env{In: pr}) }()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("err = %v, want context.Canceled", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run didn't return after cancel")
+	}
+	wantResults(t, r, Failed)
+}
+
+func TestGatePlan(t *testing.T) {
+	var out bytes.Buffer
+	r := runner(t,
+		&Gate{StepName: "go"},
+		&fakeStep{name: "done", done: true},
+		&fakeStep{name: "todo"},
+		&Manual{StepName: "by-hand"},
+		&fakeStep{name: "broken", checkErr: errors.New("no db yet")},
+		&Gate{StepName: "next-gate"},
+		&fakeStep{name: "later"})
+	err := r.Run(t.Context(), &Env{Out: &out, In: strings.NewReader("no\n")})
+	if !errors.Is(err, ErrRefused) {
+		t.Fatalf("err = %v", err)
+	}
+	want := "asking      go\n" +
+		"    would-skip  done\n" +
+		"    would-apply todo\n" +
+		"    would-ask   by-hand\n" +
+		"    unknown     broken (check failed: no db yet)\n" +
+		"Proceed? Type yes to go on; anything else stops the run: refused     go\n"
+	if out.String() != want {
+		t.Errorf("output:\n%s\nwant:\n%s", out.String(), want)
+	}
+}
+
+// readsAfterPrompt records how much output there was at each read.
+type readsAfterPrompt struct {
+	out   *bytes.Buffer
+	at    []int
+	input *strings.Reader
+}
+
+func (r *readsAfterPrompt) Read(p []byte) (int, error) {
+	r.at = append(r.at, r.out.Len())
+	return r.input.Read(p)
+}
+
+func TestInputReadOnlyWhileAsking(t *testing.T) {
+	var out bytes.Buffer
+	in := &readsAfterPrompt{out: &out, input: strings.NewReader("yes\n")}
+	r := runner(t, &fakeStep{name: "first"}, &Manual{StepName: "by-hand"}, &fakeStep{name: "last"})
+	if err := r.Run(t.Context(), &Env{Out: &out, In: in}); err != nil {
+		t.Fatal(err)
+	}
+	prompt := strings.Index(out.String(), "anything else stops the run: ") + len("anything else stops the run: ")
+	if len(in.at) != 1 || in.at[0] != prompt {
+		t.Errorf("reads at output offsets %v, want one read at %d (after the prompt)", in.at, prompt)
+	}
+
+	// No step asks: nothing is read.
+	if err := runner(t, &fakeStep{name: "only"}).Run(t.Context(), &Env{In: noRead{t}}); err != nil {
+		t.Fatal(err)
+	}
+}
