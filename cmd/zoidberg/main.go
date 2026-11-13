@@ -27,6 +27,7 @@ func command() *cobra.Command {
 		Use:          "zoidberg",
 		Short:        "Start and extend tools built with zoidberg",
 		SilenceUsage: true,
+		Version:      displayVersion(),
 	}
 
 	var module, replace string
@@ -72,15 +73,36 @@ func command() *cobra.Command {
 	return root
 }
 
+// releaseTag is the tag a release binary was built from, such as v0.3.0.
+// The release build sets it with -ldflags "-X main.releaseTag=...";
+// other builds leave it empty.
+var releaseTag string
+
 // version is the zoidberg version this binary was installed at, for the
-// new project's go.mod. A binary built from a checkout returns "": its
-// stamped version (say v0.0.0-...-abc123+dirty) may not be published, so
-// the project's go mod tidy picks the latest published one instead. Only a
-// build from the module cache, such as go install ...@latest, has a Sum.
+// new project's go.mod. A release binary returns its tag. A binary built
+// from a checkout returns "": its stamped version (say
+// v0.0.0-...-abc123+dirty) may not be published, so the project's go mod
+// tidy picks the latest published one instead. Only a build from the module
+// cache, such as go install ...@latest, has a Sum.
 func version() string {
+	if releaseTag != "" {
+		return releaseTag
+	}
 	info, ok := debug.ReadBuildInfo()
 	if !ok || info.Main.Path != modulePath || info.Main.Sum == "" {
 		return ""
 	}
 	return info.Main.Version
+}
+
+// displayVersion is what zoidberg --version prints: the installed version,
+// else the version Go stamped from the checkout.
+func displayVersion() string {
+	if v := version(); v != "" {
+		return v
+	}
+	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" {
+		return info.Main.Version
+	}
+	return "unknown"
 }

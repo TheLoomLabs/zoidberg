@@ -353,3 +353,44 @@ func read(t *testing.T, dir, name string) string {
 	}
 	return string(b)
 }
+
+// TestVersion covers the two ways a binary knows its version: a release
+// build has the tag set by the linker; a test binary, like any build from a
+// checkout, has no module Sum, so init leaves the version to go mod tidy.
+func TestVersion(t *testing.T) {
+	if got := version(); got != "" {
+		t.Errorf("version() from a checkout = %q, want empty", got)
+	}
+	if got := displayVersion(); got == "" {
+		t.Error("displayVersion() from a checkout is empty")
+	}
+
+	old := releaseTag
+	t.Cleanup(func() { releaseTag = old })
+	releaseTag = "v1.2.3"
+	if got := version(); got != "v1.2.3" {
+		t.Errorf("version() of a release = %q, want v1.2.3", got)
+	}
+	var out strings.Builder
+	cmd := command()
+	cmd.SetOut(&out)
+	cmd.SetArgs([]string{"--version"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if got := out.String(); got != "zoidberg version v1.2.3\n" {
+		t.Errorf("--version printed %q", got)
+	}
+
+	t.Chdir(t.TempDir())
+	if err := initProject("ops", project{Tool: "ops", Module: "ops", Version: version()}); err != nil {
+		t.Fatal(err)
+	}
+	mod, err := os.ReadFile(filepath.Join("ops", "go.mod"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(mod), modulePath+" v1.2.3") {
+		t.Errorf("go.mod doesn't require the release version:\n%s", mod)
+	}
+}
