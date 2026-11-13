@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/TheLoomLabs/zoidberg/engine"
+	"github.com/TheLoomLabs/zoidberg/internal/redact"
 	"github.com/TheLoomLabs/zoidberg/secret"
 )
 
@@ -258,12 +259,12 @@ func TestRedaction(t *testing.T) {
 // body some other way, so visible is tested directly.
 func TestRedactionWithControlCharacters(t *testing.T) {
 	const key = "TOPSECRET-0123456789abcdef"
-	if got := visible([]byte("a TOP\x01SECRET-0123\x1b456789abcdef b"), secretForms([]string{key}), 512); got != "a [redacted] b" {
+	if got := visible([]byte("a TOP\x01SECRET-0123\x1b456789abcdef b"), redact.Forms([]string{key}), 512); got != "a [redacted] b" {
 		t.Errorf("control characters in the echo: %q", got)
 	}
 	withControl := "TOP\x07SECRET-0123456789"
 	for _, body := range []string{"a " + withControl + " b", "a TOPSECRET-0123456789 b", `a "TOP\aSECRET-0123456789" b`} {
-		got := visible([]byte(body), secretForms([]string{withControl}), 512)
+		got := visible([]byte(body), redact.Forms([]string{withControl}), 512)
 		if strings.Contains(got, "SECRET-01") {
 			t.Errorf("secret with a control character, body %q: %q", body, got)
 		}

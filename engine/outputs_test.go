@@ -455,3 +455,42 @@ func TestAuditKeepsInvalidUTF8(t *testing.T) {
 		t.Errorf("state: %s", readFile(t, r.StatePath))
 	}
 }
+
+func TestOutputsAndParamsCopies(t *testing.T) {
+	var seen map[string]map[string]string
+	var params map[string]string
+	peek := &peekStep{f: func(env *Env) {
+		seen, params = env.Outputs(), env.Params()
+		seen["create"]["id"] = "changed"
+		params["name"] = "changed"
+	}}
+	use := &outStep{name: "use", needs: [][2]string{{"create", "id"}}}
+	r := runner(t, &outStep{name: "create", id: "db-42"}, peek, use)
+	r.Params = map[string]string{"name": "acme"}
+	if err := r.Run(t.Context(), &Env{}); err != nil {
+		t.Fatal(err)
+	}
+	if seen["create"]["id"] != "changed" || params["name"] != "changed" {
+		t.Fatal("peek didn't run")
+	}
+	if len(use.got) != 1 || use.got[0] != "db-42" {
+		t.Errorf("use got %v: changing Outputs' copy changed the run's outputs", use.got)
+	}
+	if r.Params["name"] != "acme" {
+		t.Error("changing Params' copy changed the run's params")
+	}
+	var nilEnv *Env
+	if len(nilEnv.Outputs()) != 0 || len(nilEnv.Params()) != 0 {
+		t.Error("nil Env has outputs or params")
+	}
+}
+
+// peekStep calls f in Apply.
+type peekStep struct{ f func(*Env) }
+
+func (*peekStep) Name() string                              { return "peek" }
+func (*peekStep) Check(context.Context, *Env) (bool, error) { return false, nil }
+func (p *peekStep) Apply(_ context.Context, env *Env) error {
+	p.f(env)
+	return nil
+}

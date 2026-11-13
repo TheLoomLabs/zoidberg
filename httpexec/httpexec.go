@@ -20,21 +20,18 @@ package httpexec
 
 import (
 	"bytes"
-	"cmp"
 	"context"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/TheLoomLabs/zoidberg/engine"
+	"github.com/TheLoomLabs/zoidberg/internal/redact"
 	"github.com/TheLoomLabs/zoidberg/secret"
 )
 
@@ -214,7 +211,7 @@ func (s *Step) send(ctx context.Context, r Request, ok func(status int) bool) (i
 		return 0, nil, nil, err // *url.Error, with any password removed from the URL
 	}
 	defer resp.Body.Close()
-	forms := secretForms(secrets)
+	forms := redact.Forms(secrets)
 	longest := 0
 	if len(forms) > 0 {
 		longest = len(forms[0])
@@ -240,48 +237,13 @@ func (s *Step) resolver() secret.Resolver {
 	return s.Secrets
 }
 
-// secretForms returns each secret as a server may echo it back: as is, and
-// escaped for JSON (also with \/ for /), Go strings and URLs. Each form has
-// control characters removed, as visible removes them from the body before
-// matching. The longest come first, so a secret that contains another is
-// replaced whole.
-func secretForms(secrets []string) []string {
-	var forms []string
-	add := func(f string) {
-		if f = stripControl(f); f != "" {
-			forms = append(forms, f)
-		}
-	}
-	for _, s := range secrets {
-		if s == "" {
-			continue
-		}
-		add(s)
-		add(strings.Trim(strconv.Quote(s), `"`))
-		add(url.QueryEscape(s))
-		add(url.PathEscape(s))
-		if j, err := json.Marshal(s); err == nil { // fails on invalid UTF-8
-			js := string(j[1 : len(j)-1])
-			add(js)
-			add(strings.ReplaceAll(js, "/", `\/`))
-		}
-	}
-	slices.Sort(forms)
-	forms = slices.Compact(forms)
-	slices.SortStableFunc(forms, func(a, b string) int { return cmp.Compare(len(b), len(a)) })
-	return forms
-}
-
 // visible makes response text safe to show. It removes terminal control
 // characters other than newline and tab first, so that removing them can't
 // put a secret back together; then it replaces every secret form by
 // [redacted], and also a secret form cut off at the end when the read
 // stopped at its limit; then it keeps at most max bytes.
 func visible(body []byte, forms []string, max int) string {
-	s := stripControl(string(body))
-	for _, f := range forms {
-		s = strings.ReplaceAll(s, f, "[redacted]")
-	}
+	s := redact.Text(string(body), forms)
 	if len(forms) > 0 && len(body) >= maxBody+len(forms[0]) {
 		// The read stopped at its limit, maybe inside a secret.
 	cut:
@@ -299,17 +261,6 @@ func visible(body []byte, forms []string, max int) string {
 		s = s[:max] + "..."
 	}
 	return s
-}
-
-// stripControl removes terminal control characters other than newline and
-// tab.
-func stripControl(s string) string {
-	return strings.Map(func(r rune) rune {
-		if r < 0x20 && r != '\n' && r != '\t' || r == 0x7f || r >= 0x80 && r < 0xa0 {
-			return -1
-		}
-		return r
-	}, s)
 }
 
 // Fake records requests and answers them with Func, for tests. A nil Func

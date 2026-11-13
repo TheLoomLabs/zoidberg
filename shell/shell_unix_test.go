@@ -76,3 +76,14 @@ func TestExecKeepsProcessGroup(t *testing.T) {
 		t.Errorf("command process group = %s, want the tool's %s", got, want)
 	}
 }
+
+// RunEnv adds variables to the tool's environment, which the command still
+// gets, without putting them on its command line.
+func TestRunEnv(t *testing.T) {
+	t.Setenv("ZOIDBERG_TEST_INHERITED", "kept")
+	out, _, err := Exec{}.RunEnv(t.Context(), []string{"ZOIDBERG_TEST_ADDED=added"},
+		"sh", "-c", `echo "$ZOIDBERG_TEST_ADDED $ZOIDBERG_TEST_INHERITED"`)
+	if err != nil || string(out) != "added kept\n" {
+		t.Errorf("out = %q, err = %v", out, err)
+	}
+}

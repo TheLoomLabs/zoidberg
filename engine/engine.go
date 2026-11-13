@@ -81,6 +81,7 @@ type Env struct {
 	outputs map[string]map[string]string
 	step    string
 	ran     map[string]bool // steps completed so far, for missing-output errors
+	params  map[string]string
 }
 
 var (
@@ -236,6 +237,7 @@ func (r *Runner) Run(ctx context.Context, env *Env) error {
 	}
 	env.outputs = st.Outputs
 	env.ran = map[string]bool{}
+	env.params = r.Params
 	completed := make(map[string]bool, len(st.Completed))
 	for _, name := range st.Completed {
 		completed[name] = true

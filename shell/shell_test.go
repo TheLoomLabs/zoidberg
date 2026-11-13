@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -121,5 +122,19 @@ func TestStepRealCommands(t *testing.T) {
 		if out.String() != want {
 			t.Errorf("run %d output = %q, want %q", i, out.String(), want)
 		}
+	}
+}
+
+func TestFakeRecordsEnv(t *testing.T) {
+	f := &Fake{EnvFunc: func(argv, env []string) ([]byte, []byte, error) {
+		return []byte(strings.Join(env, ",")), nil, nil
+	}}
+	out, _, _ := f.RunEnv(t.Context(), []string{"A=1"}, "cmd", "x")
+	f.Run(t.Context(), "other")
+	if string(out) != "A=1" {
+		t.Errorf("EnvFunc got %q", out)
+	}
+	if envs := f.Envs(); len(envs) != 2 || len(envs[0]) != 1 || envs[0][0] != "A=1" || envs[1] != nil {
+		t.Errorf("Envs() = %q", envs)
 	}
 }

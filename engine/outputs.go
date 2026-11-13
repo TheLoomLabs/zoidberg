@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"unicode/utf8"
 )
@@ -74,6 +75,28 @@ func (e *Env) Output(step, key string) (string, error) {
 		return "", noOutputError{step, key, e.ran[step]}
 	}
 	return v, nil
+}
+
+// Outputs returns a copy of every output set so far, by step name and then
+// key, for a step that passes them all on, such as to a script.
+func (e *Env) Outputs() map[string]map[string]string {
+	all := map[string]map[string]string{}
+	if e == nil {
+		return all
+	}
+	for step, kv := range e.outputs {
+		all[step] = maps.Clone(kv)
+	}
+	return all
+}
+
+// Params returns a copy of the parameter values the run was started with
+// (Options.Params).
+func (e *Env) Params() map[string]string {
+	if e == nil || e.params == nil {
+		return map[string]string{}
+	}
+	return maps.Clone(e.params)
 }
 
 // noOutputError is ErrNoOutput for one step and key. ran says the step

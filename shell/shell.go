@@ -10,7 +10,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -22,6 +24,15 @@ import (
 // A command that runs but exits non-zero returns an *ExitError.
 type Executor interface {
 	Run(ctx context.Context, name string, args ...string) (stdout, stderr []byte, err error)
+}
+
+// EnvRunner is an Executor that can also give a command extra environment
+// variables, such as NAME=value, on top of the tool's own. That keeps values
+// like secrets off the command line, where other users of the machine can
+// see them. Exec and Fake are EnvRunners.
+type EnvRunner interface {
+	Executor
+	RunEnv(ctx context.Context, env []string, name string, args ...string) (stdout, stderr []byte, err error)
 }
 
 // ExitError reports a command that ran and exited with a non-zero status.
@@ -57,9 +68,17 @@ const waitDelay = time.Second
 // service's stdout and stderr, for example to a log file.
 type Exec struct{}
 
-func (Exec) Run(ctx context.Context, name string, args ...string) ([]byte, []byte, error) {
+func (e Exec) Run(ctx context.Context, name string, args ...string) ([]byte, []byte, error) {
+	return e.RunEnv(ctx, nil, name, args...)
+}
+
+// RunEnv is Run with env added to the tool's environment.
+func (Exec) RunEnv(ctx context.Context, env []string, name string, args ...string) ([]byte, []byte, error) {
 	var stdout, stderr bytes.Buffer
 	cmd := exec.CommandContext(ctx, name, args...)
+	if env != nil {
+		cmd.Env = append(os.Environ(), env...)
+	}
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	cmd.WaitDelay = waitDelay
 	err := cmd.Run()
@@ -79,23 +98,42 @@ func (Exec) Run(ctx context.Context, name string, args ...string) ([]byte, []byt
 }
 
 // Fake records calls and answers them with Func, for tests.
-// A nil Func makes every command succeed with no output.
+// A nil Func makes every command succeed with no output. EnvFunc, when set,
+// answers instead and also gets the environment RunEnv added.
 type Fake struct {
-	Func func(argv []string) (stdout, stderr []byte, err error)
+	Func    func(argv []string) (stdout, stderr []byte, err error)
+	EnvFunc func(argv, env []string) (stdout, stderr []byte, err error)
 
 	mu    sync.Mutex
 	calls [][]string
+	envs  [][]string
 }
 
-func (f *Fake) Run(_ context.Context, name string, args ...string) ([]byte, []byte, error) {
+func (f *Fake) Run(ctx context.Context, name string, args ...string) ([]byte, []byte, error) {
+	return f.RunEnv(ctx, nil, name, args...)
+}
+
+func (f *Fake) RunEnv(_ context.Context, env []string, name string, args ...string) ([]byte, []byte, error) {
 	argv := append([]string{name}, args...)
 	f.mu.Lock()
 	f.calls = append(f.calls, argv)
+	f.envs = append(f.envs, slices.Clone(env))
 	f.mu.Unlock()
-	if f.Func == nil {
-		return nil, nil, nil
+	switch {
+	case f.EnvFunc != nil:
+		return f.EnvFunc(argv, env)
+	case f.Func != nil:
+		return f.Func(argv)
 	}
-	return f.Func(argv)
+	return nil, nil, nil
+}
+
+// Envs returns the environment RunEnv added for every command run so far,
+// in the order of Calls (nil for Run).
+func (f *Fake) Envs() [][]string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.envs)
 }
 
 // Calls returns the argv of every command run so far, in order.
