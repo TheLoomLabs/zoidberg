@@ -122,12 +122,40 @@ The audit log of all three runs is in
 `${XDG_STATE_HOME:-$HOME/.local/state}/demo/notes/site/publish/audit.jsonl`. To start the
 demo over, delete that `publish` directory and the `zoidberg-demo` directory.
 
+## Install
+
+The `zoidberg` command starts new tools. While the repository is private, every way of
+installing it needs your GitHub access, and Go needs to know the module is private:
+
+```sh
+go env -w GOPRIVATE='github.com/TheLoomLabs/*'
+```
+
+Install it with Go:
+
+```sh
+go install github.com/TheLoomLabs/zoidberg/cmd/zoidberg@latest
+```
+
+Or, once a release exists, download the archive for your OS and architecture (Linux or
+macOS, amd64 or arm64) from the repository's Releases page, check it against
+`checksums.txt`, and put the `zoidberg` binary on your `PATH`. With the GitHub CLI:
+
+```sh
+gh release download --repo TheLoomLabs/zoidberg --pattern '*_darwin_arm64.tar.gz' --pattern checksums.txt
+shasum -a 256 --ignore-missing -c checksums.txt
+tar -xzf zoidberg_*_darwin_arm64.tar.gz zoidberg
+```
+
+`zoidberg --version` prints the installed version, and `zoidberg init` requires that version
+in the projects it creates.
+
 ## Start a new tool
 
 `zoidberg init` creates a project for a new tool, and `zoidberg new` adds an action to it.
-Until zoidberg is published, install the command from a clone, and build new projects against
-that clone with `--replace`. It writes the clone's absolute path into the project's `go.mod`,
-so that `go.mod` is for local testing, not for sharing:
+To try changes to zoidberg itself, install the command from a clone and build new projects
+against that clone with `--replace`. It writes the clone's absolute path into the project's
+`go.mod`, so that `go.mod` is for local testing, not for sharing:
 
 ```sh
 git clone https://github.com/TheLoomLabs/zoidberg.git
@@ -173,12 +201,9 @@ The project has:
 - `DOCS.md` and a test that fails when it no longer matches the code. After adding or
   changing actions, regenerate it with `go run . docs > DOCS.md`.
 
-Once zoidberg is published, `go install github.com/TheLoomLabs/zoidberg/cmd/zoidberg@latest`
-installs the command, and `zoidberg init ops` without `--replace` requires the version you
+With the command installed as in [Install](#install), `zoidberg init ops` without
+`--replace` makes a project you can share: its `go.mod` requires the zoidberg version you
 installed.
-While the repository is private, Go fetches it only with your GitHub access: set
-`GOPRIVATE=github.com/TheLoomLabs/*` and `go mod tidy` in a project made without `--replace`
-uses the latest `main`.
 
 ## Write your own process
 
@@ -503,7 +528,7 @@ go test -tags integration ./...
 The first two milestones are done: the step engine, the command tree, dry-run, resume,
 locking, the audit log, the shell and SQL executors, action parameters, and the PostgreSQL
 example. Generated documentation, the `zoidberg` command that starts new tools, secret
-references, and the HTTP and SSH executors are done too. Next: release builds.
+references, the HTTP and SSH executors, CI and release builds are done too.
 
 The API may still change before the first release.
 

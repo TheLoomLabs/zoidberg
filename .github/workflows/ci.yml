@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+# A newer push to the same branch or pull request cancels the older run.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Caches the module and build caches, keyed on go.sum.
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      # The PostgreSQL binaries the integration tests download.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.embedded-postgres-go
+          key: embedded-postgres-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          restore-keys: embedded-postgres-${{ runner.os }}-
+      - name: gofmt
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then echo "not gofmt'd:"; echo "$unformatted"; exit 1; fi
+      - name: go mod tidy
+        run: go mod tidy -diff
+      - name: go vet
+        run: |
+          go vet ./...
+          go vet -tags integration ./...
+      # The unit tests include the examples' DOCS.md checks: their TestDocs
+      # runs docs --check.
+      - name: go test -race
+        run: go test -race -count=1 ./...
+      # Without -race: it makes the PostgreSQL tests about five times slower.
+      # They skip when the binaries can't be downloaded; here that's a failure.
+      - name: integration tests
+        shell: bash
+        run: |
+          go test -count=1 -tags integration -v ./... > test.log 2>&1 || { grep -E '^(--- FAIL|FAIL|panic)' -A20 test.log; tail -50 test.log; exit 1; }
+          grep -E '^ok|^\?' test.log
+          if grep -q 'could not be downloaded' test.log; then echo "PostgreSQL binaries could not be downloaded"; exit 1; fi

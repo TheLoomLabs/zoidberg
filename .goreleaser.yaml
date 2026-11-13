@@ -1,0 +1,43 @@
+# Builds the zoidberg command for a release. The release workflow runs it
+# when a v* tag is pushed. To try it locally without publishing:
+#
+#	go run github.com/goreleaser/goreleaser/v2@v2.20.2 release --snapshot --clean
+version: 2
+
+builds:
+  - main: ./cmd/zoidberg
+    binary: zoidberg
+    env:
+      - CGO_ENABLED=0
+    # Linux and macOS only: tools built with zoidberg run their steps
+    # through a Unix shell.
+    goos: [linux, darwin]
+    goarch: [amd64, arm64]
+    flags:
+      - -trimpath
+    # releaseTag is what zoidberg --version prints and what zoidberg init
+    # requires in a new project's go.mod. A snapshot isn't published, so it
+    # leaves releaseTag empty.
+    ldflags:
+      - -s -w -X main.releaseTag={{ if not .IsSnapshot }}{{ .Tag }}{{ end }}
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+archives:
+  - formats: [tar.gz]
+    files:
+      - README.md
+
+checksum:
+  name_template: checksums.txt
+
+changelog:
+  sort: asc
+  groups:
+    - title: Features
+      regexp: '^feat'
+      order: 0
+    - title: Fixes
+      regexp: '^fix'
+      order: 1
+    - title: Other changes
+      order: 2
