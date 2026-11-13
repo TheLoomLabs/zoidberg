@@ -15,6 +15,8 @@ package sshexec
 import (
 	"cmp"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"net"
@@ -196,6 +198,10 @@ func (c *Client) connect(ctx context.Context) (*ssh.Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("connect to %s: %w", c.Addr, err)
 	}
+	// Ask only for the key types known_hosts has for this host. Otherwise
+	// the server may present a type we have no line for (x/crypto prefers
+	// ECDSA, OpenSSH records Ed25519), and a correct host looks CHANGED.
+	config.HostKeyAlgorithms = knownAlgorithms(hostKeys, addr, netConn.RemoteAddr())
 	// Stop the handshake if ctx ends first.
 	stop := context.AfterFunc(ctx, func() { netConn.Close() })
 	sshConn, chans, reqs, err := ssh.NewClientConn(netConn, addr, config)
@@ -222,6 +228,37 @@ func (c *Client) connectError(ctx context.Context, knownHostsFile string, err er
 		return fmt.Errorf("%s: the server refused every key (from ssh-agent and %s): %w", c.Addr, cmp.Or(c.KeyFile, "no key file"), err)
 	}
 	return fmt.Errorf("connect to %s: %w", c.Addr, err)
+}
+
+// knownAlgorithms returns the host key algorithms for the key types that
+// known_hosts lists for addr, or nil (x/crypto's defaults) when it lists
+// none, so that an unknown host still reports an unknown key.
+func knownAlgorithms(hostKeys ssh.HostKeyCallback, addr string, remote net.Addr) []string {
+	// A fresh key is in no file, so the check fails and lists what is.
+	_, probe, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return nil
+	}
+	signer, err := ssh.NewSignerFromKey(probe)
+	if err != nil {
+		return nil
+	}
+	keyErr, ok := errors.AsType[*knownhosts.KeyError](hostKeys(addr, remote, signer.PublicKey()))
+	if !ok {
+		return nil
+	}
+	var algorithms []string
+	for _, k := range keyErr.Want {
+		switch t := k.Key.Type(); t {
+		case ssh.KeyAlgoRSA:
+			// An RSA key signs with any of these.
+			algorithms = append(algorithms, ssh.KeyAlgoRSASHA512, ssh.KeyAlgoRSASHA256, ssh.KeyAlgoRSA)
+		default:
+			algorithms = append(algorithms, t)
+		}
+	}
+	slices.Sort(algorithms)
+	return slices.Compact(algorithms)
 }
 
 // authMethods returns the agent's keys, then KeyFile. closeAgent closes the

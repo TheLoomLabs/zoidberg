@@ -3,8 +3,11 @@ package sshexec
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
 	"encoding/pem"
 	"errors"
 	"net"
@@ -37,7 +40,14 @@ type server struct {
 
 func newServer(t *testing.T, authorized ...ssh.PublicKey) *server {
 	t.Helper()
-	s := &server{hostKey: newSigner(t)}
+	return newServerWithHostKeys(t, []ssh.Signer{newSigner(t)}, authorized...)
+}
+
+// newServerWithHostKeys starts a server that offers every key in hostKeys;
+// s.hostKey is the first.
+func newServerWithHostKeys(t *testing.T, hostKeys []ssh.Signer, authorized ...ssh.PublicKey) *server {
+	t.Helper()
+	s := &server{hostKey: hostKeys[0]}
 	config := &ssh.ServerConfig{PublicKeyCallback: func(_ ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
 		for _, a := range authorized {
 			if bytes.Equal(a.Marshal(), key.Marshal()) {
@@ -46,7 +56,9 @@ func newServer(t *testing.T, authorized ...ssh.PublicKey) *server {
 		}
 		return nil, errors.New("key not authorized")
 	}}
-	config.AddHostKey(s.hostKey)
+	for _, k := range hostKeys {
+		config.AddHostKey(k)
+	}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -311,6 +323,67 @@ func TestHostKeys(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestHostKeyTypes: a server with several host keys is accepted when
+// known_hosts has any one of them, whatever type x/crypto would prefer, and
+// a key of the same type with different bytes is still reported CHANGED.
+func TestHostKeyTypes(t *testing.T) {
+	key := newKey(t)
+	startAgent(t, key)
+	ed, ec, rsaKey := newSigner(t), signerFor(t, mustECDSA(t)), signerFor(t, mustRSA(t))
+	srv := newServerWithHostKeys(t, []ssh.Signer{ed, ec, rsaKey}, publicKey(t, key))
+	tests := []struct {
+		name  string
+		known ssh.PublicKey
+		want  string // "" for success
+	}{
+		{"only ed25519 on file", ed.PublicKey(), ""},
+		{"only ecdsa on file", ec.PublicKey(), ""},
+		{"only rsa on file", rsaKey.PublicKey(), ""},
+		{"different ed25519", newSigner(t).PublicKey(), "host key CHANGED"},
+		{"different ecdsa", signerFor(t, mustECDSA(t)).PublicKey(), "host key CHANGED"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := &Client{Addr: srv.addr, User: "ops", KnownHosts: knownHosts(t, srv.addr, tt.known)}
+			defer c.Close()
+			_, _, err := c.Run(t.Context(), "true")
+			switch {
+			case tt.want == "" && err != nil:
+				t.Errorf("err = %v", err)
+			case tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)):
+				t.Errorf("err = %v, want %q", err, tt.want)
+			}
+		})
+	}
+}
+
+func mustECDSA(t *testing.T) *ecdsa.PrivateKey {
+	t.Helper()
+	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return k
+}
+
+func mustRSA(t *testing.T) *rsa.PrivateKey {
+	t.Helper()
+	k, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return k
+}
+
+func signerFor(t *testing.T, key any) ssh.Signer {
+	t.Helper()
+	s, err := ssh.NewSignerFromKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
 }
 
 func emptyFile(t *testing.T) string {
