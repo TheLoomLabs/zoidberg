@@ -6,7 +6,6 @@
 package shell
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -17,6 +16,7 @@ import (
 	"time"
 
 	"github.com/TheLoomLabs/zoidberg/engine"
+	"github.com/TheLoomLabs/zoidberg/internal/limit"
 )
 
 // Executor runs one command and returns its output.
@@ -34,15 +34,23 @@ type EnvRunner interface {
 	RunEnv(ctx context.Context, env []string, name string, args ...string) (stdout, stderr []byte, err error)
 }
 
-// ExitError reports a command that ran and exited with a non-zero status.
+// ExitError reports a command that ran and exited with a non-zero status,
+// or was killed by a signal.
 type ExitError struct {
-	Argv   []string
-	Code   int
+	Argv []string
+	// Code is the exit status, or -1 when a signal killed the command.
+	Code int
+	// Signal names the signal that killed the command, such as "killed";
+	// empty when it exited.
+	Signal string
 	Stderr []byte
 }
 
 func (e *ExitError) Error() string {
 	msg := fmt.Sprintf("%s: exit status %d", strings.Join(e.Argv, " "), e.Code)
+	if e.Signal != "" {
+		msg = fmt.Sprintf("%s: killed by signal %s", strings.Join(e.Argv, " "), e.Signal)
+	}
 	if s := strings.TrimSpace(string(e.Stderr)); s != "" {
 		msg += ": " + s
 	}
@@ -53,7 +61,8 @@ func (e *ExitError) Error() string {
 // left running to release its output pipes.
 const waitDelay = time.Second
 
-// Exec runs commands with os/exec.
+// Exec runs commands with os/exec. It keeps the first 1 MiB of each of a
+// command's stdout and stderr, and drops the rest.
 //
 // Commands stay in the tool's process group, so they can prompt on the
 // terminal (sudo, ssh) and a terminal Ctrl-C reaches them and their children.
@@ -75,7 +84,7 @@ func (e Exec) Run(ctx context.Context, name string, args ...string) ([]byte, []b
 // tool's own. To add to the tool's environment, pass
 // append(os.Environ(), more...).
 func (Exec) RunEnv(ctx context.Context, env []string, name string, args ...string) ([]byte, []byte, error) {
-	var stdout, stderr bytes.Buffer
+	var stdout, stderr limit.Writer
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Env = env
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -91,7 +100,11 @@ func (Exec) RunEnv(ctx context.Context, env []string, name string, args ...strin
 		// callers match context.Canceled or context.DeadlineExceeded.
 		err = fmt.Errorf("%s: %w: %w", name, ctx.Err(), err)
 	case isExit:
-		err = &ExitError{Argv: append([]string{name}, args...), Code: ee.ExitCode(), Stderr: stderr.Bytes()}
+		exitErr := &ExitError{Argv: append([]string{name}, args...), Code: ee.ExitCode(), Stderr: stderr.Bytes()}
+		if ee.ExitCode() == -1 {
+			exitErr.Signal = strings.TrimPrefix(ee.ProcessState.String(), "signal: ")
+		}
+		err = exitErr
 	}
 	return stdout.Bytes(), stderr.Bytes(), err
 }

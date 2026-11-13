@@ -401,11 +401,19 @@ The contract:
 - To set outputs, write `KEY=VALUE` lines to `$ZOIDBERG_OUTPUT_FILE`, in `check` (when it
   exits 0 or 1) or `apply`. A value runs to the end of its line. A check that says done should
   write the outputs too, as any check should. An output that contains one of the step's
-  secrets is refused.
+  secrets, a NUL byte, or more than 64 KiB is refused: later scripts get each output as an
+  environment variable, and Linux limits one to 128 KiB. Every earlier output goes to every
+  later script step, so keep them few and small.
 - Secrets reach the script only through its environment, never its command line, which other
   users of the machine can see. Once it exits, its stdout goes to the tool's stdout and its
   stderr to the tool's stderr, with its secrets replaced by `[redacted]`, and so do errors.
-- Cancelling the run (Ctrl-C) stops the script, as it stops shell commands.
+- Cancelling works as for shell commands. A Ctrl-C typed in the terminal reaches the script
+  and the commands it runs. A SIGINT or SIGTERM sent only to the tool stops the script, but what
+  it started may keep running; so may a background process (`cmd &`), which a script's shell
+  starts with Ctrl-C ignored. A script that starts one should stop it, for example with `trap`.
+  Scripts stay in the tool's process group so that `sudo` or `ssh` in them can still ask for a
+  password on the terminal.
+- Only the first 1 MiB of a script's stdout and of its stderr is kept and shown.
 
 [`examples/script`](examples/script) sends a greeting with two scripts: `write-greeting.sh`
 outputs the file it wrote, and `upload.sh` reads that output and an API token:

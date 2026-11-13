@@ -33,6 +33,7 @@ import (
 	"golang.org/x/crypto/ssh/knownhosts"
 
 	"github.com/TheLoomLabs/zoidberg/engine"
+	"github.com/TheLoomLabs/zoidberg/internal/limit"
 	"github.com/TheLoomLabs/zoidberg/secret"
 )
 
@@ -71,10 +72,6 @@ func Quote(args ...string) string {
 	}
 	return strings.Join(quoted, " ")
 }
-
-// maxOutput is how much of each of a command's stdout and stderr Run keeps;
-// the rest is read and dropped.
-const maxOutput = 1 << 20
 
 // Client runs commands on one host. It connects on the first Run and keeps
 // the connection for later ones; Close closes it.
@@ -137,7 +134,7 @@ func (c *Client) Run(ctx context.Context, command string) ([]byte, []byte, error
 	}
 	defer session.Close()
 
-	stdout, stderr := &limitWriter{}, &limitWriter{}
+	stdout, stderr := &limit.Writer{}, &limit.Writer{}
 	session.Stdout, session.Stderr = stdout, stderr
 	if err := session.Start(command); err != nil {
 		return nil, nil, fmt.Errorf("%s: start %s: %w", c.Addr, command, err)
@@ -202,18 +199,6 @@ func (c *Client) newSession(ctx context.Context, conn *ssh.Client) (*ssh.Session
 	}
 	return nil, ctx.Err()
 }
-
-// limitWriter keeps the first maxOutput bytes written to it.
-type limitWriter struct{ buf []byte }
-
-func (w *limitWriter) Write(p []byte) (int, error) {
-	if room := maxOutput - len(w.buf); room > 0 {
-		w.buf = append(w.buf, p[:min(len(p), room)]...)
-	}
-	return len(p), nil
-}
-
-func (w *limitWriter) Bytes() []byte { return w.buf }
 
 // Close closes the connection, if there is one.
 func (c *Client) Close() error {

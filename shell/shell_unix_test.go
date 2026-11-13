@@ -95,3 +95,17 @@ func TestRunEnv(t *testing.T) {
 		t.Errorf("nil env: out = %q, err = %v", out, err)
 	}
 }
+
+// Exec keeps the first 1 MiB of a command's output, and names the signal
+// that killed a command.
+func TestExecLimitAndSignal(t *testing.T) {
+	out, _, err := Exec{}.Run(t.Context(), "/bin/sh", "-c", "head -c 3000000 /dev/zero")
+	if err != nil || len(out) != 1<<20 {
+		t.Errorf("kept %d bytes, err %v; want 1 MiB", len(out), err)
+	}
+	_, _, err = Exec{}.Run(t.Context(), "/bin/sh", "-c", "kill -TERM $$")
+	exit, ok := errors.AsType[*ExitError](err)
+	if !ok || exit.Code != -1 || exit.Signal != "terminated" || !strings.Contains(err.Error(), "killed by signal terminated") {
+		t.Errorf("err = %v (%#v)", err, exit)
+	}
+}

@@ -26,6 +26,14 @@
 // IDs, names and paths: a value that contains one of the step's secrets is
 // refused.
 //
+// Cancelling works as for shell commands: a Ctrl-C typed in the terminal
+// reaches the script and what it runs; a SIGINT or SIGTERM sent only to the
+// tool stops the script, but what it started may keep running, and so may
+// a background process, which the script's shell starts with Ctrl-C
+// ignored. The script stays in the tool's process group so that sudo or
+// ssh in it can still ask for a password on the terminal. Only the first
+// 1 MiB of its stdout and of its stderr is kept.
+//
 // Secrets reach the script only through the environment, never its command
 // line, which other users of the machine can see. After the script exits,
 // its stdout is written to env.Out and its stderr to env.Prompt (stderr in
@@ -89,6 +97,9 @@ func (s *Step) Apply(ctx context.Context, env *engine.Env) error {
 // maxOutputFile is the most of the output file that is read.
 const maxOutputFile = 1 << 20
 
+// maxValue is the longest output value a script may set.
+const maxValue = 64 << 10
+
 // maxErrorText is the most of the script's stderr kept in an error.
 const maxErrorText = 4096
 
@@ -123,14 +134,17 @@ func (s *Step) run(ctx context.Context, env *engine.Env, phase string) (int, err
 		}
 	}
 
-	code := 0
+	code, how := 0, ""
 	if exit, ok := errors.AsType[*shell.ExitError](err); ok {
-		code = exit.Code
+		code, how = exit.Code, fmt.Sprintf("exit status %d", exit.Code)
+		if exit.Signal != "" {
+			how = "killed by signal " + exit.Signal
+		}
 	}
 	switch {
 	case code == 1 && phase == "check":
 	case code != 0:
-		msg := fmt.Sprintf("%s %s: exit status %d", s.Path, phase, code)
+		msg := fmt.Sprintf("%s %s: %s", s.Path, phase, how)
 		if e := strings.TrimSpace(redact.Text(string(stderr), forms)); e != "" {
 			if len(e) > maxErrorText {
 				// The error goes into the audit log: keep its end, which
@@ -242,6 +256,15 @@ func (s *Step) readOutputs(path string, env *engine.Env, secrets []string) error
 		key, value, ok := strings.Cut(line, "=")
 		if !ok || key == "" {
 			return fmt.Errorf("output file line %d: want KEY=VALUE", n)
+		}
+		switch {
+		case strings.ContainsRune(key, 0) || strings.ContainsRune(value, 0):
+			// A later script gets it as an environment variable, which can't
+			// hold NUL: refuse it here, where it was made.
+			return fmt.Errorf("output %q holds a NUL byte", key)
+		case len(value) > maxValue:
+			// Linux limits one environment string to 128 KiB.
+			return fmt.Errorf("output %q is longer than %d bytes; outputs are for IDs, names and paths", key, maxValue)
 		}
 		for _, secret := range secrets {
 			if secret != "" && strings.Contains(value, secret) {

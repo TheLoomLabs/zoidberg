@@ -25,6 +25,7 @@ import (
 	"golang.org/x/crypto/ssh/knownhosts"
 
 	"github.com/TheLoomLabs/zoidberg/engine"
+	"github.com/TheLoomLabs/zoidberg/internal/limit"
 	"github.com/TheLoomLabs/zoidberg/secret"
 )
 
@@ -764,8 +765,8 @@ func TestOutputLimit(t *testing.T) {
 	c := &Client{Addr: srv.addr, User: "ops", KnownHosts: knownHosts(t, srv.addr, srv.hostKey.PublicKey())}
 	t.Cleanup(func() { c.Close() })
 	out, stderr, err := c.Run(t.Context(), "head -c 3000000 /dev/zero; head -c 3000000 /dev/zero >&2")
-	if err != nil || len(out) != maxOutput || len(stderr) != maxOutput {
-		t.Errorf("err = %v, stdout %d bytes, stderr %d bytes; want %d each", err, len(out), len(stderr), maxOutput)
+	if err != nil || len(out) != limit.Max || len(stderr) != limit.Max {
+		t.Errorf("err = %v, stdout %d bytes, stderr %d bytes; want %d each", err, len(out), len(stderr), limit.Max)
 	}
 }
 

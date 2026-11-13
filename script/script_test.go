@@ -283,3 +283,26 @@ func TestStderrToPrompt(t *testing.T) {
 		t.Errorf("out %q, prompt %q", out.String(), prompt.String())
 	}
 }
+
+// An output a later script couldn't receive is refused when it's written,
+// naming the output, instead of failing the innocent next step.
+func TestUnpassableOutputsRefused(t *testing.T) {
+	for _, tt := range []struct{ body, want string }{
+		{`printf 'k=a\000b\n' >> "$ZOIDBERG_OUTPUT_FILE"`, `output "k" holds a NUL byte`},
+		{`head -c 70000 /dev/zero | tr '\0' x | sed 's/^/big=/' >> "$ZOIDBERG_OUTPUT_FILE"`, `output "big" is longer than 65536 bytes`},
+	} {
+		path := writeScript(t, tt.body+"\nexit 0\n")
+		_, err := (&Step{StepName: "s", Path: path}).Check(t.Context(), &engine.Env{})
+		if err == nil || !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("err = %v, want %q", err, tt.want)
+		}
+	}
+}
+
+func TestKilledBySignal(t *testing.T) {
+	path := writeScript(t, `kill -KILL $$`)
+	_, err := (&Step{StepName: "s", Path: path}).Check(t.Context(), &engine.Env{})
+	if err == nil || !strings.Contains(err.Error(), "check: killed by signal killed") {
+		t.Errorf("err = %v", err)
+	}
+}
