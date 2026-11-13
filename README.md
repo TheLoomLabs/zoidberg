@@ -35,6 +35,10 @@ The idea comes from Maximos Nikiforakis's post
   `CREATE ROLE ... PASSWORD`, so quote those values with `sqlexec.Literal`; quote
   identifiers such as role names with `sqlexec.Ident`. Checks run in a read-only
   transaction, so they can't write data or schema.
+- **HTTP executor.** `httpexec.Step` builds a step from a check request (by default done on
+  2xx, not done on 404) and an apply request (fails unless 2xx). Checks may only use GET or
+  HEAD unless a step says otherwise. Headers can come from secret references, and neither
+  header values nor secrets appear in errors.
 - **`config show`.** Every system gets a built-in `<system> config show` that prints its
   non-secret configuration.
 - **Generated docs.** `<tool> docs` prints Markdown documentation for the whole tool: every
@@ -291,6 +295,38 @@ change which set a run belongs to.
 `Build` must not have side effects. `docs` calls it with placeholder values to list an
 action's steps, so connecting, reading files or running commands belongs in the steps.
 
+### HTTP steps
+
+An `httpexec.Step` calls an API: its check request decides whether the change is done, and
+its apply request makes it. This one creates a DNS record unless it exists, with a token
+read from the Keychain when the step runs:
+
+```go
+auth := []httpexec.SecretHeader{{Name: "Authorization", Prefix: "Bearer ", Ref: "keychain:dns-api/ops"}}
+record := "https://dns.example.com/v1/zones/example.com/records/www"
+
+steps := []engine.Step{
+	&httpexec.Step{
+		StepName:     "create-www-record",
+		CheckRequest: httpexec.Request{URL: record, SecretHeaders: auth}, // 200: done, 404: not yet
+		ApplyRequest: httpexec.Request{
+			Method:        http.MethodPut,
+			URL:           record,
+			Header:        map[string]string{"Content-Type": "application/json"},
+			SecretHeaders: auth,
+			Body:          []byte(`{"type":"A","value":"203.0.113.10"}`),
+		},
+	},
+}
+```
+
+Set `Done` to decide from the status and body instead, for example to wait for a field to
+read `"ready"`. Each request times out after 30 seconds, and cancelling the run aborts it.
+Redirects are followed only to the same scheme and host; a redirect anywhere else is an error,
+so headers such as an API key never reach another host. A failed request's error has the
+status and the start of the body, with any secret the request sent replaced by `[redacted]`.
+There are no retries yet.
+
 ## Example: PostgreSQL
 
 [`examples/postgres`](examples/postgres/main.go) is a small tool, `pgops`, that manages
@@ -419,10 +455,10 @@ go test -tags integration ./...
 
 The first two milestones are done: the step engine, the command tree, dry-run, resume,
 locking, the audit log, the shell and SQL executors, action parameters, and the PostgreSQL
-example. Generated documentation, the `zoidberg` command that starts new tools, and secret
-references are done too. Next, roughly in order:
+example. Generated documentation, the `zoidberg` command that starts new tools, secret
+references and the HTTP executor are done too. Next, roughly in order:
 
-- more executors (SSH, HTTP);
+- an SSH executor;
 - release builds.
 
 The API may still change before the first release.
