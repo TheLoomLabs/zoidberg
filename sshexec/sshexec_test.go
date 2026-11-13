@@ -36,6 +36,8 @@ type server struct {
 	hostKey  ssh.Signer
 	accepted atomic.Int32
 	killed   atomic.Int32
+	// stall, when set, never answers a request to open a session.
+	stall atomic.Bool
 }
 
 func newServer(t *testing.T, authorized ...ssh.PublicKey) *server {
@@ -86,6 +88,9 @@ func (s *server) serve(conn net.Conn, config *ssh.ServerConfig) {
 	}
 	go ssh.DiscardRequests(reqs)
 	for nc := range chans {
+		if s.stall.Load() {
+			continue // never accept or reject
+		}
 		if nc.ChannelType() != "session" {
 			nc.Reject(ssh.UnknownChannelType, "")
 			continue
@@ -530,6 +535,199 @@ func TestConcurrentRuns(t *testing.T) {
 	wg.Wait()
 	if n := srv.accepted.Load(); n != 1 {
 		t.Errorf("connected %d times, want 1", n)
+	}
+}
+
+// countingResolver resolves every reference to value and counts calls.
+type countingResolver struct {
+	value string
+	calls atomic.Int32
+}
+
+func (r *countingResolver) Resolve(context.Context, string) (string, error) {
+	r.calls.Add(1)
+	return r.value, nil
+}
+
+// TestAgentRefusedThenKeyFile: an agent holding only a key the server
+// refuses (the usual macOS case) falls through to KeyFile. Its passphrase
+// is resolved once, when the server has accepted the key.
+func TestAgentRefusedThenKeyFile(t *testing.T) {
+	good := newKey(t)
+	startAgent(t, newKey(t)) // a key the server refuses
+	srv := newServer(t, publicKey(t, good))
+	pass := &countingResolver{value: "correct horse"}
+	c := &Client{Addr: srv.addr, User: "ops", KnownHosts: knownHosts(t, srv.addr, srv.hostKey.PublicKey()),
+		KeyFile: writeKey(t, good, "correct horse"), PassphraseRef: "env:PASS", Secrets: pass}
+	defer c.Close()
+	if _, _, err := c.Run(t.Context(), "true"); err != nil {
+		t.Fatal(err)
+	}
+	if n := pass.calls.Load(); n != 1 {
+		t.Errorf("passphrase resolved %d times, want 1", n)
+	}
+
+	// An empty agent works the same way.
+	startAgent(t)
+	c2 := &Client{Addr: srv.addr, User: "ops", KnownHosts: c.KnownHosts, KeyFile: writeKey(t, good, "")}
+	defer c2.Close()
+	if _, _, err := c2.Run(t.Context(), "true"); err != nil {
+		t.Errorf("empty agent: %v", err)
+	}
+}
+
+// TestRefusedKeyFileNotDecrypted: when the server refuses the key file's
+// key too, its passphrase is never resolved.
+func TestRefusedKeyFileNotDecrypted(t *testing.T) {
+	startAgent(t, newKey(t))
+	srv := newServer(t, publicKey(t, newKey(t))) // accepts neither key
+	pass := &countingResolver{value: "pw"}
+	c := &Client{Addr: srv.addr, User: "ops", KnownHosts: knownHosts(t, srv.addr, srv.hostKey.PublicKey()),
+		KeyFile: writeKey(t, newKey(t), "pw"), PassphraseRef: "env:PASS", Secrets: pass}
+	_, _, err := c.Run(t.Context(), "true")
+	if err == nil || !strings.Contains(err.Error(), "the server refused every key") {
+		t.Errorf("err = %v", err)
+	}
+	if n := pass.calls.Load(); n != 0 {
+		t.Errorf("passphrase resolved %d times, want 0", n)
+	}
+	// A missing key file is named in the error.
+	noAgent(t)
+	missing := &Client{Addr: srv.addr, User: "ops", KnownHosts: c.KnownHosts, KeyFile: filepath.Join(t.TempDir(), "nope")}
+	if _, _, err := missing.Run(t.Context(), "true"); err == nil || !strings.Contains(err.Error(), "key file: open") {
+		t.Errorf("missing key file: %v", err)
+	}
+}
+
+// within runs f and fails the test at once if it takes longer than d, so a
+// regression that blocks shows up as a failure rather than a hung run.
+func within(t *testing.T, d time.Duration, f func() error) error {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- f() }()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(d):
+		t.Fatalf("still running after %v", d)
+		return nil
+	}
+}
+
+// blackHole accepts TCP connections and never says anything.
+func blackHole(t *testing.T) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var conns []net.Conn
+	t.Cleanup(func() {
+		ln.Close()
+		mu.Lock()
+		for _, c := range conns {
+			c.Close()
+		}
+		mu.Unlock()
+	})
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			mu.Lock()
+			conns = append(conns, c)
+			mu.Unlock()
+		}
+	}()
+	return ln.Addr().String()
+}
+
+func TestHandshakeTimeout(t *testing.T) {
+	noAgent(t)
+	addr := blackHole(t)
+	c := &Client{Addr: addr, User: "ops", KnownHosts: emptyFile(t), DialTimeout: 300 * time.Millisecond}
+	start := time.Now()
+	err := within(t, 5*time.Second, func() error { _, _, err := c.Run(context.Background(), "true"); return err })
+	if err == nil || !strings.Contains(err.Error(), "no SSH handshake within 300ms") || time.Since(start) > 2*time.Second {
+		t.Errorf("err = %v after %v", err, time.Since(start))
+	}
+}
+
+// TestStalledSession: a connection that stops answering doesn't hold Run
+// past its context, and the next Run reconnects.
+func TestStalledSession(t *testing.T) {
+	key := newKey(t)
+	startAgent(t, key)
+	srv := newServer(t, publicKey(t, key))
+	c := &Client{Addr: srv.addr, User: "ops", KnownHosts: knownHosts(t, srv.addr, srv.hostKey.PublicKey())}
+	t.Cleanup(func() { c.Close() })
+	if _, _, err := c.Run(t.Context(), "true"); err != nil {
+		t.Fatal(err)
+	}
+	srv.stall.Store(true)
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	err := within(t, 5*time.Second, func() error { _, _, err := c.Run(ctx, "true"); return err })
+	if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > 2*time.Second {
+		t.Errorf("stalled: err = %v after %v", err, time.Since(start))
+	}
+	srv.stall.Store(false)
+	if _, _, err := c.Run(t.Context(), "true"); err != nil || srv.accepted.Load() != 2 {
+		t.Errorf("after the stall: %v, %d connections (want a new one)", err, srv.accepted.Load())
+	}
+}
+
+// TestNoLockDuringHandshake: while one Run waits on a slow handshake,
+// another Run gives up when its own context ends, and Close doesn't wait.
+func TestNoLockDuringHandshake(t *testing.T) {
+	noAgent(t)
+	c := &Client{Addr: blackHole(t), User: "ops", KnownHosts: emptyFile(t), DialTimeout: 2 * time.Second}
+	first := make(chan error, 1)
+	go func() {
+		_, _, err := c.Run(context.Background(), "true")
+		first <- err
+	}()
+	time.Sleep(100 * time.Millisecond) // let the first Run start dialing
+
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if _, _, err := c.Run(ctx, "true"); !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > time.Second {
+		t.Errorf("second Run: err = %v after %v", err, time.Since(start))
+	}
+	start = time.Now()
+	c.Close()
+	if d := time.Since(start); d > 100*time.Millisecond {
+		t.Errorf("Close took %v", d)
+	}
+	if err := <-first; err == nil || !strings.Contains(err.Error(), "no SSH handshake") {
+		t.Errorf("first Run: %v", err)
+	}
+}
+
+func TestOutputLimit(t *testing.T) {
+	key := newKey(t)
+	startAgent(t, key)
+	srv := newServer(t, publicKey(t, key))
+	c := &Client{Addr: srv.addr, User: "ops", KnownHosts: knownHosts(t, srv.addr, srv.hostKey.PublicKey())}
+	t.Cleanup(func() { c.Close() })
+	out, stderr, err := c.Run(t.Context(), "head -c 3000000 /dev/zero; head -c 3000000 /dev/zero >&2")
+	if err != nil || len(out) != maxOutput || len(stderr) != maxOutput {
+		t.Errorf("err = %v, stdout %d bytes, stderr %d bytes; want %d each", err, len(out), len(stderr), maxOutput)
+	}
+}
+
+func TestStepWithoutExec(t *testing.T) {
+	s := &Step{CheckCommand: "true", ApplyCommand: "true"}
+	if _, err := s.Check(t.Context(), nil); err == nil || !strings.Contains(err.Error(), "no Exec") {
+		t.Errorf("Check: %v", err)
+	}
+	if err := s.Apply(t.Context(), nil); err == nil || !strings.Contains(err.Error(), "no Exec") {
+		t.Errorf("Apply: %v", err)
 	}
 }
 

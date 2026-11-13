@@ -363,12 +363,16 @@ SSH runs a command as one string, through the remote user's shell, so build ever
 with `sshexec.Quote`: it quotes each argument, and a value such as a file name can't run as
 shell code. The host key must already be in `~/.ssh/known_hosts` (or the file named by
 `KnownHosts`); an unknown or changed key is an error, and zoidberg never adds one. The login
-tries the keys in ssh-agent (`SSH_AUTH_SOCK`) first, then `KeyFile`; an encrypted key's
-passphrase is read from `PassphraseRef` only when the agent's keys were refused. A client
-connects on its first command and reuses the connection. Cancelling the run closes the
-session, which stops the command on OpenSSH servers. A non-zero exit gives an
-`*sshexec.ExitError` with the remote stderr. Not supported yet: copying files (SFTP), jump
-hosts, and reading `~/.ssh/config`.
+offers the keys in ssh-agent (`SSH_AUTH_SOCK`) first, then `KeyFile`, so a key file still
+works when the agent holds other keys. An encrypted key's passphrase is read from
+`PassphraseRef` only when the server accepts that key. A client connects on its first command
+and reuses the connection; `DialTimeout` (15 seconds by default) bounds connecting and the
+handshake. Cancelling the run closes the session, which stops the command on OpenSSH servers,
+and also gives up on a connection that stopped answering. A non-zero exit gives an
+`*sshexec.ExitError` with the remote stderr. Run keeps the first 1 MiB of each of stdout and
+stderr. The command and the remote stderr appear in errors and in the audit log, so don't put
+secrets in commands. Not supported yet: copying files (SFTP), jump hosts, and reading
+`~/.ssh/config`.
 
 ## Example: PostgreSQL
 
