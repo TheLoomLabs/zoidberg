@@ -329,7 +329,7 @@ is in the default client: a step with its own `Exec` follows whatever that execu
 
 A failed request's error has the status and the start of the body, and an apply prints the
 response body. In both, every secret the request sent is replaced by `[redacted]`, also in its
-JSON, Go-quoted and URL-escaped forms, and terminal control characters other than newline and
+common escaped forms (JSON, Go-quoted, URL-escaped), and terminal control characters other than newline and
 tab are removed. There are no retries yet.
 
 ## Example: PostgreSQL

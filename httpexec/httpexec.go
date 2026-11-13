@@ -13,8 +13,8 @@
 // whatever that executor does.
 //
 // Response text in errors and output has every secret the request sent
-// replaced by [redacted], as is and in its JSON, Go-quoted and URL-escaped
-// forms, and terminal control characters other than newline and tab
+// replaced by [redacted], as is and in its common escaped forms (JSON,
+// Go-quoted, URL-escaped), and terminal control characters other than newline and tab
 // removed.
 package httpexec
 
@@ -241,18 +241,29 @@ func (s *Step) resolver() secret.Resolver {
 }
 
 // secretForms returns each secret as a server may echo it back: as is, and
-// escaped for JSON (also with \/ for /), Go strings and URLs. The longest
-// come first, so a secret that contains another is replaced whole.
+// escaped for JSON (also with \/ for /), Go strings and URLs. Each form has
+// control characters removed, as visible removes them from the body before
+// matching. The longest come first, so a secret that contains another is
+// replaced whole.
 func secretForms(secrets []string) []string {
 	var forms []string
+	add := func(f string) {
+		if f = stripControl(f); f != "" {
+			forms = append(forms, f)
+		}
+	}
 	for _, s := range secrets {
 		if s == "" {
 			continue
 		}
-		forms = append(forms, s, strings.Trim(strconv.Quote(s), `"`), url.QueryEscape(s), url.PathEscape(s))
+		add(s)
+		add(strings.Trim(strconv.Quote(s), `"`))
+		add(url.QueryEscape(s))
+		add(url.PathEscape(s))
 		if j, err := json.Marshal(s); err == nil { // fails on invalid UTF-8
 			js := string(j[1 : len(j)-1])
-			forms = append(forms, js, strings.ReplaceAll(js, "/", `\/`))
+			add(js)
+			add(strings.ReplaceAll(js, "/", `\/`))
 		}
 	}
 	slices.Sort(forms)
@@ -261,44 +272,44 @@ func secretForms(secrets []string) []string {
 	return forms
 }
 
-// visible makes response text safe to show: it replaces every secret form
-// by [redacted], and also a secret form cut off at the end when the read
-// stopped at its limit; it removes terminal control characters and keeps at
-// most max bytes.
+// visible makes response text safe to show. It removes terminal control
+// characters other than newline and tab first, so that removing them can't
+// put a secret back together; then it replaces every secret form by
+// [redacted], and also a secret form cut off at the end when the read
+// stopped at its limit; then it keeps at most max bytes.
 func visible(body []byte, forms []string, max int) string {
-	s := string(body)
+	s := stripControl(string(body))
 	for _, f := range forms {
 		s = strings.ReplaceAll(s, f, "[redacted]")
 	}
-	if len(forms) == 0 || len(body) < maxBody+len(forms[0]) {
-		return clean(s, max)
-	}
-	// The read stopped at its limit, maybe inside a secret.
-cut:
-	for _, f := range forms {
-		for n := len(f) - 1; n > 0; n-- {
-			if strings.HasSuffix(s, f[:n]) {
-				s = s[:len(s)-n] + "[redacted]"
-				break cut
+	if len(forms) > 0 && len(body) >= maxBody+len(forms[0]) {
+		// The read stopped at its limit, maybe inside a secret.
+	cut:
+		for _, f := range forms {
+			for n := len(f) - 1; n > 0; n-- {
+				if strings.HasSuffix(s, f[:n]) {
+					s = s[:len(s)-n] + "[redacted]"
+					break cut
+				}
 			}
 		}
 	}
-	return clean(s, max)
-}
-
-// clean removes terminal control characters other than newline and tab,
-// and keeps at most max bytes.
-func clean(s string, max int) string {
-	s = strings.Map(func(r rune) rune {
-		if r < 0x20 && r != '\n' && r != '\t' || r == 0x7f || r >= 0x80 && r < 0xa0 {
-			return -1
-		}
-		return r
-	}, strings.TrimSpace(s))
+	s = strings.TrimSpace(s)
 	if len(s) > max {
 		s = s[:max] + "..."
 	}
 	return s
+}
+
+// stripControl removes terminal control characters other than newline and
+// tab.
+func stripControl(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r < 0x20 && r != '\n' && r != '\t' || r == 0x7f || r >= 0x80 && r < 0xa0 {
+			return -1
+		}
+		return r
+	}, s)
 }
 
 // Fake records requests and answers them with Func, for tests. A nil Func

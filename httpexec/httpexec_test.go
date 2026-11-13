@@ -219,6 +219,7 @@ func TestRedaction(t *testing.T) {
 		{"overlapping", []string{"abc123", "abc123-LONGER-PART-9x"}, "token=abc123-LONGER-PART-9x and abc123", []string{"LONGER", "abc1"}, "token=[redacted] and [redacted]"},
 		{"control characters", []string{"k"}, "red \x1b[31mtext\x00 bell\a tab\tnew\nline \u0085x", []string{"\x1b", "\x00", "\a", "\u0085"}, "red [31mtext bell tab\tnew\nline x"},
 		{"no false end", []string{"t0ken"}, "created item t", nil, "created item t"},
+		{"control characters inside a secret", []string{"TOPSECRET-0123456789abcdef"}, "a TOP\x01SECRET-0123\x1b456789abcdef b", []string{"TOPSECRET", "0123456789"}, "a [redacted] b"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -248,6 +249,24 @@ func TestRedaction(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestRedactionWithControlCharacters covers both orders: control characters
+// a server puts inside an echoed secret, and a secret that contains one.
+// Header values can't carry control characters, but a secret can reach a
+// body some other way, so visible is tested directly.
+func TestRedactionWithControlCharacters(t *testing.T) {
+	const key = "TOPSECRET-0123456789abcdef"
+	if got := visible([]byte("a TOP\x01SECRET-0123\x1b456789abcdef b"), secretForms([]string{key}), 512); got != "a [redacted] b" {
+		t.Errorf("control characters in the echo: %q", got)
+	}
+	withControl := "TOP\x07SECRET-0123456789"
+	for _, body := range []string{"a " + withControl + " b", "a TOPSECRET-0123456789 b", `a "TOP\aSECRET-0123456789" b`} {
+		got := visible([]byte(body), secretForms([]string{withControl}), 512)
+		if strings.Contains(got, "SECRET-01") {
+			t.Errorf("secret with a control character, body %q: %q", body, got)
+		}
 	}
 }
 
