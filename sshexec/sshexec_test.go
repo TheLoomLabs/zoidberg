@@ -709,6 +709,54 @@ func TestNoLockDuringHandshake(t *testing.T) {
 	}
 }
 
+// TestCancelledRunSparesOthers: a Run whose context is already done, or
+// ends right away, must not touch the shared connection when the server is
+// healthy: a long command on the same Client finishes.
+func TestCancelledRunSparesOthers(t *testing.T) {
+	key := newKey(t)
+	startAgent(t, key)
+	srv := newServer(t, publicKey(t, key))
+	c := &Client{Addr: srv.addr, User: "ops", KnownHosts: knownHosts(t, srv.addr, srv.hostKey.PublicKey())}
+	t.Cleanup(func() { c.Close() })
+	long := make(chan error, 1)
+	go func() {
+		out, _, err := c.Run(t.Context(), "sleep 1; echo ok")
+		if err == nil && string(out) != "ok\n" {
+			err = errors.New("output " + string(out))
+		}
+		long <- err
+	}()
+	time.Sleep(200 * time.Millisecond) // the long command is running
+
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	past, cancel2 := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer cancel2()
+	for _, ctx := range []context.Context{cancelled, past} {
+		if _, _, err := c.Run(ctx, "true"); err == nil {
+			t.Error("a Run with a done context succeeded")
+		}
+	}
+	for range 10 {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Millisecond)
+		c.Run(ctx, "true")
+		cancel()
+	}
+	if err := <-long; err != nil {
+		t.Errorf("the long command: %v", err)
+	}
+	if n := srv.accepted.Load(); n != 1 {
+		t.Errorf("connected %d times, want 1", n)
+	}
+}
+
+func TestExitErrorMessageLimit(t *testing.T) {
+	e := &ExitError{Host: "h", Command: "c", Code: 1, Stderr: []byte(strings.Repeat("e", 5000))}
+	if msg := e.Error(); len(msg) > 600 || !strings.HasSuffix(msg, "...") {
+		t.Errorf("message is %d bytes", len(msg))
+	}
+}
+
 func TestOutputLimit(t *testing.T) {
 	key := newKey(t)
 	startAgent(t, key)

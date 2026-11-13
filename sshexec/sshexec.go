@@ -49,9 +49,13 @@ type ExitError struct {
 	Stderr        []byte
 }
 
+// Error shows at most the first 512 bytes of Stderr; the field has the rest.
 func (e *ExitError) Error() string {
 	msg := fmt.Sprintf("%s: %s: exit status %d", e.Host, e.Command, e.Code)
 	if s := strings.TrimSpace(string(e.Stderr)); s != "" {
+		if len(s) > 512 {
+			s = s[:512] + "..."
+		}
 		msg += ": " + s
 	}
 	return msg
@@ -79,8 +83,8 @@ const maxOutput = 1 << 20
 // log: don't put secrets in commands.
 //
 // Runs may share a Client across goroutines. A Run cancelled while the
-// server doesn't answer gives up the shared connection, which ends the
-// other runs on it too.
+// server doesn't answer for a second gives up the shared connection, which
+// ends the other runs on it too.
 type Client struct {
 	// Addr is host or host:port; the port defaults to 22.
 	Addr string
@@ -97,7 +101,9 @@ type Client struct {
 	PassphraseRef string
 	// Secrets resolves PassphraseRef. Nil means &secret.Local{}.
 	Secrets secret.Resolver
-	// DialTimeout bounds connecting and the SSH handshake. Zero means 15s.
+	// DialTimeout bounds connecting and the SSH handshake, which includes
+	// resolving PassphraseRef: allow for a secret source that may wait on a
+	// person. Zero means 15s.
 	DialTimeout time.Duration
 
 	mu      sync.Mutex
@@ -110,6 +116,9 @@ type Client struct {
 // which ends the command on servers that stop a command when its session
 // closes, as OpenSSH does.
 func (c *Client) Run(ctx context.Context, command string) ([]byte, []byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, fmt.Errorf("%s: %s: %w", c.Addr, command, err)
+	}
 	conn, err := c.connect(ctx)
 	if err != nil {
 		return nil, nil, err
@@ -159,9 +168,10 @@ func (c *Client) Run(ctx context.Context, command string) ([]byte, []byte, error
 	return out, errOut, nil
 }
 
-// newSession opens a session, or gives up on the connection when ctx ends
-// first: a link that died silently would otherwise block until the OS
-// noticed.
+// newSession opens a session. When ctx ends first it waits a second for the
+// server, and gives up on the connection only if the server still hasn't
+// answered: a link that died silently would otherwise block until the OS
+// noticed, while a live connection is shared with other runs.
 func (c *Client) newSession(ctx context.Context, conn *ssh.Client) (*ssh.Session, error) {
 	type result struct {
 		session *ssh.Session
@@ -176,14 +186,21 @@ func (c *Client) newSession(ctx context.Context, conn *ssh.Client) (*ssh.Session
 	case r := <-ch:
 		return r.session, r.err
 	case <-ctx.Done():
+	}
+	select {
+	case r := <-ch:
+		if r.session != nil {
+			r.session.Close()
+		}
+	case <-time.After(time.Second):
 		c.drop(conn) // unblocks NewSession
 		go func() {
 			if r := <-ch; r.session != nil {
 				r.session.Close()
 			}
 		}()
-		return nil, ctx.Err()
 	}
+	return nil, ctx.Err()
 }
 
 // limitWriter keeps the first maxOutput bytes written to it.
