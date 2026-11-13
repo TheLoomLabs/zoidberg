@@ -139,9 +139,10 @@ func (a *answers) read(ctx context.Context) (string, error) {
 func (a *answers) close() { close(a.want) }
 
 // ask runs a manual step or gate whose Check said not done, and returns the
-// audit record of the answer. rest is the steps after it, for a gate's plan.
+// audit record of the answer. It writes the question to prompt. rest is the
+// steps after it, for a gate's plan.
 // An error means the step failed: rec.Result is Refused or Failed.
-func ask(ctx context.Context, env *Env, out io.Writer, in *answers, q question, rest []Step) (auditRecord, error) {
+func ask(ctx context.Context, env *Env, prompt io.Writer, in *answers, q question, rest []Step) (auditRecord, error) {
 	text, gate := q.question()
 	rec := auditRecord{Step: q.Name(), Result: Failed}
 	if gate && env.Yes {
@@ -152,19 +153,19 @@ func ask(ctx context.Context, env *Env, out io.Writer, in *answers, q question, 
 		return rec, errNoInput{gate}
 	}
 
-	fmt.Fprintf(out, "%-11s %s\n", "asking", q.Name())
-	indent(out, text)
-	prompt := "Type yes when this is done; anything else stops the run: "
+	fmt.Fprintf(prompt, "%-11s %s\n", "asking", q.Name())
+	indent(prompt, text)
+	question := "Type yes when this is done; anything else stops the run: "
 	if gate {
 		if text == "" {
-			plan(ctx, env, out, rest)
+			plan(ctx, env, prompt, rest)
 		}
-		prompt = "Proceed? Type yes to go on; anything else stops the run: "
+		question = "Proceed? Type yes to go on; anything else stops the run: "
 	}
-	fmt.Fprint(out, prompt)
+	fmt.Fprint(prompt, question)
 	line, err := in.read(ctx)
 	if err != nil {
-		fmt.Fprintln(out)
+		fmt.Fprintln(prompt)
 		return rec, err
 	}
 	rec.User = operator()

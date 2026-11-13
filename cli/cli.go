@@ -212,7 +212,10 @@ func actionCmd(tool string, stateDir *string, path []string, act Action) *cobra.
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 			context.AfterFunc(ctx, stop)
-			err = r.Run(ctx, &engine.Env{Out: cmd.OutOrStdout(), DryRun: dryRun, In: terminal(cmd.InOrStdin()), Yes: yes})
+			err = r.Run(ctx, &engine.Env{
+				Out: cmd.OutOrStdout(), Prompt: cmd.ErrOrStderr(), DryRun: dryRun,
+				In: terminal(cmd.InOrStdin()), Yes: yes,
+			})
 			switch {
 			case errors.Is(err, engine.ErrNoPreviousRun):
 				return fmt.Errorf("no previous run to resume for %s; run without --resume", name)

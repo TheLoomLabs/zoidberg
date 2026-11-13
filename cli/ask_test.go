@@ -149,3 +149,26 @@ func TestTerminal(t *testing.T) {
 		t.Error("a reader that isn't a file was dropped")
 	}
 }
+
+// Redirecting stdout, as in `tool ... > run.log`, leaves the question, the
+// plan and the instruction on stderr, where the operator sees them; the log
+// gets only the step results.
+func TestPromptOnStderr(t *testing.T) {
+	root := New("tool", askSystems(&fakeStep{name: "drop"})...)
+	var stdout, stderr bytes.Buffer
+	root.SetOut(&stdout)
+	root.SetErr(&stderr)
+	root.SetIn(strings.NewReader("yes\nyes\n"))
+	root.SetArgs([]string{"--state-dir", t.TempDir(), "db", "users", "drop"})
+	if err := root.ExecuteContext(t.Context()); err != nil {
+		t.Fatalf("%v\n%s%s", err, stdout.String(), stderr.String())
+	}
+	if want := "confirmed   confirm\nconfirmed   tell-users\napplied     drop\n"; stdout.String() != want {
+		t.Errorf("stdout:\n%s\nwant:\n%s", stdout.String(), want)
+	}
+	for _, want := range []string{"Drops every user.", "Proceed?", "Tell the users.", "Type yes when this is done"} {
+		if !strings.Contains(stderr.String(), want) {
+			t.Errorf("stderr lacks %q:\n%s", want, stderr.String())
+		}
+	}
+}

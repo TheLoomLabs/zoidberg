@@ -331,7 +331,10 @@ Steps: []engine.Step{
 - A gate shows its `Summary`, or when that's empty, the plan of the steps up to the next gate,
   from their checks, as `--dry-run` shows it.
 - Any answer but `yes` (or `y`) stops the run as a failure; `--resume` comes back to the same
-  step. A manual step whose `Done` reports done is skipped without asking.
+  step. A resumed run doesn't ask again for gates and manual steps it already got past. A
+  manual step whose `Done` reports done is skipped without asking.
+- The question, the instruction and the plan go to stderr; stdout gets only the step results.
+  So `ops db restart > run.log` still shows the operator what they are confirming.
 - `--yes` passes every gate without asking. It doesn't answer manual steps: those always need
   a person, or a `Done` that passes.
 - `--dry-run` never asks; it prints `would-ask` and the instruction.

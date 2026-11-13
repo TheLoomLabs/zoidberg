@@ -53,9 +53,18 @@ type Env struct {
 	// DryRun makes the runner call Check only, never Apply. It never asks
 	// the operator anything.
 	DryRun bool
+	// Prompt receives what the operator reads before answering a manual
+	// step or gate: its instruction or plan and the question. Nil means
+	// Out. The cli sets it to stderr, so redirecting stdout never hides what
+	// is being confirmed, and stdout carries only the step results.
+	Prompt io.Writer
 	// In is where the operator's answers to manual steps and gates come
 	// from, one line each. Nil means nobody can answer (input is not a
 	// terminal): a step that needs an answer then fails at once.
+	//
+	// When ctx is cancelled during a question, the read of In stays pending
+	// until a line arrives and that line is lost; a program that goes on
+	// reading In after a cancelled run should give the run its own reader.
 	In io.Reader
 	// Yes passes every Gate without asking. It doesn't answer Manual steps.
 	Yes bool
@@ -222,6 +231,10 @@ func (r *Runner) Run(ctx context.Context, env *Env) error {
 		}
 	}
 
+	prompt := env.Prompt
+	if prompt == nil {
+		prompt = out
+	}
 	var in *answers // reads only while a step asks, which dry-run never does
 	if env.In != nil {
 		in = newAnswers(env.In)
@@ -261,7 +274,7 @@ func (r *Runner) Run(ctx context.Context, env *Env) error {
 				err = complete(name)
 			}
 		case asks:
-			rec, askErr := ask(ctx, env, out, in, q, r.Steps[i+1:])
+			rec, askErr := ask(ctx, env, prompt, in, q, r.Steps[i+1:])
 			if askErr != nil {
 				stepErr := &StepError{Step: name, Phase: "ask", Err: askErr}
 				return errors.Join(stepErr, write(rec, askErr))

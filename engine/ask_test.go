@@ -258,3 +258,28 @@ func TestInputReadOnlyWhileAsking(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// With Prompt set, everything the operator reads before answering goes
+// there, and Out gets only the step results.
+func TestPromptSeparateFromOut(t *testing.T) {
+	var out, prompt bytes.Buffer
+	r := runner(t,
+		&Gate{StepName: "go"},
+		&Manual{StepName: "by-hand", Instruction: "Do it."},
+		&fakeStep{name: "after"})
+	if err := r.Run(t.Context(), &Env{Out: &out, Prompt: &prompt, In: strings.NewReader("yes\nyes\n")}); err != nil {
+		t.Fatal(err)
+	}
+	if want := "confirmed   go\nconfirmed   by-hand\napplied     after\n"; out.String() != want {
+		t.Errorf("out:\n%s\nwant:\n%s", out.String(), want)
+	}
+	want := "asking      go\n" +
+		"    would-ask   by-hand\n" +
+		"    would-apply after\n" +
+		"Proceed? Type yes to go on; anything else stops the run: " +
+		"asking      by-hand\n    Do it.\n" +
+		"Type yes when this is done; anything else stops the run: "
+	if prompt.String() != want {
+		t.Errorf("prompt:\n%s\nwant:\n%s", prompt.String(), want)
+	}
+}
