@@ -19,6 +19,10 @@ The idea comes from Maximos Nikiforakis's post
 - **`--resume`.** Progress is saved to a state file after every step. After a failure,
   `--resume` skips the steps the failed run completed and carries on from the step that
   failed. Without `--resume`, a run starts fresh and checks every step again.
+- **Manual steps and confirmations.** `engine.Manual` prints an instruction and waits for the
+  operator to type yes, so a runbook can become a process before every step is automated.
+  `engine.Gate` shows what is about to happen and asks before going on. `--yes` passes gates,
+  never manual steps. Without a terminal to ask on, both fail at once instead of waiting.
 - **Run locking.** A second run of the same action while one is in progress fails at once
   with a clear message instead of interleaving with the first (Unix only).
 - **Audit log.** Every step outcome is appended to a JSON Lines file with the time, run ID,
@@ -119,8 +123,30 @@ skipped     publish
 ```
 
 The audit log of all three runs is in
-`${XDG_STATE_HOME:-$HOME/.local/state}/demo/notes/site/publish/audit.jsonl`. To start the
-demo over, delete that `publish` directory and the `zoidberg-demo` directory.
+`${XDG_STATE_HOME:-$HOME/.local/state}/demo/notes/site/publish/audit.jsonl`.
+
+Take the site down again with `demo notes site unpublish`. It asks before changing anything,
+showing the plan of its steps, and one step is done by hand: it waits until you say it's done.
+Any answer but `yes` stops the run, and `--resume` asks again:
+
+```console
+$ go run ./examples/demo notes site unpublish
+asking      confirm
+    would-ask   tell-readers
+    would-apply unpublish
+    would-apply delete-dir
+Proceed? Type yes to go on; anything else stops the run: yes
+confirmed   confirm
+asking      tell-readers
+    Post a notice that the notes site is going away.
+    Link to the archive at https://example.com/notes-archive.
+Type yes when this is done; anything else stops the run: yes
+confirmed   tell-readers
+applied     unpublish
+applied     delete-dir
+```
+
+That deletes the `zoidberg-demo` directory too, so `publish` starts over from the beginning.
 
 ## Install
 
@@ -279,6 +305,41 @@ type Step interface {
 
 Tests can set a `shell.Step`'s `Exec` field to `&shell.Fake{}` to record commands instead
 of running them.
+
+### Manual steps and confirmations
+
+Not every step can be automated today. Write those as `engine.Manual`: the run prints the
+instruction and waits for the operator to type `yes`. Replace them with real steps one at a
+time. An `engine.Gate` asks before the steps after it run, so a run that changes production is
+never one keystroke away:
+
+```go
+Steps: []engine.Step{
+	&engine.Gate{StepName: "confirm"},
+	&engine.Manual{
+		StepName:    "drain-traffic",
+		Instruction: "Move traffic off db-1 in the load balancer.\nWait until its connections drop to zero.",
+		// Optional: skip the question when the work is already done.
+		Done: func(ctx context.Context, env *engine.Env) (bool, error) {
+			return connections(ctx, "db-1") == 0, nil
+		},
+	},
+	restartStep,
+},
+```
+
+- A gate shows its `Summary`, or when that's empty, the plan of the steps up to the next gate,
+  from their checks, as `--dry-run` shows it.
+- Any answer but `yes` (or `y`) stops the run as a failure; `--resume` comes back to the same
+  step. A manual step whose `Done` reports done is skipped without asking.
+- `--yes` passes every gate without asking. It doesn't answer manual steps: those always need
+  a person, or a `Done` that passes.
+- `--dry-run` never asks; it prints `would-ask` and the instruction.
+- When stdin isn't a terminal (a pipe, a file, a cron job), a gate without `--yes` and a manual
+  step without a passing `Done` fail at once with a message saying so; the run never waits.
+- The audit log records each answer with the OS user who gave it, and `"yes":true` when
+  `--yes` passed a gate. It doesn't record what was typed.
+- `docs` lists manual steps and gates with their text, so `DOCS.md` reads as the runbook.
 
 ### Parameters
 

@@ -16,6 +16,12 @@
 //
 //	--dry-run   run each step's Check only and print the plan (alias --explain)
 //	--resume    continue the last run of this action after a failure
+//	--yes       pass confirmation gates without asking
+//
+// Manual steps and gates ([engine.Manual], [engine.Gate]) read the
+// operator's answer from stdin. When stdin is not a terminal they fail at
+// once instead of waiting: pass --yes for gates, and give manual steps a
+// Done check.
 //
 // State and the audit log live in <state-dir>/<system>/<resource>/<action>/
 // as state.json and audit.jsonl. The root flag --state-dir overrides the
@@ -40,6 +46,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"os/signal"
@@ -144,7 +151,7 @@ func New(tool string, systems ...System) *cobra.Command {
 }
 
 func actionCmd(tool string, stateDir *string, path []string, act Action) *cobra.Command {
-	var dryRun, resume bool
+	var dryRun, resume, yes bool
 	flagValues := make(map[string]*string, len(act.Params))
 	cmd := &cobra.Command{
 		Use:   act.Name,
@@ -205,7 +212,7 @@ func actionCmd(tool string, stateDir *string, path []string, act Action) *cobra.
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 			context.AfterFunc(ctx, stop)
-			err = r.Run(ctx, &engine.Env{Out: cmd.OutOrStdout(), DryRun: dryRun})
+			err = r.Run(ctx, &engine.Env{Out: cmd.OutOrStdout(), DryRun: dryRun, In: terminal(cmd.InOrStdin()), Yes: yes})
 			switch {
 			case errors.Is(err, engine.ErrNoPreviousRun):
 				return fmt.Errorf("no previous run to resume for %s; run without --resume", name)
@@ -219,6 +226,7 @@ func actionCmd(tool string, stateDir *string, path []string, act Action) *cobra.
 	f.BoolVar(&dryRun, "dry-run", false, "run each step's Check only and print the plan; change nothing")
 	f.BoolVar(&dryRun, "explain", false, "same as --dry-run")
 	f.BoolVar(&resume, "resume", false, "continue the last run of this action, skipping steps it completed")
+	f.BoolVar(&yes, "yes", false, "pass confirmation gates without asking; manual steps still need a person")
 	for _, p := range act.Params {
 		usage := p.Usage
 		if p.Required {
@@ -229,6 +237,26 @@ func actionCmd(tool string, stateDir *string, path []string, act Action) *cobra.
 	return cmd
 }
 
+// terminal returns in when someone can answer on it: stdin that is a
+// terminal, or any reader that isn't a file, such as one a test sets.
+// Otherwise (a pipe, a file or /dev/null, as under cron) it returns nil, so
+// a step that needs an answer fails at once instead of reading one from a
+// script. Other devices count as terminals.
+func terminal(in io.Reader) io.Reader {
+	f, ok := in.(*os.File)
+	if !ok {
+		return in
+	}
+	fi, err := f.Stat()
+	if err != nil || fi.Mode()&os.ModeCharDevice == 0 {
+		return nil
+	}
+	if null, err := os.Stat(os.DevNull); err == nil && os.SameFile(fi, null) {
+		return nil
+	}
+	return f
+}
+
 // checkAction panics on a registration that can't work.
 func checkAction(name string, act Action) {
 	switch {
@@ -237,7 +265,7 @@ func checkAction(name string, act Action) {
 	case act.Build == nil && len(act.Params) > 0:
 		panic(fmt.Sprintf("cli: %s: Params need Build", name))
 	}
-	params := names(name, "dry-run", "explain", "resume", "state-dir", "help")
+	params := names(name, "dry-run", "explain", "resume", "yes", "state-dir", "help")
 	for _, p := range act.Params {
 		params.add(p.Name)
 	}

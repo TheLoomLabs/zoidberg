@@ -7,6 +7,11 @@
 //	go run ./examples/demo notes site publish --dry-run
 //	go run ./examples/demo notes site publish               # fails at publish
 //	DEMO_PUBLISH_OK=1 go run ./examples/demo notes site publish --resume
+//
+// `demo notes site unpublish` takes it down again. It asks before changing
+// anything, and one of its steps is done by hand:
+//
+//	go run ./examples/demo notes site unpublish
 package main
 
 import (
@@ -59,6 +64,28 @@ func newTool() *cobra.Command {
 						ApplyArgv: []string{"sh", "-c",
 							`[ -n "$DEMO_PUBLISH_OK" ] || { echo "publish target unavailable (set DEMO_PUBLISH_OK=1)" >&2; exit 1; }; touch "$1"`,
 							"sh", published},
+					},
+				},
+			}, {
+				Name:  "unpublish",
+				Short: "Take the site down and delete it",
+				Steps: []engine.Step{
+					// Asks before anything changes, showing the plan below.
+					&engine.Gate{StepName: "confirm"},
+					// Not automated yet: a person does it and says so.
+					&engine.Manual{
+						StepName:    "tell-readers",
+						Instruction: "Post a notice that the notes site is going away.\nLink to the archive at https://example.com/notes-archive.",
+					},
+					&shell.Step{
+						StepName:  "unpublish",
+						CheckArgv: []string{"sh", "-c", `! test -e "$1"`, "sh", published},
+						ApplyArgv: []string{"rm", "-f", published},
+					},
+					&shell.Step{
+						StepName:  "delete-dir",
+						CheckArgv: []string{"sh", "-c", `! test -e "$1"`, "sh", dir},
+						ApplyArgv: []string{"rm", "-rf", dir},
 					},
 				},
 			}},

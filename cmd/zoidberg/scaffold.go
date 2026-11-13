@@ -384,6 +384,8 @@ import (
 
 // {{.Func}} is the {{.System}} {{.Resource}} {{.Name}} action. Replace the
 // todo step with the process's steps; each one's check runs before its apply.
+// A step you can't automate yet can be an engine.Manual: the run shows its
+// instruction and waits for the operator to say it's done.
 func {{.Func}}() cli.Action {
 	return cli.Action{
 		Name:  "{{.Name}}",
