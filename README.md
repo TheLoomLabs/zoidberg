@@ -125,10 +125,11 @@ demo over, delete that `publish` directory and the `zoidberg-demo` directory.
 ## Install
 
 The `zoidberg` command starts new tools. While the repository is private, every way of
-installing it needs your GitHub access, and Go needs to know the module is private:
+installing it needs your GitHub access, and Go needs to know the module is private. This adds
+it to your `GOPRIVATE` and keeps what is already there:
 
 ```sh
-go env -w GOPRIVATE='github.com/TheLoomLabs/*'
+go env -w GOPRIVATE="$(go env GOPRIVATE),github.com/TheLoomLabs/*"
 ```
 
 Install it with Go:
