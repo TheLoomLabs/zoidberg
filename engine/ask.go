@@ -95,6 +95,9 @@ type answers struct {
 	lines chan answer
 }
 
+// maxAnswer is the longest answer line read, in bytes.
+const maxAnswer = 4096
+
 type answer struct {
 	line string
 	err  error
@@ -103,13 +106,18 @@ type answer struct {
 func newAnswers(in io.Reader) *answers {
 	a := &answers{want: make(chan struct{}), lines: make(chan answer)}
 	go func() {
-		r := bufio.NewReader(in)
+		// The buffer bounds a line, so endless input without a newline
+		// can't grow memory.
+		r := bufio.NewReaderSize(in, maxAnswer)
 		for range a.want {
-			line, err := r.ReadString('\n')
-			if line != "" {
+			line, err := r.ReadSlice('\n')
+			switch {
+			case errors.Is(err, bufio.ErrBufferFull):
+				err = fmt.Errorf("no answer: input has no line end within %d bytes", maxAnswer)
+			case len(line) > 0:
 				err = nil // a last line without a newline still counts
 			}
-			a.lines <- answer{line, err}
+			a.lines <- answer{string(line), err}
 		}
 	}()
 	return a

@@ -144,6 +144,14 @@ func TestTerminal(t *testing.T) {
 	if terminal(null) != nil {
 		t.Error("/dev/null counts as a terminal")
 	}
+	zero, err := os.Open("/dev/zero")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zero.Close()
+	if terminal(zero) != nil {
+		t.Error("/dev/zero counts as a terminal")
+	}
 	r := strings.NewReader("")
 	if terminal(r) != io.Reader(r) {
 		t.Error("a reader that isn't a file was dropped")

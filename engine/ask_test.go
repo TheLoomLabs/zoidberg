@@ -283,3 +283,27 @@ func TestPromptSeparateFromOut(t *testing.T) {
 		t.Errorf("prompt:\n%s\nwant:\n%s", prompt.String(), want)
 	}
 }
+
+// zeros is endless input without a line end, like /dev/zero.
+type zeros struct{}
+
+func (zeros) Read(p []byte) (int, error) {
+	clear(p)
+	return len(p), nil
+}
+
+func TestEndlessAnswerIsCut(t *testing.T) {
+	r := runner(t, &Gate{StepName: "go"})
+	err := r.Run(t.Context(), &Env{In: zeros{}})
+	if err == nil || !strings.Contains(err.Error(), "no line end within 4096 bytes") {
+		t.Fatalf("err = %v", err)
+	}
+	wantResults(t, r, Failed)
+
+	// A line longer than the limit fails the same way, even with a line end.
+	r = runner(t, &Gate{StepName: "go"})
+	err = r.Run(t.Context(), &Env{In: strings.NewReader(strings.Repeat("y", 5000) + "\n")})
+	if err == nil || errors.Is(err, ErrRefused) {
+		t.Errorf("a 5000-byte answer: err = %v, want a failure", err)
+	}
+}

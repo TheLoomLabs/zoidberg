@@ -46,7 +46,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"os"
 	"os/signal"
@@ -238,26 +237,6 @@ func actionCmd(tool string, stateDir *string, path []string, act Action) *cobra.
 		flagValues[p.Name] = f.String(p.Name, p.Default, usage)
 	}
 	return cmd
-}
-
-// terminal returns in when someone can answer on it: stdin that is a
-// terminal, or any reader that isn't a file, such as one a test sets.
-// Otherwise (a pipe, a file or /dev/null, as under cron) it returns nil, so
-// a step that needs an answer fails at once instead of reading one from a
-// script. Other devices count as terminals.
-func terminal(in io.Reader) io.Reader {
-	f, ok := in.(*os.File)
-	if !ok {
-		return in
-	}
-	fi, err := f.Stat()
-	if err != nil || fi.Mode()&os.ModeCharDevice == 0 {
-		return nil
-	}
-	if null, err := os.Stat(os.DevNull); err == nil && os.SameFile(fi, null) {
-		return nil
-	}
-	return f
 }
 
 // checkAction panics on a registration that can't work.
