@@ -1,0 +1,777 @@
+# Writing processes
+
+This guide shows how to write a process with zoidberg that is safe to run, safe to run again, and
+safe to stop halfway. It is for anyone writing one: an operator turning a runbook into code, or a
+developer adding an action to a team's tool.
+
+The README covers [installing zoidberg](../README.md#install) and [starting a new
+tool](../README.md#start-a-new-tool). This guide starts from a tool that builds and covers
+what goes inside an action. Its worked example is [`examples/guide`](../examples/guide), a
+small tool whose `site release deploy` action builds a release of a website, uploads it with a
+script, asks before going live, waits for a person to announce it, and makes it the current
+release. Every Go snippet below is code from that example or from the zoidberg source, and a
+test checks that it still is. Every command was run, and its output is pasted as it came.
+
+- [Steps: check, then apply](#steps-check-then-apply)
+- [An action, start to finish](#an-action-start-to-finish)
+- [Parameters](#parameters)
+- [Passing data between steps](#passing-data-between-steps)
+- [Manual steps and gates](#manual-steps-and-gates)
+- [Script steps](#script-steps)
+- [Secrets](#secrets)
+- [The executors](#the-executors)
+- [Testing a process](#testing-a-process)
+- [Running from CI, cron and bots](#running-from-ci-cron-and-bots)
+- [Checklist](#checklist)
+
+## Steps: check, then apply
+
+A process is an ordered list of steps. Each step has a name and two methods:
+
+```go
+type Step interface {
+	Name() string
+	// Check reports whether the step's effect is already in place.
+	Check(ctx context.Context, env *Env) (done bool, err error)
+	// Apply makes the step's effect happen.
+	Apply(ctx context.Context, env *Env) error
+}
+```
+
+For each step, the run calls `Check`. If it reports done, the step is skipped; otherwise the
+run calls `Apply`. That one rule is what makes a process safe to run again, and it only holds
+if every step keeps this contract:
+
+1. **A check changes nothing.** Checks run on every run, during `--dry-run`, and when a gate
+   shows its plan. A check that writes, restarts or sends something does it at those times
+   too.
+2. **Done means verifiably done.** A check reports done only when the whole effect is in
+   place, not when it has started. If an apply can fail halfway, the next run's check must not
+   mistake the half-done result for a finished one.
+3. **An apply that returns nil leaves the step done.** If it can't finish, it returns an
+   error; the run stops there, and `--resume` continues from that step.
+4. **A check that can't tell returns an error,** such as when a server doesn't answer. An error
+   fails the step; reporting "not done" instead would run the apply blind.
+5. **Names are unique within an action and stay stable.** `--resume` finds steps by name, and
+   the names are part of the process's fingerprint (see [Passing data between
+   steps](#passing-data-between-steps)).
+
+The usual way to keep rule 2 is to build the result somewhere else and move it into place
+last. The example's build step writes the release into a temporary directory and renames it,
+so its check, which looks for `index.html` in the final directory, never sees a partial
+build:
+
+```go
+// buildStep writes the release into dir and outputs dir as "dir".
+type buildStep struct{ dir, version string }
+
+func (s *buildStep) Name() string { return "build" }
+
+func (s *buildStep) Check(_ context.Context, env *engine.Env) (bool, error) {
+	if _, err := os.Stat(filepath.Join(s.dir, "index.html")); err != nil {
+		return false, nil
+	}
+	env.SetOutput("dir", s.dir) // later steps need it even when this one is skipped
+	return true, nil
+}
+
+func (s *buildStep) Apply(_ context.Context, env *engine.Env) error {
+	// Build next to the release and rename it into place last, so a build
+	// that fails halfway never leaves a directory the check accepts.
+	tmp := s.dir + ".tmp"
+	if err := os.RemoveAll(tmp); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(tmp, 0o755); err != nil {
+		return err
+	}
+	page := "<h1>Release " + s.version + "</h1>\n"
+	if err := os.WriteFile(filepath.Join(tmp, "index.html"), []byte(page), 0o644); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, s.dir); err != nil {
+		return err
+	}
+	env.SetOutput("dir", s.dir)
+	return nil
+}
+```
+
+You rarely need to write a step type: [the executors](#the-executors) make steps from shell
+commands, SQL, HTTP requests and SSH commands, and [script steps](#script-steps) make one from
+a script you already have. Write a Go step, as above, when the work is easier in Go.
+
+## An action, start to finish
+
+An action is a command of the tool: `guide site release deploy`. It names its steps, or, when
+it takes parameters, a `Build` function that returns them:
+
+```go
+func deployAction(root string) cli.Action {
+	return cli.Action{
+		Name:    "deploy",
+		Short:   "Build a release, upload it and make it current",
+		Version: "1",
+		Params: []cli.Param{
+			{Name: "version", Usage: "the release, such as 1.4.0", Required: true},
+		},
+		Build: func(v cli.Values) ([]engine.Step, error) {
+			version := v["version"]
+			if !versionPattern.MatchString(version) {
+				return nil, fmt.Errorf("version %q: use digits and dots, such as 1.4.0", version)
+			}
+			releases := filepath.Join(root, "releases")
+			dir, current := filepath.Join(releases, version), filepath.Join(root, "current")
+			return []engine.Step{
+				&shell.Step{
+					StepName:  "releases-dir",
+					CheckArgv: []string{"test", "-d", releases},
+					ApplyArgv: []string{"mkdir", "-p", releases},
+				},
+				&buildStep{dir: dir, version: version},
+				&script.Step{
+					StepName: "upload",
+					Path:     filepath.Join(stepsDir, "upload.sh"),
+					Secrets:  map[string]string{"UPLOAD_TOKEN": "env:GUIDE_UPLOAD_TOKEN"},
+				},
+				&engine.Gate{StepName: "go-live"},
+				&engine.Manual{
+					StepName:    "announce",
+					Instruction: "Post in #releases that " + version + " goes live in five minutes.",
+					// A release that is already current was announced.
+					Done: func(context.Context, *engine.Env) (bool, error) {
+						target, err := os.Readlink(current)
+						return err == nil && target == dir, nil
+					},
+				},
+				&currentStep{link: current, from: "build"},
+			}, nil
+		},
+	}
+}
+```
+
+The rest of this guide goes through each part. First, see it run. These commands run from the
+repository root; the example works in `$TMPDIR/zoidberg-guide`. A dry run calls only the
+checks:
+
+```console
+$ go run ./examples/guide site release deploy --version 1.4.0 --dry-run
+with version=1.4.0
+would-apply releases-dir
+would-apply build
+failed      upload
+Error: step "upload": check: env:GUIDE_UPLOAD_TOKEN: the variable is not set
+exit status 1
+```
+
+The upload script needs a token, from the reference `env:GUIDE_UPLOAD_TOKEN`, and a script
+step resolves its secrets for `check` as well as `apply`. A real run fails at the same place,
+after doing the first two steps:
+
+```console
+$ go run ./examples/guide site release deploy --version 1.4.0
+with version=1.4.0
+applied     releases-dir
+applied     build
+failed      upload
+Error: step "upload": check: env:GUIDE_UPLOAD_TOKEN: the variable is not set
+exit status 1
+```
+
+(`exit status 1` comes from `go run`, which exits 1 whatever the tool's exit code. Build the
+tool to see its own codes; see [Running from CI, cron and
+bots](#running-from-ci-cron-and-bots).)
+
+Set the token and continue with `--resume`. It skips the steps the failed run completed,
+without checking them again, and shows the plan first with `--dry-run`:
+
+```console
+$ export GUIDE_UPLOAD_TOKEN=tok-123
+$ go run ./examples/guide site release deploy --version 1.4.0 --resume --dry-run
+with version=1.4.0
+resumed     releases-dir
+resumed     build
+would-apply upload
+would-ask   go-live
+would-ask   announce
+    Post in #releases that 1.4.0 goes live in five minutes.
+would-apply make-current
+```
+
+The real resume asks twice, on the terminal: once at the gate, which shows what the steps
+after it would do, and once for the manual step:
+
+```console
+$ go run ./examples/guide site release deploy --version 1.4.0 --resume
+with version=1.4.0
+resumed     releases-dir
+resumed     build
+uploaded 1.4.0
+applied     upload
+asking      go-live
+    would-ask   announce
+    would-apply make-current
+Proceed? Type yes to go on; anything else stops the run: yes
+confirmed   go-live
+asking      announce
+    Post in #releases that 1.4.0 goes live in five minutes.
+Type yes when this is done; anything else stops the run: yes
+confirmed   announce
+applied     make-current
+```
+
+Running it again changes nothing. The gate still asks, since a gate asks on every run, but every
+other step's check says done, including the manual step's `Done`:
+
+```console
+$ go run ./examples/guide site release deploy --version 1.4.0
+with version=1.4.0
+skipped     releases-dir
+skipped     build
+skipped     upload
+asking      go-live
+    would-skip  announce
+    would-skip  make-current
+Proceed? Type yes to go on; anything else stops the run: yes
+confirmed   go-live
+skipped     announce
+skipped     make-current
+```
+
+Every run appends each step's outcome to an audit log, `audit.jsonl`, next to the run's state
+file. Both live under `$XDG_STATE_HOME/guide/site/release/deploy/` (or
+`~/.local/state/guide/...`; the root flag `--state-dir` moves them), in a subdirectory for each
+set of parameter values. This is the first line the failed run wrote:
+
+```json
+{"time":"2026-11-14T20:41:40.475934+01:00","run_id":"0b9b503a-1510-46ee-8e91-fe765c8dcb14","step":"releases-dir","result":"applied","params":{"version":"1.4.0"},"process":"c257c95194b011f0"}
+```
+
+## Parameters
+
+`Params` declares the action's parameters; each one becomes a flag, here `--version`. `Build`
+gets their values and returns the steps.
+
+- **Validate in `Build`.** It runs before any step, so a bad value stops the run before
+  anything changes, with exit code 2. The example only accepts digits and dots, because the
+  version becomes part of a path.
+- **`Build` has no side effects:** no connections, files or commands. `docs` calls it with
+  placeholder values to list the steps, and `--help` must work without a server. Open
+  connections in the steps; the PostgreSQL example connects on a step's first use (see
+  `connectOnUse` in [`examples/postgres/main.go`](../examples/postgres/main.go)).
+- **Values aren't secret.** They come from the command line, so they show up in shell
+  history, the `with version=1.4.0` line and every audit line. Pass a secret as a
+  [reference](#secrets) instead.
+- **Each set of values has its own run.** State, the lock and `--resume` are kept per set of
+  values, so deploying 1.4.0 and 1.5.0 never resume each other's runs.
+- `Required` parameters must be given and non-empty; others take `Default`.
+
+## Passing data between steps
+
+A step saves an output with `env.SetOutput(key, value)`, and a later step reads it with
+`env.Output(step, key)`. The build step outputs the directory it built (see its code
+[above](#steps-check-then-apply)), and the last step points the `current` link at it:
+
+```go
+func (s *currentStep) Check(_ context.Context, env *engine.Env) (bool, error) {
+	dir, err := env.Output(s.from, "dir")
+	if err != nil {
+		return false, err
+	}
+	target, err := os.Readlink(s.link)
+	return err == nil && target == dir, nil
+}
+```
+
+- **A check that says done sets the outputs too.** A run that skips the build step still
+  needs its `dir`, so the build step's check sets it from the directory that is already
+  there.
+- **A check sets outputs only from what already exists.** A gate's plan, and `--dry-run`, run
+  checks before their step's turn.
+- **In a dry run, only outputs that checks set exist.** A step whose check needs an output
+  that only an apply would set shows as `unknown`, as `make-current` did in the first dry run
+  above. Reading an output that isn't set fails the step with an error naming the step and
+  the key.
+- **Outputs are IDs, names, paths and references, never secret values.** They are saved in the
+  state file, which is plain text, so that `--resume` has the outputs of the steps it skips.
+  To pass a secret on, output its reference and let the step that needs it resolve it.
+- **Keep them small.** The state is rewritten after every step, and every output reaches
+  every later [script step](#script-steps) as an environment variable. A run that finishes
+  drops them from the state.
+
+The state and every audit line also record the process's **fingerprint**: a hash of the step
+names, in order, and the action's `Version`. `--resume` refuses to continue a run that a
+different fingerprint started, because the steps it would skip as completed may not be the
+ones that ran. Change `Version` when steps keep their names but change what they do. When you
+know the change is safe for a run that is already halfway, `--resume --allow-changed`
+continues it anyway.
+
+## Manual steps and gates
+
+Not every step can be automated today. A runbook can still become a process: write the steps
+nobody has automated yet as `engine.Manual`, and replace them one at a time. Ask before
+anything important with `engine.Gate`. From the example:
+
+```go
+&engine.Gate{StepName: "go-live"},
+&engine.Manual{
+	StepName:    "announce",
+	Instruction: "Post in #releases that " + version + " goes live in five minutes.",
+	// A release that is already current was announced.
+	Done: func(context.Context, *engine.Env) (bool, error) {
+		target, err := os.Readlink(current)
+		return err == nil && target == dir, nil
+	},
+},
+```
+
+- A **manual step** shows its `Instruction` and waits for the operator to type `yes`. `Done`
+  is its check: when it reports done, the step is skipped without asking. Give every manual
+  step a `Done` you can check, so a run that finds the work done doesn't ask for it again.
+- A **gate** shows its `Summary` or, when that is empty as here, the plan of the steps up to
+  the next gate, from their checks. It asks on every run, except a resumed run that already
+  passed it.
+- Any answer but `yes` (or `y`) stops the run as a failure, and `--resume` asks again.
+  Anything typed before the question appears is thrown away, so a `yes` typed early can't
+  answer it.
+- Questions, instructions and plans go to stderr, and the results to stdout, so `guide ... >
+  run.log` still shows the operator what they are confirming.
+- `--yes` passes every gate without asking. It never answers a manual step: that takes a person
+  or a `Done` that passes.
+- `--dry-run` never asks. It shows `would-ask` and the instruction.
+- When nobody can answer, because stdin isn't a terminal (a pipe, cron, CI) or the run was
+  given `--non-interactive`, a gate without `--yes` and a manual step without a passing `Done`
+  fail at once, and the tool exits with code 3. The run never waits for an answer that can't
+  come.
+- The audit log records who answered (the OS user) and, for gates passed by `--yes`,
+  `"yes":true`. It doesn't record what was typed.
+
+## Script steps
+
+`script.Step` turns a script you already have into a step, in any language, as long as it
+answers `check` and `apply`. In the example:
+
+```go
+&script.Step{
+	StepName: "upload",
+	Path:     filepath.Join(stepsDir, "upload.sh"),
+	Secrets:  map[string]string{"UPLOAD_TOKEN": "env:GUIDE_UPLOAD_TOKEN"},
+},
+```
+
+The step runs `Path`, then `Args`, then the word `check` or `apply`. For a script that needs an
+interpreter, set `Path: "python3", Args: []string{"rotate.py"}`. The script is
+[`examples/guide/steps/upload.sh`](../examples/guide/steps/upload.sh):
+
+```sh
+#!/bin/sh
+# Uploads the release the build step made. A real script would send it with
+# curl and the token; this one copies it to $TMPDIR/zoidberg-guide/uploaded.
+set -eu
+dest="${TMPDIR:-/tmp}/zoidberg-guide/uploaded/$ZOIDBERG_PARAM_VERSION"
+case "$1" in
+check)
+	[ -f "$dest/index.html" ] || exit 1
+	echo "url=file://$dest" >>"$ZOIDBERG_OUTPUT_FILE"
+	;;
+apply)
+	: "${UPLOAD_TOKEN:?set GUIDE_UPLOAD_TOKEN}"
+	mkdir -p "$dest.tmp"
+	cp "$ZOIDBERG_OUTPUT_BUILD_DIR/index.html" "$dest.tmp/"
+	rm -rf "$dest" && mv "$dest.tmp" "$dest"
+	echo "uploaded $ZOIDBERG_PARAM_VERSION"
+	echo "url=file://$dest" >>"$ZOIDBERG_OUTPUT_FILE"
+	;;
+esac
+```
+
+**Exit codes.** `check` exits 0 when the step is done and 1 when it isn't; anything else is an
+error that fails the step. `apply` exits 0 on success; anything else is an error. The script
+above reads the build step's output only in `apply`: in a dry run, `check` runs before the
+build has made one.
+
+**Environment.** The script gets the tool's environment, without any `ZOIDBERG_` variables
+it inherited, plus:
+
+| Variable | Value |
+|---|---|
+| `ZOIDBERG_PARAM_<NAME>` | each of the action's parameters |
+| `ZOIDBERG_OUTPUT_<STEP>_<KEY>` | each output earlier steps set |
+| `ZOIDBERG_OUTPUT_FILE` | a file to write this step's outputs to |
+| each name in `Secrets` | the secret its reference resolves to |
+
+Names are upper-cased, with every character other than letters, digits and `_` replaced by
+`_`: the build step's output `dir` is `ZOIDBERG_OUTPUT_BUILD_DIR`, and the parameter `version` is
+`ZOIDBERG_PARAM_VERSION`. Two names that end up the same are an error.
+
+**Outputs.** Write `KEY=VALUE` lines to `$ZOIDBERG_OUTPUT_FILE`, in `apply` or in a `check` that
+exits 0 or 1; the script above writes `url` in both, as a check that says done should. A value
+runs to the end of its line. An output is refused when it contains one of the step's secrets,
+a NUL byte, or more than 64 KiB: later scripts get each output as an environment variable,
+and Linux limits one to 128 KiB.
+
+**Secrets** reach the script only in its environment, never its command line, which other users
+of the machine can see. They are resolved on every run of the script, `check` included, which
+is why the dry run above failed without the token.
+
+**Output.** The script's stdout goes to the tool's stdout (stderr with `--output json`) and its
+stderr to the tool's stderr, both after it exits, with its secrets replaced by `[redacted]`;
+so do errors. Only the first 1 MiB of each is kept, followed by `[output cut at 1 MiB]` when it
+reached that.
+
+**Stopping.** A Ctrl-C typed on the terminal reaches the script and everything it runs, since
+scripts stay in the tool's process group (so that `sudo` and `ssh` in them can still ask for a
+password). A SIGINT, SIGTERM or SIGHUP sent only to the tool stops the script, but what the
+script started may keep running, and so may a background process (`cmd &`), which the
+script's shell starts with Ctrl-C ignored. A script that starts one should stop it, for
+example with `trap`.
+
+[`examples/script`](../examples/script) has a second example, with two scripts that pass an
+output from one to the other.
+
+## Secrets
+
+A process never holds a secret in its code, config, parameters, outputs or state. It holds a
+**reference** that names where the secret lives, and a step resolves it when it needs the
+value:
+
+| Reference | Where the secret lives |
+|---|---|
+| `env:GUIDE_UPLOAD_TOKEN` | the environment variable `GUIDE_UPLOAD_TOKEN` |
+| `keychain:pgops/admin` | the macOS Keychain item with service `pgops`, account `admin` |
+| `op://Ops/pg-admin/password` | a 1Password item, read with the `op` CLI |
+
+- **Resolve in `Check` or `Apply`**, never when the action is registered or built, so `docs`,
+  `--help` and `config show` never ask for Keychain or 1Password access.
+- **Resolve only when you need the value.** The PostgreSQL example's `createUser` step reads the
+  new user's password in `Apply` only, so a dry run, or a resume past it, doesn't need one.
+- **Keep the value out of everything the run records.** A reference may appear in errors,
+  output and state; the value must not. The executors take references, not values, and redact
+  them: script steps take `Secrets`, HTTP steps `SecretHeaders`, SSH clients a
+  `PassphraseRef`. A Go step that resolves a secret itself must keep it out of its errors and
+  output.
+- **`secret.Local`** resolves all three kinds and is what steps use when you don't set a
+  resolver. Tests pass a `secret.Fake` instead, a map from reference to value (see [Testing a
+  process](#testing-a-process)).
+- `Config` on a system is shown by `config show`: put only non-secret settings there.
+
+## The executors
+
+Each executor makes a step from two operations: one that checks and one that applies. All of
+them take a fake for tests, in their `Exec` field.
+
+### Shell commands
+
+`shell.Step` runs commands as argument lists, passed straight to the operating system:
+`CheckArgv` exits 0 when the step is done and non-zero when it isn't, and `ApplyArgv` makes the
+change. Nothing goes through a shell unless the step asks for one. When it needs one, for `&&`,
+a pipe or a redirect, call `sh -c` explicitly, and pass values as arguments rather than writing
+them into the script:
+
+```go
+// archiveStep archives dir into file. The shell is explicit, for && and the
+// rename, and the paths reach the script as arguments, never inside it.
+func archiveStep(dir, file string) *shell.Step {
+	return &shell.Step{
+		StepName:  "archive",
+		CheckArgv: []string{"test", "-f", file},
+		ApplyArgv: []string{"sh", "-c", `tar -czf "$2.tmp" -C "$1" . && mv "$2.tmp" "$2"`, "sh", dir, file},
+	}
+}
+```
+
+- A check command that can't start (not found, for example) is an error, not "not done".
+- Only the first 1 MiB of each of a command's stdout and stderr is kept.
+- A command can start a service and leave it running, but redirect the service's output, for
+  example to a log file: its pipes close when the step ends, and a process that writes to a
+  closed pipe is killed.
+
+### SQL
+
+`sqlexec.Step` runs a check query, done when it returns a row, and an apply statement, on
+PostgreSQL. Never write a value into SQL text as it is:
+
+```go
+func grantStep(db sqlexec.Executor, role, user string) *sqlexec.Step {
+	return &sqlexec.Step{
+		StepName: "grant-" + role,
+		CheckQuery: sqlexec.Query{
+			SQL: `SELECT 1 FROM pg_auth_members m
+				JOIN pg_roles r ON r.oid = m.roleid
+				JOIN pg_roles u ON u.oid = m.member
+				WHERE r.rolname = $1 AND u.rolname = $2`,
+			Args: []any{role, user},
+		},
+		ApplyQuery: sqlexec.Query{SQL: "GRANT " + sqlexec.Ident(role) + " TO " + sqlexec.Ident(user)},
+		Exec:       db,
+	}
+}
+```
+
+- In queries and DML (`SELECT`, `INSERT`, `UPDATE`, `DELETE`), pass values as bind parameters:
+  `$1`, `$2` and `Args`.
+- Names (roles, databases, tables) can never be bound. Quote them with `sqlexec.Ident`.
+- PostgreSQL doesn't take bind parameters in DDL, such as `CREATE ROLE ... PASSWORD`. Quote
+  those values with `sqlexec.Literal`. For a password, store a verifier instead, with
+  `sqlexec.ScramSHA256`, so the password never reaches the server's log; the PostgreSQL
+  example's `createUser` does both.
+- Checks run in a read-only transaction, so a check can't write data or schema. Functions with
+  other side effects still run, so keep checks to plain queries.
+- `sqlexec.Open(dsn)` connects on first use; open it from a step, not in `Build`. PostgreSQL
+  cuts names at 63 bytes, so a check for a longer name never matches; reject such names in
+  `Build`, as the PostgreSQL example's `checkName` does.
+
+[`examples/postgres`](../examples/postgres) is a complete tool for roles, users and extensions,
+with tests against a real server.
+
+### HTTP
+
+`httpexec.Step` sends a check request and an apply request. By default a 2xx check response
+means done, 404 means not done, and anything else fails the step. Give it a `Done` function
+when "exists" isn't enough:
+
+```go
+// dnsStep points name at ip through a DNS provider's API. The token is a
+// secret reference, resolved each time a request is sent.
+func dnsStep(name, ip string) (*httpexec.Step, error) {
+	body, err := json.Marshal(dnsRecord{Type: "A", Value: ip})
+	if err != nil {
+		return nil, err
+	}
+	url := "https://dns.example.com/v1/records/" + name
+	auth := []httpexec.SecretHeader{{Name: "Authorization", Prefix: "Bearer ", Ref: "env:DNS_TOKEN"}}
+	return &httpexec.Step{
+		StepName:     "dns-" + name,
+		CheckRequest: httpexec.Request{URL: url, SecretHeaders: auth},
+		ApplyRequest: httpexec.Request{
+			Method:        http.MethodPut,
+			URL:           url,
+			Header:        map[string]string{"Content-Type": "application/json"},
+			SecretHeaders: auth,
+			Body:          body,
+		},
+		// Done only when the record points at ip: one that exists with
+		// another address still needs the PUT.
+		Done: func(status int, body []byte) (bool, error) {
+			if status == http.StatusNotFound {
+				return false, nil
+			}
+			if status != http.StatusOK {
+				return false, &httpexec.StatusError{Method: http.MethodGet, URL: url, StatusCode: status}
+			}
+			var rec dnsRecord
+			if err := json.Unmarshal(body, &rec); err != nil {
+				return false, err
+			}
+			return rec.Type == "A" && rec.Value == ip, nil
+		},
+	}, nil
+}
+```
+
+- A check may only use GET or HEAD. For an API that answers a read only to POST, set
+  `UnsafeCheck`; the check must still change nothing.
+- Put tokens in `SecretHeaders`, never in the URL or `Header`. Header values and secrets never
+  appear in errors, and response text in errors and output has the request's secrets replaced
+  by `[redacted]`.
+- The apply fails unless the response is 2xx, and its body goes to the run's output.
+- By default, redirects are followed only to the same scheme and host, and each request times
+  out after 30 seconds. A step with its own `Exec` gets that executor's behaviour instead.
+- Build bodies with a JSON encoder, as above, not by joining strings, so a value can't change
+  the request's structure.
+
+### SSH
+
+`sshexec.Step` runs a check command and an apply command on a remote host. SSH hands a command
+to the remote user's shell as one string, so build it with `sshexec.Quote`, which quotes every
+argument:
+
+```go
+func enableStep(host sshexec.Executor, unit string) *sshexec.Step {
+	return &sshexec.Step{
+		StepName:     "enable-" + unit,
+		CheckCommand: sshexec.Quote("systemctl", "is-enabled", "--quiet", unit),
+		ApplyCommand: sshexec.Quote("sudo", "systemctl", "enable", "--now", unit),
+		Exec:         host,
+	}
+}
+```
+
+In production, `host` is a client for one host:
+
+```go
+func webHost() *sshexec.Client {
+	return &sshexec.Client{Addr: "web-1.example.com", User: "deploy", KnownHosts: "/etc/ops/known_hosts"}
+}
+```
+
+- Host keys are checked against `KnownHosts` (default `~/.ssh/known_hosts`). An unknown or
+  changed key is an error; zoidberg never adds or accepts a key on its own. Ship a
+  `known_hosts` file with the team's hosts.
+- The login uses the keys in ssh-agent first, then `KeyFile`, whose passphrase can come from
+  `PassphraseRef`.
+- Commands and the remote stderr appear in errors and the audit log: never put a secret in a
+  command.
+- The client connects on its first command and keeps the connection; a run can share one
+  client across its steps for a host.
+
+## Testing a process
+
+Test a process the way it runs: with `engine.Runner`, and with fakes in place of the
+commands, databases, APIs and hosts. Every executor has one, and each records what it was
+asked to do. A runner without `StatePath` and `AuditPath` keeps no state and writes no log:
+
+```go
+func TestGrantStep(t *testing.T) {
+	db := &sqlexec.Fake{} // every check finds no row; every statement succeeds
+	r := &engine.Runner{Steps: []engine.Step{grantStep(db, "readers", `ada"; DROP TABLE x; --`)}}
+	if err := r.Run(t.Context(), &engine.Env{}); err != nil {
+		t.Fatal(err)
+	}
+	calls := db.Calls()
+	if len(calls) != 2 || !slices.Equal(calls[0].Args, []any{"readers", `ada"; DROP TABLE x; --`}) {
+		t.Fatalf("calls: %+v", calls)
+	}
+	if want := `GRANT "readers" TO "ada""; DROP TABLE x; --"`; calls[1].SQL != want {
+		t.Errorf("apply ran %q, want %q", calls[1].SQL, want)
+	}
+}
+```
+
+A fake's `Func` decides the answers, and `secret.Fake` stands in for the secret store:
+
+```go
+api := &httpexec.Fake{Func: func(req *http.Request) (*http.Response, error) {
+	if req.Method == http.MethodGet {
+		return httpexec.Response(200, `{"type":"A","value":"192.0.2.99"}`), nil // the old address
+	}
+	return httpexec.Response(200, ""), nil
+}}
+step.Exec = api
+step.Secrets = secret.Fake{"env:DNS_TOKEN": "tok-dns"}
+```
+
+- `shell.Fake` answers commands, `sqlexec.Fake` queries, `httpexec.Fake` requests and
+  `sshexec.Fake` remote commands. A script step takes a `shell.Fake` in its `Exec`.
+- Test checks both ways: one test where the work is already done (expect no apply), and one
+  where it isn't. Test a `Done` function on its own, with each response it can get, as
+  `TestDNSStepDone` does.
+- Steps that work on files can run for real in a temporary directory. `TestDeploy` runs the
+  whole deploy, script included, and answers the gate and the manual step from a string:
+
+```go
+func deploy(t *testing.T, state, answers string, args ...string) (string, error) {
+	t.Helper()
+	root := newTool()
+	var out bytes.Buffer
+	root.SetOut(&out)
+	root.SetErr(&out)
+	root.SetIn(strings.NewReader(answers))
+	root.SetArgs(append([]string{"--state-dir", state, "site", "release", "deploy"}, args...))
+	err := root.ExecuteContext(t.Context())
+	return out.String(), err
+}
+```
+
+**Keep the docs current.** `guide docs` prints Markdown documentation of every action, its
+parameters and its steps, manual steps and gates with their text, so it reads as the runbook.
+Commit it, and add a test that fails when it no longer matches the code:
+
+```go
+// TestDocs fails when DOCS.md no longer matches the code. To update it:
+// go run ./examples/guide docs > examples/guide/DOCS.md
+func TestDocs(t *testing.T) {
+	root := newTool()
+	root.SetOut(io.Discard)
+	root.SetErr(io.Discard) // the test reports the error
+	root.SetArgs([]string{"docs", "--check", "DOCS.md"})
+	if err := root.ExecuteContext(t.Context()); err != nil {
+		t.Error(err)
+	}
+}
+```
+
+A tool made by `zoidberg init` comes with this test. See
+[`examples/guide/DOCS.md`](../examples/guide/DOCS.md) for what `docs` writes.
+
+## Running from CI, cron and bots
+
+A tool runs the same without a person at the terminal, and its exit code says how the run
+ended. To see the codes, build the tool rather than using `go run`:
+
+| Code | Meaning | What to do |
+|---|---|---|
+| 0 | The run succeeded. | |
+| 1 | A step failed or was refused. | Read the error; fix the cause; `--resume`. |
+| 2 | A wrong command line, or `--resume` with nothing to resume or with changed steps. | Fix the command. |
+| 3 | A manual step or gate needed a person, and the run couldn't ask. | Have a person run it, or give the step a `Done`. |
+| 4 | Another run of the same action, with the same parameters, is in progress. | Try again later. |
+| 129, 130, 143 | SIGHUP, SIGINT or SIGTERM stopped the run. | `--resume`. |
+
+`--output json` writes the run to stdout as JSON, one event per line, and everything a person
+reads to stderr. Here a CI job deploys 1.5.0 and passes the gate with `--yes`. The manual
+step still needs a person, so the run stops there with code 3, and its `ask` event says what
+the person has to do:
+
+```console
+$ go build -o guide ./examples/guide
+$ ./guide site release deploy --version 1.5.0 --yes --output json </dev/null; echo "exit $?"
+{"v":1,"event":"start","run_id":"13ab3deb-de41-4ee9-858b-d4a83e574424","process":"c257c95194b011f0","params":{"version":"1.5.0"}}
+{"v":1,"event":"step-start","step":"releases-dir"}
+{"v":1,"event":"step","step":"releases-dir","result":"skipped"}
+{"v":1,"event":"step-start","step":"build"}
+{"v":1,"event":"step","step":"build","result":"applied"}
+{"v":1,"event":"step-start","step":"upload"}
+{"v":1,"event":"step","step":"upload","result":"applied"}
+{"v":1,"event":"step-start","step":"go-live"}
+{"v":1,"event":"step","step":"go-live","result":"confirmed"}
+{"v":1,"event":"step-start","step":"announce"}
+{"v":1,"event":"ask","step":"announce","kind":"manual","text":"Post in #releases that 1.5.0 goes live in five minutes."}
+{"v":1,"event":"step","step":"announce","result":"failed","error":"a manual step needs a person to confirm it, but this run can't ask (input is not a terminal, or --non-interactive)"}
+{"v":1,"event":"end","result":"needs-person","exit_code":3,"error":"step \"announce\": ask: a manual step needs a person to confirm it, but this run can't ask (input is not a terminal, or --non-interactive)"}
+exit 3
+```
+
+The same run as text:
+
+```console
+$ ./guide site release deploy --version 1.5.0 --yes </dev/null; echo "exit $?"
+with version=1.5.0
+skipped     releases-dir
+skipped     build
+skipped     upload
+confirmed   go-live
+failed      announce
+Error: step "announce": ask: a manual step needs a person to confirm it, but this run can't ask (input is not a terminal, or --non-interactive)
+exit 3
+```
+
+- Stdin that isn't a terminal already means nobody can answer; `--non-interactive` says so
+  explicitly, for a job that does have a terminal.
+- Pass `--yes` only from a job that is meant to go past gates unattended. It never answers
+  manual steps.
+- The last JSON line is always the `end` event, unless the command line couldn't be parsed.
+  The [README](../README.md#automation) lists every event and field.
+- A run started with `nohup`, or in the background of a script, keeps the signals it was
+  started with ignored, so it isn't stopped when the session ends.
+
+## Checklist
+
+Before a process goes into use:
+
+- [ ] Every check changes nothing, and reports done only when the whole effect is in place.
+- [ ] Every apply that can fail halfway builds its result somewhere else and moves it into
+      place last.
+- [ ] A check that finds its step done sets the step's outputs.
+- [ ] `Build` validates the parameters and has no side effects.
+- [ ] No secret is in code, `Config`, a parameter, an output or a command line: only
+      references, resolved in steps.
+- [ ] Values reach SQL as bind parameters or through `Ident` and `Literal`, remote commands
+      through `Quote`, and request bodies through an encoder.
+- [ ] Every manual step has a `Done`, if there is any way to check the work.
+- [ ] Anything that changes production is behind a gate.
+- [ ] `Version` changed if steps kept their names but changed what they do.
+- [ ] Tests run each step's check both ways, with fakes or in a temporary directory.
+- [ ] `DOCS.md` is regenerated, and its test passes.
+- [ ] `--dry-run` was run against the real target, and the plan is what you expect.

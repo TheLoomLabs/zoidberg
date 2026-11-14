@@ -244,6 +244,10 @@ installed.
 
 ## Write your own process
 
+[Writing processes](docs/writing-processes.md) is the full guide: the check and apply contract,
+parameters, outputs, manual steps, scripts, secrets, each executor, testing and running from
+CI, with a worked example. This section is the short version.
+
 A tool is a Go `main` package that registers systems, resources and actions and hands them to
 `cli.New`. This one becomes `ops app backup create`:
 
