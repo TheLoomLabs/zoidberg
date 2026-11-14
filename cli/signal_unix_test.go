@@ -140,3 +140,61 @@ func TestSignalExitCode(t *testing.T) {
 		})
 	}
 }
+
+// TestIgnoredSignalStaysIgnored starts the child tool with a signal
+// ignored, as nohup does for SIGHUP and a shell does for SIGINT in a
+// background job. That signal must not stop the run; another one still
+// does.
+func TestIgnoredSignalStaysIgnored(t *testing.T) {
+	for _, tc := range []struct {
+		trap    string
+		ignored syscall.Signal
+		then    syscall.Signal
+		code    int
+	}{
+		{"HUP", syscall.SIGHUP, syscall.SIGTERM, ExitTerminated},
+		{"INT", syscall.SIGINT, syscall.SIGTERM, ExitTerminated},
+	} {
+		t.Run(tc.ignored.String(), func(t *testing.T) {
+			// trap '' makes the shell ignore the signal, and exec keeps it
+			// ignored in the tool.
+			cmd := exec.Command("sh", "-c", `trap '' `+tc.trap+`; exec "$0" "$@"`, os.Args[0], "-test.run=^TestSignalExitCode$")
+			cmd.Env = append(os.Environ(), "ZOIDBERG_SIGNAL_CHILD=exit-code", "ZOIDBERG_STATE_DIR="+t.TempDir())
+			stdout, err := cmd.StdoutPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { cmd.Process.Kill() })
+			sc := bufio.NewScanner(stdout)
+			for sc.Scan() && sc.Text() != "ready" {
+			}
+			if sc.Text() != "ready" {
+				t.Fatal("child didn't start its step")
+			}
+			done := make(chan error, 1)
+			go func() {
+				for sc.Scan() {
+				}
+				done <- cmd.Wait()
+			}()
+			cmd.Process.Signal(tc.ignored)
+			select {
+			case err := <-done:
+				t.Fatalf("ignored %v ended the tool: %v", tc.ignored, err)
+			case <-time.After(300 * time.Millisecond):
+			}
+			cmd.Process.Signal(tc.then)
+			select {
+			case err := <-done:
+				if ee, ok := errors.AsType[*exec.ExitError](err); !ok || ee.ExitCode() != tc.code {
+					t.Fatalf("tool ended with %v, want exit code %d", err, tc.code)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatalf("%v did not stop the tool", tc.then)
+			}
+		})
+	}
+}

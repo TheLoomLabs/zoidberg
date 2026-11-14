@@ -770,7 +770,9 @@ go test -tags integration ./...
   the run's context: a running shell command is killed, the step is recorded as failed, the
   tool exits 130, 143 or 129, and `--resume` continues from it. A Go step stops only if it
   watches its context. A second signal kills the tool at once; the step it interrupted gets no
-  audit line, and `--resume` checks it again.
+  audit line, and `--resume` checks it again. A signal the tool started with ignored stays ignored:
+  `nohup tool ...` keeps running when the ssh session drops, and so does a background job
+  (`tool &`) in a script on SIGINT.
 - **Child processes.** Commands run in the tool's process group, so a terminal Ctrl-C reaches
   them and their children, and terminal prompts such as `sudo` and `ssh` work. A signal sent
   only to the tool's process stops the running command, but processes it started may keep
