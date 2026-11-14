@@ -12,6 +12,11 @@ script, asks before going live, waits for a person to announce it, and makes it 
 release. Every Go snippet below is code from that example or from the zoidberg source, and a
 test checks that it still is. Every command was run, and its output is pasted as it came.
 
+The snippets leave out `package` and `import` lines. The packages they use are all under
+`github.com/TheLoomLabs/zoidberg/`: `cli`, `engine`, `shell`, `script`, `secret`, `sqlexec`,
+`httpexec` and `sshexec`. When you test with secrets, use values of realistic length: a
+one-letter secret gets redacted wherever that letter appears.
+
 - [Steps: check, then apply](#steps-check-then-apply)
 - [An action, start to finish](#an-action-start-to-finish)
 - [Parameters](#parameters)
