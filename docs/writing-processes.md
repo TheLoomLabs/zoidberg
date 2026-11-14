@@ -800,7 +800,7 @@ ended. To see the codes, build the tool rather than using `go run`:
 | Code | Meaning | What to do |
 |---|---|---|
 | 0 | The run succeeded. | |
-| 1 | A step failed or was refused. | Read the error; fix the cause; `--resume`. |
+| 1 | A step failed or was refused. | Read the error and fix the cause, then `--resume`; or, when `check-input` failed, run again with a corrected value. |
 | 2 | A wrong command line, or `--resume` with nothing to resume or with changed steps. | Fix the command. |
 | 3 | A manual step or gate needed a person, and the run couldn't ask. | Have a person run it, or give the step a `Done`. |
 | 4 | Another run of the same action, with the same parameters, is in progress. | Try again later. |
