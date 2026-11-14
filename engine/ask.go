@@ -170,6 +170,9 @@ func ask(ctx context.Context, env *Env, prompt io.Writer, in *answers, q questio
 	kind := "manual"
 	if gate {
 		kind = "gate"
+		if text == "" {
+			text = plan(ctx, env, rest)
+		}
 	}
 	// Before the check for input, so a script that runs without one still
 	// learns what the step needed.
@@ -182,9 +185,6 @@ func ask(ctx context.Context, env *Env, prompt io.Writer, in *answers, q questio
 	indent(prompt, text)
 	question := "Type yes when this is done; anything else stops the run: "
 	if gate {
-		if text == "" {
-			plan(ctx, env, prompt, rest)
-		}
 		question = "Proceed? Type yes to go on; anything else stops the run: "
 	}
 	if d, ok := env.In.(discarder); ok {
@@ -205,31 +205,33 @@ func ask(ctx context.Context, env *Env, prompt io.Writer, in *answers, q questio
 	return rec, nil
 }
 
-// plan shows what the steps up to the next gate would do, as --dry-run
-// shows it. A step whose Check fails is shown with the error, since it may
-// depend on a step before it that hasn't run yet.
-func plan(ctx context.Context, env *Env, out io.Writer, rest []Step) {
+// plan says what the steps up to the next gate would do, one line each, as
+// --dry-run shows it. A step whose Check fails is shown with the error,
+// since it may depend on a step before it that hasn't run yet.
+func plan(ctx context.Context, env *Env, rest []Step) string {
 	defer func(step string) { env.step = step }(env.step)
+	var out strings.Builder
 	for _, s := range rest {
 		q, asks := s.(question)
 		if asks {
 			if _, gate := q.question(); gate {
-				return
+				break
 			}
 		}
 		env.step = s.Name()
 		done, err := s.Check(ctx, env)
 		switch {
 		case err != nil:
-			fmt.Fprintf(out, "    %-11s %s (check failed: %v)\n", Unknown, s.Name(), err)
+			fmt.Fprintf(&out, "%-11s %s (check failed: %v)\n", Unknown, s.Name(), err)
 		case done:
-			fmt.Fprintf(out, "    %-11s %s\n", WouldSkip, s.Name())
+			fmt.Fprintf(&out, "%-11s %s\n", WouldSkip, s.Name())
 		case asks:
-			fmt.Fprintf(out, "    %-11s %s\n", WouldAsk, s.Name())
+			fmt.Fprintf(&out, "%-11s %s\n", WouldAsk, s.Name())
 		default:
-			fmt.Fprintf(out, "    %-11s %s\n", WouldApply, s.Name())
+			fmt.Fprintf(&out, "%-11s %s\n", WouldApply, s.Name())
 		}
 	}
+	return strings.TrimSuffix(out.String(), "\n")
 }
 
 // operator names who answered, for the audit log.

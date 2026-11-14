@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"io"
+	"syscall"
 
 	"github.com/TheLoomLabs/zoidberg/engine"
 )
@@ -18,7 +19,9 @@ const (
 	ExitUsage       = 2   // a wrong command line, or a --resume that can't continue
 	ExitNeedsPerson = 3   // a manual step or gate needed an answer, and the run couldn't ask
 	ExitLocked      = 4   // another run of the same action is in progress
-	ExitInterrupted = 130 // SIGINT or SIGTERM stopped the run
+	ExitHangup      = 129 // SIGHUP stopped the run, as when an ssh session drops (128 + 1)
+	ExitInterrupted = 130 // SIGINT stopped the run (128 + 2, as shells report it)
+	ExitTerminated  = 143 // SIGTERM stopped the run (128 + 15)
 )
 
 // ExitCode returns the exit code for an error returned by the command New
@@ -59,9 +62,14 @@ func withCode(code int, err error) error {
 // runCode is the exit code for an error from engine.Runner.Run. ctx is the
 // run's context, which a signal cancels.
 func runCode(ctx context.Context, err error) int {
+	sig, signaled := errors.AsType[signalError](context.Cause(ctx))
 	switch {
 	case err == nil:
 		return ExitOK
+	case signaled && sig.sig == syscall.SIGTERM:
+		return ExitTerminated
+	case signaled && sig.sig == syscall.SIGHUP:
+		return ExitHangup
 	case ctx.Err() != nil:
 		return ExitInterrupted
 	case errors.Is(err, engine.ErrLocked):
@@ -81,7 +89,9 @@ var endResults = map[int]string{
 	ExitUsage:       "usage",
 	ExitNeedsPerson: "needs-person",
 	ExitLocked:      "locked",
+	ExitHangup:      "hangup",
 	ExitInterrupted: "interrupted",
+	ExitTerminated:  "terminated",
 }
 
 // endEvent is the last line --output json writes: how the command ended.

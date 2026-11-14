@@ -26,7 +26,7 @@
 # demo notes site unpublish --non-interactive --output json
 {"v":1,"event":"start","run_id":"<run_id>","process":"924008f5399bc9cd"}
 {"v":1,"event":"step-start","step":"confirm"}
-{"v":1,"event":"ask","step":"confirm","kind":"gate"}
+{"v":1,"event":"ask","step":"confirm","kind":"gate","text":"would-ask   tell-readers\nwould-apply unpublish\nwould-apply delete-dir"}
 {"v":1,"event":"step","step":"confirm","result":"failed","error":"a gate needs confirmation, but this run can't ask (input is not a terminal, or --non-interactive); rerun with --yes to pass gates"}
 {"v":1,"event":"end","result":"needs-person","exit_code":3,"error":"step \"confirm\": ask: a gate needs confirmation, but this run can't ask (input is not a terminal, or --non-interactive); rerun with --yes to pass gates"}
 # demo notes site unpublish --yes --non-interactive --output json

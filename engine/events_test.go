@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"reflect"
 	"slices"
 	"strings"
@@ -127,5 +128,30 @@ func TestEventsAskWithoutInput(t *testing.T) {
 	}
 	if got := brief(events); !reflect.DeepEqual(got, want) {
 		t.Errorf("events:\n%+v\nwant:\n%+v", got, want)
+	}
+}
+
+// A gate without a Summary asks with the plan up to the next gate, whether
+// or not the run can ask.
+func TestEventsGatePlan(t *testing.T) {
+	for _, in := range []io.Reader{nil, strings.NewReader("yes\n")} {
+		r := runner(t,
+			&Gate{StepName: "go"},
+			&fakeStep{name: "change"},
+			&fakeStep{name: "done", done: true},
+			&Manual{StepName: "by-hand"},
+			&Gate{StepName: "again", Summary: "More."},
+			&fakeStep{name: "after"})
+		var events []Event
+		var prompt bytes.Buffer
+		r.Run(t.Context(), &Env{In: in, Prompt: &prompt, Events: collect(&events)})
+		want := Event{V: 1, Event: "ask", Step: "go", Kind: "gate",
+			Text: "would-apply change\nwould-skip  done\nwould-ask   by-hand"}
+		if len(events) < 3 || !reflect.DeepEqual(events[2], want) {
+			t.Errorf("in %v: events %+v, want third %+v", in, events, want)
+		}
+		if in != nil && !strings.Contains(prompt.String(), "asking      go\n    would-apply change\n    would-skip  done\n    would-ask   by-hand\nProceed?") {
+			t.Errorf("prompt:\n%s", prompt.String())
+		}
 	}
 }

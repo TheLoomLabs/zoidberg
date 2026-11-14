@@ -6,7 +6,7 @@
 //		os.Exit(cli.ExitCode(cli.New("mytool", systems...).Execute()))
 //	}
 //
-// While an action runs, the first SIGINT or SIGTERM cancels its context,
+// While an action runs, the first SIGINT, SIGTERM or SIGHUP cancels its context,
 // which stops the running step and records it as failed. A second signal
 // kills the tool, for a step that doesn't watch its context.
 //
@@ -28,9 +28,10 @@
 //
 // ExitCode turns the error from Execute into the tool's exit code: 0 when
 // the run succeeded, 1 when a step failed or was refused, 2 for a wrong
-// command line or a --resume that can't continue, 3 when a manual step or gate needed a
-// person and the run couldn't ask, 4 when another run of the action holds
-// its lock, and 130 when a signal stopped the run.
+// command line or a --resume that can't continue, 3 when a manual step or
+// gate needed a person and the run couldn't ask, 4 when another run of the
+// action holds its lock, and 129, 130 or 143 when SIGHUP, SIGINT or SIGTERM
+// stopped the run (128 plus the signal number, as shells report it).
 //
 // # JSON output
 //
@@ -43,9 +44,11 @@
 //
 //	{"v":1,"event":"end","result":"failed","exit_code":1,"error":"..."}
 //
-// result is one of ok, failed, usage, needs-person, locked and interrupted,
-// matching the exit code. Errors are the same text, with the same
-// redaction, as the text output shows.
+// result is one of ok, failed, usage, needs-person, locked, hangup,
+// interrupted and terminated, matching the exit code. An ask event for a
+// gate without a Summary carries the plan of the steps up to the next gate.
+// Errors are the same text, with the same redaction, as the text output
+// shows.
 //
 // State and the audit log live in <state-dir>/<system>/<resource>/<action>/
 // as state.json and audit.jsonl. The root flag --state-dir overrides the
@@ -65,19 +68,16 @@
 package cli
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"maps"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 
 	"github.com/spf13/cobra"
 
@@ -257,14 +257,10 @@ func actionCmd(tool string, stateDir *string, path []string, act Action) *cobra.
 				Version:      act.Version,
 				AllowChanged: allowChanged,
 			}}
-			// The first signal cancels the run, so the failed step is recorded
-			// in the audit log and state. stop then restores default handling,
-			// so a second signal kills a step that ignores its context.
-			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+			ctx, stop := cancelOnSignal(cmd.Context())
 			defer stop()
-			context.AfterFunc(ctx, stop)
 			err = r.Run(ctx, env)
-			code := runCode(ctx, err) // before stop cancels ctx
+			code := runCode(ctx, err)
 			switch {
 			case errors.Is(err, engine.ErrNoPreviousRun):
 				err = fmt.Errorf("no previous run to resume for %s; run without --resume", name)

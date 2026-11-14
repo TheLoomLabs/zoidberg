@@ -228,3 +228,18 @@ func (s *printStep) Apply(_ context.Context, env *engine.Env) error {
 	_, err := io.WriteString(env.Out, s.text)
 	return err
 }
+
+// failWriter fails every write, like stdout closed by the reader of a pipe.
+type failWriter struct{}
+
+func (failWriter) Write([]byte) (int, error) { return 0, errors.New("broken pipe") }
+
+func TestDocsWriteFails(t *testing.T) {
+	root := New("tool")
+	root.SetOut(failWriter{})
+	root.SetErr(io.Discard)
+	root.SetArgs([]string{"docs"})
+	if code := ExitCode(root.ExecuteContext(t.Context())); code != ExitFailed {
+		t.Errorf("exit code %d, want %d", code, ExitFailed)
+	}
+}

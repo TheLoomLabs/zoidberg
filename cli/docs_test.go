@@ -59,7 +59,7 @@ const wantDocs = "# tool\n\n" +
 	"`--output json` writes the run to stdout as JSON events, one per line. " +
 	"The exit code is 0 when the run succeeded, 1 when a step failed, 2 for a wrong command line, " +
 	"3 when a step needed a person and the run couldn't ask, 4 when another run holds the lock, " +
-	"and 130 when a signal stopped it. " +
+	"and 129, 130 or 143 when SIGHUP, SIGINT or SIGTERM stopped it. " +
 	"`--state-dir` sets where run state and audit logs go (default `$XDG_STATE_HOME/tool`, " +
 	"or `~/.local/state/tool` when that is unset).\n\n" +
 	"## db\n\nThe database\n\n`tool db config show` prints its non-secret configuration.\n\n" +

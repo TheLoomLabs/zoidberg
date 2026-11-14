@@ -18,7 +18,8 @@ const EventVersion = 1
 //	step-start  a step is about to be checked: Step
 //	ask         a manual step or gate needs the operator's answer: Step,
 //	            Kind, Text. It comes before the question, and also when the
-//	            run can't ask and the step fails
+//	            run can't ask and the step fails. A gate without a Summary
+//	            has the plan of the steps up to the next gate as its Text
 //	step        a step's result: Step, Result, and Error when it failed;
 //	            Text for a dry run's would-ask
 //

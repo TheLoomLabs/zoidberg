@@ -407,10 +407,10 @@ The contract:
   environment variable, and Linux limits one to 128 KiB. Every earlier output goes to every
   later script step, so keep them few and small.
 - Secrets reach the script only through its environment, never its command line, which other
-  users of the machine can see. Once it exits, its stdout goes to the tool's stdout and its
-  stderr to the tool's stderr, with its secrets replaced by `[redacted]`, and so do errors.
+  users of the machine can see. Once it exits, its stdout goes to the tool's stdout (stderr with
+  `--output json`) and its stderr to the tool's stderr, with its secrets replaced by `[redacted]`, and so do errors.
 - Cancelling works as for shell commands. A Ctrl-C typed in the terminal reaches the script
-  and the commands it runs. A SIGINT or SIGTERM sent only to the tool stops the script, but what
+  and the commands it runs. A SIGINT, SIGTERM or SIGHUP sent only to the tool stops the script, but what
   it started may keep running; so may a background process (`cmd &`), which a script's shell
   starts with Ctrl-C ignored. A script that starts one should stop it, for example with `trap`.
   Scripts stay in the tool's process group so that `sudo` or `ssh` in them can still ask for a
@@ -611,22 +611,25 @@ that work:
   | 2 | A wrong command line: an unknown flag or command, a missing parameter, `--resume` with nothing to resume or with steps that changed. |
   | 3 | A manual step or gate needed a person, and the run couldn't ask. |
   | 4 | Another run of the same action is in progress. |
-  | 130 | SIGINT or SIGTERM stopped the run. `--resume` continues it. |
+  | 129 | SIGHUP stopped the run, as when an ssh session drops. `--resume` continues it. |
+  | 130 | SIGINT (Ctrl-C) stopped the run. `--resume` continues it. |
+  | 143 | SIGTERM stopped the run. `--resume` continues it. |
 
 - **`--non-interactive`.** The run never asks: a gate without `--yes`, or a manual step whose
   `Done` doesn't pass, fails at once with code 3. This is the default when stdin isn't a
   terminal, so a cron job never hangs on a question.
 - **`--output json`.** stdout carries one JSON object per line and nothing else. Everything a
-  person reads (the steps' own output, questions, the error) goes to stderr. Here a run with
-  nobody to ask stops at the demo's confirmation (built first, since `go run` exits 1 whatever
+  person reads (the steps' own output, questions, the error) goes to stderr. Here, after a
+  publish, a run with nobody to ask stops at the demo's confirmation; its `ask` event carries
+  the plan the confirmation would show (built first, since `go run` exits 1 whatever
   the tool's exit code):
 
   ```console
   $ go build -o demo ./examples/demo
   $ ./demo notes site unpublish --output json 2>/dev/null </dev/null; echo "exit $?"
-  {"v":1,"event":"start","run_id":"548c6e30-d89a-41b7-80a4-00c402ae186d","process":"924008f5399bc9cd"}
+  {"v":1,"event":"start","run_id":"1e6fbac4-e293-416d-9980-556154ba0645","process":"924008f5399bc9cd"}
   {"v":1,"event":"step-start","step":"confirm"}
-  {"v":1,"event":"ask","step":"confirm","kind":"gate"}
+  {"v":1,"event":"ask","step":"confirm","kind":"gate","text":"would-ask   tell-readers\nwould-apply unpublish\nwould-apply delete-dir"}
   {"v":1,"event":"step","step":"confirm","result":"failed","error":"a gate needs confirmation, but this run can't ask (input is not a terminal, or --non-interactive); rerun with --yes to pass gates"}
   {"v":1,"event":"end","result":"needs-person","exit_code":3,"error":"step \"confirm\": ask: a gate needs confirmation, but this run can't ask (input is not a terminal, or --non-interactive); rerun with --yes to pass gates"}
   exit 3
@@ -638,9 +641,9 @@ that work:
   |---|---|---|
   | `start` | `run_id`, `process` (the steps' fingerprint), `dry_run`, `resume`, `params` | The run began. |
   | `step-start` | `step` | A step is about to be checked. Steps a resumed run skips have none. |
-  | `ask` | `step`, `kind` (`manual` or `gate`), `text` | A step needs the operator's answer: before the question, or when the run can't ask. |
+  | `ask` | `step`, `kind` (`manual` or `gate`), `text` | A step needs the operator's answer: before the question, or when the run can't ask. `text` is the instruction or summary; for a gate without a summary, the plan of the steps up to the next gate, as above. |
   | `step` | `step`, `result`, `error`, `text` | A step's result, the same words the text output uses. `error` when it failed; `text` for a dry run's `would-ask`. |
-  | `end` | `result`, `exit_code`, `error` | Always the last line, unless the command line couldn't be parsed. `result` is `ok`, `failed`, `usage`, `needs-person`, `locked` or `interrupted`, matching the exit code. |
+  | `end` | `result`, `exit_code`, `error` | Always the last line, unless the command line couldn't be parsed. `result` is `ok`, `failed`, `usage`, `needs-person`, `locked`, `hangup`, `interrupted` or `terminated`, matching the exit code. |
 
   Fields with no value are left out. `v` changes only when a change could break a reader: a
   field removed, renamed or given a new meaning. New fields and events don't change it.
@@ -763,10 +766,11 @@ go test -tags integration ./...
 
 - **Unix only.** The run lock uses `flock`, so runs that write state fail on other
   platforms.
-- **Interrupts.** The first SIGINT (Ctrl-C) or SIGTERM cancels the run's context: a running
-  shell command is killed, the step is recorded as failed, and `--resume` continues from it.
-  A Go step stops only if it watches its context. A second signal kills the tool at once;
-  the step it interrupted gets no audit line, and `--resume` checks it again.
+- **Interrupts.** The first SIGINT (Ctrl-C), SIGTERM or SIGHUP (a dropped ssh session) cancels
+  the run's context: a running shell command is killed, the step is recorded as failed, the
+  tool exits 130, 143 or 129, and `--resume` continues from it. A Go step stops only if it
+  watches its context. A second signal kills the tool at once; the step it interrupted gets no
+  audit line, and `--resume` checks it again.
 - **Child processes.** Commands run in the tool's process group, so a terminal Ctrl-C reaches
   them and their children, and terminal prompts such as `sudo` and `ssh` work. A signal sent
   only to the tool's process stops the running command, but processes it started may keep

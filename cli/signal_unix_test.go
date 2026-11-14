@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -86,32 +87,56 @@ func (waitStep) Apply(ctx context.Context, _ *engine.Env) error {
 }
 
 // TestSignalExitCode re-runs this test binary as a tool and sends it one
-// SIGINT: the run stops and the tool exits with ExitInterrupted.
+// signal: the run stops and the tool exits 130 for SIGINT, 143 for SIGTERM
+// and 129 for SIGHUP.
 func TestSignalExitCode(t *testing.T) {
 	if os.Getenv("ZOIDBERG_SIGNAL_CHILD") == "exit-code" {
 		root := New("tool", System{Name: "s", Resources: []Resource{{Name: "r", Actions: []Action{
 			{Name: "a", Steps: []engine.Step{waitStep{}}},
 		}}}})
-		root.SetArgs([]string{"--state-dir", os.Getenv("ZOIDBERG_STATE_DIR"), "s", "r", "a"})
+		root.SetArgs([]string{"--state-dir", os.Getenv("ZOIDBERG_STATE_DIR"), "s", "r", "a", "--output", "json"})
 		os.Exit(ExitCode(root.Execute()))
 	}
 
-	cmd := exec.Command(os.Args[0], "-test.run=^TestSignalExitCode$")
-	cmd.Env = append(os.Environ(), "ZOIDBERG_SIGNAL_CHILD=exit-code", "ZOIDBERG_STATE_DIR="+t.TempDir())
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { cmd.Process.Kill() })
-	if sc := bufio.NewScanner(stdout); !sc.Scan() || sc.Text() != "ready" {
-		t.Fatalf("child didn't start its step: %q", sc.Text())
-	}
-	cmd.Process.Signal(syscall.SIGINT)
-	err = cmd.Wait()
-	if ee, ok := errors.AsType[*exec.ExitError](err); !ok || ee.ExitCode() != ExitInterrupted {
-		t.Fatalf("tool ended with %v, want exit code %d", err, ExitInterrupted)
+	for _, tc := range []struct {
+		sig    syscall.Signal
+		code   int
+		result string
+	}{
+		{syscall.SIGINT, ExitInterrupted, "interrupted"},
+		{syscall.SIGTERM, ExitTerminated, "terminated"},
+		{syscall.SIGHUP, ExitHangup, "hangup"},
+	} {
+		t.Run(tc.sig.String(), func(t *testing.T) {
+			cmd := exec.Command(os.Args[0], "-test.run=^TestSignalExitCode$")
+			cmd.Env = append(os.Environ(), "ZOIDBERG_SIGNAL_CHILD=exit-code", "ZOIDBERG_STATE_DIR="+t.TempDir())
+			stdout, err := cmd.StdoutPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { cmd.Process.Kill() })
+			// The events come first, on the same stdout as "ready".
+			sc := bufio.NewScanner(stdout)
+			for sc.Scan() && sc.Text() != "ready" {
+			}
+			if sc.Text() != "ready" {
+				t.Fatal("child didn't start its step")
+			}
+			cmd.Process.Signal(tc.sig)
+			var last string
+			for sc.Scan() {
+				last = sc.Text()
+			}
+			err = cmd.Wait()
+			if ee, ok := errors.AsType[*exec.ExitError](err); !ok || ee.ExitCode() != tc.code {
+				t.Fatalf("tool ended with %v, want exit code %d", err, tc.code)
+			}
+			if want := fmt.Sprintf(`"result":%q,"exit_code":%d`, tc.result, tc.code); !strings.Contains(last, want) {
+				t.Errorf("last line %q lacks %s", last, want)
+			}
+		})
 	}
 }
