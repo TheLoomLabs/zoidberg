@@ -1,0 +1,58 @@
+package engine
+
+import (
+	"fmt"
+	"io"
+)
+
+// EventVersion is the version of the Event schema. It changes only when a
+// change could break a program reading the events: a field removed,
+// renamed or given a new meaning. New fields and event kinds don't change
+// it.
+const EventVersion = 1
+
+// Event is one thing that happened in a run. Env.Events receives them; the
+// cli writes them as JSON lines with --output json. Event says which kind:
+//
+//	start       the run began: RunID, Process, DryRun, Resume, Params
+//	step-start  a step is about to be checked: Step
+//	ask         a manual step or gate needs the operator's answer: Step,
+//	            Kind, Text. It comes before the question, and also when the
+//	            run can't ask and the step fails
+//	step        a step's result: Step, Result, and Error when it failed;
+//	            Text for a dry run's would-ask
+//
+// Errors are the same text a person sees, with the same redaction.
+type Event struct {
+	V       int               `json:"v"`
+	Event   string            `json:"event"`
+	RunID   string            `json:"run_id,omitempty"`
+	Process string            `json:"process,omitempty"`
+	DryRun  bool              `json:"dry_run,omitzero"`
+	Resume  bool              `json:"resume,omitzero"`
+	Params  map[string]string `json:"params,omitempty"`
+	Step    string            `json:"step,omitempty"`
+	Result  Result            `json:"result,omitempty"`
+	// Kind is "manual" or "gate", for an ask.
+	Kind string `json:"kind,omitempty"`
+	// Text is a manual step's instruction or a gate's summary.
+	Text  string `json:"text,omitempty"`
+	Error string `json:"error,omitempty"`
+}
+
+// writeText writes an event as the text a person reads, which is what a
+// run prints when Env.Events is nil: one line per step result.
+func writeText(out io.Writer, e Event) {
+	if e.Event != "step" {
+		return
+	}
+	switch e.Result {
+	case Unknown:
+		fmt.Fprintf(out, "%-11s %s (%s)\n", e.Result, e.Step, e.Error)
+	case WouldAsk:
+		fmt.Fprintf(out, "%-11s %s\n", e.Result, e.Step)
+		indent(out, e.Text)
+	default:
+		fmt.Fprintf(out, "%-11s %s\n", e.Result, e.Step)
+	}
+}

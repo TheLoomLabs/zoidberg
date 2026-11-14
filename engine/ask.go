@@ -80,15 +80,22 @@ var errNotByRunner = errors.New("this step asks the operator; only engine.Runner
 // something other than yes.
 var ErrRefused = errors.New("not confirmed")
 
-// errNoInput explains why a step that needs an answer can't get one.
+// ErrNeedsPerson means a manual step or a gate needed an answer, but the run
+// had no way to ask for one: Env.In was nil.
+var ErrNeedsPerson = errors.New("needs a person")
+
+// errNoInput explains why a step that needs an answer can't get one. It is
+// ErrNeedsPerson.
 type errNoInput struct{ gate bool }
 
 func (e errNoInput) Error() string {
 	if e.gate {
-		return "a gate needs confirmation, but input is not a terminal; rerun with --yes to pass gates"
+		return "a gate needs confirmation, but this run can't ask (input is not a terminal, or --non-interactive); rerun with --yes to pass gates"
 	}
-	return "a manual step needs a person to confirm it, but input is not a terminal"
+	return "a manual step needs a person to confirm it, but this run can't ask (input is not a terminal, or --non-interactive)"
 }
+
+func (e errNoInput) Is(target error) bool { return target == ErrNeedsPerson }
 
 // answers reads the operator's answers from env.In one line at a time, and
 // only while a step is asking: a read left waiting on the terminal would
@@ -153,13 +160,20 @@ func (a *answers) close() { close(a.want) }
 // audit record of the answer. It writes the question to prompt. rest is the
 // steps after it, for a gate's plan.
 // An error means the step failed: rec.Result is Refused or Failed.
-func ask(ctx context.Context, env *Env, prompt io.Writer, in *answers, q question, rest []Step) (auditRecord, error) {
+func ask(ctx context.Context, env *Env, prompt io.Writer, in *answers, q question, rest []Step, emit func(Event)) (auditRecord, error) {
 	text, gate := q.question()
 	rec := auditRecord{Step: q.Name(), Result: Failed}
 	if gate && env.Yes {
 		rec.Result, rec.User, rec.Yes = Confirmed, operator(), true
 		return rec, nil
 	}
+	kind := "manual"
+	if gate {
+		kind = "gate"
+	}
+	// Before the check for input, so a script that runs without one still
+	// learns what the step needed.
+	emit(Event{Event: "ask", Step: q.Name(), Kind: kind, Text: text})
 	if in == nil {
 		return rec, errNoInput{gate}
 	}

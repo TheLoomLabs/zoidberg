@@ -169,8 +169,8 @@ func TestNoInputFailsFast(t *testing.T) {
 	for _, s := range []Step{&Gate{StepName: "go"}, &Manual{StepName: "by-hand"}} {
 		r := runner(t, s)
 		err := r.Run(t.Context(), &Env{})
-		if _, ok := errors.AsType[*StepError](err); !ok || !strings.Contains(err.Error(), "not a terminal") {
-			t.Errorf("%s: err = %v", s.Name(), err)
+		if _, ok := errors.AsType[*StepError](err); !ok || !strings.Contains(err.Error(), "not a terminal") || !errors.Is(err, ErrNeedsPerson) {
+			t.Errorf("%s: err = %v, want a StepError that is ErrNeedsPerson", s.Name(), err)
 		}
 		wantResults(t, r, Failed)
 	}

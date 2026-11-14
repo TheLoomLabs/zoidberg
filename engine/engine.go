@@ -76,6 +76,10 @@ type Env struct {
 	In io.Reader
 	// Yes passes every Gate without asking. It doesn't answer Manual steps.
 	Yes bool
+	// Events, if set, receives each Event of the run instead of the step
+	// results being printed to Out; steps still write their own output to
+	// Out. The cli uses it for --output json.
+	Events func(Event)
 
 	// outputs holds the steps' outputs by step name, then key; step is the
 	// step being checked or applied. The runner sets both.
@@ -214,6 +218,14 @@ func (r *Runner) Run(ctx context.Context, env *Env) error {
 	if prompt == nil {
 		prompt = out
 	}
+	emit := func(e Event) {
+		e.V = EventVersion
+		if env.Events != nil {
+			env.Events(e)
+		} else {
+			writeText(out, e)
+		}
+	}
 
 	process := fingerprint(r.Version, r.Steps)
 	st := state{RunID: uuid.New().String(), Completed: []string{}, Params: r.Params, Process: process}
@@ -253,10 +265,14 @@ func (r *Runner) Run(ctx context.Context, env *Env) error {
 		defer f.Close()
 		audit = f
 	}
-	// write prints a step's result and appends it to the audit log; rec
+	// write reports a step's result and appends it to the audit log; rec
 	// brings the step, the result and who answered, if anyone did.
 	write := func(rec auditRecord, stepErr error) error {
-		fmt.Fprintf(out, "%-11s %s\n", rec.Result, rec.Step)
+		e := Event{Event: "step", Step: rec.Step, Result: rec.Result}
+		if stepErr != nil {
+			e.Error = stepErr.Error()
+		}
+		emit(e)
 		if audit == nil {
 			return nil
 		}
@@ -298,6 +314,8 @@ func (r *Runner) Run(ctx context.Context, env *Env) error {
 		}
 	}
 
+	emit(Event{Event: "start", RunID: st.RunID, Process: process, DryRun: env.DryRun, Resume: r.Resume, Params: r.Params})
+
 	var in *answers // reads only while a step asks, which dry-run never does
 	if env.In != nil {
 		in = newAnswers(env.In)
@@ -318,10 +336,11 @@ func (r *Runner) Run(ctx context.Context, env *Env) error {
 		}
 
 		env.step = name
+		emit(Event{Event: "step-start", Step: name})
 		done, err := s.Check(ctx, env)
 		if err != nil && env.DryRun && errors.Is(err, ErrNoOutput) {
 			// An earlier step's Apply would set it; a dry run can't know.
-			fmt.Fprintf(out, "%-11s %s (%v yet)\n", Unknown, name, err)
+			emit(Event{Event: "step", Step: name, Result: Unknown, Error: err.Error() + " yet"})
 			continue
 		}
 		if err != nil {
@@ -333,10 +352,8 @@ func (r *Runner) Run(ctx context.Context, env *Env) error {
 		case env.DryRun && done:
 			err = record(name, WouldSkip, nil)
 		case env.DryRun && asks:
-			if err = record(name, WouldAsk, nil); err == nil {
-				text, _ := q.question()
-				indent(out, text)
-			}
+			text, _ := q.question()
+			emit(Event{Event: "step", Step: name, Result: WouldAsk, Text: text})
 		case env.DryRun:
 			err = record(name, WouldApply, nil)
 		case done:
@@ -344,7 +361,7 @@ func (r *Runner) Run(ctx context.Context, env *Env) error {
 				err = complete(name)
 			}
 		case asks:
-			rec, askErr := ask(ctx, env, prompt, in, q, r.Steps[i+1:])
+			rec, askErr := ask(ctx, env, prompt, in, q, r.Steps[i+1:], emit)
 			if askErr != nil {
 				stepErr := &StepError{Step: name, Phase: "ask", Err: askErr}
 				return errors.Join(stepErr, write(rec, askErr))
