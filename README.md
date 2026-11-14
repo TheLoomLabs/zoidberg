@@ -26,6 +26,10 @@ The idea comes from Maximos Nikiforakis's post
   operator to type yes, so a runbook can become a process before every step is automated.
   `engine.Gate` shows what is about to happen and asks before going on. `--yes` passes gates,
   never manual steps. Without a terminal to ask on, both fail at once instead of waiting.
+- **Automation.** `--output json` writes the run to stdout as JSON events, one per line, and
+  the exit code says how it ended: a failed step, a wrong command line, a step that needed a
+  person, or another run holding the lock. `--non-interactive` never asks. See
+  [Automation](#automation).
 - **Run locking.** A second run of the same action while one is in progress fails at once
   with a clear message instead of interleaving with the first (Unix only).
 - **Audit log.** Every step outcome is appended to a JSON Lines file with the time, run ID,
@@ -288,9 +292,7 @@ func main() {
 		}},
 	}
 
-	if err := cli.New("ops", app).Execute(); err != nil {
-		os.Exit(1)
-	}
+	os.Exit(cli.ExitCode(cli.New("ops", app).Execute()))
 }
 ```
 
@@ -466,8 +468,9 @@ Steps: []engine.Step{
 - `--yes` passes every gate without asking. It doesn't answer manual steps: those always need
   a person, or a `Done` that passes.
 - `--dry-run` never asks; it prints `would-ask` and the instruction.
-- When stdin isn't a terminal (a pipe, a file, a cron job), a gate without `--yes` and a manual
-  step without a passing `Done` fail at once with a message saying so; the run never waits.
+- When stdin isn't a terminal (a pipe, a file, a cron job), or with `--non-interactive`, a gate
+  without `--yes` and a manual step without a passing `Done` fail at once with a message saying
+  so, and the tool exits with code 3; the run never waits.
 - The audit log records each answer with the OS user who gave it, and `"yes":true` when
   `--yes` passed a gate. It doesn't record what was typed.
 - `docs` lists manual steps and gates with their text, so `DOCS.md` reads as the runbook.
@@ -591,6 +594,66 @@ and also gives up on a connection that stopped answering. A non-zero exit gives 
 stderr. The command and the remote stderr appear in errors and in the audit log, so don't put
 secrets in commands. Not supported yet: copying files (SFTP), jump hosts, and reading
 `~/.ssh/config`.
+
+## Automation
+
+Every tool runs the same from CI, cron or a chat bot as from a terminal. Three things make
+that work:
+
+- **Exit codes.** Pass the error from `Execute` to `cli.ExitCode`, as the `main.go` that `zoidberg init`
+  writes does:
+  `os.Exit(cli.ExitCode(root.Execute()))`. A script can then tell the outcomes apart:
+
+  | Code | Meaning |
+  |---|---|
+  | 0 | The run succeeded, or a dry run, `--help` or `docs` printed what was asked. |
+  | 1 | A step failed or was refused, or the run couldn't keep its state. `--resume` continues it. `docs --check` also exits 1 when the file is out of date. |
+  | 2 | A wrong command line: an unknown flag or command, a missing parameter, `--resume` with nothing to resume or with steps that changed. |
+  | 3 | A manual step or gate needed a person, and the run couldn't ask. |
+  | 4 | Another run of the same action is in progress. |
+  | 130 | SIGINT or SIGTERM stopped the run. `--resume` continues it. |
+
+- **`--non-interactive`.** The run never asks: a gate without `--yes`, or a manual step whose
+  `Done` doesn't pass, fails at once with code 3. This is the default when stdin isn't a
+  terminal, so a cron job never hangs on a question.
+- **`--output json`.** stdout carries one JSON object per line and nothing else. Everything a
+  person reads (the steps' own output, questions, the error) goes to stderr. Here a run with
+  nobody to ask stops at the demo's confirmation (built first, since `go run` exits 1 whatever
+  the tool's exit code):
+
+  ```console
+  $ go build -o demo ./examples/demo
+  $ ./demo notes site unpublish --output json 2>/dev/null </dev/null; echo "exit $?"
+  {"v":1,"event":"start","run_id":"548c6e30-d89a-41b7-80a4-00c402ae186d","process":"924008f5399bc9cd"}
+  {"v":1,"event":"step-start","step":"confirm"}
+  {"v":1,"event":"ask","step":"confirm","kind":"gate"}
+  {"v":1,"event":"step","step":"confirm","result":"failed","error":"a gate needs confirmation, but this run can't ask (input is not a terminal, or --non-interactive); rerun with --yes to pass gates"}
+  {"v":1,"event":"end","result":"needs-person","exit_code":3,"error":"step \"confirm\": ask: a gate needs confirmation, but this run can't ask (input is not a terminal, or --non-interactive); rerun with --yes to pass gates"}
+  exit 3
+  ```
+
+  Each object has `v`, the schema version, and `event`, its kind:
+
+  | Event | Fields | When |
+  |---|---|---|
+  | `start` | `run_id`, `process` (the steps' fingerprint), `dry_run`, `resume`, `params` | The run began. |
+  | `step-start` | `step` | A step is about to be checked. Steps a resumed run skips have none. |
+  | `ask` | `step`, `kind` (`manual` or `gate`), `text` | A step needs the operator's answer: before the question, or when the run can't ask. |
+  | `step` | `step`, `result`, `error`, `text` | A step's result, the same words the text output uses. `error` when it failed; `text` for a dry run's `would-ask`. |
+  | `end` | `result`, `exit_code`, `error` | Always the last line, unless the command line couldn't be parsed. `result` is `ok`, `failed`, `usage`, `needs-person`, `locked` or `interrupted`, matching the exit code. |
+
+  Fields with no value are left out. `v` changes only when a change could break a reader: a
+  field removed, renamed or given a new meaning. New fields and events don't change it.
+  Errors are the same text as in the text output, with secrets redacted the same way.
+  For example, with [jq](https://jqlang.org):
+
+  ```console
+  $ ./demo notes site publish --dry-run --output json 2>/dev/null |
+      jq -r 'select(.event == "step") | "\(.step): \(.result)"'
+  create-dir: would-apply
+  write-page: would-apply
+  publish: would-apply
+  ```
 
 ## Example: PostgreSQL
 
