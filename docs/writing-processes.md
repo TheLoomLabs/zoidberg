@@ -50,8 +50,10 @@ if every step keeps this contract:
    mistake the half-done result for a finished one.
 3. **An apply that returns nil leaves the step done.** If it can't finish, it returns an
    error; the run stops there, and `--resume` continues from that step.
-4. **A check that can't tell returns an error,** such as when a server doesn't answer. An error
-   fails the step; reporting "not done" instead would run the apply blind.
+4. **Only a definite "not there" means not done.** A check that can't tell, because a server
+   doesn't answer or a file can't be read, returns an error. An error fails the step;
+   reporting "not done" instead would run the apply blind. The build step below treats only
+   a missing file as not done, and any other error as an error.
 5. **Names are unique within an action and stay stable.** `--resume` finds steps by name, and
    the names are part of the process's fingerprint (see [Passing data between
    steps](#passing-data-between-steps)).
@@ -68,8 +70,12 @@ type buildStep struct{ dir, version string }
 func (s *buildStep) Name() string { return "build" }
 
 func (s *buildStep) Check(_ context.Context, env *engine.Env) (bool, error) {
-	if _, err := os.Stat(filepath.Join(s.dir, "index.html")); err != nil {
+	_, err := os.Stat(filepath.Join(s.dir, "index.html"))
+	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
+	}
+	if err != nil {
+		return false, err // can't tell, for example no permission: not "not done"
 	}
 	env.SetOutput("dir", s.dir) // later steps need it even when this one is skipped
 	return true, nil
@@ -115,14 +121,15 @@ func deployAction(root string) cli.Action {
 		Params: []cli.Param{
 			{Name: "version", Usage: "the release, such as 1.4.0", Required: true},
 		},
+		// Build only puts the steps together. It rejects nothing: docs calls
+		// it with placeholder values to list the steps. check-input checks
+		// the values instead, before any step changes anything.
 		Build: func(v cli.Values) ([]engine.Step, error) {
 			version := v["version"]
-			if !versionPattern.MatchString(version) {
-				return nil, fmt.Errorf("version %q: use digits and dots, such as 1.4.0", version)
-			}
 			releases := filepath.Join(root, "releases")
 			dir, current := filepath.Join(releases, version), filepath.Join(root, "current")
 			return []engine.Step{
+				&checkInput{version: version},
 				&shell.Step{
 					StepName:  "releases-dir",
 					CheckArgv: []string{"test", "-d", releases},
@@ -140,14 +147,38 @@ func deployAction(root string) cli.Action {
 					Instruction: "Post in #releases that " + version + " goes live in five minutes.",
 					// A release that is already current was announced.
 					Done: func(context.Context, *engine.Env) (bool, error) {
-						target, err := os.Readlink(current)
-						return err == nil && target == dir, nil
+						return pointsAt(current, dir)
 					},
 				},
 				&currentStep{link: current, from: "build"},
 			}, nil
 		},
 	}
+}
+```
+
+The action belongs to a resource of a system, and `cli.New` turns the systems into the tool's
+commands. The tool's `main` exits with the code `cli.ExitCode` gives the run's error (see
+[Running from CI, cron and bots](#running-from-ci-cron-and-bots)):
+
+```go
+func main() {
+	os.Exit(cli.ExitCode(newTool().Execute()))
+}
+
+func newTool() *cobra.Command {
+	root := filepath.Join(os.TempDir(), "zoidberg-guide")
+	site := cli.System{
+		Name:   "site",
+		Short:  "A small static website",
+		Config: map[string]string{"root": root},
+		Resources: []cli.Resource{{
+			Name:    "release",
+			Short:   "Releases of the site",
+			Actions: []cli.Action{deployAction(root)},
+		}},
+	}
+	return cli.New("guide", site)
 }
 ```
 
@@ -158,6 +189,7 @@ checks:
 ```console
 $ go run ./examples/guide site release deploy --version 1.4.0 --dry-run
 with version=1.4.0
+would-skip  check-input
 would-apply releases-dir
 would-apply build
 failed      upload
@@ -167,11 +199,12 @@ exit status 1
 
 The upload script needs a token, from the reference `env:GUIDE_UPLOAD_TOKEN`, and a script
 step resolves its secrets for `check` as well as `apply`. A real run fails at the same place,
-after doing the first two steps:
+after it has made the releases directory and built the release:
 
 ```console
 $ go run ./examples/guide site release deploy --version 1.4.0
 with version=1.4.0
+skipped     check-input
 applied     releases-dir
 applied     build
 failed      upload
@@ -190,6 +223,7 @@ without checking them again, and shows the plan first with `--dry-run`:
 $ export GUIDE_UPLOAD_TOKEN=tok-123
 $ go run ./examples/guide site release deploy --version 1.4.0 --resume --dry-run
 with version=1.4.0
+resumed     check-input
 resumed     releases-dir
 resumed     build
 would-apply upload
@@ -205,6 +239,7 @@ after it would do, and once for the manual step:
 ```console
 $ go run ./examples/guide site release deploy --version 1.4.0 --resume
 with version=1.4.0
+resumed     check-input
 resumed     releases-dir
 resumed     build
 uploaded 1.4.0
@@ -227,6 +262,7 @@ other step's check says done, including the manual step's `Done`:
 ```console
 $ go run ./examples/guide site release deploy --version 1.4.0
 with version=1.4.0
+skipped     check-input
 skipped     releases-dir
 skipped     build
 skipped     upload
@@ -245,7 +281,7 @@ file. Both live under `$XDG_STATE_HOME/guide/site/release/deploy/` (or
 set of parameter values. This is the first line the failed run wrote:
 
 ```json
-{"time":"2026-11-14T20:41:40.475934+01:00","run_id":"0b9b503a-1510-46ee-8e91-fe765c8dcb14","step":"releases-dir","result":"applied","params":{"version":"1.4.0"},"process":"c257c95194b011f0"}
+{"time":"2026-11-14T20:50:26.603397+01:00","run_id":"9be99189-4fea-4077-a03f-bfa0c2c6dadc","step":"check-input","result":"skipped","params":{"version":"1.4.0"},"process":"eba2ba351f869579"}
 ```
 
 ## Parameters
@@ -253,9 +289,42 @@ set of parameter values. This is the first line the failed run wrote:
 `Params` declares the action's parameters; each one becomes a flag, here `--version`. `Build`
 gets their values and returns the steps.
 
-- **Validate in `Build`.** It runs before any step, so a bad value stops the run before
-  anything changes, with exit code 2. The example only accepts digits and dots, because the
-  version becomes part of a path.
+**Check the values in a first step, not in `Build`.** `docs` calls `Build` with placeholder
+values, such as `<version>`, to list the steps. A `Build` that rejected them would leave the
+action's documentation without its steps. So `Build` only puts the steps together, and the
+first step, `check-input`, checks the values: its check fails on a bad value, so the run stops
+before any other step, dry runs included, with exit code 1. The example accepts only digits
+and dots, because the version becomes part of a path:
+
+```go
+// checkInput fails the run when a parameter is wrong, before any step
+// changes anything, dry runs included.
+type checkInput struct{ version string }
+
+func (s *checkInput) Name() string { return "check-input" }
+
+func (s *checkInput) Check(context.Context, *engine.Env) (bool, error) {
+	if !versionPattern.MatchString(s.version) {
+		return false, fmt.Errorf("version %q: use digits and dots, such as 1.4.0", s.version)
+	}
+	return true, nil
+}
+
+// Apply is never reached: Check either says done or fails.
+func (s *checkInput) Apply(context.Context, *engine.Env) error { return nil }
+```
+
+```console
+$ go run ./examples/guide site release deploy --version ../1.4
+with version=../1.4
+failed      check-input
+Error: step "check-input": check: version "../1.4": use digits and dots, such as 1.4.0
+exit status 1
+```
+
+For a good value its check passes, so the step shows as `skipped` (`would-skip` in a dry run,
+`resumed` in a resumed one): there is nothing to apply.
+
 - **`Build` has no side effects:** no connections, files or commands. `docs` calls it with
   placeholder values to list the steps, and `--help` must work without a server. Open
   connections in the steps; the PostgreSQL example connects on a step's first use (see
@@ -279,8 +348,21 @@ func (s *currentStep) Check(_ context.Context, env *engine.Env) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	target, err := os.Readlink(s.link)
-	return err == nil && target == dir, nil
+	return pointsAt(s.link, dir)
+}
+
+// pointsAt reports whether link is a symbolic link to dir. A link that
+// doesn't exist is false; any other error, such as link being a directory,
+// is an error.
+func pointsAt(link, dir string) (bool, error) {
+	target, err := os.Readlink(link)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return target == dir, nil
 }
 ```
 
@@ -290,9 +372,23 @@ func (s *currentStep) Check(_ context.Context, env *engine.Env) (bool, error) {
 - **A check sets outputs only from what already exists.** A gate's plan, and `--dry-run`, run
   checks before their step's turn.
 - **In a dry run, only outputs that checks set exist.** A step whose check needs an output
-  that only an apply would set shows as `unknown`, as `make-current` did in the first dry run
-  above. Reading an output that isn't set fails the step with an error naming the step and
-  the key.
+  that only an apply would set shows as `unknown`. Here, with the token set, for a version
+  that hasn't been built:
+
+  ```console
+  $ go run ./examples/guide site release deploy --version 1.5.0 --dry-run
+  with version=1.5.0
+  would-skip  check-input
+  would-skip  releases-dir
+  would-apply build
+  would-apply upload
+  would-ask   go-live
+  would-ask   announce
+      Post in #releases that 1.5.0 goes live in five minutes.
+  unknown     make-current (step "build" has not set output "dir" yet)
+  ```
+
+  Reading an output that isn't set fails the step with an error naming the step and the key.
 - **Outputs are IDs, names, paths and references, never secret values.** They are saved in the
   state file, which is plain text, so that `--resume` has the outputs of the steps it skips.
   To pass a secret on, output its reference and let the step that needs it resolve it.
@@ -320,8 +416,7 @@ anything important with `engine.Gate`. From the example:
 	Instruction: "Post in #releases that " + version + " goes live in five minutes.",
 	// A release that is already current was announced.
 	Done: func(context.Context, *engine.Env) (bool, error) {
-		target, err := os.Readlink(current)
-		return err == nil && target == dir, nil
+		return pointsAt(current, dir)
 	},
 },
 ```
@@ -676,7 +771,9 @@ func deploy(t *testing.T, state, answers string, args ...string) (string, error)
 
 **Keep the docs current.** `guide docs` prints Markdown documentation of every action, its
 parameters and its steps, manual steps and gates with their text, so it reads as the runbook.
-Commit it, and add a test that fails when it no longer matches the code:
+This is why `Build` rejects nothing (see [Parameters](#parameters)): `docs` builds each action
+with placeholder values, and an action whose `Build` fails is documented without its steps.
+Commit the output, and add a test that fails when it no longer matches the code:
 
 ```go
 // TestDocs fails when DOCS.md no longer matches the code. To update it:
@@ -717,7 +814,9 @@ the person has to do:
 ```console
 $ go build -o guide ./examples/guide
 $ ./guide site release deploy --version 1.5.0 --yes --output json </dev/null; echo "exit $?"
-{"v":1,"event":"start","run_id":"13ab3deb-de41-4ee9-858b-d4a83e574424","process":"c257c95194b011f0","params":{"version":"1.5.0"}}
+{"v":1,"event":"start","run_id":"8922f122-36c4-4f1b-bdca-9cac58cf68a0","process":"eba2ba351f869579","params":{"version":"1.5.0"}}
+{"v":1,"event":"step-start","step":"check-input"}
+{"v":1,"event":"step","step":"check-input","result":"skipped"}
 {"v":1,"event":"step-start","step":"releases-dir"}
 {"v":1,"event":"step","step":"releases-dir","result":"skipped"}
 {"v":1,"event":"step-start","step":"build"}
@@ -738,6 +837,7 @@ The same run as text:
 ```console
 $ ./guide site release deploy --version 1.5.0 --yes </dev/null; echo "exit $?"
 with version=1.5.0
+skipped     check-input
 skipped     releases-dir
 skipped     build
 skipped     upload
@@ -764,7 +864,8 @@ Before a process goes into use:
 - [ ] Every apply that can fail halfway builds its result somewhere else and moves it into
       place last.
 - [ ] A check that finds its step done sets the step's outputs.
-- [ ] `Build` validates the parameters and has no side effects.
+- [ ] `Build` only puts the steps together: it rejects nothing and has no side effects. A
+      first step checks the parameters.
 - [ ] No secret is in code, `Config`, a parameter, an output or a command line: only
       references, resolved in steps.
 - [ ] Values reach SQL as bind parameters or through `Ident` and `Literal`, remote commands

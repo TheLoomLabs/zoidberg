@@ -2,11 +2,34 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 
 	"github.com/TheLoomLabs/zoidberg/engine"
 )
+
+// versionPattern is what a release version looks like.
+var versionPattern = regexp.MustCompile(`^[0-9]+(\.[0-9]+)*$`)
+
+// checkInput fails the run when a parameter is wrong, before any step
+// changes anything, dry runs included.
+type checkInput struct{ version string }
+
+func (s *checkInput) Name() string { return "check-input" }
+
+func (s *checkInput) Check(context.Context, *engine.Env) (bool, error) {
+	if !versionPattern.MatchString(s.version) {
+		return false, fmt.Errorf("version %q: use digits and dots, such as 1.4.0", s.version)
+	}
+	return true, nil
+}
+
+// Apply is never reached: Check either says done or fails.
+func (s *checkInput) Apply(context.Context, *engine.Env) error { return nil }
 
 // buildStep writes the release into dir and outputs dir as "dir".
 type buildStep struct{ dir, version string }
@@ -14,8 +37,12 @@ type buildStep struct{ dir, version string }
 func (s *buildStep) Name() string { return "build" }
 
 func (s *buildStep) Check(_ context.Context, env *engine.Env) (bool, error) {
-	if _, err := os.Stat(filepath.Join(s.dir, "index.html")); err != nil {
+	_, err := os.Stat(filepath.Join(s.dir, "index.html"))
+	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
+	}
+	if err != nil {
+		return false, err // can't tell, for example no permission: not "not done"
 	}
 	env.SetOutput("dir", s.dir) // later steps need it even when this one is skipped
 	return true, nil
@@ -53,8 +80,21 @@ func (s *currentStep) Check(_ context.Context, env *engine.Env) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	target, err := os.Readlink(s.link)
-	return err == nil && target == dir, nil
+	return pointsAt(s.link, dir)
+}
+
+// pointsAt reports whether link is a symbolic link to dir. A link that
+// doesn't exist is false; any other error, such as link being a directory,
+// is an error.
+func pointsAt(link, dir string) (bool, error) {
+	target, err := os.Readlink(link)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return target == dir, nil
 }
 
 func (s *currentStep) Apply(_ context.Context, env *engine.Env) error {

@@ -14,10 +14,8 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 
 	"github.com/spf13/cobra"
 
@@ -49,9 +47,6 @@ func newTool() *cobra.Command {
 	return cli.New("guide", site)
 }
 
-// versionPattern is what a release version looks like.
-var versionPattern = regexp.MustCompile(`^[0-9]+(\.[0-9]+)*$`)
-
 func deployAction(root string) cli.Action {
 	return cli.Action{
 		Name:    "deploy",
@@ -60,14 +55,15 @@ func deployAction(root string) cli.Action {
 		Params: []cli.Param{
 			{Name: "version", Usage: "the release, such as 1.4.0", Required: true},
 		},
+		// Build only puts the steps together. It rejects nothing: docs calls
+		// it with placeholder values to list the steps. check-input checks
+		// the values instead, before any step changes anything.
 		Build: func(v cli.Values) ([]engine.Step, error) {
 			version := v["version"]
-			if !versionPattern.MatchString(version) {
-				return nil, fmt.Errorf("version %q: use digits and dots, such as 1.4.0", version)
-			}
 			releases := filepath.Join(root, "releases")
 			dir, current := filepath.Join(releases, version), filepath.Join(root, "current")
 			return []engine.Step{
+				&checkInput{version: version},
 				&shell.Step{
 					StepName:  "releases-dir",
 					CheckArgv: []string{"test", "-d", releases},
@@ -85,8 +81,7 @@ func deployAction(root string) cli.Action {
 					Instruction: "Post in #releases that " + version + " goes live in five minutes.",
 					// A release that is already current was announced.
 					Done: func(context.Context, *engine.Env) (bool, error) {
-						target, err := os.Readlink(current)
-						return err == nil && target == dir, nil
+						return pointsAt(current, dir)
 					},
 				},
 				&currentStep{link: current, from: "build"},

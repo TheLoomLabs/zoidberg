@@ -26,4 +26,15 @@ guide site release deploy --version <version>
 |---|---|---|---|
 | `--version` | yes |  | the release, such as 1.4.0 |
 
-Steps depend on the parameter values.
+Steps, as built for the command above:
+
+1. `check-input`
+2. `releases-dir`
+3. `build`
+4. `upload`
+5. `go-live`, a confirmation: the run asks before going on, after showing the plan of the steps up to the next confirmation.
+6. `announce`, by hand: the run waits for the operator to confirm it is done.
+
+   Post in #releases that <version> goes live in five minutes.
+
+7. `make-current`
