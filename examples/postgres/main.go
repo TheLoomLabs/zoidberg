@@ -43,9 +43,7 @@ const (
 
 func main() {
 	connect := func(dsn string) (sqlexec.Executor, error) { return sqlexec.Open(dsn) }
-	if err := newTool(os.Getenv, &secret.Local{}, connect).Execute(); err != nil {
-		os.Exit(1)
-	}
+	os.Exit(cli.ExitCode(newTool(os.Getenv, &secret.Local{}, connect).Execute()))
 }
 
 // newTool builds the pgops command tree. getenv, secrets and connect are

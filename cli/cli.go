@@ -1,11 +1,9 @@
 // Package cli builds a `<tool> {system} {resource} {action}` command tree
-// from registered processes. A tool's own main calls New and executes the
-// returned command:
+// from registered processes. A tool's own main calls New, executes the
+// returned command and exits with ExitCode:
 //
 //	func main() {
-//		if err := cli.New("mytool", systems...).Execute(); err != nil {
-//			os.Exit(1)
-//		}
+//		os.Exit(cli.ExitCode(cli.New("mytool", systems...).Execute()))
 //	}
 //
 // While an action runs, the first SIGINT or SIGTERM cancels its context,
@@ -17,12 +15,37 @@
 //	--dry-run   run each step's Check only and print the plan (alias --explain)
 //	--resume    continue the last run of this action after a failure
 //	--yes       pass confirmation gates without asking
-//	--allow-changed  with --resume: continue even though the action's steps changed
+//	--allow-changed    with --resume: continue even though the action's steps changed
+//	--non-interactive  never ask; a step that needs an answer fails
+//	--output json      write the run as JSON events on stdout
 //
 // Manual steps and gates ([engine.Manual], [engine.Gate]) read the
-// operator's answer from stdin. When stdin is not a terminal they fail at
-// once instead of waiting: pass --yes for gates, and give manual steps a
-// Done check.
+// operator's answer from stdin. When stdin is not a terminal, or with
+// --non-interactive, they fail at once instead of waiting: pass --yes for
+// gates, and give manual steps a Done check.
+//
+// # Exit codes
+//
+// ExitCode turns the error from Execute into the tool's exit code: 0 when
+// the run succeeded, 1 when a step failed or was refused, 2 for a wrong
+// command line or a --resume that can't continue, 3 when a manual step or gate needed a
+// person and the run couldn't ask, 4 when another run of the action holds
+// its lock, and 130 when a signal stopped the run.
+//
+// # JSON output
+//
+// With --output json, stdout carries one JSON object per line and nothing
+// else; the steps' own output, questions and messages go to stderr. Every
+// object has "v", the schema version ([engine.EventVersion]), and "event",
+// its kind. The run's events are [engine.Event]: start, step-start, ask and
+// step. The last line is always an end event, unless the command line
+// couldn't be parsed:
+//
+//	{"v":1,"event":"end","result":"failed","exit_code":1,"error":"..."}
+//
+// result is one of ok, failed, usage, needs-person, locked and interrupted,
+// matching the exit code. Errors are the same text, with the same
+// redaction, as the text output shows.
 //
 // State and the audit log live in <state-dir>/<system>/<resource>/<action>/
 // as state.json and audit.jsonl. The root flag --state-dir overrides the
@@ -155,41 +178,60 @@ func New(tool string, systems ...System) *cobra.Command {
 }
 
 func actionCmd(tool string, stateDir *string, path []string, act Action) *cobra.Command {
-	var dryRun, resume, yes, allowChanged bool
+	var dryRun, resume, yes, allowChanged, nonInteractive bool
+	var output string
 	flagValues := make(map[string]*string, len(act.Params))
 	cmd := &cobra.Command{
 		Use:   act.Name,
 		Short: act.Short,
 		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) (err error) {
+			env := &engine.Env{
+				Out: cmd.OutOrStdout(), Prompt: cmd.ErrOrStderr(), DryRun: dryRun,
+				In: terminal(cmd.InOrStdin()), Yes: yes,
+			}
+			if nonInteractive {
+				env.In = nil
+			}
+			switch output {
+			case "text":
+			case "json":
+				// stdout carries only the events; everything a person
+				// reads, including the steps' own output, goes to stderr.
+				stdout := cmd.OutOrStdout()
+				env.Out = cmd.ErrOrStderr()
+				env.Events = func(e engine.Event) { writeJSON(stdout, e) }
+				defer func() { writeJSON(stdout, newEndEvent(err)) }()
+			default:
+				return withCode(ExitUsage, fmt.Errorf("--output must be text or json, not %q", output))
+			}
 			name := strings.Join(path, " ")
 			if allowChanged && !resume {
-				return errors.New("--allow-changed only applies with --resume")
+				return withCode(ExitUsage, errors.New("--allow-changed only applies with --resume"))
 			}
 			values := make(Values, len(act.Params))
 			for _, p := range act.Params {
 				values[p.Name] = *flagValues[p.Name]
 				if p.Required && values[p.Name] == "" {
-					return fmt.Errorf("%s needs --%s", name, p.Name)
+					return withCode(ExitUsage, fmt.Errorf("%s needs --%s", name, p.Name))
 				}
 			}
 			steps := act.Steps
 			if act.Build != nil {
-				var err error
 				if steps, err = act.Build(maps.Clone(values)); err != nil {
-					return err
+					return withCode(ExitUsage, err)
 				}
 			}
 			if len(values) > 0 {
 				name += " (" + values.String() + ")"
-				fmt.Fprintf(cmd.OutOrStdout(), "with %s\n", values)
+				fmt.Fprintf(env.Out, "with %s\n", values)
 			} else {
 				values = nil // a fixed action: no params in the audit
 			}
 
 			base, err := defaultStateDir(tool, *stateDir)
 			if err != nil {
-				return err
+				return withCode(ExitUsage, err)
 			}
 			dir := filepath.Join(append([]string{base}, path...)...)
 			if len(values) > 0 {
@@ -200,11 +242,11 @@ func actionCmd(tool string, stateDir *string, path []string, act Action) *cobra.
 			if _, err := os.Stat(statePath); resume && errors.Is(err, os.ErrNotExist) {
 				// Say so before creating the directory, so a mistyped value
 				// doesn't leave an empty one behind.
-				return fmt.Errorf("no previous run to resume for %s; run without --resume", name)
+				return withCode(ExitUsage, fmt.Errorf("no previous run to resume for %s; run without --resume", name))
 			}
 			if !dryRun {
 				if err := os.MkdirAll(dir, 0o700); err != nil {
-					return err
+					return withCode(ExitFailed, err)
 				}
 			}
 			r := &engine.Runner{Steps: steps, Options: engine.Options{
@@ -221,21 +263,19 @@ func actionCmd(tool string, stateDir *string, path []string, act Action) *cobra.
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 			context.AfterFunc(ctx, stop)
-			err = r.Run(ctx, &engine.Env{
-				Out: cmd.OutOrStdout(), Prompt: cmd.ErrOrStderr(), DryRun: dryRun,
-				In: terminal(cmd.InOrStdin()), Yes: yes,
-			})
+			err = r.Run(ctx, env)
+			code := runCode(ctx, err) // before stop cancels ctx
 			switch {
 			case errors.Is(err, engine.ErrNoPreviousRun):
-				return fmt.Errorf("no previous run to resume for %s; run without --resume", name)
+				err = fmt.Errorf("no previous run to resume for %s; run without --resume", name)
 			case errors.Is(err, engine.ErrChanged):
 				changed, _ := errors.AsType[*engine.ChangedError](err)
-				return fmt.Errorf("the steps of %s changed since its last run started (fingerprint %s, now %s); run without --resume to start over, or add --allow-changed to continue anyway",
+				err = fmt.Errorf("the steps of %s changed since its last run started (fingerprint %s, now %s); run without --resume to start over, or add --allow-changed to continue anyway",
 					name, changed.Started, changed.Now)
 			case errors.Is(err, engine.ErrLocked):
-				return fmt.Errorf("another run of %s is in progress; try again when it finishes", name)
+				err = fmt.Errorf("another run of %s is in progress; try again when it finishes", name)
 			}
-			return err
+			return withCode(code, err)
 		},
 	}
 	f := cmd.Flags()
@@ -244,6 +284,8 @@ func actionCmd(tool string, stateDir *string, path []string, act Action) *cobra.
 	f.BoolVar(&resume, "resume", false, "continue the last run of this action, skipping steps it completed")
 	f.BoolVar(&allowChanged, "allow-changed", false, "with --resume: continue even though the action's steps changed since the run started")
 	f.BoolVar(&yes, "yes", false, "pass confirmation gates without asking; manual steps still need a person")
+	f.BoolVar(&nonInteractive, "non-interactive", false, "never ask: a manual step or gate that needs an answer fails (exit code 3); the default when stdin is not a terminal")
+	f.StringVar(&output, "output", "text", "text, or json for one JSON event per line on stdout")
 	for _, p := range act.Params {
 		usage := p.Usage
 		if p.Required {
@@ -262,7 +304,7 @@ func checkAction(name string, act Action) {
 	case act.Build == nil && len(act.Params) > 0:
 		panic(fmt.Sprintf("cli: %s: Params need Build", name))
 	}
-	params := names(name, "dry-run", "explain", "resume", "yes", "allow-changed", "state-dir", "help")
+	params := names(name, "dry-run", "explain", "resume", "yes", "allow-changed", "non-interactive", "output", "state-dir", "help")
 	for _, p := range act.Params {
 		params.add(p.Name)
 	}

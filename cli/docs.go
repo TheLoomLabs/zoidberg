@@ -26,14 +26,14 @@ func docsCmd(tool string, systems []System) *cobra.Command {
 			}
 			have, err := os.ReadFile(check)
 			if err != nil {
-				return err
+				return withCode(ExitFailed, err)
 			}
 			if string(have) == doc {
 				return nil
 			}
 			line, file, code := firstDiff(string(have), doc)
-			return fmt.Errorf("%s is out of date; regenerate it with: %s docs > %s\nline %d: file has %s, code gives %s",
-				check, tool, check, line, file, code)
+			return withCode(ExitFailed, fmt.Errorf("%s is out of date; regenerate it with: %s docs > %s\nline %d: file has %s, code gives %s",
+				check, tool, check, line, file, code))
 		},
 	}
 	cmd.Flags().StringVar(&check, "check", "", "compare with this file instead of printing; fail if they differ")
@@ -57,6 +57,11 @@ func markdown(tool string, systems []System) string {
 	p("Every action checks each step before changing anything. Every action takes `--dry-run` "+
 		"(alias `--explain`) to show the plan without changing anything, and `--resume` to continue "+
 		"a failed run (it refuses if the action's steps changed since, unless given `--allow-changed`). `--yes` passes confirmation gates without asking; manual steps still need a person. "+
+		"`--non-interactive` never asks, which is the default when stdin is not a terminal. "+
+		"`--output json` writes the run to stdout as JSON events, one per line. "+
+		"The exit code is 0 when the run succeeded, 1 when a step failed, 2 for a wrong command line, "+
+		"3 when a step needed a person and the run couldn't ask, 4 when another run holds the lock, "+
+		"and 130 when a signal stopped it. "+
 		"`--state-dir` sets where run state and audit logs go "+
 		"(default `$XDG_STATE_HOME/%s`, or `~/.local/state/%s` when that is unset).\n\n", tool, tool)
 

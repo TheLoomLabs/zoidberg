@@ -321,9 +321,7 @@ const name = "{{.Tool}}"
 var descriptions = map[string]string{}
 
 func main() {
-	if err := cli.New(name, systems()...).Execute(); err != nil {
-		os.Exit(1)
-	}
+	os.Exit(cli.ExitCode(cli.New(name, systems()...).Execute()))
 }
 `))
 

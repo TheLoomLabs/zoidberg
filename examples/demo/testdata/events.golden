@@ -1,0 +1,46 @@
+# demo notes site publish --dry-run --output json
+{"v":1,"event":"start","run_id":"<run_id>","process":"a5d3e85416315390","dry_run":true}
+{"v":1,"event":"step-start","step":"create-dir"}
+{"v":1,"event":"step","step":"create-dir","result":"would-apply"}
+{"v":1,"event":"step-start","step":"write-page"}
+{"v":1,"event":"step","step":"write-page","result":"would-apply"}
+{"v":1,"event":"step-start","step":"publish"}
+{"v":1,"event":"step","step":"publish","result":"would-apply"}
+{"v":1,"event":"end","result":"ok","exit_code":0}
+# demo notes site publish --output json
+{"v":1,"event":"start","run_id":"<run_id>","process":"a5d3e85416315390"}
+{"v":1,"event":"step-start","step":"create-dir"}
+{"v":1,"event":"step","step":"create-dir","result":"applied"}
+{"v":1,"event":"step-start","step":"write-page"}
+{"v":1,"event":"step","step":"write-page","result":"applied"}
+{"v":1,"event":"step-start","step":"publish"}
+{"v":1,"event":"step","step":"publish","result":"failed","error":"sh -c [ -n \"$DEMO_PUBLISH_OK\" ] || { echo \"publish target unavailable (set DEMO_PUBLISH_OK=1)\" >&2; exit 1; }; touch \"$1\" sh $TMPDIR/zoidberg-demo/PUBLISHED: exit status 1: publish target unavailable (set DEMO_PUBLISH_OK=1)"}
+{"v":1,"event":"end","result":"failed","exit_code":1,"error":"step \"publish\": apply: sh -c [ -n \"$DEMO_PUBLISH_OK\" ] || { echo \"publish target unavailable (set DEMO_PUBLISH_OK=1)\" >&2; exit 1; }; touch \"$1\" sh $TMPDIR/zoidberg-demo/PUBLISHED: exit status 1: publish target unavailable (set DEMO_PUBLISH_OK=1)"}
+# demo notes site publish --resume --output json
+{"v":1,"event":"start","run_id":"<run_id>","process":"a5d3e85416315390","resume":true}
+{"v":1,"event":"step","step":"create-dir","result":"resumed"}
+{"v":1,"event":"step","step":"write-page","result":"resumed"}
+{"v":1,"event":"step-start","step":"publish"}
+{"v":1,"event":"step","step":"publish","result":"applied"}
+{"v":1,"event":"end","result":"ok","exit_code":0}
+# demo notes site unpublish --non-interactive --output json
+{"v":1,"event":"start","run_id":"<run_id>","process":"924008f5399bc9cd"}
+{"v":1,"event":"step-start","step":"confirm"}
+{"v":1,"event":"ask","step":"confirm","kind":"gate"}
+{"v":1,"event":"step","step":"confirm","result":"failed","error":"a gate needs confirmation, but this run can't ask (input is not a terminal, or --non-interactive); rerun with --yes to pass gates"}
+{"v":1,"event":"end","result":"needs-person","exit_code":3,"error":"step \"confirm\": ask: a gate needs confirmation, but this run can't ask (input is not a terminal, or --non-interactive); rerun with --yes to pass gates"}
+# demo notes site unpublish --yes --non-interactive --output json
+{"v":1,"event":"start","run_id":"<run_id>","process":"924008f5399bc9cd"}
+{"v":1,"event":"step-start","step":"confirm"}
+{"v":1,"event":"step","step":"confirm","result":"confirmed"}
+{"v":1,"event":"step-start","step":"tell-readers"}
+{"v":1,"event":"ask","step":"tell-readers","kind":"manual","text":"Post a notice that the notes site is going away.\nLink to the archive at https://example.com/notes-archive."}
+{"v":1,"event":"step","step":"tell-readers","result":"failed","error":"a manual step needs a person to confirm it, but this run can't ask (input is not a terminal, or --non-interactive)"}
+{"v":1,"event":"end","result":"needs-person","exit_code":3,"error":"step \"tell-readers\": ask: a manual step needs a person to confirm it, but this run can't ask (input is not a terminal, or --non-interactive)"}
+# demo notes site archive --output json
+{"v":1,"event":"start","run_id":"<run_id>","process":"6f83268d252d2cfb"}
+{"v":1,"event":"step-start","step":"archive"}
+{"v":1,"event":"step","step":"archive","result":"applied"}
+{"v":1,"event":"step-start","step":"link-latest"}
+{"v":1,"event":"step","step":"link-latest","result":"applied"}
+{"v":1,"event":"end","result":"ok","exit_code":0}

@@ -28,6 +28,9 @@ func TestResumeRefusesChangedProcess(t *testing.T) {
 		!strings.Contains(err.Error(), "--allow-changed") || strings.Contains(err.Error(), "the process changed") {
 		t.Fatalf("err = %v\n%s", err, out)
 	}
+	if code := ExitCode(err); code != ExitUsage {
+		t.Errorf("exit code %d, want %d", code, ExitUsage)
+	}
 	if _, err := run(t, dir, versioned("2", broken), "db", "users", "drop", "--allow-changed"); err == nil ||
 		!strings.Contains(err.Error(), "only applies with --resume") {
 		t.Errorf("--allow-changed without --resume: err = %v", err)

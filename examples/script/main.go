@@ -23,9 +23,7 @@ import (
 var stepsDir = filepath.Join("examples", "script", "steps")
 
 func main() {
-	if err := newTool().Execute(); err != nil {
-		os.Exit(1)
-	}
+	os.Exit(cli.ExitCode(newTool().Execute()))
 }
 
 func newTool() *cobra.Command {

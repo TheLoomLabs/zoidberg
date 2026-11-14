@@ -1,0 +1,114 @@
+package cli
+
+import (
+	"context"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"errors"
+	"io"
+
+	"github.com/TheLoomLabs/zoidberg/engine"
+)
+
+// Exit codes. A tool's main passes the error from Execute to ExitCode and
+// exits with the result, so scripts can tell these apart.
+const (
+	ExitOK          = 0   // the run succeeded, or the command printed what was asked
+	ExitFailed      = 1   // a step failed or was refused, or the run couldn't keep its state
+	ExitUsage       = 2   // a wrong command line, or a --resume that can't continue
+	ExitNeedsPerson = 3   // a manual step or gate needed an answer, and the run couldn't ask
+	ExitLocked      = 4   // another run of the same action is in progress
+	ExitInterrupted = 130 // SIGINT or SIGTERM stopped the run
+)
+
+// ExitCode returns the exit code for an error returned by the command New
+// builds:
+//
+//	func main() {
+//		os.Exit(cli.ExitCode(cli.New("mytool", systems...).Execute()))
+//	}
+//
+// An error the cli doesn't give a code comes from parsing the command line,
+// so it is ExitUsage.
+func ExitCode(err error) int {
+	if err == nil {
+		return ExitOK
+	}
+	if e, ok := errors.AsType[*exitError](err); ok {
+		return e.code
+	}
+	return ExitUsage
+}
+
+// exitError gives err an exit code. Its message is err's.
+type exitError struct {
+	code int
+	err  error
+}
+
+func (e *exitError) Error() string { return e.err.Error() }
+func (e *exitError) Unwrap() error { return e.err }
+
+func withCode(code int, err error) error {
+	if err == nil {
+		return nil
+	}
+	return &exitError{code, err}
+}
+
+// runCode is the exit code for an error from engine.Runner.Run. ctx is the
+// run's context, which a signal cancels.
+func runCode(ctx context.Context, err error) int {
+	switch {
+	case err == nil:
+		return ExitOK
+	case ctx.Err() != nil:
+		return ExitInterrupted
+	case errors.Is(err, engine.ErrLocked):
+		return ExitLocked
+	case errors.Is(err, engine.ErrNeedsPerson):
+		return ExitNeedsPerson
+	case errors.Is(err, engine.ErrNoPreviousRun), errors.Is(err, engine.ErrChanged):
+		return ExitUsage
+	}
+	return ExitFailed
+}
+
+// endResults names each exit code in the end event.
+var endResults = map[int]string{
+	ExitOK:          "ok",
+	ExitFailed:      "failed",
+	ExitUsage:       "usage",
+	ExitNeedsPerson: "needs-person",
+	ExitLocked:      "locked",
+	ExitInterrupted: "interrupted",
+}
+
+// endEvent is the last line --output json writes: how the command ended.
+type endEvent struct {
+	V        int    `json:"v"`
+	Event    string `json:"event"`
+	Result   string `json:"result"`
+	ExitCode int    `json:"exit_code"`
+	Error    string `json:"error,omitempty"`
+}
+
+func newEndEvent(err error) endEvent {
+	code := ExitCode(err)
+	e := endEvent{V: engine.EventVersion, Event: "end", Result: endResults[code], ExitCode: code}
+	if err != nil {
+		e.Error = err.Error()
+	}
+	return e
+}
+
+// writeJSON writes v as one line of JSON. Text that isn't valid UTF-8, such
+// as a command's error output, has its invalid bytes replaced rather than
+// losing the line.
+func writeJSON(w io.Writer, v any) {
+	line, err := json.Marshal(v, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
+	if err != nil {
+		return // events hold only strings, bools, ints and string maps
+	}
+	w.Write(append(line, '\n'))
+}

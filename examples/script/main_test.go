@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/TheLoomLabs/zoidberg/cli"
 )
 
 func greet(t *testing.T, stateDir string, args ...string) (string, error) {
@@ -62,5 +65,39 @@ func TestDocs(t *testing.T) {
 	root.SetArgs([]string{"docs", "--check", "DOCS.md"})
 	if err := root.ExecuteContext(t.Context()); err != nil {
 		t.Error(err)
+	}
+}
+
+// TestJSONRedactsSecrets runs with --output json and an upload script that
+// fails after printing the token: neither the events nor stderr show it.
+func TestJSONRedactsSecrets(t *testing.T) {
+	stepsDir = t.TempDir()
+	write, err := os.ReadFile("steps/write-greeting.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	failing := "#!/bin/sh\n[ \"$1\" = check ] && exit 1\necho \"upload refused for token $API_TOKEN\" >&2\nexit 1\n"
+	for name, body := range map[string]string{"write-greeting.sh": string(write), "upload.sh": failing} {
+		if err := os.WriteFile(filepath.Join(stepsDir, name), []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("TMPDIR", t.TempDir())
+	t.Setenv("GREET_TOKEN", "tok-123")
+
+	root := newTool()
+	var stdout, stderr bytes.Buffer
+	root.SetOut(&stdout)
+	root.SetErr(&stderr)
+	root.SetArgs([]string{"--state-dir", t.TempDir(), "--output", "json", "files", "greeting", "send", "--name", "ada"})
+	err = root.ExecuteContext(t.Context())
+	if code := cli.ExitCode(err); code != cli.ExitFailed {
+		t.Fatalf("exit code %d, want %d: %v", code, cli.ExitFailed, err)
+	}
+	if !strings.Contains(stdout.String(), `"result":"failed","error":"`) || !strings.Contains(stdout.String(), "upload refused for token [redacted]") {
+		t.Errorf("events lack the redacted error:\n%s", stdout.String())
+	}
+	if strings.Contains(stdout.String()+stderr.String(), "tok-123") {
+		t.Errorf("the token leaked:\nstdout:\n%s\nstderr:\n%s", stdout.String(), stderr.String())
 	}
 }
