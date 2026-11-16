@@ -72,7 +72,7 @@ func readRuns(base string, warn io.Writer) ([]*runInfo, error) {
 				return err
 			}
 			// One unreadable directory hides only its own runs.
-			fmt.Fprintf(warn, "warning: %v; its runs aren't listed\n", err)
+			warnUnreadable(warn, err)
 			if d != nil && d.IsDir() {
 				return fs.SkipDir
 			}
@@ -92,7 +92,7 @@ func readRuns(base string, warn io.Writer) ([]*runInfo, error) {
 		}
 		if err := readAudit(path, parts[:3], stateRunID(dir), byID, warn); err != nil {
 			// One unreadable file hides only its own runs.
-			fmt.Fprintf(warn, "warning: %v; its runs aren't listed\n", err)
+			warnUnreadable(warn, err)
 		}
 		return nil
 	})
@@ -105,6 +105,15 @@ func readRuns(base string, warn io.Writer) ([]*runInfo, error) {
 	}
 	slices.SortFunc(runs, func(a, b *runInfo) int { return b.Started.Compare(a.Started) })
 	return runs, nil
+}
+
+// warnUnreadable warns that the runs in a file or directory err couldn't
+// read aren't listed, writing its path under ~ as ~/... .
+func warnUnreadable(warn io.Writer, err error) {
+	if pe, ok := errors.AsType[*fs.PathError](err); ok {
+		pe.Path = homeRelative(pe.Path)
+	}
+	fmt.Fprintf(warn, "warning: %v; its runs aren't listed\n", err)
 }
 
 // stateRunID is the ID of the run the state file in dir holds, if any.

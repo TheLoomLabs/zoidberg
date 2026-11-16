@@ -408,7 +408,10 @@ func TestRunsUnreadable(t *testing.T) {
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("needs Unix permissions that apply to the test")
 	}
-	dir := t.TempDir()
+	// The state lives in the home directory, which warnings write as ~.
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	dir := filepath.Join(home, "state")
 	no := false
 	history(t, dir, &no, "s", "r", "ok")
 	history(t, dir, &no, "s", "r", "flaky", "--n", "2")
@@ -433,7 +436,8 @@ func TestRunsUnreadable(t *testing.T) {
 	if len(runs) != 1 || runs[0].Params["n"] != "3" {
 		t.Errorf("runs: %+v", runs)
 	}
-	for _, want := range []string{"open " + file + ": permission denied; its runs aren't listed\n", locked + ": permission denied; its runs aren't listed\n"} {
+	tilde := func(p string) string { return "~" + strings.TrimPrefix(p, home) }
+	for _, want := range []string{"warning: open " + tilde(file) + ": permission denied; its runs aren't listed\n", "warning: open " + tilde(locked) + ": permission denied; its runs aren't listed\n"} {
 		if !strings.Contains(errOut, want) {
 			t.Errorf("stderr lacks %q:\n%s", want, errOut)
 		}
