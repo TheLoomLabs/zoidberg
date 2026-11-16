@@ -339,7 +339,7 @@ func TestConfigShowTargets(t *testing.T) {
 	}
 	want := "region=eu\ntargets from " + cfg + ":\n" +
 		"  bad: count=two\n" +
-		"  nohost: \n" +
+		"  nohost\n" +
 		"  prod (asks before each run): dsn=keychain:tool/prod host=db.prod\n" +
 		"  staging (default): count=2 dsn=env:STAGING_DSN host=db.staging\n"
 	if out.String() != want {
@@ -357,6 +357,27 @@ func TestConfigShowTargets(t *testing.T) {
 	}
 	if out.String() != "region=eu\n" {
 		t.Errorf("config show without targets: %q", out.String())
+	}
+
+	// The default file, under the home directory.
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	if err := os.MkdirAll(filepath.Join(home, ".config", "tool"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".config", "tool", "targets.json"), []byte(`{"targets": {"prod": {}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	root = New("tool", systems...)
+	root.SetOut(&out)
+	root.SetArgs([]string{"s", "config", "show"})
+	if err := root.ExecuteContext(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if want := "region=eu\ntargets from ~/.config/tool/targets.json:\n  prod\n"; out.String() != want {
+		t.Errorf("config show:\n%s\nwant:\n%s", out.String(), want)
 	}
 }
 

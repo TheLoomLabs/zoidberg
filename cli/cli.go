@@ -482,7 +482,7 @@ func configCmd(g *globals, sys System) *cobra.Command {
 				return nil
 			}
 			// Secrets are references, so the whole target can be shown.
-			fmt.Fprintf(out, "targets from %s:\n", c.path)
+			fmt.Fprintf(out, "targets from %s:\n", homeRelative(c.path))
 			for _, name := range slices.Sorted(maps.Keys(c.Targets)) {
 				t := c.Targets[name]
 				var notes []string
@@ -496,7 +496,10 @@ func configCmd(g *globals, sys System) *cobra.Command {
 				if len(notes) > 0 {
 					label += " (" + strings.Join(notes, ", ") + ")"
 				}
-				fmt.Fprintf(out, "  %s: %s\n", label, t)
+				if values := t.String(); values != "" {
+					label += ": " + values
+				}
+				fmt.Fprintf(out, "  %s\n", label)
 			}
 			return nil
 		},

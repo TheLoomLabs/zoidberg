@@ -89,6 +89,19 @@ func configPath(tool, flag string) (path string, given bool, err error) {
 	return filepath.Join(home, ".config", tool, "targets.json"), false, nil
 }
 
+// homeRelative shows a path in the home directory as ~/..., which is
+// shorter and doesn't show the user name.
+func homeRelative(path string) string {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return path
+	}
+	if rel, ok := strings.CutPrefix(path, home+string(filepath.Separator)); ok {
+		return filepath.Join("~", rel)
+	}
+	return path
+}
+
 // loadConfig reads the targets file. A missing file is no targets, unless
 // it was named with --config.
 func loadConfig(g *globals) (*config, error) {
