@@ -3,6 +3,8 @@ package cli
 import (
 	"bytes"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -108,6 +110,26 @@ func TestTypedValuesReachBuild(t *testing.T) {
 	}
 	if strings.Join(a.validated, ",") != "CHG-9" {
 		t.Errorf("Validate saw %q", a.validated)
+	}
+}
+
+func TestIntSpellingsShareState(t *testing.T) {
+	dir := t.TempDir()
+	for _, n := range []string{"5", "05", "+5"} {
+		a := &typedAction{}
+		if _, _, err := execute(t.Context(), dir, a.systems(), strings.NewReader(""), "s", "r", "a", "--env", "dev", "--count", n); err != nil {
+			t.Fatal(err)
+		}
+		if a.built["count"] != "5" {
+			t.Errorf("--count %s: Build got %q, want 5", n, a.built["count"])
+		}
+	}
+	entries, err := os.ReadDir(filepath.Join(dir, "s", "r", "a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		t.Errorf("%d state directories, want 1", len(entries))
 	}
 }
 

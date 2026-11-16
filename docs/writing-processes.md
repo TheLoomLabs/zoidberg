@@ -293,7 +293,8 @@ set of parameter values. This is the first line the failed run wrote:
 `Build` runs, the cli checks every value, so a bad one never reaches a step:
 
 - `Required` parameters must be given and non-empty; the others take their `Default`.
-- `Type` is `cli.String` (any text, and the default), `cli.Int` (a whole number) or `cli.Bool`
+- `Type` is `cli.String` (any text, and the default), `cli.Int` (a whole number, which
+  `Build` gets in its plain form: `05` and `+5` arrive as `5`) or `cli.Bool`
   (a switch: `--force` turns it on, `--force=false` off).
 - `Choices`, if set, are the only values allowed, such as `[]string{"dev", "staging", "prod"}`.
 - `Validate`, if set, gets the value and returns an error saying what is wrong with it. It

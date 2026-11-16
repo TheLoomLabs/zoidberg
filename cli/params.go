@@ -15,7 +15,8 @@ const (
 	// String takes any text. It is the zero Type, so a Param without a
 	// Type works as it always has.
 	String Type = iota
-	// Int takes a whole number, such as 3 or -1.
+	// Int takes a whole number, such as 3 or -1. Build gets it in its plain
+	// form: 05 and +5 arrive as 5.
 	Int
 	// Bool is a switch: --name turns it on, --name=false off. It is never
 	// Required, and Build gets "true" or "false".
@@ -86,9 +87,13 @@ func (p Param) check(value string) (string, error) {
 		return value, nil
 	}
 	if p.Type == Int {
-		if _, err := strconv.Atoi(value); err != nil {
+		// One number has one spelling, so that 05, +5 and 5 share state
+		// and a lock.
+		n, err := strconv.Atoi(value)
+		if err != nil {
 			return "", fmt.Errorf("--%s: %q is not a whole number", p.Name, value)
 		}
+		value = strconv.Itoa(n)
 	}
 	if len(p.Choices) > 0 && !slices.Contains(p.Choices, value) {
 		return "", fmt.Errorf("--%s: %q is not one of %s", p.Name, value, strings.Join(p.Choices, ", "))
