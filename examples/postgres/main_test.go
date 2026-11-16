@@ -97,6 +97,19 @@ func TestTarget(t *testing.T) {
 		})
 	}
 
+	// Nobody can answer prod's question: the run stops at it, exit 3,
+	// without building the plan, so it resolves no secret and doesn't
+	// connect.
+	resolved := 0
+	counting := resolverFunc(func(ctx context.Context, ref string) (string, error) {
+		resolved++
+		return secrets.Resolve(ctx, ref)
+	})
+	out, connected, err := runWith(t, env, counting, &sqlexec.Fake{}, "--config", cfg, "--target", "prod", "postgres", "role", "create", "--name", "app", "--non-interactive")
+	if cli.ExitCode(err) != cli.ExitNeedsPerson || resolved != 0 || connected != nil {
+		t.Errorf("prod without a person: err %v, %d secrets resolved, connected %v\n%s", err, resolved, connected, out)
+	}
+
 	// A connection string as --dsn is refused before anything runs, and
 	// not shown.
 	out, dsn, err := runWith(t, env, secrets, &sqlexec.Fake{}, "postgres", "role", "create", "--name", "app", "--dsn", "postgres://u:s3cret@x/db")

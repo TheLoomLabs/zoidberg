@@ -132,8 +132,9 @@ func TestEventsAskWithoutInput(t *testing.T) {
 	}
 }
 
-// A gate without a Summary asks with the plan up to the next gate, whether
-// or not the run can ask.
+// A gate without a Summary asks with the plan up to the next gate. A run
+// that can't ask doesn't build the plan, since it runs checks, which may
+// resolve secrets and connect, for a question nobody can answer.
 func TestEventsGatePlan(t *testing.T) {
 	for _, in := range []io.Reader{nil, strings.NewReader("yes\n")} {
 		r := runner(t,
@@ -148,6 +149,9 @@ func TestEventsGatePlan(t *testing.T) {
 		r.Run(t.Context(), &Env{In: in, Prompt: &prompt, Events: collect(&events)})
 		want := Event{V: 1, Event: "ask", Step: "go", Kind: "gate",
 			Text: "would-apply change\nwould-skip  done\nwould-ask   by-hand"}
+		if in == nil {
+			want.Text = ""
+		}
 		if len(events) < 3 || !reflect.DeepEqual(events[2], want) {
 			t.Errorf("in %v: events %+v, want third %+v", in, events, want)
 		}

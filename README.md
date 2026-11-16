@@ -661,16 +661,17 @@ that work:
   terminal, so a cron job never hangs on a question.
 - **`--output json`.** stdout carries one JSON object per line and nothing else. Everything a
   person reads (the steps' own output, questions, the error) goes to stderr. Here, after a
-  publish, a run with nobody to ask stops at the demo's confirmation; its `ask` event carries
-  the plan the confirmation would show (built first, since `go run` exits 1 whatever
-  the tool's exit code):
+  publish, a run with nobody to ask stops at the demo's confirmation. It stops before
+  building the plan the confirmation would show, since that runs the following steps'
+  checks, which may resolve secrets and connect, for a question nobody can answer. (The
+  demo is built first, since `go run` exits 1 whatever the tool's exit code.)
 
   ```console
   $ go build -o demo ./examples/demo
   $ ./demo notes site unpublish --output json 2>/dev/null </dev/null; echo "exit $?"
-  {"v":1,"event":"start","run_id":"1e6fbac4-e293-416d-9980-556154ba0645","process":"924008f5399bc9cd"}
+  {"v":1,"event":"start","run_id":"21b646f3-f095-4dfd-912a-1b08aca341cb","process":"924008f5399bc9cd"}
   {"v":1,"event":"step-start","step":"confirm"}
-  {"v":1,"event":"ask","step":"confirm","kind":"gate","text":"would-ask   tell-readers\nwould-apply unpublish\nwould-apply delete-dir"}
+  {"v":1,"event":"ask","step":"confirm","kind":"gate"}
   {"v":1,"event":"step","step":"confirm","result":"failed","error":"a gate needs confirmation, but this run can't ask (input is not a terminal, or --non-interactive); rerun with --yes to pass gates"}
   {"v":1,"event":"end","result":"needs-person","exit_code":3,"error":"step \"confirm\": ask: a gate needs confirmation, but this run can't ask (input is not a terminal, or --non-interactive); rerun with --yes to pass gates"}
   exit 3
@@ -680,9 +681,9 @@ that work:
 
   | Event | Fields | When |
   |---|---|---|
-  | `start` | `run_id`, `process` (the steps' fingerprint), `dry_run`, `resume`, `params` | The run began. |
+  | `start` | `run_id`, `process` (the steps' fingerprint), `dry_run`, `resume`, `params`, `target` | The run began. |
   | `step-start` | `step` | A step is about to be checked. Steps a resumed run skips have none. |
-  | `ask` | `step`, `kind` (`manual` or `gate`), `text` | A step needs the operator's answer: before the question, or when the run can't ask. `text` is the instruction or summary; for a gate without a summary, the plan of the steps up to the next gate, as above. |
+  | `ask` | `step`, `kind` (`manual` or `gate`), `text` | A step needs the operator's answer: before the question, or when the run can't ask. `text` is the instruction or summary; for a gate without a summary, the plan of the steps up to the next gate, when the run can ask. |
   | `step` | `step`, `result`, `error`, `text` | A step's result, the same words the text output uses. `error` when it failed; `text` for a dry run's `would-ask`. |
   | `end` | `result`, `exit_code`, `error` | Always the last line, unless the command line couldn't be parsed. `result` is `ok`, `failed`, `usage`, `needs-person`, `locked`, `hangup`, `interrupted` or `terminated`, matching the exit code. |
 

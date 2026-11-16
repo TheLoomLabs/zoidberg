@@ -46,7 +46,9 @@
 //
 // result is one of ok, failed, usage, needs-person, locked, hangup,
 // interrupted and terminated, matching the exit code. An ask event for a
-// gate without a Summary carries the plan of the steps up to the next gate.
+// gate without a Summary carries the plan of the steps up to the next gate,
+// when the run can ask: one that can't fails before building the plan,
+// whose checks may resolve secrets and connect.
 // Errors are the same text, with the same redaction, as the text output
 // shows.
 //

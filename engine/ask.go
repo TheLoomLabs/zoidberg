@@ -45,7 +45,9 @@ func (m *Manual) question() (string, bool) { return m.Instruction, false }
 // Gate asks the operator to confirm before the run goes on, so a run that
 // changes something important is never one keystroke away. It shows Summary,
 // or when that is empty, the plan of the steps up to the next gate: each
-// one's Check, as --dry-run shows it. Any answer but yes stops the run as a
+// one's Check, as --dry-run shows it. A run that can't ask fails at the gate
+// without building the plan, so no check runs for a question nobody can
+// answer. Any answer but yes stops the run as a
 // failure. Env.Yes passes every gate without asking.
 type Gate struct {
 	StepName string
@@ -170,13 +172,17 @@ func ask(ctx context.Context, env *Env, prompt io.Writer, in *answers, q questio
 		return rec, nil
 	}
 	kind := "manual"
-	if gate {
-		kind = "gate"
+	// The plan runs the following steps' checks, which may resolve secrets
+	// and connect: only for a question someone can answer.
+	if gate && in != nil {
 		if g, ok := q.(*Gate); ok && g.Plan && text != "" {
 			text += "\n\n" + plan(ctx, env, rest)
 		} else if text == "" {
 			text = plan(ctx, env, rest)
 		}
+	}
+	if gate {
+		kind = "gate"
 	}
 	// Before the check for input, so a script that runs without one still
 	// learns what the step needed.
