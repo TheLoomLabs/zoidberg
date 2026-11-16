@@ -157,7 +157,10 @@ type Param struct {
 	// its own run, with its own state, lock and --resume. Runs whose values
 	// differ only in SameRun parameters are one run: they share all three,
 	// and a resume uses the value it is given. Build, the audit log, --help
-	// and docs still get the value.
+	// and docs still get the value. Never mark a parameter that changes
+	// what the run touches, such as a path, host or name: runs that touch
+	// different things would share state, and a resume could skip a step
+	// that was only done for the other one.
 	SameRun bool
 }
 

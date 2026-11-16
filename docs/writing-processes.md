@@ -371,9 +371,12 @@ values of `Int` and `Bool` parameters.
   of 1.4.0 with 10 minutes of notice is still the deploy of 1.4.0. Runs that differ only in
   `SameRun` parameters are one run, so they share state and the lock, and
   `--resume --notice 10` continues a run started with `--notice 5`, using 10 from then on.
-  `Build`, the audit log, `--help` and `docs` still get the value. Leave `SameRun` off a
-  parameter that names what the run changes, such as the version: two deploys of different
-  versions are different runs.
+  `Build`, the audit log, `--help` and `docs` still get the value.
+
+  **Never mark a parameter that changes what the run touches**, such as a version, path, host
+  or name. Two deploys of different versions are different runs; with `SameRun` on
+  `--version` they would share one state, so a resume could skip steps that were done for
+  the other version, and the cli can't tell. Mark only values that adjust how the run goes.
 
 ## Passing data between steps
 
