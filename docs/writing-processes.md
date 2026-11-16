@@ -43,6 +43,9 @@ type Step interface {
 }
 ```
 
+This is the interface as package `engine` declares it; in your own package, `Env` is
+`engine.Env`, as in the build step below.
+
 For each step, the run calls `Check`. If it reports done, the step is skipped; otherwise the
 run calls `Apply`. That one rule is what makes a process safe to run again, and it only holds
 if every step keeps this contract:

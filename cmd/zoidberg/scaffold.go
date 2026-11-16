@@ -8,6 +8,7 @@ import (
 	"go/format"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -75,6 +76,22 @@ func checkAction(a action) error {
 // packages. A path that only starts with one, such as tool/ops, works.
 var reservedModules = map[string]bool{"all": true, "cmd": true, "main": true, "std": true, "tool": true, "work": true}
 
+// stdPackages returns the standard library's import paths, from go list std:
+// the go command that will build the project is the source of truth, so a
+// package a newer Go adds is covered too. Without a go command the check is
+// skipped; the project can't be built then anyway. Tests replace it.
+var stdPackages = func() (map[string]bool, error) {
+	out, err := exec.Command("go", "list", "std").Output()
+	if err != nil {
+		return nil, err
+	}
+	std := map[string]bool{}
+	for line := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
+		std[line] = true
+	}
+	return std, nil
+}
+
 // project is what init needs to know about a new tool.
 type project struct {
 	Tool, Module string
@@ -97,6 +114,13 @@ func initProject(dir string, p project) error {
 	}
 	if reservedModules[p.Module] {
 		return fmt.Errorf("module path %q is a name the go command reserves (see go help packages), so go build and go test would refuse it; give a module path, such as --module example.com/%s", p.Module, p.Tool)
+	}
+	if first, _, _ := strings.Cut(p.Module, "/"); !strings.Contains(first, ".") {
+		// The go command looks for a path without a dot in the standard
+		// library too, so a module named log finds two packages log.
+		if std, err := stdPackages(); err == nil && std[p.Module] {
+			return fmt.Errorf("module path %q is a standard library package, so go build would find two packages %s and refuse both; give a module path, such as --module example.com/%s", p.Module, p.Module, p.Tool)
+		}
 	}
 	if p.Replace != "" {
 		abs, err := filepath.Abs(p.Replace)

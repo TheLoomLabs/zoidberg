@@ -125,6 +125,8 @@ func TestInitRefuses(t *testing.T) {
 		{"empty module", filepath.Join(t.TempDir(), "x"), "ops", "", `module path ""`},
 		{"reserved module", filepath.Join(t.TempDir(), "x"), "tool", "tool", `module path "tool" is a name the go command reserves`},
 		{"reserved module, other tool", filepath.Join(t.TempDir(), "x"), "ops", "std", "--module example.com/ops"},
+		{"std package", filepath.Join(t.TempDir(), "x"), "log", "log", `module path "log" is a standard library package`},
+		{"std package path", filepath.Join(t.TempDir(), "x"), "ops", "net/http", "--module example.com/ops"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -429,9 +431,48 @@ func TestReservedModulesMatchGo(t *testing.T) {
 			t.Errorf("module %q works with go test; it needn't be refused", name)
 		}
 	}
+	// A module named after a standard library package finds two of it.
+	if err := try("log"); err == nil {
+		t.Error(`module "log" works with go test; init needn't refuse std package names`)
+	}
 	for _, name := range []string{"ops", "tool/ops"} {
 		if err := try(name); err != nil {
 			t.Errorf("module %q: %v", name, err)
 		}
+	}
+}
+
+// stdPackages asks the go command, so it knows a package as soon as the
+// toolchain has it.
+func TestStdPackages(t *testing.T) {
+	std, err := stdPackages()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"log", "time", "net/http", "iter"} {
+		if !std[path] {
+			t.Errorf("%s is missing", path)
+		}
+	}
+	if std["ops"] || std["example.com/log"] {
+		t.Error("a non-std path is listed")
+	}
+}
+
+// A module path with a dot in its first element is never std, so init
+// doesn't even ask the go command.
+func TestStdCheckOnlyForDotless(t *testing.T) {
+	asked := 0
+	old := stdPackages
+	stdPackages = func() (map[string]bool, error) { asked++; return map[string]bool{"log": true}, nil }
+	t.Cleanup(func() { stdPackages = old })
+	if err := initProject(filepath.Join(t.TempDir(), "x"), project{Tool: "log", Module: "example.com/log"}); err != nil {
+		t.Fatal(err)
+	}
+	if asked != 0 {
+		t.Errorf("asked the go command %d times for a dotted path", asked)
+	}
+	if err := initProject(filepath.Join(t.TempDir(), "y"), project{Tool: "log", Module: "log"}); err == nil || asked != 1 {
+		t.Errorf("err = %v, asked %d", err, asked)
 	}
 }

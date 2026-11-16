@@ -210,9 +210,10 @@ $ cd ops
 $ go mod tidy
 ```
 
-The module path defaults to the tool's name. A few names mean something else to the go
-command (`all`, `cmd`, `main`, `std`, `tool` and `work`), so `init` refuses them as a module
-path; give a path with `--module` instead:
+The module path defaults to the tool's name. Some names can't be one: those that mean
+something else to the go command (`all`, `cmd`, `main`, `std`, `tool` and `work`), and those
+of standard library packages, such as `log` or `time`, which `init` asks the go command for.
+`init` refuses them; give a path with `--module` instead:
 
 ```console
 $ zoidberg init tool --replace ./zoidberg
@@ -221,6 +222,8 @@ $ zoidberg init tool --module example.com/tool --replace ./zoidberg
 created tool
 next: cd tool && go mod tidy
 then add an action: zoidberg new <system> <resource> <action>
+$ zoidberg init log --replace ./zoidberg
+Error: module path "log" is a standard library package, so go build would find two packages log and refuse both; give a module path, such as --module example.com/log
 ```
 
 Add an action. Each action gets its own file with a stub whose one step fails until you
@@ -330,6 +333,9 @@ type Step interface {
 	Apply(ctx context.Context, env *Env) error
 }
 ```
+
+This is the interface as package `engine` declares it; in your own package, `Env` is
+`engine.Env`.
 
 Tests can set a `shell.Step`'s `Exec` field to `&shell.Fake{}` to record commands instead
 of running them.
