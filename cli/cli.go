@@ -102,6 +102,11 @@
 // Every system also gets a built-in `config show` that prints its Config
 // and the targets.
 //
+// `<tool> runs` lists recent runs from the audit logs, newest first, with
+// filters for the action, target and result, and `<tool> runs show RUN`
+// shows one run's steps and, when it can be continued, the command that
+// resumes it. Both take --output json.
+//
 // `<tool> docs` prints Markdown documentation for the whole tool: every
 // action's command line, parameters and steps. `<tool> docs --check FILE`
 // fails when FILE differs from it, so a test can keep committed docs current.
@@ -226,8 +231,9 @@ func New(tool string, systems ...System) *cobra.Command {
 	g.target = root.PersistentFlags().String("target", "",
 		"the target to run against, from the targets file (default: its default target, if any)")
 
-	sysNames := names(tool, "help", "completion", "docs") // cobra adds help and completion
+	sysNames := names(tool, "help", "completion", "docs", "runs") // cobra adds help and completion
 	root.AddCommand(docsCmd(tool, systems))
+	root.AddCommand(runsCmd(g))
 	for _, sys := range systems {
 		sysNames.add(sys.Name)
 		sysCmd := group(sys.Name, sys.Short)

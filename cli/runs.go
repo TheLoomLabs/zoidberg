@@ -1,0 +1,377 @@
+package cli
+
+import (
+	"bufio"
+	"bytes"
+	"cmp"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"encoding/json/v2"
+
+	"github.com/spf13/cobra"
+)
+
+// auditLine is one line of an action's audit log (see engine): a step's
+// result, or the start or end of one invocation of a run.
+type auditLine struct {
+	Time   time.Time         `json:"time"`
+	RunID  string            `json:"run_id"`
+	Step   string            `json:"step,omitempty"`
+	Result string            `json:"result,omitempty"`
+	Error  string            `json:"error,omitempty"`
+	Params map[string]string `json:"params,omitempty"`
+	Target string            `json:"target,omitempty"`
+	Run    string            `json:"run,omitempty"`
+	Resume bool              `json:"resume,omitzero"`
+	User   string            `json:"user,omitempty"`
+	Yes    bool              `json:"yes,omitzero"`
+}
+
+// runInfo is one run, from its lines in the audit log: a first run and
+// the resumes that continued it, which keep its ID.
+type runInfo struct {
+	ID         string            `json:"run_id"`
+	Action     string            `json:"action"`
+	Target     string            `json:"target,omitempty"`
+	Params     map[string]string `json:"params,omitempty"`
+	Started    time.Time         `json:"started"`
+	Ended      time.Time         `json:"ended"`
+	User       string            `json:"user,omitempty"`
+	Result     string            `json:"result,omitempty"`
+	FailedStep string            `json:"failed_step,omitempty"`
+	Error      string            `json:"error,omitempty"`
+	// Resumable is set when the run is the one its state file holds and it
+	// didn't finish, so --resume continues it.
+	Resumable bool        `json:"resumable,omitzero"`
+	Lines     []auditLine `json:"lines,omitempty"`
+	path      []string
+	hasStart  bool
+}
+
+// readRuns reads every audit log under base. A line that isn't an audit
+// record is skipped with a warning on warn.
+func readRuns(base string, warn io.Writer) ([]*runInfo, error) {
+	byID := map[string]*runInfo{}
+	err := filepath.WalkDir(base, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) && path == base {
+				return fs.SkipAll // no runs yet
+			}
+			return err
+		}
+		if d.IsDir() || d.Name() != "audit.jsonl" {
+			return nil
+		}
+		dir := filepath.Dir(path)
+		rel, err := filepath.Rel(base, dir)
+		if err != nil {
+			return err
+		}
+		parts := strings.Split(filepath.ToSlash(rel), "/")
+		if len(parts) < 3 {
+			return nil // not an action's directory
+		}
+		return readAudit(path, parts[:3], stateRunID(dir), byID, warn)
+	})
+	if err != nil {
+		return nil, err
+	}
+	runs := slices.Collect(maps.Values(byID))
+	for _, r := range runs {
+		r.finish()
+	}
+	slices.SortFunc(runs, func(a, b *runInfo) int { return b.Started.Compare(a.Started) })
+	return runs, nil
+}
+
+// stateRunID is the ID of the run the state file in dir holds, if any.
+func stateRunID(dir string) string {
+	data, err := os.ReadFile(filepath.Join(dir, "state.json"))
+	if err != nil {
+		return ""
+	}
+	var st struct {
+		RunID string `json:"run_id"`
+	}
+	if json.Unmarshal(data, &st) != nil {
+		return ""
+	}
+	return st.RunID
+}
+
+func readAudit(path string, action []string, current string, byID map[string]*runInfo, warn io.Writer) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	r := bufio.NewReader(f)
+	for n := 1; ; n++ {
+		data, err := r.ReadBytes('\n') // no limit on a line's length
+		if len(bytes.TrimSpace(data)) > 0 {
+			var line auditLine
+			if jerr := json.Unmarshal(data, &line); jerr != nil || line.RunID == "" || line.Time.IsZero() {
+				fmt.Fprintf(warn, "warning: %s:%d: skipped a line that isn't an audit record\n", homeRelative(path), n)
+			} else {
+				run := byID[line.RunID]
+				if run == nil {
+					run = &runInfo{ID: line.RunID, Action: strings.Join(action, " "), path: action}
+					byID[line.RunID] = run
+				}
+				run.Resumable = line.RunID == current
+				run.Lines = append(run.Lines, line)
+			}
+		}
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
+}
+
+// finish works out the run's summary from its lines.
+func (r *runInfo) finish() {
+	slices.SortStableFunc(r.Lines, func(a, b auditLine) int { return a.Time.Compare(b.Time) })
+	r.Started, r.Ended = r.Lines[0].Time, r.Lines[len(r.Lines)-1].Time
+	ended := false // the last invocation has an end line
+	failed := false
+	for _, l := range r.Lines {
+		r.Target = cmp.Or(l.Target, r.Target)
+		if l.Params != nil {
+			r.Params = l.Params
+		}
+		switch {
+		case l.Run == "start":
+			if !r.hasStart {
+				r.User = l.User
+			}
+			r.hasStart, ended = true, false
+		case l.Run == "end":
+			ended, r.Result = true, l.Result
+		case l.Result == "failed" || l.Result == "refused":
+			failed, r.FailedStep, r.Error = true, l.Step, l.Error
+		}
+	}
+	switch {
+	case ended:
+	case r.hasStart:
+		// Still running, or stopped without a chance to write its end.
+		r.Result = "unfinished"
+	case failed:
+		r.Result = "failed" // a run from before the end lines
+	}
+	if r.Result == "ok" {
+		r.FailedStep, r.Error = "", ""
+	}
+	r.Resumable = r.Resumable && r.Result != "ok" && r.Result != ""
+}
+
+func runsCmd(g *globals) *cobra.Command {
+	var action, target, result, output string
+	var limit int
+	cmd := &cobra.Command{
+		Use:   "runs",
+		Short: "List recent runs, newest first",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			runs, err := loadRuns(g, output, cmd.ErrOrStderr())
+			if err != nil {
+				return err
+			}
+			var shown []*runInfo
+			for _, r := range runs {
+				if (action == "" || r.Action == action || strings.HasPrefix(r.Action, action+" ")) &&
+					(target == "" || r.Target == target) && (result == "" || r.Result == result) {
+					shown = append(shown, r)
+				}
+				if limit > 0 && len(shown) == limit {
+					break
+				}
+			}
+			out := cmd.OutOrStdout()
+			if output == "json" {
+				for _, r := range shown {
+					s := *r
+					s.Lines = nil
+					writeJSON(out, &s)
+				}
+				return nil
+			}
+			if len(shown) == 0 {
+				fmt.Fprintln(out, "no runs")
+				return nil
+			}
+			w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+			fmt.Fprintln(w, "STARTED\tACTION\tTARGET\tRESULT\tUSER\tRUN\tVALUES")
+			for _, r := range shown {
+				res := r.Result
+				if r.FailedStep != "" {
+					res += " at " + r.FailedStep
+				}
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", r.Started.Local().Format(time.DateTime), r.Action,
+					dash(r.Target), dash(res), dash(r.User), r.ID[:min(8, len(r.ID))], Values(r.Params))
+			}
+			return w.Flush()
+		},
+	}
+	f := cmd.Flags()
+	f.StringVar(&action, "action", "", `only runs of this action, such as "site release deploy", or of all actions under "site release"`)
+	f.StringVar(&target, "target", "", "only runs against this target")
+	f.StringVar(&result, "result", "", "only runs with this result: ok, failed or unfinished")
+	f.IntVar(&limit, "limit", 20, "show at most this many runs; 0 shows all")
+	f.StringVar(&output, "output", "text", "text, or json for one JSON object per run")
+	cmd.AddCommand(runShowCmd(g))
+	return cmd
+}
+
+func runShowCmd(g *globals) *cobra.Command {
+	var output string
+	cmd := &cobra.Command{
+		Use:   "show <run>",
+		Short: "Show one run's steps; <run> is its ID or the start of it",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			runs, err := loadRuns(g, output, cmd.ErrOrStderr())
+			if err != nil {
+				return err
+			}
+			var match []*runInfo
+			for _, r := range runs {
+				if strings.HasPrefix(r.ID, args[0]) {
+					match = append(match, r)
+				}
+			}
+			switch {
+			case len(match) == 0:
+				return withCode(ExitUsage, fmt.Errorf("no run %q", args[0]))
+			case len(match) > 1:
+				return withCode(ExitUsage, fmt.Errorf("%q is the start of %d runs' IDs; give more of it", args[0], len(match)))
+			}
+			r := match[0]
+			out := cmd.OutOrStdout()
+			if output == "json" {
+				writeJSON(out, r)
+				return nil
+			}
+			w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+			fmt.Fprintf(w, "run\t%s\n", r.ID)
+			fmt.Fprintf(w, "action\t%s\n", r.Action)
+			if r.Target != "" {
+				fmt.Fprintf(w, "target\t%s\n", r.Target)
+			}
+			if len(r.Params) > 0 {
+				fmt.Fprintf(w, "values\t%s\n", Values(r.Params))
+			}
+			started := r.Started.Local().Format(time.DateTime)
+			if r.User != "" {
+				started += " by " + r.User
+			}
+			fmt.Fprintf(w, "started\t%s\n", started)
+			res := dash(r.Result)
+			if r.FailedStep != "" {
+				res += " at " + r.FailedStep
+			}
+			fmt.Fprintf(w, "result\t%s\n", res)
+			w.Flush()
+			fmt.Fprintln(out, "steps:")
+			for _, l := range r.Lines {
+				at := l.Time.Local().Format(time.TimeOnly)
+				switch {
+				case l.Run == "start" && l.Resume:
+					fmt.Fprintf(out, "  %s  %-11s by %s\n", at, "resumed", dash(l.User))
+				case l.Run == "start":
+					fmt.Fprintf(out, "  %s  %-11s by %s\n", at, "started", dash(l.User))
+				case l.Run == "end":
+					fmt.Fprintf(out, "  %s  %-11s %s\n", at, "ended", l.Result)
+				default:
+					line := fmt.Sprintf("  %s  %-11s %s", at, l.Result, l.Step)
+					switch {
+					case l.Yes:
+						line += " (--yes, " + l.User + ")"
+					case l.User != "":
+						line += " (" + l.User + ")"
+					}
+					if l.Error != "" {
+						line += ": " + l.Error
+					}
+					fmt.Fprintln(out, line)
+				}
+			}
+			if r.Resumable {
+				fmt.Fprintf(out, "continue it with: %s\n", resumeCommand(g, r))
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&output, "output", "text", "text, or json for the run as one JSON object")
+	return cmd
+}
+
+// loadRuns reads the runs in the state directory.
+func loadRuns(g *globals, output string, warn io.Writer) ([]*runInfo, error) {
+	if output != "text" && output != "json" {
+		return nil, withCode(ExitUsage, fmt.Errorf("--output must be text or json, not %q", output))
+	}
+	base, err := defaultStateDir(g.tool, *g.stateDir)
+	if err != nil {
+		return nil, withCode(ExitUsage, err)
+	}
+	return readRuns(base, warn)
+}
+
+// resumeCommand is the command line that continues r: its target, and a
+// flag for each value the target doesn't set, which it refuses as a flag.
+func resumeCommand(g *globals, r *runInfo) string {
+	args := []string{g.tool}
+	if *g.stateDir != "" {
+		args = append(args, "--state-dir", *g.stateDir)
+	}
+	var tgt *target
+	if r.Target != "" {
+		args = append(args, "--target", r.Target)
+		if c, err := loadConfig(g); err == nil {
+			tgt = c.Targets[r.Target]
+		}
+	}
+	args = append(args, r.path...)
+	for _, k := range slices.Sorted(maps.Keys(r.Params)) {
+		if _, ok := tgt.value(k); !ok {
+			args = append(args, "--"+k, r.Params[k])
+		}
+	}
+	args = append(args, "--resume")
+	for i, a := range args {
+		args[i] = shellQuote(a)
+	}
+	return strings.Join(args, " ")
+}
+
+var plainWord = regexp.MustCompile(`^[A-Za-z0-9_./:@%+=,-]+$`)
+
+// shellQuote quotes s for a POSIX shell when it needs it.
+func shellQuote(s string) string {
+	if plainWord.MatchString(s) {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+func dash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
+}
