@@ -64,24 +64,24 @@ func TestDeploy(t *testing.T) {
 
 	// Again: the gate still asks, and every other step is done.
 	out, err = deploy(t, state, "yes\n", "--version", "1.4.0")
-	want := "skipped     check-input\nskipped     releases-dir\nskipped     build\nskipped     upload\n"
+	want := "skipped     releases-dir\nskipped     build\nskipped     upload\n"
 	if err != nil || !strings.Contains(out, want) || !strings.Contains(out, "skipped     announce\nskipped     make-current\n") {
 		t.Errorf("second run: %v\n%s", err, out)
 	}
 }
 
-// A bad version fails check-input, the first step, so nothing changes,
-// and docs still lists every step because Build rejects nothing.
+// A bad version stops the run before Build, with exit code 2, so nothing
+// changes, in a dry run too.
 func TestBadVersion(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("TMPDIR", tmp)
 	for _, args := range [][]string{{"--version", "../1.4"}, {"--version", "../1.4", "--dry-run"}} {
 		out, err := deploy(t, t.TempDir(), "", args...)
-		if code := cli.ExitCode(err); code != cli.ExitFailed || !strings.Contains(err.Error(), `step "check-input": check: version "../1.4": use digits and dots`) {
+		if code := cli.ExitCode(err); code != cli.ExitUsage || err.Error() != `--version: "../1.4": use digits and dots, such as 1.4.0` {
 			t.Errorf("%v: exit %d, err = %v\n%s", args, code, err, out)
 		}
 		if strings.Contains(out, "releases-dir") {
-			t.Errorf("%v: a step after check-input ran:\n%s", args, out)
+			t.Errorf("%v: a step ran:\n%s", args, out)
 		}
 	}
 	if entries, _ := os.ReadDir(tmp); len(entries) != 0 {

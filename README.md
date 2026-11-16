@@ -479,7 +479,7 @@ current:
 &engine.Gate{StepName: "go-live"},
 &engine.Manual{
 	StepName:    "announce",
-	Instruction: "Post in #releases that " + version + " goes live in five minutes.",
+	Instruction: "Post in #releases that " + version + " goes live in " + v["notice"] + " minutes.",
 	// A release that is already current was announced.
 	Done: func(context.Context, *engine.Env) (bool, error) {
 		return pointsAt(current, dir)
@@ -516,13 +516,17 @@ var tenantAdd = cli.Action{
 	Name:  "add",
 	Short: "Create a tenant's data directory",
 	Params: []cli.Param{
-		{Name: "name", Usage: "tenant name", Required: true},
+		{Name: "name", Usage: "tenant name", Required: true, Validate: func(n string) error {
+			if n == "." || n == ".." || strings.Contains(n, "/") {
+				return fmt.Errorf("%q is not a tenant name: it would leave the root", n)
+			}
+			return nil
+		}},
 		{Name: "root", Usage: "directory that holds tenants", Default: "/srv/app/tenants"},
+		{Name: "quota", Usage: "disk quota in GiB", Type: cli.Int, Default: "10"},
+		{Name: "tier", Usage: "service tier", Choices: []string{"free", "pro"}, Default: "free"},
 	},
 	Build: func(v cli.Values) ([]engine.Step, error) {
-		if n := v["name"]; n == "." || n == ".." || strings.Contains(n, "/") {
-			return nil, fmt.Errorf("invalid tenant name %q", n)
-		}
 		dir := filepath.Join(v["root"], v["name"])
 		return []engine.Step{
 			&shell.Step{
@@ -535,8 +539,15 @@ var tenantAdd = cli.Action{
 }
 ```
 
-A missing required parameter, or an error from `Build`, stops the run before any step is
-checked. Every run prints the values it uses (`with name=acme root=/srv/app/tenants`), and
+Before `Build` runs, the cli checks every value: a missing required one, a value that isn't
+its `Type` (`cli.Int`, `cli.Bool`; the default is any text), one that isn't among its
+`Choices`, or one its `Validate` function refuses. A bad value stops the run with a message
+naming the flag and exit code 2, before any step is checked, such as
+`--name: "../etc" is not a tenant name: it would leave the root`. `--help` and `docs` show
+each parameter's type, choices and default.
+
+`Build` still gets every value as a string; `v.Int("quota")` and `v.Bool(name)` convert them.
+An error from `Build` also stops the run. Every run prints the values it uses (`with name=acme root=/srv/app/tenants`), and
 each set of values has its own state, lock and `--resume`: runs for two tenants can go at
 the same time, and resuming one doesn't touch the other. The values are recorded in every
 audit line and end up in shell history, so don't pass secrets as parameters.

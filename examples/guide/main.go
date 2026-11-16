@@ -53,17 +53,17 @@ func deployAction(root string) cli.Action {
 		Short:   "Build a release, upload it and make it current",
 		Version: "1",
 		Params: []cli.Param{
-			{Name: "version", Usage: "the release, such as 1.4.0", Required: true},
+			{Name: "version", Usage: "the release, such as 1.4.0", Required: true, Validate: checkVersion},
+			{Name: "notice", Usage: "minutes of notice the announcement gives", Type: cli.Int, Default: "5"},
 		},
-		// Build only puts the steps together. It rejects nothing: docs calls
-		// it with placeholder values to list the steps. check-input checks
-		// the values instead, before any step changes anything.
+		// Build only puts the steps together. The cli has checked the values
+		// already, but docs calls Build with placeholders, so Build rejects
+		// nothing.
 		Build: func(v cli.Values) ([]engine.Step, error) {
 			version := v["version"]
 			releases := filepath.Join(root, "releases")
 			dir, current := filepath.Join(releases, version), filepath.Join(root, "current")
 			return []engine.Step{
-				&checkInput{version: version},
 				&shell.Step{
 					StepName:  "releases-dir",
 					CheckArgv: []string{"test", "-d", releases},
@@ -78,7 +78,7 @@ func deployAction(root string) cli.Action {
 				&engine.Gate{StepName: "go-live"},
 				&engine.Manual{
 					StepName:    "announce",
-					Instruction: "Post in #releases that " + version + " goes live in five minutes.",
+					Instruction: "Post in #releases that " + version + " goes live in " + v["notice"] + " minutes.",
 					// A release that is already current was announced.
 					Done: func(context.Context, *engine.Env) (bool, error) {
 						return pointsAt(current, dir)

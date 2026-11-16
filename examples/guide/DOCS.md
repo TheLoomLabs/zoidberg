@@ -25,16 +25,16 @@ guide site release deploy --version <version>
 | Flag | Type | Required | Default | Description |
 |---|---|---|---|---|
 | `--version` | string | yes |  | the release, such as 1.4.0 |
+| `--notice` | int | no | `5` | minutes of notice the announcement gives |
 
 Steps, as built for the command above:
 
-1. `check-input`
-2. `releases-dir`
-3. `build`
-4. `upload`
-5. `go-live`, a confirmation: the run asks before going on, after showing the plan of the steps up to the next confirmation.
-6. `announce`, by hand: the run waits for the operator to confirm it is done.
+1. `releases-dir`
+2. `build`
+3. `upload`
+4. `go-live`, a confirmation: the run asks before going on, after showing the plan of the steps up to the next confirmation.
+5. `announce`, by hand: the run waits for the operator to confirm it is done.
 
-   Post in #releases that <version> goes live in five minutes.
+   Post in #releases that <version> goes live in 5 minutes.
 
-7. `make-current`
+6. `make-current`

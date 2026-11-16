@@ -15,21 +15,14 @@ import (
 // versionPattern is what a release version looks like.
 var versionPattern = regexp.MustCompile(`^[0-9]+(\.[0-9]+)*$`)
 
-// checkInput fails the run when a parameter is wrong, before any step
-// changes anything, dry runs included.
-type checkInput struct{ version string }
-
-func (s *checkInput) Name() string { return "check-input" }
-
-func (s *checkInput) Check(context.Context, *engine.Env) (bool, error) {
-	if !versionPattern.MatchString(s.version) {
-		return false, fmt.Errorf("version %q: use digits and dots, such as 1.4.0", s.version)
+// checkVersion accepts digits and dots, such as 1.4.0: the version becomes
+// part of a path.
+func checkVersion(version string) error {
+	if !versionPattern.MatchString(version) {
+		return fmt.Errorf("%q: use digits and dots, such as 1.4.0", version)
 	}
-	return true, nil
+	return nil
 }
-
-// Apply is never reached: Check either says done or fails.
-func (s *checkInput) Apply(context.Context, *engine.Env) error { return nil }
 
 // buildStep writes the release into dir and outputs dir as "dir".
 type buildStep struct{ dir, version string }

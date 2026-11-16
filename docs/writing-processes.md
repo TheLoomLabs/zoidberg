@@ -127,17 +127,17 @@ func deployAction(root string) cli.Action {
 		Short:   "Build a release, upload it and make it current",
 		Version: "1",
 		Params: []cli.Param{
-			{Name: "version", Usage: "the release, such as 1.4.0", Required: true},
+			{Name: "version", Usage: "the release, such as 1.4.0", Required: true, Validate: checkVersion},
+			{Name: "notice", Usage: "minutes of notice the announcement gives", Type: cli.Int, Default: "5"},
 		},
-		// Build only puts the steps together. It rejects nothing: docs calls
-		// it with placeholder values to list the steps. check-input checks
-		// the values instead, before any step changes anything.
+		// Build only puts the steps together. The cli has checked the values
+		// already, but docs calls Build with placeholders, so Build rejects
+		// nothing.
 		Build: func(v cli.Values) ([]engine.Step, error) {
 			version := v["version"]
 			releases := filepath.Join(root, "releases")
 			dir, current := filepath.Join(releases, version), filepath.Join(root, "current")
 			return []engine.Step{
-				&checkInput{version: version},
 				&shell.Step{
 					StepName:  "releases-dir",
 					CheckArgv: []string{"test", "-d", releases},
@@ -152,7 +152,7 @@ func deployAction(root string) cli.Action {
 				&engine.Gate{StepName: "go-live"},
 				&engine.Manual{
 					StepName:    "announce",
-					Instruction: "Post in #releases that " + version + " goes live in five minutes.",
+					Instruction: "Post in #releases that " + version + " goes live in " + v["notice"] + " minutes.",
 					// A release that is already current was announced.
 					Done: func(context.Context, *engine.Env) (bool, error) {
 						return pointsAt(current, dir)
@@ -196,8 +196,7 @@ checks:
 
 ```console
 $ go run ./examples/guide site release deploy --version 1.4.0 --dry-run
-with version=1.4.0
-would-skip  check-input
+with notice=5 version=1.4.0
 would-apply releases-dir
 would-apply build
 failed      upload
@@ -211,8 +210,7 @@ after it has made the releases directory and built the release:
 
 ```console
 $ go run ./examples/guide site release deploy --version 1.4.0
-with version=1.4.0
-skipped     check-input
+with notice=5 version=1.4.0
 applied     releases-dir
 applied     build
 failed      upload
@@ -220,9 +218,9 @@ Error: step "upload": check: env:GUIDE_UPLOAD_TOKEN: the variable is not set
 exit status 1
 ```
 
-(`exit status 1` comes from `go run`, which exits 1 whatever the tool's exit code. Build the
-tool to see its own codes; see [Running from CI, cron and
-bots](#running-from-ci-cron-and-bots).)
+(`go run` prints the `exit status` line, with the tool's exit code, and then exits 1 itself,
+whatever that code was. Build the tool to use its codes in a script; see [Running from CI,
+cron and bots](#running-from-ci-cron-and-bots).)
 
 Set the token and continue with `--resume`. It skips the steps the failed run completed,
 without checking them again, and shows the plan first with `--dry-run`:
@@ -230,14 +228,13 @@ without checking them again, and shows the plan first with `--dry-run`:
 ```console
 $ export GUIDE_UPLOAD_TOKEN=tok-123
 $ go run ./examples/guide site release deploy --version 1.4.0 --resume --dry-run
-with version=1.4.0
-resumed     check-input
+with notice=5 version=1.4.0
 resumed     releases-dir
 resumed     build
 would-apply upload
 would-ask   go-live
 would-ask   announce
-    Post in #releases that 1.4.0 goes live in five minutes.
+    Post in #releases that 1.4.0 goes live in 5 minutes.
 would-apply make-current
 ```
 
@@ -246,8 +243,7 @@ after it would do, and once for the manual step:
 
 ```console
 $ go run ./examples/guide site release deploy --version 1.4.0 --resume
-with version=1.4.0
-resumed     check-input
+with notice=5 version=1.4.0
 resumed     releases-dir
 resumed     build
 uploaded 1.4.0
@@ -258,7 +254,7 @@ asking      go-live
 Proceed? Type yes to go on; anything else stops the run: yes
 confirmed   go-live
 asking      announce
-    Post in #releases that 1.4.0 goes live in five minutes.
+    Post in #releases that 1.4.0 goes live in 5 minutes.
 Type yes when this is done; anything else stops the run: yes
 confirmed   announce
 applied     make-current
@@ -269,8 +265,7 @@ other step's check says done, including the manual step's `Done`:
 
 ```console
 $ go run ./examples/guide site release deploy --version 1.4.0
-with version=1.4.0
-skipped     check-input
+with notice=5 version=1.4.0
 skipped     releases-dir
 skipped     build
 skipped     upload
@@ -289,60 +284,87 @@ file. Both live under `$XDG_STATE_HOME/guide/site/release/deploy/` (or
 set of parameter values. This is the first line the failed run wrote:
 
 ```json
-{"time":"2026-11-14T20:50:26.603397+01:00","run_id":"9be99189-4fea-4077-a03f-bfa0c2c6dadc","step":"check-input","result":"skipped","params":{"version":"1.4.0"},"process":"eba2ba351f869579"}
+{"time":"2026-11-16T20:43:53.41582+01:00","run_id":"800ac577-1038-4191-adf9-2f241b0f3e46","step":"releases-dir","result":"applied","params":{"notice":"5","version":"1.4.0"},"process":"c257c95194b011f0"}
 ```
 
 ## Parameters
 
-`Params` declares the action's parameters; each one becomes a flag, here `--version`. `Build`
-gets their values and returns the steps.
+`Params` declares the action's parameters; each one becomes a flag, here `--version`. Before
+`Build` runs, the cli checks every value, so a bad one never reaches a step:
 
-**Check the values in a first step, not in `Build`.** `docs` calls `Build` with placeholder
-values, such as `<version>`, to list the steps. A `Build` that rejected them would leave the
-action's documentation without its steps. So `Build` only puts the steps together, and the
-first step, `check-input`, checks the values: its check fails on a bad value, so the run stops
-before any other step, dry runs included, with exit code 1. The example accepts only digits
-and dots, because the version becomes part of a path:
+- `Required` parameters must be given and non-empty; the others take their `Default`.
+- `Type` is `cli.String` (any text, and the default), `cli.Int` (a whole number) or `cli.Bool`
+  (a switch: `--force` turns it on, `--force=false` off).
+- `Choices`, if set, are the only values allowed, such as `[]string{"dev", "staging", "prod"}`.
+- `Validate`, if set, gets the value and returns an error saying what is wrong with it. It
+  isn't called for an optional parameter left empty.
+
+The example's version becomes part of a path, so its `Validate` accepts only digits and dots:
 
 ```go
-// checkInput fails the run when a parameter is wrong, before any step
-// changes anything, dry runs included.
-type checkInput struct{ version string }
-
-func (s *checkInput) Name() string { return "check-input" }
-
-func (s *checkInput) Check(context.Context, *engine.Env) (bool, error) {
-	if !versionPattern.MatchString(s.version) {
-		return false, fmt.Errorf("version %q: use digits and dots, such as 1.4.0", s.version)
+// checkVersion accepts digits and dots, such as 1.4.0: the version becomes
+// part of a path.
+func checkVersion(version string) error {
+	if !versionPattern.MatchString(version) {
+		return fmt.Errorf("%q: use digits and dots, such as 1.4.0", version)
 	}
-	return true, nil
+	return nil
 }
-
-// Apply is never reached: Check either says done or fails.
-func (s *checkInput) Apply(context.Context, *engine.Env) error { return nil }
 ```
+
+A value that fails stops the run, dry runs included, before anything is checked or changed,
+with a message naming the flag and exit code 2:
 
 ```console
 $ go run ./examples/guide site release deploy --version ../1.4
-with version=../1.4
-failed      check-input
-Error: step "check-input": check: version "../1.4": use digits and dots, such as 1.4.0
-exit status 1
+Error: --version: "../1.4": use digits and dots, such as 1.4.0
+exit status 2
 ```
 
-For a good value its check passes, so the step shows as `skipped` (`would-skip` in a dry run,
-`resumed` in a resumed one): there is nothing to apply.
+`--help` shows each parameter's type, choices and default, and `docs` puts them in a table:
 
+```console
+$ go run ./examples/guide site release deploy --help
+Build a release, upload it and make it current
+
+Usage:
+  guide site release deploy [flags]
+
+Flags:
+      --allow-changed     with --resume: continue even though the action's steps changed since the run started
+      --dry-run           run each step's Check only and print the plan; change nothing
+      --explain           same as --dry-run
+  -h, --help              help for deploy
+      --non-interactive   never ask: a manual step or gate that needs an answer fails (exit code 3); the default when stdin is not a terminal
+      --notice int        minutes of notice the announcement gives (default 5)
+      --output string     text, or json for one JSON event per line on stdout (default "text")
+      --resume            continue the last run of this action, skipping steps it completed
+      --version string    the release, such as 1.4.0 (required)
+      --yes               pass confirmation gates without asking; manual steps still need a person
+
+Global Flags:
+      --state-dir string   directory for run state and audit logs (default $XDG_STATE_HOME/guide)
+```
+
+`Build` still gets every value as a string; `v.Int(name)` and `v.Bool(name)` convert the
+values of `Int` and `Bool` parameters.
+
+- **A check that needs the outside world goes in a step.** `Validate` looks at the value
+  alone. "This release exists in the artifact store" or "this database exists" need the
+  network, so they belong in a step's `Check`, first in the list: it runs in dry runs too,
+  stops the run before anything changes, and its error says what it found.
+- **`Build` rejects nothing.** `docs` calls it with placeholder values, such as `<version>`,
+  and doesn't validate them. A `Build` that rejected them would leave the action's
+  documentation without its steps.
 - **`Build` has no side effects:** no connections, files or commands. `docs` calls it with
   placeholder values to list the steps, and `--help` must work without a server. Open
   connections in the steps; the PostgreSQL example connects on a step's first use (see
   `connectOnUse` in [`examples/postgres/main.go`](../examples/postgres/main.go)).
 - **Values aren't secret.** They come from the command line, so they show up in shell
-  history, the `with version=1.4.0` line and every audit line. Pass a secret as a
+  history, the `with notice=5 version=1.4.0` line and every audit line. Pass a secret as a
   [reference](#secrets) instead.
 - **Each set of values has its own run.** State, the lock and `--resume` are kept per set of
   values, so deploying 1.4.0 and 1.5.0 never resume each other's runs.
-- `Required` parameters must be given and non-empty; others take `Default`.
 
 ## Passing data between steps
 
@@ -385,14 +407,13 @@ func pointsAt(link, dir string) (bool, error) {
 
   ```console
   $ go run ./examples/guide site release deploy --version 1.5.0 --dry-run
-  with version=1.5.0
-  would-skip  check-input
+  with notice=5 version=1.5.0
   would-skip  releases-dir
   would-apply build
   would-apply upload
   would-ask   go-live
   would-ask   announce
-      Post in #releases that 1.5.0 goes live in five minutes.
+      Post in #releases that 1.5.0 goes live in 5 minutes.
   unknown     make-current (step "build" has not set output "dir" yet)
   ```
 
@@ -421,7 +442,7 @@ anything important with `engine.Gate`. From the example:
 &engine.Gate{StepName: "go-live"},
 &engine.Manual{
 	StepName:    "announce",
-	Instruction: "Post in #releases that " + version + " goes live in five minutes.",
+	Instruction: "Post in #releases that " + version + " goes live in " + v["notice"] + " minutes.",
 	// A release that is already current was announced.
 	Done: func(context.Context, *engine.Env) (bool, error) {
 		return pointsAt(current, dir)
@@ -808,8 +829,8 @@ ended. To see the codes, build the tool rather than using `go run`:
 | Code | Meaning | What to do |
 |---|---|---|
 | 0 | The run succeeded. | |
-| 1 | A step failed or was refused. | Read the error and fix the cause, then `--resume`; or, when `check-input` failed, run again with a corrected value. |
-| 2 | A wrong command line, or `--resume` with nothing to resume or with changed steps. | Fix the command. |
+| 1 | A step failed or was refused. | Read the error and fix the cause, then `--resume`. |
+| 2 | A wrong command line: an unknown flag, a parameter value that fails its check, or `--resume` with nothing to resume or with changed steps. | Fix the command. |
 | 3 | A manual step or gate needed a person, and the run couldn't ask. | Have a person run it, or give the step a `Done`. |
 | 4 | Another run of the same action, with the same parameters, is in progress. | Try again later. |
 | 129, 130, 143 | SIGHUP, SIGINT or SIGTERM stopped the run. | `--resume`. |
@@ -822,9 +843,7 @@ the person has to do:
 ```console
 $ go build -o guide ./examples/guide
 $ ./guide site release deploy --version 1.5.0 --yes --output json </dev/null; echo "exit $?"
-{"v":1,"event":"start","run_id":"8922f122-36c4-4f1b-bdca-9cac58cf68a0","process":"eba2ba351f869579","params":{"version":"1.5.0"}}
-{"v":1,"event":"step-start","step":"check-input"}
-{"v":1,"event":"step","step":"check-input","result":"skipped"}
+{"v":1,"event":"start","run_id":"b938e19f-447c-4243-b0a5-39f461e3ba8d","process":"c257c95194b011f0","params":{"notice":"5","version":"1.5.0"}}
 {"v":1,"event":"step-start","step":"releases-dir"}
 {"v":1,"event":"step","step":"releases-dir","result":"skipped"}
 {"v":1,"event":"step-start","step":"build"}
@@ -834,7 +853,7 @@ $ ./guide site release deploy --version 1.5.0 --yes --output json </dev/null; ec
 {"v":1,"event":"step-start","step":"go-live"}
 {"v":1,"event":"step","step":"go-live","result":"confirmed"}
 {"v":1,"event":"step-start","step":"announce"}
-{"v":1,"event":"ask","step":"announce","kind":"manual","text":"Post in #releases that 1.5.0 goes live in five minutes."}
+{"v":1,"event":"ask","step":"announce","kind":"manual","text":"Post in #releases that 1.5.0 goes live in 5 minutes."}
 {"v":1,"event":"step","step":"announce","result":"failed","error":"a manual step needs a person to confirm it, but this run can't ask (input is not a terminal, or --non-interactive)"}
 {"v":1,"event":"end","result":"needs-person","exit_code":3,"error":"step \"announce\": ask: a manual step needs a person to confirm it, but this run can't ask (input is not a terminal, or --non-interactive)"}
 exit 3
@@ -844,8 +863,7 @@ The same run as text:
 
 ```console
 $ ./guide site release deploy --version 1.5.0 --yes </dev/null; echo "exit $?"
-with version=1.5.0
-skipped     check-input
+with notice=5 version=1.5.0
 skipped     releases-dir
 skipped     build
 skipped     upload
@@ -872,8 +890,9 @@ Before a process goes into use:
 - [ ] Every apply that can fail halfway builds its result somewhere else and moves it into
       place last.
 - [ ] A check that finds its step done sets the step's outputs.
-- [ ] `Build` only puts the steps together: it rejects nothing and has no side effects. A
-      first step checks the parameters.
+- [ ] Parameters declare what they take, with `Type`, `Choices` and `Validate`; checks that
+      need the outside world are a first step. `Build` only puts the steps together: it
+      rejects nothing and has no side effects.
 - [ ] No secret is in code, `Config`, a parameter, an output or a command line: only
       references, resolved in steps.
 - [ ] Values reach SQL as bind parameters or through `Ident` and `Literal`, remote commands

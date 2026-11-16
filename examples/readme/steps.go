@@ -18,13 +18,17 @@ var tenantAdd = cli.Action{
 	Name:  "add",
 	Short: "Create a tenant's data directory",
 	Params: []cli.Param{
-		{Name: "name", Usage: "tenant name", Required: true},
+		{Name: "name", Usage: "tenant name", Required: true, Validate: func(n string) error {
+			if n == "." || n == ".." || strings.Contains(n, "/") {
+				return fmt.Errorf("%q is not a tenant name: it would leave the root", n)
+			}
+			return nil
+		}},
 		{Name: "root", Usage: "directory that holds tenants", Default: "/srv/app/tenants"},
+		{Name: "quota", Usage: "disk quota in GiB", Type: cli.Int, Default: "10"},
+		{Name: "tier", Usage: "service tier", Choices: []string{"free", "pro"}, Default: "free"},
 	},
 	Build: func(v cli.Values) ([]engine.Step, error) {
-		if n := v["name"]; n == "." || n == ".." || strings.Contains(n, "/") {
-			return nil, fmt.Errorf("invalid tenant name %q", n)
-		}
 		dir := filepath.Join(v["root"], v["name"])
 		return []engine.Step{
 			&shell.Step{

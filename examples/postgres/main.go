@@ -91,12 +91,9 @@ func newTool(getenv func(string) string, secrets secret.Resolver, connect func(d
 				Actions: []cli.Action{{
 					Name:   "create",
 					Short:  "Create a NOLOGIN group role",
-					Params: []cli.Param{{Name: "name", Usage: "role name", Required: true}},
+					Params: []cli.Param{{Name: "name", Usage: "role name", Required: true, Validate: checkName}},
 					Build: func(v cli.Values) ([]engine.Step, error) {
 						name := v["name"]
-						if err := checkName(name); err != nil {
-							return nil, err
-						}
 						exec := connectOnUse(db)
 						return []engine.Step{
 							&sqlexec.Step{
@@ -116,16 +113,11 @@ func newTool(getenv func(string) string, secrets secret.Resolver, connect func(d
 					Name:  "create",
 					Short: "Create a login role with a password and grant it a group role (password from " + passwordEnv + " or " + passwordEnv + refSuffix + ")",
 					Params: []cli.Param{
-						{Name: "name", Usage: "user name", Required: true},
-						{Name: "role", Usage: "existing group role to grant", Required: true},
+						{Name: "name", Usage: "user name", Required: true, Validate: checkName},
+						{Name: "role", Usage: "existing group role to grant", Required: true, Validate: checkName},
 					},
 					Build: func(v cli.Values) ([]engine.Step, error) {
 						user, role := v["name"], v["role"]
-						for _, n := range []string{user, role} {
-							if err := checkName(n); err != nil {
-								return nil, err
-							}
-						}
 						exec := connectOnUse(db)
 						return []engine.Step{
 							// Fails the run, before anything changes, if the group
@@ -153,12 +145,9 @@ func newTool(getenv func(string) string, secrets secret.Resolver, connect func(d
 				Actions: []cli.Action{{
 					Name:   "enable",
 					Short:  "Create an extension in the connected database",
-					Params: []cli.Param{{Name: "name", Usage: "extension name, such as pgcrypto", Required: true}},
+					Params: []cli.Param{{Name: "name", Usage: "extension name, such as pgcrypto", Required: true, Validate: checkName}},
 					Build: func(v cli.Values) ([]engine.Step, error) {
 						name := v["name"]
-						if err := checkName(name); err != nil {
-							return nil, err
-						}
 						exec := connectOnUse(db)
 						return []engine.Step{
 							&sqlexec.Step{
@@ -285,7 +274,7 @@ func (c *createUser) Apply(ctx context.Context, _ *engine.Env) error {
 // bytes of an identifier, so a check for the full name would never match.
 func checkName(name string) error {
 	if len(name) > 63 {
-		return fmt.Errorf("name %q is longer than PostgreSQL's 63-byte limit", name)
+		return fmt.Errorf("%q is longer than PostgreSQL's 63-byte limit", name)
 	}
 	return nil
 }

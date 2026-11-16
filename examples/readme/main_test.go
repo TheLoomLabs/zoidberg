@@ -24,7 +24,7 @@ func TestTenantAdd(t *testing.T) {
 	if err != nil || !strings.Contains(out, "would-apply tenant-dir") {
 		t.Errorf("%v\n%s", err, out)
 	}
-	if _, err := run(t, "app", "tenant", "add", "--name", "../etc"); err == nil || !strings.Contains(err.Error(), "invalid tenant name") {
+	if _, err := run(t, "app", "tenant", "add", "--name", "../etc"); err == nil || err.Error() != `--name: "../etc" is not a tenant name: it would leave the root` || cli.ExitCode(err) != cli.ExitUsage {
 		t.Errorf("err = %v", err)
 	}
 }

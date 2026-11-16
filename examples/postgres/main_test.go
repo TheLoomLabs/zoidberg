@@ -207,7 +207,8 @@ func TestMissingSettingsFailBeforeConnecting(t *testing.T) {
 		want string
 	}{
 		{"no DSN", nil, []string{"role", "create", "--name", "app"}, "set PGOPS_DSN to the server's connection string"},
-		{"long name", dsn, []string{"role", "create", "--name", strings.Repeat("r", 64)}, "longer than PostgreSQL's 63-byte limit"},
+		{"long name", dsn, []string{"role", "create", "--name", strings.Repeat("r", 64)}, `--name: "` + strings.Repeat("r", 64) + `" is longer than PostgreSQL's 63-byte limit`},
+		{"long role", dsn, []string{"user", "create", "--name", "app", "--role", strings.Repeat("r", 64)}, "--role: "},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
