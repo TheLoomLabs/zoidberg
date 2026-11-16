@@ -24,6 +24,7 @@ one-letter secret gets redacted wherever that letter appears.
 - [Manual steps and gates](#manual-steps-and-gates)
 - [Script steps](#script-steps)
 - [Secrets](#secrets)
+- [Targets](#targets)
 - [The executors](#the-executors)
 - [Testing a process](#testing-a-process)
 - [Running from CI, cron and bots](#running-from-ci-cron-and-bots)
@@ -603,6 +604,96 @@ value:
   process](#testing-a-process)).
 - `Config` on a system is shown by `config show`: put only non-secret settings there.
 
+## Targets
+
+Most processes run against more than one environment. A **target** names one, and the tool's
+targets file, `~/.config/<tool>/targets.json` (or `$XDG_CONFIG_HOME/<tool>/targets.json`, or
+`--config FILE`), says what each one means:
+
+```json
+{
+  "default": "staging",
+  "targets": {
+    "staging": {"settings": {"notice": "0"}},
+    "prod": {"confirm": true, "settings": {"notice": "30"}}
+  }
+}
+```
+
+- **A target gives parameters their values.** Each key in `settings` or `secrets` gives the
+  action's parameter of the same name its value, so `Build` and the steps read it like any
+  value, and `docs` already lists what an action needs: its parameters. Hosts, URLs and
+  names go in `settings`. Secrets go in `secrets`, as [references](#secrets) only, which the
+  steps resolve when they need them; a value there that isn't a reference is refused.
+- **Every key must name a parameter** of one of the tool's actions, so a misspelled key is
+  an error, not a parameter quietly left at its default.
+- **A target's values are the target's.** A flag for a parameter the target sets is refused,
+  so `--target staging` can't run with prod's host and skip prod's confirmation. Flags give
+  the other parameters their values.
+- **`"confirm": true`** makes every run against the target ask first, as a gate does, showing
+  the target's values and the plan. To show the plan, it runs the steps' read-only checks
+  before asking, which resolves the target's secrets and connects. A run that can't ask
+  stops at once with exit code 3, before any check; `--yes` answers for it.
+- **Each target has its own runs.** State, the lock and `--resume` are kept per target, under
+  `target-<name>/`, and the audit log and the JSON start event record the target. Target
+  names are lowercase letters, digits and `-`.
+- **No target, no change.** Without `--target` and without a default target, or without the
+  file, an action runs as it always has.
+
+`--target` picks a target, and the default one is used without it:
+
+```console
+$ go run ./examples/guide site release deploy --version 1.4.0 --dry-run
+with notice=0 version=1.4.0
+on target staging
+would-apply releases-dir
+would-apply build
+would-apply upload
+would-ask   go-live
+would-ask   announce
+    Post in #releases that 1.4.0 goes live in 0 minutes.
+unknown     make-current (step "build" has not set output "dir" yet)
+$ go run ./examples/guide --target prod site release deploy --version 1.4.0 --dry-run
+with notice=30 version=1.4.0
+on target prod
+would-ask   target prod
+    Run against target prod: notice=30
+would-apply releases-dir
+would-apply build
+would-apply upload
+would-ask   go-live
+would-ask   announce
+    Post in #releases that 1.4.0 goes live in 30 minutes.
+unknown     make-current (step "build" has not set output "dir" yet)
+```
+
+Without a person to ask, prod's run stops before checking anything, and a flag can't change
+what a target sets:
+
+```console
+$ go run ./examples/guide --target prod site release deploy --version 1.4.0 --non-interactive
+with notice=30 version=1.4.0
+on target prod
+failed      target prod
+Error: step "target prod": ask: a gate needs confirmation, but this run can't ask (input is not a terminal, or --non-interactive); rerun with --yes to pass gates
+exit status 3
+$ go run ./examples/guide --target staging site release deploy --version 1.4.0 --notice 30
+Error: --notice: target staging sets notice; leave the flag out, or use another target
+exit status 2
+```
+
+A file with a misspelled key is refused, for every action and for `config show`:
+
+```console
+$ go run ./examples/guide --config ~/typo.json --target prod site release deploy --version 1.4.0
+Error: ~/typo.json: target prod: notise is not a parameter of any action (did you mean notice?)
+exit status 2
+```
+
+The checks on settings also refuse one that looks like it holds a password, such as a URL
+with `user:password@` or a connection string with `password=`. That check is a guard, not a
+proof: the rule is that a secret goes in `secrets`, as a reference.
+
 ## The executors
 
 Each executor makes a step from two operations: one that checks and one that applies. All of
@@ -921,7 +1012,9 @@ Before a process goes into use:
 - [ ] Values reach SQL as bind parameters or through `Ident` and `Literal`, remote commands
       through `Quote`, and request bodies through an encoder.
 - [ ] Every manual step has a `Done`, if there is any way to check the work.
-- [ ] Anything that changes production is behind a gate.
+- [ ] Anything that changes production is behind a gate, or a target with `"confirm": true`.
+- [ ] What differs between environments, such as hosts and secret references, comes from
+      targets, not from flags typed each time.
 - [ ] `Version` changed if steps kept their names but changed what they do.
 - [ ] Tests run each step's check both ways, with fakes or in a temporary directory.
 - [ ] `DOCS.md` is regenerated, and its test passes.
