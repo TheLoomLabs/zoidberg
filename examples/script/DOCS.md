@@ -22,9 +22,9 @@ Write a greeting and upload it
 greet files greeting send --name <name>
 ```
 
-| Flag | Required | Default | Description |
-|---|---|---|---|
-| `--name` | yes |  | who to greet |
+| Flag | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `--name` | string | yes |  | who to greet |
 
 Steps, as built for the command above:
 

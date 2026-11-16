@@ -22,9 +22,9 @@ Build a release, upload it and make it current
 guide site release deploy --version <version>
 ```
 
-| Flag | Required | Default | Description |
-|---|---|---|---|
-| `--version` | yes |  | the release, such as 1.4.0 |
+| Flag | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `--version` | string | yes |  | the release, such as 1.4.0 |
 
 Steps, as built for the command above:
 

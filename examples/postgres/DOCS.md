@@ -22,9 +22,9 @@ Create a NOLOGIN group role
 pgops postgres role create --name <name>
 ```
 
-| Flag | Required | Default | Description |
-|---|---|---|---|
-| `--name` | yes |  | role name |
+| Flag | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `--name` | string | yes |  | role name |
 
 Steps, as built for the command above:
 
@@ -42,10 +42,10 @@ Create a login role with a password and grant it a group role (password from PGO
 pgops postgres user create --name <name> --role <role>
 ```
 
-| Flag | Required | Default | Description |
-|---|---|---|---|
-| `--name` | yes |  | user name |
-| `--role` | yes |  | existing group role to grant |
+| Flag | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `--name` | string | yes |  | user name |
+| `--role` | string | yes |  | existing group role to grant |
 
 Steps, as built for the command above:
 
@@ -65,9 +65,9 @@ Create an extension in the connected database
 pgops postgres extension enable --name <name>
 ```
 
-| Flag | Required | Default | Description |
-|---|---|---|---|
-| `--name` | yes |  | extension name, such as pgcrypto |
+| Flag | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `--name` | string | yes |  | extension name, such as pgcrypto |
 
 Steps, as built for the command above:
 

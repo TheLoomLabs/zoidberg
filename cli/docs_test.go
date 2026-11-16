@@ -73,14 +73,14 @@ const wantDocs = "# tool\n\n" +
 	"   Drops every user.\n\n" +
 	"5. `drop`\n\n" +
 	"#### db users create\n\nCreate a user\n\n```sh\ntool db users create --name <name>\n```\n\n" +
-	"| Flag | Required | Default | Description |\n|---|---|---|---|\n" +
-	"| `--name` | yes |  | user name |\n" +
-	"| `--shell` | no | `/bin/sh` | login shell \\| none |\n" +
-	"| `--note` | no |  | a note |\n\n" +
+	"| Flag | Type | Required | Default | Description |\n|---|---|---|---|---|\n" +
+	"| `--name` | string | yes |  | user name |\n" +
+	"| `--shell` | string | no | `/bin/sh` | login shell \\| none |\n" +
+	"| `--note` | string | no |  | a note |\n\n" +
 	"Steps, as built for the command above:\n\n1. `create-<name>`\n\n" +
 	"#### db users grant\n\n```sh\ntool db users grant --role <role>\n```\n\n" +
-	"| Flag | Required | Default | Description |\n|---|---|---|---|\n" +
-	"| `--role` | yes |  |  |\n\n" +
+	"| Flag | Type | Required | Default | Description |\n|---|---|---|---|---|\n" +
+	"| `--role` | string | yes |  |  |\n\n" +
 	"Steps depend on the parameter values.\n\n" +
 	"#### db users noop\n\n```sh\ntool db users noop\n```\n\n" +
 	"No steps.\n"

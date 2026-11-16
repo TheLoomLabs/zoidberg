@@ -87,10 +87,14 @@ func action(b *strings.Builder, path string, act Action) {
 	p := func(format string, args ...any) { fmt.Fprintf(b, format, args...) }
 
 	// Required parameters go on the command line as placeholders; Build sees
-	// the same placeholders, and the defaults for the rest.
+	// the same placeholders, and the defaults for the rest, as a run would
+	// get them. Validate isn't called: a placeholder isn't a real value.
 	command, values := path, make(Values, len(act.Params))
 	for _, prm := range act.Params {
 		values[prm.Name] = prm.Default
+		if prm.Type == Bool && prm.Default == "" {
+			values[prm.Name] = "false"
+		}
 		if prm.Required {
 			values[prm.Name] = "<" + prm.Name + ">"
 			command += " --" + prm.Name + " " + values[prm.Name]
@@ -99,16 +103,23 @@ func action(b *strings.Builder, path string, act Action) {
 	p("```sh\n%s\n```\n\n", command)
 
 	if len(act.Params) > 0 {
-		p("| Flag | Required | Default | Description |\n|---|---|---|---|\n")
+		p("| Flag | Type | Required | Default | Description |\n|---|---|---|---|---|\n")
 		for _, prm := range act.Params {
-			required, def := "no", ""
+			required, def, typ := "no", "", prm.Type.String()
 			if prm.Required {
 				required = "yes"
 			}
 			if prm.Default != "" {
 				def = code(prm.Default)
 			}
-			p("| `--%s` | %s | %s | %s |\n", prm.Name, required, def, cell(prm.Usage))
+			if len(prm.Choices) > 0 {
+				choices := make([]string, len(prm.Choices))
+				for i, c := range prm.Choices {
+					choices[i] = code(c)
+				}
+				typ = "one of " + strings.Join(choices, ", ")
+			}
+			p("| `--%s` | %s | %s | %s | %s |\n", prm.Name, cell(typ), required, def, cell(prm.Usage))
 		}
 		p("\n")
 	}

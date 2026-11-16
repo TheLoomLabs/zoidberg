@@ -56,7 +56,9 @@
 //
 // An action with parameters (Action.Params and Build) gets one flag per
 // parameter and keeps its state in a subdirectory per set of values, so runs
-// with different values have separate state, locks and resume.
+// with different values have separate state, locks and resume. Each value is
+// checked against its Param's Type, Choices and Validate before Build runs;
+// a bad one stops the run with exit code 2.
 //
 // Every system also gets a built-in `config show` that prints its Config.
 //
@@ -131,12 +133,25 @@ type Action struct {
 // Param declares one action parameter, given as --<Name> <value>.
 // Values come from the command line, so they show up in shell history and
 // the audit log: don't use parameters for secrets.
+//
+// Before Build runs, the cli checks each value: Required, then Type and
+// Choices, then Validate. A value that fails stops the run with a message
+// naming the flag and exit code 2, so a bad value never reaches a step.
+// --help and docs show the type, the choices and the default.
 type Param struct {
 	Name  string
 	Usage string
 	// Required parameters must be given a non-empty value.
 	Required bool
 	Default  string
+	// Type is the kind of value: String (the zero value), Int or Bool.
+	Type Type
+	// Choices, if set, are the only values allowed. They need Type String.
+	Choices []string
+	// Validate, if set, checks a value after its type and choices do, and
+	// says what is wrong with it. It isn't called for an optional parameter
+	// left empty, nor by docs, which calls Build with placeholder values.
+	Validate func(string) error
 }
 
 // Values maps each declared parameter name to its value.
@@ -180,7 +195,7 @@ func New(tool string, systems ...System) *cobra.Command {
 func actionCmd(tool string, stateDir *string, path []string, act Action) *cobra.Command {
 	var dryRun, resume, yes, allowChanged, nonInteractive bool
 	var output string
-	flagValues := make(map[string]*string, len(act.Params))
+	flagValues := make(map[string]*paramValue, len(act.Params))
 	cmd := &cobra.Command{
 		Use:   act.Name,
 		Short: act.Short,
@@ -211,9 +226,12 @@ func actionCmd(tool string, stateDir *string, path []string, act Action) *cobra.
 			}
 			values := make(Values, len(act.Params))
 			for _, p := range act.Params {
-				values[p.Name] = *flagValues[p.Name]
-				if p.Required && values[p.Name] == "" {
+				value := flagValues[p.Name].value
+				if p.Required && value == "" {
 					return withCode(ExitUsage, fmt.Errorf("%s needs --%s", name, p.Name))
+				}
+				if values[p.Name], err = p.check(value); err != nil {
+					return withCode(ExitUsage, err)
 				}
 			}
 			steps := act.Steps
@@ -284,10 +302,17 @@ func actionCmd(tool string, stateDir *string, path []string, act Action) *cobra.
 	f.StringVar(&output, "output", "text", "text, or json for one JSON event per line on stdout")
 	for _, p := range act.Params {
 		usage := p.Usage
+		if len(p.Choices) > 0 {
+			usage += " (one of " + strings.Join(p.Choices, ", ") + ")"
+		}
 		if p.Required {
 			usage += " (required)"
 		}
-		flagValues[p.Name] = f.String(p.Name, p.Default, usage)
+		flagValues[p.Name] = &paramValue{p: p, value: p.Default}
+		f.Var(flagValues[p.Name], p.Name, usage)
+		if p.Type == Bool {
+			f.Lookup(p.Name).NoOptDefVal = "true" // --name alone turns it on
+		}
 	}
 	return cmd
 }
@@ -303,6 +328,7 @@ func checkAction(name string, act Action) {
 	params := names(name, "dry-run", "explain", "resume", "yes", "allow-changed", "non-interactive", "output", "state-dir", "help")
 	for _, p := range act.Params {
 		params.add(p.Name)
+		checkParam(name, p)
 	}
 }
 
