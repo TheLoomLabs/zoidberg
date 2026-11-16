@@ -282,7 +282,9 @@ skipped     make-current
 Every run appends each step's outcome to an audit log, `audit.jsonl`, next to the run's state
 file. Both live under `$XDG_STATE_HOME/guide/site/release/deploy/` (or
 `~/.local/state/guide/...`; the root flag `--state-dir` moves them), in a subdirectory for each
-set of parameter values. This is the first line the failed run wrote:
+set of parameter values. Each run writes a `start` line, with who started it, a line for each
+step, and an `end` line with how it ended (`ok` or `failed`); a run that was killed has no end
+line. This is the line for the failed run's first step:
 
 ```json
 {"time":"2026-11-16T20:43:53.41582+01:00","run_id":"800ac577-1038-4191-adf9-2f241b0f3e46","step":"releases-dir","result":"applied","params":{"notice":"5","version":"1.4.0"},"process":"c257c95194b011f0"}

@@ -63,7 +63,8 @@ func TestYesFlag(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if lines := strings.Split(string(audit), "\n"); !strings.Contains(lines[0], `"yes":true`) || strings.Contains(lines[1], `"yes"`) {
+	// Line 0 is the run's start line.
+	if lines := strings.Split(string(audit), "\n"); !strings.Contains(lines[1], `"yes":true`) || strings.Contains(lines[2], `"yes"`) {
 		t.Errorf("audit:\n%s", audit)
 	}
 }

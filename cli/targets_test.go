@@ -269,7 +269,9 @@ func auditLines(t *testing.T, dir string) []auditRecord {
 		if err := json.Unmarshal([]byte(line), &rec); err != nil {
 			t.Fatal(err)
 		}
-		recs = append(recs, rec)
+		if rec.Step != "" { // not a run's start or end line
+			recs = append(recs, rec)
+		}
 	}
 	return recs
 }

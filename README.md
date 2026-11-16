@@ -33,7 +33,8 @@ The idea comes from Maximos Nikiforakis's post
 - **Run locking.** A second run of the same action while one is in progress fails at once
   with a clear message instead of interleaving with the first (Unix only).
 - **Audit log.** Every step outcome is appended to a JSON Lines file with the time, run ID,
-  step name, result and error. The file is only ever appended to.
+  step name, result and error, between a line for the run's start, with who started it, and
+  one for its end, with how it ended. The file is only ever appended to.
 - **Shell executor.** `shell.Step` builds a step from a check command and an apply command.
   Commands are argument lists passed straight to the OS; nothing goes through a shell
   unless a step asks for one explicitly with `sh -c`. A check that exits 0 means done; a

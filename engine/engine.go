@@ -186,12 +186,19 @@ type state struct {
 type auditRecord struct {
 	Time   time.Time         `json:"time"`
 	RunID  string            `json:"run_id"`
-	Step   string            `json:"step"`
-	Result Result            `json:"result"`
+	Step   string            `json:"step,omitempty"`
+	Result Result            `json:"result,omitempty"`
 	Error  string            `json:"error,omitempty"`
 	Params map[string]string `json:"params,omitempty"`
 	Target string            `json:"target,omitempty"`
-	// User is the OS user who answered a manual step or gate.
+	// Run is "start" or "end" on the line each invocation of a run writes
+	// first and last, which has no Step. An end line's Result is "ok" or
+	// failed. A run that was killed has no end line.
+	Run string `json:"run,omitempty"`
+	// Resume is set on the start line of a resumed run.
+	Resume bool `json:"resume,omitzero"`
+	// User is the OS user who answered a manual step or gate, or, on a
+	// start line, who started the run.
 	User string `json:"user,omitempty"`
 	// Yes means Env.Yes passed a gate without asking.
 	Yes bool `json:"yes,omitzero"`
@@ -201,7 +208,7 @@ type auditRecord struct {
 
 // Run executes the steps. It stops at the first error and returns a
 // *StepError naming the step that failed.
-func (r *Runner) Run(ctx context.Context, env *Env) error {
+func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 	if env == nil {
 		env = &Env{}
 	}
@@ -293,21 +300,12 @@ func (r *Runner) Run(ctx context.Context, env *Env) error {
 		defer f.Close()
 		audit = f
 	}
-	// write reports a step's result and appends it to the audit log; rec
-	// brings the step, the result and who answered, if anyone did.
-	write := func(rec auditRecord, stepErr error) error {
-		e := Event{Event: "step", Step: rec.Step, Result: rec.Result}
-		if stepErr != nil {
-			e.Error = stepErr.Error()
-		}
-		emit(e)
+	// appendAudit adds rec to the audit log, with the run's fields.
+	appendAudit := func(rec auditRecord) error {
 		if audit == nil {
 			return nil
 		}
 		rec.Time, rec.RunID, rec.Params, rec.Target, rec.Process = r.clock(), st.RunID, r.Params, r.Target, process
-		if stepErr != nil {
-			rec.Error = stepErr.Error()
-		}
 		// An error or a param can hold bytes that aren't valid UTF-8, such
 		// as a Linux file name; the line is written with U+FFFD in their
 		// place rather than lost.
@@ -319,6 +317,19 @@ func (r *Runner) Run(ctx context.Context, env *Env) error {
 			return fmt.Errorf("write audit log: %w", err)
 		}
 		return nil
+	}
+	// write reports a step's result and appends it to the audit log; rec
+	// brings the step, the result and who answered, if anyone did.
+	write := func(rec auditRecord, stepErr error) error {
+		e := Event{Event: "step", Step: rec.Step, Result: rec.Result}
+		if stepErr != nil {
+			e.Error = stepErr.Error()
+		}
+		emit(e)
+		if stepErr != nil {
+			rec.Error = stepErr.Error()
+		}
+		return appendAudit(rec)
 	}
 	record := func(step string, res Result, stepErr error) error {
 		return write(auditRecord{Step: step, Result: res}, stepErr)
@@ -343,6 +354,22 @@ func (r *Runner) Run(ctx context.Context, env *Env) error {
 	}
 
 	emit(Event{Event: "start", RunID: st.RunID, Process: process, DryRun: env.DryRun, Resume: r.Resume, Params: r.Params, Target: r.Target})
+	if audit != nil {
+		// The start and end lines let a reader of the log tell who ran
+		// it and how each invocation ended.
+		if err := appendAudit(auditRecord{Run: "start", User: operator(), Resume: r.Resume}); err != nil {
+			return err
+		}
+		defer func() {
+			end := auditRecord{Run: "end", Result: "ok"}
+			if runErr != nil {
+				end.Result, end.Error = Failed, runErr.Error()
+			}
+			if err := appendAudit(end); err != nil && runErr == nil {
+				runErr = err
+			}
+		}()
+	}
 
 	var in *answers // reads only while a step asks, which dry-run never does
 	if env.In != nil {

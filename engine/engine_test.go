@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -50,7 +51,20 @@ func steps(fs ...*fakeStep) []Step {
 	return out
 }
 
+// readAudit returns the step lines of the audit log at path.
 func readAudit(t *testing.T, path string) []auditRecord {
+	t.Helper()
+	var steps []auditRecord
+	for _, rec := range readAuditAll(t, path) {
+		if rec.Run == "" {
+			steps = append(steps, rec)
+		}
+	}
+	return steps
+}
+
+// readAuditAll returns every line of the audit log at path.
+func readAuditAll(t *testing.T, path string) []auditRecord {
 	t.Helper()
 	f, err := os.Open(path)
 	if err != nil {
@@ -274,13 +288,13 @@ func TestAuditLogIsAppendOnly(t *testing.T) {
 	if !bytes.HasPrefix(snapshots[1], snapshots[0]) {
 		t.Fatal("second run rewrote earlier audit content")
 	}
-	if n := strings.Count(string(snapshots[1]), "\n"); n != 5 {
-		t.Errorf("audit lines = %d, want 5 (1 prior + 2 per run)", n)
+	if n := strings.Count(string(snapshots[1]), "\n"); n != 9 {
+		t.Errorf("audit lines = %d, want 9 (1 prior + start, 2 steps and end per run)", n)
 	}
 	var rec auditRecord
 	last := bytes.TrimSpace(snapshots[1][len(snapshots[0]):])
 	lines := bytes.Split(last, []byte("\n"))
-	if err := json.Unmarshal(lines[0], &rec); err != nil {
+	if err := json.Unmarshal(lines[1], &rec); err != nil {
 		t.Fatal(err)
 	}
 	if rec.Step != "a" || rec.Result != Applied || !rec.Time.Equal(fixed) || rec.RunID == "" {
@@ -388,11 +402,12 @@ func TestAuditRecordsParams(t *testing.T) {
 	}
 	data, _ := os.ReadFile(path)
 	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
-	if !strings.Contains(lines[0], `"params":{"name":"alice","role":"app"}`) {
-		t.Errorf("params not written in sorted key order: %s", lines[0])
+	// Each run writes a start line, its step and an end line.
+	if !strings.Contains(lines[1], `"params":{"name":"alice","role":"app"}`) {
+		t.Errorf("params not written in sorted key order: %s", lines[1])
 	}
-	if strings.Contains(lines[1], "params") {
-		t.Errorf("run without params wrote a params field: %s", lines[1])
+	if strings.Contains(lines[4], "params") {
+		t.Errorf("run without params wrote a params field: %s", lines[4])
 	}
 }
 
@@ -417,5 +432,42 @@ func TestTarget(t *testing.T) {
 	}
 	if (*Env)(nil).Target() != "" {
 		t.Error("nil Env has a target")
+	}
+}
+
+// Each invocation of a run writes a start line, with who started it, and
+// an end line, with how it ended; a resume keeps the run's ID. A dry run
+// writes neither.
+func TestAuditStartAndEnd(t *testing.T) {
+	broken := &fakeStep{name: "b", applyErr: errors.New("boom")}
+	r := runner(t, &fakeStep{name: "a"}, broken)
+	if err := r.Run(t.Context(), &Env{DryRun: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Run(t.Context(), nil); err == nil {
+		t.Fatal("want a failure")
+	}
+	broken.applyErr = nil
+	r.Resume = true
+	if err := r.Run(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	recs := readAuditAll(t, r.AuditPath)
+	for _, rec := range recs {
+		got = append(got, fmt.Sprintf("%s%s:%s:%v:%q", rec.Run, rec.Step, rec.Result, rec.Resume, rec.Error))
+		if rec.RunID != recs[0].RunID {
+			t.Errorf("run IDs differ: %s, %s", rec.RunID, recs[0].RunID)
+		}
+	}
+	want := []string{
+		`start::false:""`, `a:applied:false:""`, `b:failed:false:"boom"`, `end:failed:false:"step \"b\": apply: boom"`,
+		`start::true:""`, `a:resumed:false:""`, `b:applied:false:""`, `end:ok:false:""`,
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("audit:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if recs[0].User == "" || recs[0].User != operator() {
+		t.Errorf("start line user %q, want %q", recs[0].User, operator())
 	}
 }
