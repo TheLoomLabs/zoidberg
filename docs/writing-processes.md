@@ -371,7 +371,13 @@ values of `Int` and `Bool` parameters.
   of 1.4.0 with 10 minutes of notice is still the deploy of 1.4.0. Runs that differ only in
   `SameRun` parameters are one run, so they share state and the lock, and
   `--resume --notice 10` continues a run started with `--notice 5`, using 10 from then on.
-  `Build`, the audit log, `--help` and `docs` still get the value.
+  `Build`, the audit log, `--help` and `docs` still get the value. A [gate](#manual-steps-and-gates)
+  the run passed with other values asks again, since the plan the person confirmed may have
+  shown the old ones; manual steps already done stay done.
+
+  Adding `SameRun` to a parameter, or removing it, changes which values name a run, so
+  `--resume` doesn't find a run started before the change, just as it refuses one a
+  different [fingerprint](#passing-data-between-steps) started. Finish or restart such runs.
 
   **Never mark a parameter that changes what the run touches**, such as a version, path, host
   or name. Two deploys of different versions are different runs; with `SameRun` on
@@ -467,7 +473,8 @@ anything important with `engine.Gate`. From the example:
   step a `Done` you can check, so a run that finds the work done doesn't ask for it again.
 - A **gate** shows its `Summary` or, when that is empty as here, the plan of the steps up to
   the next gate, from their checks. It asks on every run, except a resumed run that already
-  passed it.
+  passed it with the same parameter values (they can differ only in [`SameRun`](#parameters)
+  parameters).
 - Any answer but `yes` (or `y`) stops the run as a failure, and `--resume` asks again.
   Anything typed before the question appears is thrown away, so a `yes` typed early can't
   answer it.

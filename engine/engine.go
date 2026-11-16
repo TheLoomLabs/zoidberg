@@ -29,8 +29,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -163,6 +165,10 @@ type state struct {
 	RunID     string            `json:"run_id"`
 	Completed []string          `json:"completed"`
 	Params    map[string]string `json:"params,omitempty"`
+	// GateParams are the parameter values each passed gate was passed
+	// with. A resume with other values asks that gate again: the person
+	// confirmed a plan that may have shown the old ones.
+	GateParams map[string]map[string]string `json:"gate_params,omitempty"`
 	// Process is the fingerprint of the process that started the run.
 	// Runs started before fingerprints were recorded have none.
 	Process string `json:"process,omitempty"`
@@ -254,6 +260,23 @@ func (r *Runner) Run(ctx context.Context, env *Env) error {
 	completed := make(map[string]bool, len(st.Completed))
 	for _, name := range st.Completed {
 		completed[name] = true
+	}
+	for _, step := range r.Steps {
+		name := step.Name()
+		if q, ok := step.(question); !ok || !completed[name] {
+			continue
+		} else if _, gate := q.question(); !gate {
+			continue
+		}
+		passed, ok := st.GateParams[name]
+		if !ok {
+			passed = st.Params // recorded before gates kept their own
+		}
+		if !maps.Equal(passed, r.Params) {
+			fmt.Fprintf(prompt, "gate %s was passed with other parameter values; asking again\n", name)
+			delete(completed, name)
+			st.Completed = slices.DeleteFunc(st.Completed, func(c string) bool { return c == name })
+		}
 	}
 
 	var audit *os.File
@@ -365,6 +388,12 @@ func (r *Runner) Run(ctx context.Context, env *Env) error {
 			if askErr != nil {
 				stepErr := &StepError{Step: name, Phase: "ask", Err: askErr}
 				return errors.Join(stepErr, write(rec, askErr))
+			}
+			if _, gate := q.question(); gate {
+				if st.GateParams == nil {
+					st.GateParams = map[string]map[string]string{}
+				}
+				st.GateParams[name] = r.Params
 			}
 			if err = write(rec, nil); err == nil {
 				err = complete(name)

@@ -340,3 +340,61 @@ func TestDiscardBeforeQuestion(t *testing.T) {
 		t.Errorf("second Discard after %q, want it right after the instruction", second)
 	}
 }
+
+// A gate passed with some parameter values asks again when the run is
+// resumed with others: the plan the person confirmed may have shown the old
+// ones. A manual step already done stays done, and a resume with the
+// values the gate was passed with skips it as before.
+func TestGateAsksAgainWhenParamsChange(t *testing.T) {
+	r := runner(t,
+		&fakeStep{name: "build"},
+		&Gate{StepName: "go-live", Summary: "Go live."},
+		&Manual{StepName: "warn", Instruction: "Warn the users."},
+		&Manual{StepName: "announce", Instruction: "Announce it."},
+		&fakeStep{name: "switch"},
+	)
+	r.Params = map[string]string{"version": "1.4.0", "notice": "5"}
+	if err := r.Run(t.Context(), &Env{In: strings.NewReader("yes\nyes\nno\n")}); !errors.Is(err, ErrRefused) {
+		t.Fatalf("err = %v, want a refusal", err)
+	}
+
+	// Without a person to ask, the gate needs one again.
+	r.Resume = true
+	r.Params = map[string]string{"version": "1.4.0", "notice": "60"}
+	var prompt strings.Builder
+	if err := r.Run(t.Context(), &Env{Prompt: &prompt}); !errors.Is(err, ErrNeedsPerson) {
+		t.Fatalf("err = %v, want ErrNeedsPerson at the gate", err)
+	}
+	if want := "gate go-live was passed with other parameter values; asking again\n"; !strings.Contains(prompt.String(), want) {
+		t.Errorf("prompt lacks %q:\n%s", want, prompt.String())
+	}
+
+	// A person confirms it for the new values; the done manual step isn't
+	// asked again.
+	if err := r.Run(t.Context(), &Env{In: strings.NewReader("yes\nyes\n")}); err != nil {
+		t.Fatal(err)
+	}
+	recs := wantResults(t, r,
+		Applied, Confirmed, Confirmed, Refused, // notice 5
+		Resumed, Failed, // notice 60, no one to ask
+		Resumed, Confirmed, Resumed, Confirmed, Applied) // notice 60, asked
+	if recs[7].Step != "go-live" || recs[8].Step != "warn" {
+		t.Errorf("records 7, 8: %s, %s; want go-live asked, warn resumed", recs[7].Step, recs[8].Step)
+	}
+
+	// The same values again: the gate passed with them stays passed.
+	st, err := loadState(r.StatePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := st.GateParams["go-live"]["notice"]; got != "60" {
+		t.Errorf("gate passed with notice %q, want 60", got)
+	}
+	st.Completed = slices.DeleteFunc(st.Completed, func(s string) bool { return s == "switch" })
+	if err := saveState(r.StatePath, st); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Run(t.Context(), &Env{In: noRead{t}}); err != nil {
+		t.Fatal(err)
+	}
+}

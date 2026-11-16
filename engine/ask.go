@@ -56,7 +56,7 @@ type Gate struct {
 func (g *Gate) Name() string { return g.StepName }
 
 // Check reports not done: a gate asks on every run, except a resumed run
-// that already passed it.
+// that already passed it with the same Options.Params.
 func (g *Gate) Check(context.Context, *Env) (bool, error) { return false, nil }
 
 // Apply fails: the Runner asks the operator instead of calling it.

@@ -156,11 +156,13 @@ type Param struct {
 	// as how long to wait before a change. By default each set of values is
 	// its own run, with its own state, lock and --resume. Runs whose values
 	// differ only in SameRun parameters are one run: they share all three,
-	// and a resume uses the value it is given. Build, the audit log, --help
-	// and docs still get the value. Never mark a parameter that changes
-	// what the run touches, such as a path, host or name: runs that touch
-	// different things would share state, and a resume could skip a step
-	// that was only done for the other one.
+	// and a resume uses the value it is given, asking again at each gate
+	// passed with other values. Build, the audit log, --help and docs still
+	// get the value. Adding or removing SameRun changes which values name a
+	// run, so --resume doesn't find runs started before. Never mark a
+	// parameter that changes what the run touches, such as a path, host or
+	// name: runs that touch different things would share state, and a
+	// resume could skip a step that was only done for the other one.
 	SameRun bool
 }
 
