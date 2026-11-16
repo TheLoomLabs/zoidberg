@@ -148,7 +148,7 @@ type Param struct {
 	Type Type
 	// Choices, if set, are the only values allowed. They need Type String.
 	// An empty value given on the command line (--env=) is refused unless
-	// "" is one of them.
+	// "" is one of them, and always for an Int or a Bool.
 	Choices []string
 	// Validate, if set, checks a value after its type and choices do, and
 	// says what is wrong with it. It isn't called for an optional parameter

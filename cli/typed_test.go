@@ -58,6 +58,8 @@ func TestTypedParams(t *testing.T) {
 		{"empty required choice", []string{"--env="}, "s r a needs --env"},
 		{"empty optional choice", []string{"--env", "dev", "--size="}, `--size: "" is not one of s, m`},
 		{"empty choice allowed", []string{"--env", "dev", "--tier="}, ""},
+		{"empty int", []string{"--env", "dev", "--count="}, `--count: "" is not a whole number`},
+		{"empty bool", []string{"--env", "dev", "--force="}, `--force: "" is not true or false`},
 		{"empty string", []string{"--env", "dev", "--note=", "--ticket="}, ""},
 		{"required", nil, "s r a needs --env"},
 		{"validate", []string{"--env", "dev", "--ticket", "123"}, "--ticket: use a ticket such as CHG-123"},

@@ -299,6 +299,8 @@ set of parameter values. This is the first line the failed run wrote:
 - `Choices`, if set, are the only values allowed, such as `[]string{"dev", "staging", "prod"}`.
   An optional parameter left out takes its `Default`, but an empty value given on the command
   line, as `--env=` or `--env "$ENV"` with `ENV` unset, is refused unless `""` is a choice.
+  An empty `cli.Int` or `cli.Bool` given that way is refused too: only an untyped parameter
+  can be set to `""`.
 - `Validate`, if set, gets the value and returns an error saying what is wrong with it. It
   isn't called for an optional parameter left empty.
 - `SameRun` marks a parameter that doesn't change which run this is; see below.

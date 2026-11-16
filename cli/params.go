@@ -73,11 +73,13 @@ func (f *paramValue) Type() string {
 // check returns the value the run gets, or an error naming the flag: a
 // value of the wrong type or not among the choices, or one Validate
 // refuses. An empty value isn't checked, since the caller handles Required,
-// except one given for a parameter with choices: --env= is not a choice.
+// except one given on the command line for a typed parameter or one with
+// choices: --count= is not a number, --force= not true or false, and --env=
+// not a choice unless "" is one.
 func (f *paramValue) check() (string, error) {
 	p, value := f.p, f.value
 	if p.Type == Bool {
-		if value == "" {
+		if value == "" && !f.given {
 			value = "false"
 		}
 		on, err := strconv.ParseBool(value)
@@ -86,7 +88,7 @@ func (f *paramValue) check() (string, error) {
 		}
 		value = strconv.FormatBool(on)
 	}
-	if value == "" && (!f.given || len(p.Choices) == 0) {
+	if value == "" && (!f.given || p.Type == String && len(p.Choices) == 0) {
 		return value, nil
 	}
 	if p.Type == Int {
