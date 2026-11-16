@@ -30,6 +30,11 @@ The idea comes from Maximos Nikiforakis's post
   the exit code says how it ended: a failed step, a wrong command line, a step that needed a
   person, or another run holding the lock. `--non-interactive` never asks. See
   [Automation](#automation).
+- **Run history.** `<tool> runs` lists recent runs, newest first: when each started, the
+  action, target, result and failed step, who started it, its ID and its values, with
+  filters for the action, target and result. `<tool> runs show RUN` shows one run's steps
+  and, when it can be continued, the command that resumes it. Both read the audit logs, and
+  both take `--output json`.
 - **Run locking.** A second run of the same action while one is in progress fails at once
   with a clear message instead of interleaving with the first (Unix only).
 - **Audit log.** Every step outcome is appended to a JSON Lines file with the time, run ID,

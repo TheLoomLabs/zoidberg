@@ -28,6 +28,7 @@ one-letter secret gets redacted wherever that letter appears.
 - [The executors](#the-executors)
 - [Testing a process](#testing-a-process)
 - [Running from CI, cron and bots](#running-from-ci-cron-and-bots)
+- [Run history](#run-history)
 - [Checklist](#checklist)
 
 ## Steps: check, then apply
@@ -997,6 +998,58 @@ exit 3
   The [README](../README.md#automation) lists every event and field.
 - A run started with `nohup`, or in the background of a script, keeps the signals it was
   started with ignored, so it isn't stopped when the session ends.
+
+## Run history
+
+Every run of every action is in its audit log, and `runs` lists them, newest first. Here are
+two failed deploys, from a run that failed at `upload` and was resumed with the token and
+`--yes`, and a deploy of 1.3.9 (your login appears where these show `you`):
+
+```console
+$ go run ./examples/guide runs
+STARTED              ACTION               TARGET  RESULT              USER  RUN       VALUES
+2026-11-16 21:54:40  site release deploy  -       failed at announce  you   085127b0  notice=5 version=1.3.9
+2026-11-16 21:54:39  site release deploy  -       failed at announce  you   ebbe4da2  notice=5 version=1.4.0
+$ go run ./examples/guide runs show ebbe4da2
+run      ebbe4da2-6958-4571-966e-1edb1ff343bc
+action   site release deploy
+values   notice=5 version=1.4.0
+started  2026-11-16 21:54:39 by you
+result   failed at announce
+steps:
+  21:54:39  started     by you
+  21:54:39  applied     releases-dir
+  21:54:39  applied     build
+  21:54:39  failed      upload: env:GUIDE_UPLOAD_TOKEN: the variable is not set
+  21:54:39  ended       failed
+  21:54:40  resumed     by you
+  21:54:40  resumed     releases-dir
+  21:54:40  resumed     build
+  21:54:40  applied     upload
+  21:54:40  confirmed   go-live (--yes, you)
+  21:54:40  failed      announce: a manual step needs a person to confirm it, but this run can't ask (input is not a terminal, or --non-interactive)
+  21:54:40  ended       failed
+continue it with: guide site release deploy --notice 5 --version 1.4.0 --resume
+```
+
+- **`runs`** shows when each run started, the action, the target, the result and the step it
+  failed at, who started it, the start of its ID and its values. `--action` keeps the runs of
+  one action, or of all actions under a system or resource (`--action "site release"`);
+  `--target` and `--result` (`ok`, `failed` or `unfinished`) filter too, and `--limit` (20 by
+  default, 0 for all) caps the list.
+- **`runs show RUN`** takes an ID, or enough of its start to name one run. It shows each
+  invocation's start (and who started it), every step's result with its error and who
+  answered, and how each invocation ended. When the run's state still holds it, it ends with
+  the command that continues it: the run's values as flags, except those its target sets.
+- **A run is `unfinished`** when its last invocation started and wrote no end: it is still
+  running, or it was killed. Runs from before the audit log had start and end lines list with
+  the user blank, and with no result unless a step failed.
+- **Both take `--output json`**: `runs` writes one object per run, `runs show` the run with its
+  audit lines. A line in an audit log that isn't an audit record is skipped with a warning on
+  stderr.
+
+They read the audit logs and state files and nothing else, so they show only what the audit
+log holds: parameter values and secret references, never secrets.
 
 ## Checklist
 
