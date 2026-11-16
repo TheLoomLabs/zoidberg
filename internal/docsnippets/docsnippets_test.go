@@ -1,4 +1,7 @@
-package main
+// Package docsnippets only has tests: they check that the Go code the
+// README and the writing guide show is code from this repository, which the
+// build compiles and the tests run.
+package docsnippets
 
 import (
 	"io/fs"
@@ -8,20 +11,21 @@ import (
 	"testing"
 )
 
-// guidePath is the guide this package is the worked example of.
-const guidePath = "../../docs/writing-processes.md"
+// docs are the documents whose Go blocks must be repository code, and the
+// least number of Go blocks each has, so a moved file can't pass by being
+// empty.
+var docs = map[string]int{
+	"../../README.md":                 8,
+	"../../docs/writing-processes.md": 10,
+}
 
-// TestGuideSnippets checks that the guide's code is real: every Go snippet
-// must be lines of a .go file in this repository, which the build compiles
-// and the tests run, give or take the same leading tabs on every line; and
-// a shell script shown whole must be the file in steps/ it names.
-func TestGuideSnippets(t *testing.T) {
-	guide, err := os.ReadFile(guidePath)
-	if err != nil {
-		t.Fatal(err)
-	}
+// TestSnippets checks that the documents' code is real: every Go snippet
+// must be lines of a .go file in this repository, give or take the same
+// leading tabs on every line; and a shell script shown whole must be the
+// guide example's steps/upload.sh.
+func TestSnippets(t *testing.T) {
 	var sources [][]string
-	err = filepath.WalkDir("../..", func(path string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir("../..", func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -40,28 +44,33 @@ func TestGuideSnippets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	script, err := os.ReadFile("../../examples/guide/steps/upload.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	blocks := fenced(string(guide))
-	var goBlocks int
-	for _, b := range blocks {
-		switch {
-		case b.lang == "go":
-			goBlocks++
-			if !foundIn(b.lines, sources) {
-				t.Errorf("guide line %d: this Go snippet is not code from the repository:\n%s", b.line, strings.Join(b.lines, "\n"))
-			}
-		case b.lang == "sh" && len(b.lines) > 0 && strings.HasPrefix(b.lines[0], "#!"):
-			want, err := os.ReadFile(filepath.Join("steps", "upload.sh"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got := strings.Join(b.lines, "\n") + "\n"; got != string(want) {
-				t.Errorf("guide line %d: the script differs from steps/upload.sh", b.line)
+	for doc, least := range docs {
+		text, err := os.ReadFile(doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var goBlocks int
+		for _, b := range fenced(string(text)) {
+			switch {
+			case b.lang == "go":
+				goBlocks++
+				if !foundIn(b.lines, sources) {
+					t.Errorf("%s:%d: this Go snippet is not code from the repository:\n%s", doc, b.line, strings.Join(b.lines, "\n"))
+				}
+			case b.lang == "sh" && len(b.lines) > 0 && strings.HasPrefix(b.lines[0], "#!"):
+				if got := strings.Join(b.lines, "\n") + "\n"; got != string(script) {
+					t.Errorf("%s:%d: the script differs from examples/guide/steps/upload.sh", doc, b.line)
+				}
 			}
 		}
-	}
-	if goBlocks < 10 {
-		t.Errorf("found %d Go snippets; is %s still the guide?", goBlocks, guidePath)
+		if goBlocks < least {
+			t.Errorf("%s has %d Go snippets, want at least %d; is it still the same document?", doc, goBlocks, least)
+		}
 	}
 }
 

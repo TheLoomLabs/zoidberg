@@ -249,7 +249,8 @@ parameters, outputs, manual steps, scripts, secrets, each executor, testing and 
 CI, with a worked example. This section is the short version.
 
 A tool is a Go `main` package that registers systems, resources and actions and hands them to
-`cli.New`. This one becomes `ops app backup create`:
+`cli.New`. This one becomes `ops app backup create` (the same code
+is in [`examples/readme`](examples/readme/main.go)):
 
 ```go
 package main
@@ -310,8 +311,10 @@ step that isn't a shell command, implement `engine.Step` directly:
 ```go
 type Step interface {
 	Name() string
-	Check(ctx context.Context, env *engine.Env) (done bool, err error)
-	Apply(ctx context.Context, env *engine.Env) error
+	// Check reports whether the step's effect is already in place.
+	Check(ctx context.Context, env *Env) (done bool, err error)
+	// Apply makes the step's effect happen.
+	Apply(ctx context.Context, env *Env) error
 }
 ```
 
@@ -322,17 +325,21 @@ of running them.
 
 A step saves an output with `env.SetOutput(key, value)`, and a later step reads it with
 `env.Output(step, key)`. The demo's `notes site archive` copies the page to a file named by a
-hash of its content and outputs its path; `link-latest` writes that path into `LATEST`:
+hash of its content and outputs its path. The end of its `Apply`:
 
 ```go
-func (s *archiveStep) Apply(_ context.Context, env *engine.Env) error {
-	// ... copy the page to path ...
-	env.SetOutput("path", path)
-	return nil
+if err := os.Rename(path+".tmp", path); err != nil {
+	return err
 }
+env.SetOutput("path", path)
+return nil
+```
 
+`link-latest` reads it, from the step named in `from` (`archive`), and writes it into `LATEST`:
+
+```go
 func (s *latestStep) Apply(_ context.Context, env *engine.Env) error {
-	path, err := env.Output("archive", "path")
+	path, err := env.Output(s.from, "path")
 	if err != nil {
 		return err
 	}
@@ -376,12 +383,13 @@ change what they do.
 
 ### Script steps
 
-`script.Step` runs a script that you already have, given its path:
+`script.Step` runs a script that you already have, given its path. From
+[`examples/script`](examples/script/main.go):
 
 ```go
 &script.Step{
 	StepName: "upload",
-	Path:     "steps/upload.sh",
+	Path:     filepath.Join(stepsDir, "upload.sh"),
 	Secrets:  map[string]string{"API_TOKEN": "env:GREET_TOKEN"},
 },
 ```
@@ -444,20 +452,19 @@ skipped     upload
 Not every step can be automated today. Write those as `engine.Manual`: the run prints the
 instruction and waits for the operator to type `yes`. Replace them with real steps one at a
 time. An `engine.Gate` asks before the steps after it run, so a run that changes production is
-never one keystroke away:
+never one keystroke away. From [`examples/guide`](examples/guide/main.go), a gate before a
+release goes live, and a manual step whose `Done` skips the question once the release is
+current:
 
 ```go
-Steps: []engine.Step{
-	&engine.Gate{StepName: "confirm"},
-	&engine.Manual{
-		StepName:    "drain-traffic",
-		Instruction: "Move traffic off db-1 in the load balancer.\nWait until its connections drop to zero.",
-		// Optional: skip the question when the work is already done.
-		Done: func(ctx context.Context, env *engine.Env) (bool, error) {
-			return connections(ctx, "db-1") == 0, nil
-		},
+&engine.Gate{StepName: "go-live"},
+&engine.Manual{
+	StepName:    "announce",
+	Instruction: "Post in #releases that " + version + " goes live in five minutes.",
+	// A release that is already current was announced.
+	Done: func(context.Context, *engine.Env) (bool, error) {
+		return pointsAt(current, dir)
 	},
-	restartStep,
 },
 ```
 
