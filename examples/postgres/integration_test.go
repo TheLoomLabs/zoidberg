@@ -30,6 +30,9 @@ type server struct {
 	keychain string
 	// passwordRef, if set, is PGOPS_PASSWORD_REF.
 	passwordRef string
+	// config, if set, is the targets file, and PGOPS_DSN is left unset:
+	// PGOPS_TEST_DSN holds the admin's connection string instead.
+	config string
 }
 
 func newServer(t *testing.T) *server {
@@ -49,6 +52,11 @@ func newServer(t *testing.T) *server {
 func (s *server) pgops(password string, wrap func(sqlexec.Executor) sqlexec.Executor, args ...string) (string, error) {
 	s.t.Helper()
 	env := map[string]string{dsnEnv: pgtest.DSN(s.port, pgtest.Admin, pgtest.Admin), passwordEnv: password, passwordEnv + "_REF": s.passwordRef, "PGOPS_TEST_PASSWORD": pw}
+	s.t.Setenv("XDG_CONFIG_HOME", s.t.TempDir())
+	if s.config != "" {
+		env["PGOPS_TEST_DSN"], env[dsnEnv] = env[dsnEnv], ""
+		args = append([]string{"--config", s.config}, args...)
+	}
 	secrets := &secret.Local{
 		LookupEnv: func(k string) (string, bool) { v, ok := env[k]; return v, ok },
 		Keychain:  s.keychain,
@@ -118,29 +126,29 @@ func TestRolesUsersExtensions(t *testing.T) {
 	s := newServer(t)
 
 	// Dry runs show the plan and change nothing on the server.
-	s.must("with name=app\nwould-apply create-role\n", "", "postgres", "role", "create", "--name", "app", "--dry-run")
-	s.must("with name=pgcrypto\nwould-apply create-extension\n", "", "postgres", "extension", "enable", "--name", "pgcrypto", "--dry-run")
+	s.must("with dsn=\"\" name=app\nwould-apply create-role\n", "", "postgres", "role", "create", "--name", "app", "--dry-run")
+	s.must("with dsn=\"\" name=pgcrypto\nwould-apply create-extension\n", "", "postgres", "extension", "enable", "--name", "pgcrypto", "--dry-run")
 	if s.exists("SELECT 1 FROM pg_roles WHERE rolname = 'app'") || s.exists("SELECT 1 FROM pg_extension WHERE extname = 'pgcrypto'") {
 		t.Fatal("a dry run changed the server")
 	}
 
-	s.must("with name=app\napplied     create-role\n", "", "postgres", "role", "create", "--name", "app")
-	s.must("with name=alice role=app\nskipped     require-role\napplied     create-user\napplied     grant-role\n",
+	s.must("with dsn=\"\" name=app\napplied     create-role\n", "", "postgres", "role", "create", "--name", "app")
+	s.must("with dsn=\"\" name=alice role=app\nskipped     require-role\napplied     create-user\napplied     grant-role\n",
 		pw, "postgres", "user", "create", "--name", "alice", "--role", "app")
-	s.must("with name=pgcrypto\napplied     create-extension\n", "", "postgres", "extension", "enable", "--name", "pgcrypto")
+	s.must("with dsn=\"\" name=pgcrypto\napplied     create-extension\n", "", "postgres", "extension", "enable", "--name", "pgcrypto")
 
 	// A dry run of a user that would be created leaves it absent.
-	s.must("with name=bob role=app\nwould-skip  require-role\nwould-apply create-user\nwould-apply grant-role\n",
+	s.must("with dsn=\"\" name=bob role=app\nwould-skip  require-role\nwould-apply create-user\nwould-apply grant-role\n",
 		pw, "postgres", "user", "create", "--name", "bob", "--role", "app", "--dry-run")
 	if s.exists("SELECT 1 FROM pg_roles WHERE rolname = 'bob'") {
 		t.Error("dry run created bob")
 	}
 
 	// Re-running everything skips every step.
-	s.must("with name=app\nskipped     create-role\n", "", "postgres", "role", "create", "--name", "app")
-	s.must("with name=alice role=app\nskipped     require-role\nskipped     create-user\nskipped     grant-role\n",
+	s.must("with dsn=\"\" name=app\nskipped     create-role\n", "", "postgres", "role", "create", "--name", "app")
+	s.must("with dsn=\"\" name=alice role=app\nskipped     require-role\nskipped     create-user\nskipped     grant-role\n",
 		pw, "postgres", "user", "create", "--name", "alice", "--role", "app")
-	s.must("with name=pgcrypto\nskipped     create-extension\n", "", "postgres", "extension", "enable", "--name", "pgcrypto")
+	s.must("with dsn=\"\" name=pgcrypto\nskipped     create-extension\n", "", "postgres", "extension", "enable", "--name", "pgcrypto")
 
 	if !s.exists("SELECT 1 FROM pg_roles WHERE rolname = 'app' AND NOT rolcanlogin") {
 		t.Error("app is not a NOLOGIN role")
@@ -200,10 +208,10 @@ func (f *failGrant) Exec(ctx context.Context, stmt string, args ...any) error {
 // temporary keychain (never the user's own).
 func TestPasswordFromReference(t *testing.T) {
 	s := newServer(t)
-	s.must("with name=app\napplied     create-role\n", "", "postgres", "role", "create", "--name", "app")
+	s.must("with dsn=\"\" name=app\napplied     create-role\n", "", "postgres", "role", "create", "--name", "app")
 
 	s.passwordRef = "env:PGOPS_TEST_PASSWORD"
-	s.must("with name=alice role=app\nskipped     require-role\napplied     create-user\napplied     grant-role\n",
+	s.must("with dsn=\"\" name=alice role=app\nskipped     require-role\napplied     create-user\napplied     grant-role\n",
 		"", "postgres", "user", "create", "--name", "alice", "--role", "app")
 	if !s.canLogIn("alice", pw, "app") {
 		t.Error("alice can't log in with the password from env:PGOPS_TEST_PASSWORD")
@@ -226,7 +234,7 @@ func TestPasswordFromReference(t *testing.T) {
 	const bobPW = "Keychain pa55word"
 	security("add-generic-password", "-s", "pgops-test", "-a", "bob", "-w", bobPW, "-A", s.keychain)
 	s.passwordRef = "keychain:pgops-test/bob"
-	s.must("with name=bob role=app\nskipped     require-role\napplied     create-user\napplied     grant-role\n",
+	s.must("with dsn=\"\" name=bob role=app\nskipped     require-role\napplied     create-user\napplied     grant-role\n",
 		"", "postgres", "user", "create", "--name", "bob", "--role", "app")
 	if !s.canLogIn("bob", bobPW, "app") {
 		t.Error("bob can't log in with the password from the Keychain")
@@ -245,17 +253,17 @@ func TestUserResumesAfterFailedGrant(t *testing.T) {
 		t.Fatal("alice was created without her group role")
 	}
 
-	s.must("with name=app\napplied     create-role\n", "", "postgres", "role", "create", "--name", "app")
+	s.must("with dsn=\"\" name=app\napplied     create-role\n", "", "postgres", "role", "create", "--name", "app")
 	out, err = s.pgops(pw, func(e sqlexec.Executor) sqlexec.Executor { return &failGrant{Executor: e} },
 		"postgres", "user", "create", "--name", "alice", "--role", "app")
-	if err == nil || out != "with name=alice role=app\nskipped     require-role\napplied     create-user\nfailed      grant-role\nError: step \"grant-role\": apply: context deadline exceeded\n" {
+	if err == nil || out != "with dsn=\"\" name=alice role=app\nskipped     require-role\napplied     create-user\nfailed      grant-role\nError: step \"grant-role\": apply: context deadline exceeded\n" {
 		t.Fatalf("failing grant: err = %v\n%s", err, out)
 	}
 	if !s.exists("SELECT 1 FROM pg_roles WHERE rolname = 'alice'") || s.canLogIn("alice", pw, "app") {
 		t.Fatal("want alice created but not yet a member of app")
 	}
 
-	s.must("with name=alice role=app\nresumed     require-role\nresumed     create-user\napplied     grant-role\n",
+	s.must("with dsn=\"\" name=alice role=app\nresumed     require-role\nresumed     create-user\napplied     grant-role\n",
 		pw, "postgres", "user", "create", "--name", "alice", "--role", "app", "--resume")
 	if !s.canLogIn("alice", pw, "app") {
 		t.Error("after resume, alice can't log in as a member of app")
@@ -283,5 +291,28 @@ func TestHostileNamesAndPassword(t *testing.T) {
 	// Exactly the two new roles exist besides the built-in ones and the admin.
 	if !s.exists("SELECT 1 FROM pg_roles WHERE rolname = $1 AND NOT rolcanlogin", role) || !s.exists("SELECT 1 FROM pg_roles WHERE rolname = $1 AND rolcanlogin", user) {
 		t.Error("roles were not created with their literal names")
+	}
+}
+
+// TestTargetOnServer runs pgops against a target whose dsn secret is a reference,
+// with PGOPS_DSN unset.
+func TestTargetOnServer(t *testing.T) {
+	s := newServer(t)
+	s.config = filepath.Join(t.TempDir(), "targets.json")
+	if err := os.WriteFile(s.config, []byte(`{"targets": {"local": {"confirm": true, "secrets": {"dsn": "env:PGOPS_TEST_DSN"}}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.must("with dsn=env:PGOPS_TEST_DSN name=app\non target local\nconfirmed   target local\napplied     create-role\n",
+		"", "--target", "local", "postgres", "role", "create", "--name", "app", "--yes")
+	s.must("with dsn=env:PGOPS_TEST_DSN name=alice role=app\non target local\nconfirmed   target local\nskipped     require-role\napplied     create-user\napplied     grant-role\n",
+		pw, "--target", "local", "postgres", "user", "create", "--name", "alice", "--role", "app", "--yes")
+	if !s.canLogIn("alice", pw, "app") {
+		t.Error("alice can't log in as a member of app")
+	}
+
+	// Without the target, there is no connection string.
+	out, err := s.pgops("", nil, "postgres", "role", "create", "--name", "other")
+	if err == nil || !strings.Contains(out, "use --target, or set PGOPS_DSN") {
+		t.Errorf("without a target: %v\n%s", err, out)
 	}
 }

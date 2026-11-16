@@ -25,6 +25,7 @@ pgops postgres role create --name <name>
 | Flag | Type | Required | Default | Description |
 |---|---|---|---|---|
 | `--name` | string | yes |  | role name |
+| `--dsn` | string | no |  | a secret reference to the connection string, such as keychain:pgops/prod; usually from the target (default: PGOPS_DSN) |
 
 Steps, as built for the command above:
 
@@ -46,6 +47,7 @@ pgops postgres user create --name <name> --role <role>
 |---|---|---|---|---|
 | `--name` | string | yes |  | user name |
 | `--role` | string | yes |  | existing group role to grant |
+| `--dsn` | string | no |  | a secret reference to the connection string, such as keychain:pgops/prod; usually from the target (default: PGOPS_DSN) |
 
 Steps, as built for the command above:
 
@@ -68,6 +70,7 @@ pgops postgres extension enable --name <name>
 | Flag | Type | Required | Default | Description |
 |---|---|---|---|---|
 | `--name` | string | yes |  | extension name, such as pgcrypto |
+| `--dsn` | string | no |  | a secret reference to the connection string, such as keychain:pgops/prod; usually from the target (default: PGOPS_DSN) |
 
 Steps, as built for the command above:
 

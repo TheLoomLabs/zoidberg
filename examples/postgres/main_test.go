@@ -3,9 +3,13 @@ package main
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/TheLoomLabs/zoidberg/cli"
 
 	"github.com/TheLoomLabs/zoidberg/secret"
 	"github.com/TheLoomLabs/zoidberg/shell"
@@ -36,6 +40,8 @@ func runWith(t *testing.T, env map[string]string, secrets secret.Resolver, fake 
 		connected = &dsn
 		return fake, nil
 	}
+	// No targets file but the one a test names with --config.
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	root := newTool(func(k string) string { return env[k] }, secrets, connect)
 	var out strings.Builder
 	root.SetOut(&out)
@@ -43,6 +49,63 @@ func runWith(t *testing.T, env map[string]string, secrets secret.Resolver, fake 
 	root.SetArgs(append([]string{"--state-dir", t.TempDir()}, args...))
 	err := root.ExecuteContext(t.Context())
 	return out.String(), connected, err
+}
+
+// TestTarget: a target's dsn secret is resolved when a step connects, and
+// wins over PGOPS_DSN; --dsn takes a reference, never a connection string.
+func TestTarget(t *testing.T) {
+	cfg := filepath.Join(t.TempDir(), "targets.json")
+	if err := os.WriteFile(cfg, []byte(`{"targets": {
+		"staging": {"secrets": {"dsn": "keychain:pgops/staging"}},
+		"prod": {"confirm": true, "secrets": {"dsn": "keychain:pgops/prod"}}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{dsnEnv: "postgres://u:envs3cret@env/db"}
+	secrets := secret.Fake{
+		"keychain:pgops/staging": "postgres://u:s3cret@staging/db",
+		"keychain:pgops/prod":    "postgres://u:s3cret@prod/db",
+		"keychain:pgops/other":   "postgres://u:s3cret@other/db",
+	}
+	tests := []struct {
+		name    string
+		args    []string
+		want    string // the DSN it connects with
+		wantOut string
+	}{
+		{"target", []string{"--target", "staging"}, "postgres://u:s3cret@staging/db",
+			"with dsn=keychain:pgops/staging name=app\non target staging\napplied     create-role\n"},
+		{"confirm", []string{"--target", "prod", "--yes"}, "postgres://u:s3cret@prod/db",
+			"with dsn=keychain:pgops/prod name=app\non target prod\nconfirmed   target prod\napplied     create-role\n"},
+		{"--dsn", []string{"--target", "staging", "--dsn", "keychain:pgops/other"}, "postgres://u:s3cret@other/db",
+			"with dsn=keychain:pgops/other name=app\non target staging\napplied     create-role\n"},
+		{"PGOPS_DSN", nil, "postgres://u:envs3cret@env/db", "with dsn=\"\" name=app\napplied     create-role\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			args := append([]string{"--config", cfg, "postgres", "role", "create", "--name", "app"}, tt.args...)
+			out, dsn, err := runWith(t, env, secrets, &sqlexec.Fake{}, args...)
+			if err != nil {
+				t.Fatalf("%v\n%s", err, out)
+			}
+			if dsn == nil || *dsn != tt.want {
+				t.Errorf("connected with %v, want %s", dsn, tt.want)
+			}
+			if out != tt.wantOut {
+				t.Errorf("output:\n%s\nwant:\n%s", out, tt.wantOut)
+			}
+		})
+	}
+
+	// A connection string as --dsn is refused before anything runs, and
+	// not shown.
+	out, dsn, err := runWith(t, env, secrets, &sqlexec.Fake{}, "postgres", "role", "create", "--name", "app", "--dsn", "postgres://u:s3cret@x/db")
+	want := "--dsn: use a secret reference to the connection string, such as keychain:pgops/prod, not the string itself"
+	if err == nil || err.Error() != want || cli.ExitCode(err) != cli.ExitUsage || dsn != nil {
+		t.Errorf("err = %v, want %q; connected %v", err, want, dsn)
+	}
+	if strings.Contains(out+err.Error(), "s3cret") {
+		t.Errorf("shows the connection string:\n%s", out)
+	}
 }
 
 // TestReferences: PGOPS_DSN_REF and PGOPS_PASSWORD_REF hold references,
@@ -275,7 +338,7 @@ func TestUserPasswordOnlyWhenCreating(t *testing.T) {
 	// A dry run doesn't need the password.
 	fake := &sqlexec.Fake{Func: groupRoleOnly}
 	out, _, err := run(t, map[string]string{dsnEnv: "postgres://u@h/db"}, fake, append(args, "--dry-run")...)
-	if want := "with name=alice role=app\nwould-skip  require-role\nwould-apply create-user\nwould-apply grant-role\n"; err != nil || out != want {
+	if want := "with dsn=\"\" name=alice role=app\nwould-skip  require-role\nwould-apply create-user\nwould-apply grant-role\n"; err != nil || out != want {
 		t.Errorf("dry run without a password = %q, %v; want %q", out, err, want)
 	}
 }

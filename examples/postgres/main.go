@@ -8,15 +8,25 @@
 // --dry-run shows what would happen, and a run that fails part-way continues
 // with --resume.
 //
-// The connection string comes from PGOPS_DSN and a new user's password from
-// PGOPS_PASSWORD. Neither is ever a flag: flags end up in shell history, and
-// parameter values are written to the audit log. The password itself never
-// reaches the server either: pgops sends a SCRAM-SHA-256 verifier.
+// Each server is a target in ~/.config/pgops/targets.json, whose dsn secret
+// is a reference to its connection string:
 //
-// Both are always used as they are. To keep either secret elsewhere, set
-// PGOPS_DSN_REF or PGOPS_PASSWORD_REF instead, to a secret reference such as
-// keychain:pgops/new-user, env:NAME or op://vault/item/field: it is resolved
-// when a step needs it. Setting both a variable and its _REF is an error.
+//	{"targets": {"prod": {"confirm": true, "secrets": {"dsn": "keychain:pgops/prod"}}}}
+//
+//	pgops --target prod postgres role create --name app
+//
+// --dsn takes such a reference too, never the connection string itself:
+// flags end up in shell history, and parameter values are written to the
+// audit log. Without either, the connection string comes from PGOPS_DSN.
+//
+// A new user's password comes from PGOPS_PASSWORD. It never reaches the
+// server either: pgops sends a SCRAM-SHA-256 verifier.
+//
+// PGOPS_DSN and PGOPS_PASSWORD are always used as they are. To keep either
+// secret elsewhere, set PGOPS_DSN_REF or PGOPS_PASSWORD_REF instead, to a
+// secret reference such as keychain:pgops/new-user, env:NAME or
+// op://vault/item/field. Every reference is resolved when a step needs it.
+// Setting both a variable and its _REF is an error.
 package main
 
 import (
@@ -67,17 +77,32 @@ func newTool(getenv func(string) string, secrets secret.Resolver, connect func(d
 		}
 		return value, nil
 	}
-	// db opens the connection. Steps call it through connectOnUse, so
-	// `config show`, `docs` and --help work without a server or PGOPS_DSN.
-	db := func(ctx context.Context) (sqlexec.Executor, error) {
-		dsn, err := setting(ctx, dsnEnv)
-		if err != nil {
-			return nil, err
-		}
-		if dsn == "" {
-			return nil, fmt.Errorf("set %s to the server's connection string, or %s to a reference to it", dsnEnv, dsnEnv+refSuffix)
-		}
-		return connect(dsn)
+	// db returns a connection to the server ref names, or to PGOPS_DSN's
+	// when ref is empty. Steps open it through connectOnUse, so `config
+	// show`, `docs` and --help work without a server or a DSN.
+	db := func(ref string) sqlexec.Executor {
+		return connectOnUse(func(ctx context.Context) (sqlexec.Executor, error) {
+			if ref != "" {
+				dsn, err := secrets.Resolve(ctx, ref)
+				if err != nil {
+					return nil, fmt.Errorf("--dsn: %w", err)
+				}
+				return connect(dsn)
+			}
+			dsn, err := setting(ctx, dsnEnv)
+			if err != nil {
+				return nil, err
+			}
+			if dsn == "" {
+				return nil, fmt.Errorf("use --target, or set %s to the server's connection string or %s to a reference to it", dsnEnv, dsnEnv+refSuffix)
+			}
+			return connect(dsn)
+		})
+	}
+	dsn := cli.Param{
+		Name:     "dsn",
+		Usage:    "a secret reference to the connection string, such as keychain:pgops/prod; usually from the target (default: " + dsnEnv + ")",
+		Validate: checkRef,
 	}
 
 	postgres := cli.System{
@@ -91,10 +116,10 @@ func newTool(getenv func(string) string, secrets secret.Resolver, connect func(d
 				Actions: []cli.Action{{
 					Name:   "create",
 					Short:  "Create a NOLOGIN group role",
-					Params: []cli.Param{{Name: "name", Usage: "role name", Required: true, Validate: checkName}},
+					Params: []cli.Param{{Name: "name", Usage: "role name", Required: true, Validate: checkName}, dsn},
 					Build: func(v cli.Values) ([]engine.Step, error) {
 						name := v["name"]
-						exec := connectOnUse(db)
+						exec := db(v["dsn"])
 						return []engine.Step{
 							&sqlexec.Step{
 								StepName:   "create-role",
@@ -115,10 +140,11 @@ func newTool(getenv func(string) string, secrets secret.Resolver, connect func(d
 					Params: []cli.Param{
 						{Name: "name", Usage: "user name", Required: true, Validate: checkName},
 						{Name: "role", Usage: "existing group role to grant", Required: true, Validate: checkName},
+						dsn,
 					},
 					Build: func(v cli.Values) ([]engine.Step, error) {
 						user, role := v["name"], v["role"]
-						exec := connectOnUse(db)
+						exec := db(v["dsn"])
 						return []engine.Step{
 							// Fails the run, before anything changes, if the group
 							// role is missing.
@@ -145,10 +171,10 @@ func newTool(getenv func(string) string, secrets secret.Resolver, connect func(d
 				Actions: []cli.Action{{
 					Name:   "enable",
 					Short:  "Create an extension in the connected database",
-					Params: []cli.Param{{Name: "name", Usage: "extension name, such as pgcrypto", Required: true, Validate: checkName}},
+					Params: []cli.Param{{Name: "name", Usage: "extension name, such as pgcrypto", Required: true, Validate: checkName}, dsn},
 					Build: func(v cli.Values) ([]engine.Step, error) {
 						name := v["name"]
-						exec := connectOnUse(db)
+						exec := db(v["dsn"])
 						return []engine.Step{
 							&sqlexec.Step{
 								StepName:   "create-extension",
@@ -275,6 +301,16 @@ func (c *createUser) Apply(ctx context.Context, _ *engine.Env) error {
 func checkName(name string) error {
 	if len(name) > 63 {
 		return fmt.Errorf("%q is longer than PostgreSQL's 63-byte limit", name)
+	}
+	return nil
+}
+
+// checkRef refuses a --dsn that isn't a secret reference: the connection
+// string holds a password, and a flag's value ends up in shell history and
+// the audit log.
+func checkRef(value string) error {
+	if !secret.IsRef(value) {
+		return errors.New("use a secret reference to the connection string, such as keychain:pgops/prod, not the string itself")
 	}
 	return nil
 }
