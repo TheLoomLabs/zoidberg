@@ -48,8 +48,10 @@ type target struct {
 	Secrets  map[string]string `json:"secrets"`
 }
 
-// targetName is what a target may be called: it names a state directory.
-var targetName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
+// targetName is what a target may be called. It names a state directory,
+// so it is lowercase: Prod and prod would be one directory on macOS and
+// Windows.
+var targetName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 
 // value returns the setting or secret reference named key.
 func (t *target) value(key string) (string, bool) {
@@ -133,7 +135,7 @@ func (c *config) check(params map[string]bool) error {
 	for name, t := range c.Targets {
 		switch {
 		case !targetName.MatchString(name):
-			return fmt.Errorf("target %q: use letters, digits, '.', '-' and '_', starting with a letter or digit", name)
+			return fmt.Errorf("target %q: use lowercase letters, digits and '-', starting with a letter or digit", name)
 		case t == nil:
 			return fmt.Errorf("target %s is null", name)
 		}
@@ -167,12 +169,17 @@ func (c *config) check(params map[string]bool) error {
 	return nil
 }
 
+// credentialKey matches key=value pairs that carry a credential, as in a
+// libpq connection string's password=.
+var credentialKey = regexp.MustCompile(`(?i)(password|pwd|token|secret|api_?key)\s*=`)
+
 // holdsPassword reports whether a setting looks like it carries a
-// password: user:password@host, with or without a scheme, or a libpq
-// connection string's password=. It is a guard against a pasted
-// connection string, not a proof that a value is safe.
+// credential: user:password@host, with or without a scheme, or a pair such
+// as password=, pwd=, token=, secret= or apikey=. It is a best-effort guard
+// against a pasted connection string, not a proof that a value is safe:
+// the rule is that secrets go in secrets, as references.
 func holdsPassword(v string) bool {
-	if strings.Contains(strings.ToLower(v), "password=") {
+	if credentialKey.MatchString(v) {
 		return true
 	}
 	if _, rest, ok := strings.Cut(v, "://"); ok {

@@ -72,7 +72,7 @@ func TestTargetSelection(t *testing.T) {
 	}{
 		{"default target", nil, Values{"host": "db.staging", "dsn": "env:STAGING_DSN", "count": "2"}},
 		{"--target", []string{"--target", "prod", "--yes"}, Values{"host": "db.prod", "dsn": "keychain:tool/prod", "count": "1"}},
-		{"command line wins", []string{"--host", "other", "--count", "3"}, Values{"host": "other", "dsn": "env:STAGING_DSN", "count": "3"}},
+		{"flags fill the rest", []string{"--target", "prod", "--yes", "--count", "3"}, Values{"host": "db.prod", "dsn": "keychain:tool/prod", "count": "3"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -133,6 +133,8 @@ func TestTargetErrors(t *testing.T) {
 		{"unknown target", []string{"--config", cfg, "--target", "qa"}, `no target "qa" in ` + cfg + "; it has bad, nohost, prod, staging"},
 		{"missing key", []string{"--config", cfg, "--target", "nohost"}, "s r a needs --host, or host in target nohost"},
 		{"bad value", []string{"--config", cfg, "--target", "bad", "--host", "h"}, `target bad: --count: "two" is not a whole number`},
+		{"flag over target", []string{"--config", cfg, "--target", "staging", "--host", "db.prod"}, "--host: target staging sets host; leave the flag out, or use another target"},
+		{"flag over target secret", []string{"--config", cfg, "--dsn", "env:OTHER"}, "--dsn: target staging sets dsn; leave the flag out, or use another target"},
 		{"missing --config file", []string{"--config", missing}, "open " + missing + ": no such file or directory"},
 		{"no file for --target", []string{"--target", "prod"}, `no target "prod": there is no ` + filepath.Join(empty, "tool", "targets.json") + " (set --config to use another file)"},
 	}
@@ -173,7 +175,9 @@ func TestBadConfig(t *testing.T) {
 		{"secret value", `{"targets": {"prod": {"secrets": {"dsn": "postgres://u:hunter2@db/x"}}}}`,
 			"target prod: secret dsn is not a reference such as env:NAME, keychain:item or op://vault/item/field; put the secret there, not in this file"},
 		{"both", `{"targets": {"prod": {"settings": {"dsn": "x"}, "secrets": {"dsn": "env:X"}}}}`, "target prod: dsn is both a setting and a secret"},
-		{"bad name", `{"targets": {"../prod": {}}}`, `target "../prod": use letters, digits, '.', '-' and '_', starting with a letter or digit`},
+		{"bad name", `{"targets": {"../prod": {}}}`, `target "../prod": use lowercase letters, digits and '-', starting with a letter or digit`},
+		{"uppercase name", `{"targets": {"Prod": {}}}`, `target "Prod": use lowercase letters, digits and '-', starting with a letter or digit`},
+		{"underscore name", `{"targets": {"eu_prod": {}}}`, `target "eu_prod": use lowercase letters`},
 		{"bad default", `{"default": "qa", "targets": {"prod": {}}}`, `the default target "qa" is not among the targets`},
 		{"unknown field", `{"targets": {"prod": {"setings": {}}}}`, "setings"},
 		{"not JSON", `default = prod`, "invalid character"},
@@ -207,7 +211,7 @@ func TestConfirmTarget(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	for _, want := range []string{"on target prod\n", "asking      target prod\n", "would-apply x", "confirmed   target prod\napplied     x\n"} {
+	for _, want := range []string{"on target prod\n", "asking      target prod\n    Run against target prod: dsn=keychain:tool/prod host=db.prod\n\n    would-apply x\n", "confirmed   target prod\napplied     x\n"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
@@ -393,6 +397,12 @@ func TestHoldsPassword(t *testing.T) {
 		"u:hunter2@db",
 		"host=db user=u password=hunter2",
 		"host=db PASSWORD=hunter2",
+		"host=db password = hunter2",
+		"Server=db;Pwd=hunter2",
+		"https://api.example/x?token=abc",
+		"secret=abc",
+		"apikey=abc",
+		"api_key=abc",
 	} {
 		if !holdsPassword(v) {
 			t.Errorf("holdsPassword(%q) = false", v)

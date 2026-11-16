@@ -398,3 +398,24 @@ func TestGateAsksAgainWhenParamsChange(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A gate with Plan shows its Summary, then the plan.
+func TestGateSummaryAndPlan(t *testing.T) {
+	r := runner(t, &Gate{StepName: "go", Summary: "Run against prod.", Plan: true}, &fakeStep{name: "change"})
+	var events []Event
+	if err := r.Run(t.Context(), &Env{Events: collect(&events), In: strings.NewReader("yes\n"), Prompt: io.Discard}); err != nil {
+		t.Fatal(err)
+	}
+	asked := 0
+	for _, e := range events {
+		if e.Event == "ask" {
+			asked++
+			if e.Text != "Run against prod.\n\nwould-apply change" {
+				t.Errorf("ask text = %q", e.Text)
+			}
+		}
+	}
+	if asked != 1 {
+		t.Errorf("%d ask events", asked)
+	}
+}

@@ -80,17 +80,22 @@
 //
 // A target's settings and secrets give values to the action's parameters
 // of the same names, so Build and the steps read them as they read any
-// value; a value on the command line wins. Every key must name a
+// value. A flag can't change a value the target sets; flags give the
+// parameters it doesn't set their values. Every key must name a
 // parameter of one of the tool's actions, so a misspelled key is an error
 // rather than a parameter left at its default. Secrets must be references
 // (see package secret), which the steps resolve when they need them, and a
-// setting can't be a URL with a password.
+// setting that looks like it holds a password, such as a URL with one or
+// a password= pair, is refused: a best-effort check, since the rule is
+// that secrets go in secrets. Target names are lowercase letters, digits
+// and '-'.
 // Without --target, the default target is used; with neither, or without
 // the file, actions run as if there were no targets.
 //
 // A run against a target keeps its state, lock and audit log in its own
 // directory, records the target in every audit line and the start event,
-// and, for a target with "confirm", asks first, as a gate does.
+// and, for a target with "confirm", asks first, as a gate does, showing
+// the target's values and the plan.
 //
 // Every system also gets a built-in `config show` that prints its Config
 // and the targets.
@@ -299,11 +304,15 @@ func actionCmd(g *globals, path []string, act Action) *cobra.Command {
 			values := make(Values, len(act.Params))
 			run := Values{} // the values that decide which run this is
 			for _, p := range act.Params {
-				// The command line wins over the target, which wins over
-				// the Default.
+				// A value the target sets is the target's: a flag can't
+				// change it, so --target staging can't run with prod's
+				// host. Flags fill the rest, and Default what is left.
 				f := *flagValues[p.Name]
 				fromTarget := false
-				if v, ok := tgt.value(p.Name); ok && !f.given {
+				if v, ok := tgt.value(p.Name); ok {
+					if f.given {
+						return withCode(ExitUsage, fmt.Errorf("--%s: target %s sets %s; leave the flag out, or use another target", p.Name, tgt.name, p.Name))
+					}
 					f.value, f.given, fromTarget = v, true, true
 				}
 				if p.Required && f.value == "" {
@@ -351,7 +360,13 @@ func actionCmd(g *globals, path []string, act Action) *cobra.Command {
 				// lock. "target-" can't clash with a run's hash or a file.
 				dir = filepath.Join(dir, "target-"+tgt.name)
 				if tgt.Confirm {
-					steps = append([]engine.Step{&engine.Gate{StepName: "target " + tgt.name}}, steps...)
+					// The person sees what they approve: the target's
+					// values, with references as references, and the plan.
+					summary := "Run against target " + tgt.name
+					if values := tgt.String(); values != "" {
+						summary += ": " + values
+					}
+					steps = append([]engine.Step{&engine.Gate{StepName: "target " + tgt.name, Summary: summary, Plan: true}}, steps...)
 				}
 			}
 			if len(run) > 0 {

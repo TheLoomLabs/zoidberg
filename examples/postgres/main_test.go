@@ -52,7 +52,8 @@ func runWith(t *testing.T, env map[string]string, secrets secret.Resolver, fake 
 }
 
 // TestTarget: a target's dsn secret is resolved when a step connects, and
-// wins over PGOPS_DSN; --dsn takes a reference, never a connection string.
+// so is --dsn, over PGOPS_DSN; --dsn takes a reference, never a connection
+// string.
 func TestTarget(t *testing.T) {
 	cfg := filepath.Join(t.TempDir(), "targets.json")
 	if err := os.WriteFile(cfg, []byte(`{"targets": {
@@ -76,8 +77,8 @@ func TestTarget(t *testing.T) {
 			"with dsn=keychain:pgops/staging name=app\non target staging\napplied     create-role\n"},
 		{"confirm", []string{"--target", "prod", "--yes"}, "postgres://u:s3cret@prod/db",
 			"with dsn=keychain:pgops/prod name=app\non target prod\nconfirmed   target prod\napplied     create-role\n"},
-		{"--dsn", []string{"--target", "staging", "--dsn", "keychain:pgops/other"}, "postgres://u:s3cret@other/db",
-			"with dsn=keychain:pgops/other name=app\non target staging\napplied     create-role\n"},
+		{"--dsn", []string{"--dsn", "keychain:pgops/other"}, "postgres://u:s3cret@other/db",
+			"with dsn=keychain:pgops/other name=app\napplied     create-role\n"},
 		{"PGOPS_DSN", nil, "postgres://u:envs3cret@env/db", "with dsn=\"\" name=app\napplied     create-role\n"},
 	}
 	for _, tt := range tests {

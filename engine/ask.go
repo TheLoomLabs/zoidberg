@@ -51,6 +51,8 @@ type Gate struct {
 	StepName string
 	// Summary says what the following steps will do. It may span several lines.
 	Summary string
+	// Plan shows the plan after a Summary too.
+	Plan bool
 }
 
 func (g *Gate) Name() string { return g.StepName }
@@ -170,7 +172,9 @@ func ask(ctx context.Context, env *Env, prompt io.Writer, in *answers, q questio
 	kind := "manual"
 	if gate {
 		kind = "gate"
-		if text == "" {
+		if g, ok := q.(*Gate); ok && g.Plan && text != "" {
+			text += "\n\n" + plan(ctx, env, rest)
+		} else if text == "" {
 			text = plan(ctx, env, rest)
 		}
 	}
