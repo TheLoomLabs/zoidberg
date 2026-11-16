@@ -152,6 +152,13 @@ type Param struct {
 	// says what is wrong with it. It isn't called for an optional parameter
 	// left empty, nor by docs, which calls Build with placeholder values.
 	Validate func(string) error
+	// SameRun marks a parameter that doesn't decide which run this is, such
+	// as how long to wait before a change. By default each set of values is
+	// its own run, with its own state, lock and --resume. Runs whose values
+	// differ only in SameRun parameters are one run: they share all three,
+	// and a resume uses the value it is given. Build, the audit log, --help
+	// and docs still get the value.
+	SameRun bool
 }
 
 // Values maps each declared parameter name to its value.
@@ -225,6 +232,7 @@ func actionCmd(tool string, stateDir *string, path []string, act Action) *cobra.
 				return withCode(ExitUsage, errors.New("--allow-changed only applies with --resume"))
 			}
 			values := make(Values, len(act.Params))
+			run := Values{} // the values that decide which run this is
 			for _, p := range act.Params {
 				value := flagValues[p.Name].value
 				if p.Required && value == "" {
@@ -233,6 +241,9 @@ func actionCmd(tool string, stateDir *string, path []string, act Action) *cobra.
 				if values[p.Name], err = p.check(value); err != nil {
 					return withCode(ExitUsage, err)
 				}
+				if !p.SameRun {
+					run[p.Name] = values[p.Name]
+				}
 			}
 			steps := act.Steps
 			if act.Build != nil {
@@ -240,8 +251,10 @@ func actionCmd(tool string, stateDir *string, path []string, act Action) *cobra.
 					return withCode(ExitUsage, err)
 				}
 			}
+			if len(run) > 0 {
+				name += " (" + run.String() + ")"
+			}
 			if len(values) > 0 {
-				name += " (" + values.String() + ")"
 				fmt.Fprintf(env.Out, "with %s\n", values)
 			} else {
 				values = nil // a fixed action: no params in the audit
@@ -252,9 +265,9 @@ func actionCmd(tool string, stateDir *string, path []string, act Action) *cobra.
 				return withCode(ExitUsage, err)
 			}
 			dir := filepath.Join(append([]string{base}, path...)...)
-			if len(values) > 0 {
-				// Each set of values gets its own state, lock and audit log.
-				dir = filepath.Join(dir, values.key())
+			if len(run) > 0 {
+				// Each run gets its own state, lock and audit log.
+				dir = filepath.Join(dir, run.key())
 			}
 			statePath := filepath.Join(dir, "state.json")
 			if _, err := os.Stat(statePath); resume && errors.Is(err, os.ErrNotExist) {

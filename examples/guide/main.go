@@ -54,7 +54,7 @@ func deployAction(root string) cli.Action {
 		Version: "1",
 		Params: []cli.Param{
 			{Name: "version", Usage: "the release, such as 1.4.0", Required: true, Validate: checkVersion},
-			{Name: "notice", Usage: "minutes of notice the announcement gives", Type: cli.Int, Default: "5"},
+			{Name: "notice", Usage: "minutes of notice the announcement gives", Type: cli.Int, Default: "5", SameRun: true},
 		},
 		// Build only puts the steps together. The cli has checked the values
 		// already, but docs calls Build with placeholders, so Build rejects

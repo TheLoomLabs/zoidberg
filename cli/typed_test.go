@@ -222,3 +222,85 @@ func TestBadTypedParamPanics(t *testing.T) {
 		})
 	}
 }
+
+// sameRunAction has an identifying --version and a SameRun --notice. Its
+// first step blocks when block is set; its second fails while fail is set.
+type sameRunAction struct {
+	block   *blockingStep
+	fail    error
+	notices []string
+}
+
+func (a *sameRunAction) systems() []System {
+	return []System{{Name: "s", Resources: []Resource{{Name: "r", Actions: []Action{{
+		Name: "deploy",
+		Params: []Param{
+			{Name: "version", Required: true},
+			{Name: "notice", Type: Int, Default: "5", SameRun: true},
+		},
+		Build: func(v Values) ([]engine.Step, error) {
+			a.notices = append(a.notices, v["notice"])
+			var first engine.Step = &fakeStep{name: "prepare"}
+			if a.block != nil {
+				first = a.block
+			}
+			return []engine.Step{first, &fakeStep{name: "switch", applyErr: a.fail}}, nil
+		},
+	}}}}}}
+}
+
+func TestSameRunSharesLock(t *testing.T) {
+	dir := t.TempDir()
+	held := &sameRunAction{block: &blockingStep{started: make(chan struct{}), release: make(chan struct{})}}
+	first := make(chan error, 1)
+	go func() {
+		_, err := run(t, dir, held.systems(), "s", "r", "deploy", "--version", "1.4.0", "--notice", "5")
+		first <- err
+	}()
+	<-held.block.started
+
+	_, err := run(t, dir, (&sameRunAction{}).systems(), "s", "r", "deploy", "--version", "1.4.0", "--notice", "10")
+	want := "another run of s r deploy (version=1.4.0) is in progress; try again when it finishes"
+	if err == nil || err.Error() != want || ExitCode(err) != ExitLocked {
+		t.Errorf("same version, other notice: err = %v, want %q", err, want)
+	}
+	if _, err := run(t, dir, (&sameRunAction{}).systems(), "s", "r", "deploy", "--version", "1.5.0", "--notice", "5"); err != nil {
+		t.Errorf("other version, same notice: %v", err)
+	}
+	close(held.block.release)
+	if err := <-first; err != nil {
+		t.Fatalf("first run: %v", err)
+	}
+}
+
+func TestSameRunSharesResume(t *testing.T) {
+	dir := t.TempDir()
+	a := &sameRunAction{fail: errors.New("boom")}
+	if _, err := run(t, dir, a.systems(), "s", "r", "deploy", "--version", "1.4.0", "--notice", "5"); err == nil {
+		t.Fatal("want the first run to fail")
+	}
+
+	_, err := run(t, dir, a.systems(), "s", "r", "deploy", "--version", "1.5.0", "--resume")
+	if want := "no previous run to resume for s r deploy (version=1.5.0); run without --resume"; err == nil || err.Error() != want {
+		t.Errorf("other version: err = %v, want %q", err, want)
+	}
+
+	a.fail = nil
+	out, err := run(t, dir, a.systems(), "s", "r", "deploy", "--version", "1.4.0", "--notice", "10", "--resume")
+	if err != nil {
+		t.Fatalf("resume with another notice: %v", err)
+	}
+	if !strings.Contains(out, "resumed     prepare") || !strings.Contains(out, "with notice=10 version=1.4.0") {
+		t.Errorf("resume output:\n%s", out)
+	}
+	if a.notices[len(a.notices)-1] != "10" {
+		t.Errorf("Build got notices %q, want the resume's 10 last", a.notices)
+	}
+	entries, err := os.ReadDir(filepath.Join(dir, "s", "r", "deploy"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		t.Errorf("%d state directories, want 1", len(entries))
+	}
+}

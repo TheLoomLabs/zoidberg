@@ -128,7 +128,7 @@ func deployAction(root string) cli.Action {
 		Version: "1",
 		Params: []cli.Param{
 			{Name: "version", Usage: "the release, such as 1.4.0", Required: true, Validate: checkVersion},
-			{Name: "notice", Usage: "minutes of notice the announcement gives", Type: cli.Int, Default: "5"},
+			{Name: "notice", Usage: "minutes of notice the announcement gives", Type: cli.Int, Default: "5", SameRun: true},
 		},
 		// Build only puts the steps together. The cli has checked the values
 		// already, but docs calls Build with placeholders, so Build rejects
@@ -299,6 +299,7 @@ set of parameter values. This is the first line the failed run wrote:
 - `Choices`, if set, are the only values allowed, such as `[]string{"dev", "staging", "prod"}`.
 - `Validate`, if set, gets the value and returns an error saying what is wrong with it. It
   isn't called for an optional parameter left empty.
+- `SameRun` marks a parameter that doesn't change which run this is; see below.
 
 The example's version becomes part of a path, so its `Validate` accepts only digits and dots:
 
@@ -365,7 +366,14 @@ values of `Int` and `Bool` parameters.
   history, the `with notice=5 version=1.4.0` line and every audit line. Pass a secret as a
   [reference](#secrets) instead.
 - **Each set of values has its own run.** State, the lock and `--resume` are kept per set of
-  values, so deploying 1.4.0 and 1.5.0 never resume each other's runs.
+  values, so deploying 1.4.0 and 1.5.0 never resume each other's runs, and can run at once.
+- **Mark the parameters that only adjust a run with `SameRun`.** The notice is one: a deploy
+  of 1.4.0 with 10 minutes of notice is still the deploy of 1.4.0. Runs that differ only in
+  `SameRun` parameters are one run, so they share state and the lock, and
+  `--resume --notice 10` continues a run started with `--notice 5`, using 10 from then on.
+  `Build`, the audit log, `--help` and `docs` still get the value. Leave `SameRun` off a
+  parameter that names what the run changes, such as the version: two deploys of different
+  versions are different runs.
 
 ## Passing data between steps
 
@@ -833,7 +841,7 @@ ended. To see the codes, build the tool rather than using `go run`:
 | 1 | A step failed or was refused. | Read the error and fix the cause, then `--resume`. |
 | 2 | A wrong command line: an unknown flag, a parameter value that fails its check, or `--resume` with nothing to resume or with changed steps. | Fix the command. |
 | 3 | A manual step or gate needed a person, and the run couldn't ask. | Have a person run it, or give the step a `Done`. |
-| 4 | Another run of the same action, with the same parameters, is in progress. | Try again later. |
+| 4 | Another run of the same action, with the same parameters (`SameRun` ones aside), is in progress. | Try again later. |
 | 129, 130, 143 | SIGHUP, SIGINT or SIGTERM stopped the run. | `--resume`. |
 
 `--output json` writes the run to stdout as JSON, one event per line, and everything a person
