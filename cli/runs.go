@@ -68,7 +68,15 @@ func readRuns(base string, warn io.Writer) ([]*runInfo, error) {
 			if errors.Is(err, fs.ErrNotExist) && path == base {
 				return fs.SkipAll // no runs yet
 			}
-			return err
+			if path == base {
+				return err
+			}
+			// One unreadable directory hides only its own runs.
+			fmt.Fprintf(warn, "warning: %v; its runs aren't listed\n", err)
+			if d != nil && d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
 		}
 		if d.IsDir() || d.Name() != "audit.jsonl" {
 			return nil
@@ -82,7 +90,11 @@ func readRuns(base string, warn io.Writer) ([]*runInfo, error) {
 		if len(parts) < 3 {
 			return nil // not an action's directory
 		}
-		return readAudit(path, parts[:3], stateRunID(dir), byID, warn)
+		if err := readAudit(path, parts[:3], stateRunID(dir), byID, warn); err != nil {
+			// One unreadable file hides only its own runs.
+			fmt.Fprintf(warn, "warning: %v; its runs aren't listed\n", err)
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err
@@ -342,6 +354,11 @@ func resumeCommand(g *globals, r *runInfo) string {
 	args := []string{g.tool}
 	if *g.stateDir != "" {
 		args = append(args, "--state-dir", *g.stateDir)
+	}
+	if *g.config != "" {
+		// The audit doesn't record the targets file: this is the one runs
+		// was given.
+		args = append(args, "--config", *g.config)
 	}
 	var tgt *target
 	if r.Target != "" {

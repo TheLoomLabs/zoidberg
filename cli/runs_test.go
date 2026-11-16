@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -156,7 +157,7 @@ func TestRunsShow(t *testing.T) {
 		"run      " + failedProd.ID + "\n", "action   s r flaky\n", "target   prod\n", "values   host=db.prod n=3\n",
 		"result   failed at second\n", "  started     by ", "applied     first\n", "failed      second: boom\n", "ended       failed\n",
 		// host comes from the target, which refuses it as a flag.
-		"continue it with: tool --state-dir " + dir + " --target prod s r flaky --n=3 --resume\n",
+		"continue it with: tool --state-dir " + dir + " --config " + cfg + " --target prod s r flaky --n=3 --resume\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("show lacks %q:\n%s", want, out)
@@ -398,5 +399,46 @@ func TestResumeHintRuns(t *testing.T) {
 		if built.String() != want.String() {
 			t.Errorf("hint %s: Build got %v, want %v", hint, built, want)
 		}
+	}
+}
+
+// An audit log or a directory that can't be read hides only its own runs,
+// with a warning; the rest still list.
+func TestRunsUnreadable(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs Unix permissions that apply to the test")
+	}
+	dir := t.TempDir()
+	no := false
+	history(t, dir, &no, "s", "r", "ok")
+	history(t, dir, &no, "s", "r", "flaky", "--n", "2")
+	file := filepath.Join(dir, "s", "r", "ok", "audit.jsonl")
+	if err := os.Chmod(file, 0); err != nil {
+		t.Fatal(err)
+	}
+	flaky := filepath.Join(dir, "s", "r", "flaky")
+	subdirs, _ := os.ReadDir(flaky)
+	locked := filepath.Join(flaky, subdirs[0].Name())
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(locked, 0o700) })
+	history(t, dir, &no, "s", "r", "flaky", "--n", "3")
+
+	out, errOut, err := history(t, dir, &no, "runs", "--output", "json")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, errOut)
+	}
+	runs := jsonRuns(t, out)
+	if len(runs) != 1 || runs[0].Params["n"] != "3" {
+		t.Errorf("runs: %+v", runs)
+	}
+	for _, want := range []string{"open " + file + ": permission denied; its runs aren't listed\n", locked + ": permission denied; its runs aren't listed\n"} {
+		if !strings.Contains(errOut, want) {
+			t.Errorf("stderr lacks %q:\n%s", want, errOut)
+		}
+	}
+	if _, _, err := history(t, dir, &no, "runs", "show", runs[0].ID); err != nil {
+		t.Errorf("show: %v", err)
 	}
 }

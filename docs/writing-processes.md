@@ -1040,13 +1040,14 @@ continue it with: guide site release deploy --notice=5 --version=1.4.0 --resume
 - **`runs show RUN`** takes an ID, or enough of its start to name one run. It shows each
   invocation's start (and who started it), every step's result with its error and who
   answered, and how each invocation ended. When the run's state still holds it, it ends with
-  the command that continues it: the run's values as flags, except those its target sets.
+  the command that continues it: the run's values as flags, except those its target sets,
+  and the `--state-dir` and `--config` that `runs` was given.
 - **A run is `unfinished`** when its last invocation started and wrote no end: it is still
   running, or it was killed. Runs from before the audit log had start and end lines list with
   the user blank, and with no result unless a step failed.
 - **Both take `--output json`**: `runs` writes one object per run, `runs show` the run with its
-  audit lines. A line in an audit log that isn't an audit record is skipped with a warning on
-  stderr.
+  audit lines. A line in an audit log that isn't an audit record, or a log that can't be read,
+  is skipped with a warning on stderr, and the rest still list.
 
 They read the audit logs and state files and nothing else, so they show only what the audit
 log holds: parameter values and secret references.
