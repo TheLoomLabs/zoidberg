@@ -210,6 +210,19 @@ $ cd ops
 $ go mod tidy
 ```
 
+The module path defaults to the tool's name. A few names mean something else to the go
+command (`all`, `cmd`, `main`, `std`, `tool` and `work`), so `init` refuses them as a module
+path; give a path with `--module` instead:
+
+```console
+$ zoidberg init tool --replace ./zoidberg
+Error: module path "tool" is a name the go command reserves (see go help packages), so go build and go test would refuse it; give a module path, such as --module example.com/tool
+$ zoidberg init tool --module example.com/tool --replace ./zoidberg
+created tool
+next: cd tool && go mod tidy
+then add an action: zoidberg new <system> <resource> <action>
+```
+
 Add an action. Each action gets its own file with a stub whose one step fails until you
 replace it, so an unfinished process can't succeed by accident:
 

@@ -2,8 +2,10 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -121,6 +123,8 @@ func TestInitRefuses(t *testing.T) {
 		{"bad tool name", filepath.Join(t.TempDir(), "x"), "Ops", "ops", `tool name "Ops"`},
 		{"bad module", filepath.Join(t.TempDir(), "x"), "ops", "a b", `module path "a b"`},
 		{"empty module", filepath.Join(t.TempDir(), "x"), "ops", "", `module path ""`},
+		{"reserved module", filepath.Join(t.TempDir(), "x"), "tool", "tool", `module path "tool" is a name the go command reserves`},
+		{"reserved module, other tool", filepath.Join(t.TempDir(), "x"), "ops", "std", "--module example.com/ops"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -392,5 +396,42 @@ func TestVersion(t *testing.T) {
 	}
 	if !strings.Contains(string(mod), modulePath+" v1.2.3") {
 		t.Errorf("go.mod doesn't require the release version:\n%s", mod)
+	}
+}
+
+// TestReservedModulesMatchGo checks reservedModules against the go command:
+// a module with one of those names fails go test, and a module with another
+// dotless name, or a path that only starts with a reserved one, passes.
+func TestReservedModulesMatchGo(t *testing.T) {
+	try := func(module string) error {
+		dir := t.TempDir()
+		files := map[string]string{
+			"go.mod":       "module " + module + "\n\ngo 1.24\n",
+			"main.go":      "package main\n\nfunc main() {}\n",
+			"main_test.go": "package main\n\nimport \"testing\"\n\nfunc TestNothing(t *testing.T) {}\n",
+		}
+		for name, body := range files {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		cmd := exec.Command("go", "test", ".")
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GOFLAGS=-mod=mod", "GOPROXY=off", "GOWORK=off")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			return fmt.Errorf("%v: %s", err, out)
+		}
+		return nil
+	}
+	for name := range reservedModules {
+		if err := try(name); err == nil {
+			t.Errorf("module %q works with go test; it needn't be refused", name)
+		}
+	}
+	for _, name := range []string{"ops", "tool/ops"} {
+		if err := try(name); err != nil {
+			t.Errorf("module %q: %v", name, err)
+		}
 	}
 }

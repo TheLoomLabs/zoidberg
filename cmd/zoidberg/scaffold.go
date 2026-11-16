@@ -70,6 +70,11 @@ func checkAction(a action) error {
 	)
 }
 
+// reservedModules are the names the go command gives its own meaning (see
+// go help packages): a module named one of them can't build or test its own
+// packages. A path that only starts with one, such as tool/ops, works.
+var reservedModules = map[string]bool{"all": true, "cmd": true, "main": true, "std": true, "tool": true, "work": true}
+
 // project is what init needs to know about a new tool.
 type project struct {
 	Tool, Module string
@@ -89,6 +94,9 @@ func initProject(dir string, p project) error {
 	}
 	if p.Module == "" || strings.ContainsAny(p.Module, " \t\n\"'`") {
 		return fmt.Errorf("module path %q: use a path such as example.com/%s", p.Module, p.Tool)
+	}
+	if reservedModules[p.Module] {
+		return fmt.Errorf("module path %q is a name the go command reserves (see go help packages), so go build and go test would refuse it; give a module path, such as --module example.com/%s", p.Module, p.Tool)
 	}
 	if p.Replace != "" {
 		abs, err := filepath.Abs(p.Replace)
