@@ -379,6 +379,10 @@ func TestConfigShowTargets(t *testing.T) {
 	if want := "region=eu\ntargets from ~/.config/tool/targets.json:\n  prod\n"; out.String() != want {
 		t.Errorf("config show:\n%s\nwant:\n%s", out.String(), want)
 	}
+	_, err := runIn(t, t.TempDir(), strings.NewReader(""), systems, "--target", "qa", "s", "r", "a")
+	if want := `no target "qa" in ~/.config/tool/targets.json; it has prod`; err == nil || err.Error() != want {
+		t.Errorf("err = %v, want %q", err, want)
+	}
 }
 
 func TestHoldsPassword(t *testing.T) {

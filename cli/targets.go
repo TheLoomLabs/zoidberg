@@ -118,10 +118,10 @@ func loadConfig(g *globals) (*config, error) {
 	}
 	c := &config{path: path}
 	if err := json.Unmarshal(data, c, json.RejectUnknownMembers(true)); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
+		return nil, fmt.Errorf("%s: %w", homeRelative(path), err)
 	}
 	if err := c.check(g.params); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
+		return nil, fmt.Errorf("%s: %w", homeRelative(path), err)
 	}
 	return c, nil
 }
@@ -232,10 +232,10 @@ func (c *config) selectTarget(flag string) (*target, error) {
 		return t, nil
 	}
 	if c.missing {
-		return nil, fmt.Errorf("no target %q: there is no %s (set --config to use another file)", name, c.path)
+		return nil, fmt.Errorf("no target %q: there is no %s (set --config to use another file)", name, homeRelative(c.path))
 	}
 	if len(c.Targets) == 0 {
-		return nil, fmt.Errorf("no target %q: %s defines no targets", name, c.path)
+		return nil, fmt.Errorf("no target %q: %s defines no targets", name, homeRelative(c.path))
 	}
-	return nil, fmt.Errorf("no target %q in %s; it has %s", name, c.path, strings.Join(slices.Sorted(maps.Keys(c.Targets)), ", "))
+	return nil, fmt.Errorf("no target %q in %s; it has %s", name, homeRelative(c.path), strings.Join(slices.Sorted(maps.Keys(c.Targets)), ", "))
 }
