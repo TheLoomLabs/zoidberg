@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -130,11 +129,9 @@ func (c *config) check(params map[string]bool) error {
 			if !params[key] {
 				return unknownKey(name, key, params)
 			}
-			if u, err := url.Parse(t.Settings[key]); err == nil && u.User != nil {
-				if _, ok := u.User.Password(); ok {
-					// Don't show it.
-					return fmt.Errorf("target %s: setting %s holds a URL with a password; put it in a secret store and give a reference to it in secrets instead", name, key)
-				}
+			if holdsPassword(t.Settings[key]) {
+				// Don't show it.
+				return fmt.Errorf("target %s: setting %s holds a password; put it in a secret store and give a reference to it in secrets instead", name, key)
 			}
 		}
 		for _, key := range slices.Sorted(maps.Keys(t.Secrets)) {
@@ -155,6 +152,23 @@ func (c *config) check(params map[string]bool) error {
 		return fmt.Errorf("the default target %q is not among the targets", c.Default)
 	}
 	return nil
+}
+
+// holdsPassword reports whether a setting looks like it carries a
+// password: user:password@host, with or without a scheme, or a libpq
+// connection string's password=. It is a guard against a pasted
+// connection string, not a proof that a value is safe.
+func holdsPassword(v string) bool {
+	if strings.Contains(strings.ToLower(v), "password=") {
+		return true
+	}
+	if _, rest, ok := strings.Cut(v, "://"); ok {
+		v = rest
+	}
+	// The user information ends at the last '@', since a password may hold
+	// one; a ':' before it separates the password.
+	at := strings.LastIndex(v, "@")
+	return at > 0 && strings.Contains(v[:at], ":")
 }
 
 // unknownKey is the error for a target key that names no parameter, with

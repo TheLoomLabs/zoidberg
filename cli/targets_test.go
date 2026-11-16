@@ -165,7 +165,11 @@ func TestBadConfig(t *testing.T) {
 		{"unknown key", `{"targets": {"staging": {"settings": {"region": "eu"}}}}`,
 			"target staging: region is not a parameter of any action"},
 		{"password in a setting", `{"targets": {"prod": {"settings": {"dsn": "postgres://u:hunter2@db/x"}}}}`,
-			"target prod: setting dsn holds a URL with a password; put it in a secret store and give a reference to it in secrets instead"},
+			"target prod: setting dsn holds a password; put it in a secret store and give a reference to it in secrets instead"},
+		{"libpq password", `{"targets": {"prod": {"settings": {"dsn": "host=db password=hunter2"}}}}`,
+			"target prod: setting dsn holds a password"},
+		{"no-scheme password", `{"targets": {"prod": {"settings": {"host": "u:hunter2@db"}}}}`,
+			"target prod: setting host holds a password"},
 		{"secret value", `{"targets": {"prod": {"secrets": {"dsn": "postgres://u:hunter2@db/x"}}}}`,
 			"target prod: secret dsn is not a reference such as env:NAME, keychain:item or op://vault/item/field; put the secret there, not in this file"},
 		{"both", `{"targets": {"prod": {"settings": {"dsn": "x"}, "secrets": {"dsn": "env:X"}}}}`, "target prod: dsn is both a setting and a secret"},
@@ -353,6 +357,34 @@ func TestConfigShowTargets(t *testing.T) {
 	}
 	if out.String() != "region=eu\n" {
 		t.Errorf("config show without targets: %q", out.String())
+	}
+}
+
+func TestHoldsPassword(t *testing.T) {
+	for _, v := range []string{
+		"postgres://u:hunter2@db/x",
+		"postgres://u:hunter2#x@db/x", // url.Parse fails on the '#'
+		"postgres://u:hun@ter2@db/x",
+		"u:hunter2@db",
+		"host=db user=u password=hunter2",
+		"host=db PASSWORD=hunter2",
+	} {
+		if !holdsPassword(v) {
+			t.Errorf("holdsPassword(%q) = false", v)
+		}
+	}
+	for _, v := range []string{
+		"postgres://app@db.example/x",
+		"https://db.example:8443/x",
+		"db.example:5432",
+		"ops@example.com",
+		"ssh://git@github.com:22/x",
+		"host=db user=u",
+		"",
+	} {
+		if holdsPassword(v) {
+			t.Errorf("holdsPassword(%q) = true", v)
+		}
 	}
 }
 
