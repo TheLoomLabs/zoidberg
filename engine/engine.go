@@ -89,6 +89,7 @@ type Env struct {
 	step    string
 	ran     map[string]bool // steps completed so far, for missing-output errors
 	params  map[string]string
+	target  string
 }
 
 var (
@@ -129,6 +130,9 @@ type Options struct {
 	// Params are the values this run was started with; every audit line
 	// records them.
 	Params map[string]string
+	// Target names the environment the run acts on, such as prod; empty
+	// when there is none. The start event and every audit line record it.
+	Target string
 	// Version is the process's version, set by its author. With the step
 	// names in order it makes the process fingerprint that the state and
 	// every audit line record. Change it when steps keep their names but
@@ -186,6 +190,7 @@ type auditRecord struct {
 	Result Result            `json:"result"`
 	Error  string            `json:"error,omitempty"`
 	Params map[string]string `json:"params,omitempty"`
+	Target string            `json:"target,omitempty"`
 	// User is the OS user who answered a manual step or gate.
 	User string `json:"user,omitempty"`
 	// Yes means Env.Yes passed a gate without asking.
@@ -256,7 +261,7 @@ func (r *Runner) Run(ctx context.Context, env *Env) error {
 	}
 	env.outputs = st.Outputs
 	env.ran = map[string]bool{}
-	env.params = r.Params
+	env.params, env.target = r.Params, r.Target
 	completed := make(map[string]bool, len(st.Completed))
 	for _, name := range st.Completed {
 		completed[name] = true
@@ -299,7 +304,7 @@ func (r *Runner) Run(ctx context.Context, env *Env) error {
 		if audit == nil {
 			return nil
 		}
-		rec.Time, rec.RunID, rec.Params, rec.Process = r.clock(), st.RunID, r.Params, process
+		rec.Time, rec.RunID, rec.Params, rec.Target, rec.Process = r.clock(), st.RunID, r.Params, r.Target, process
 		if stepErr != nil {
 			rec.Error = stepErr.Error()
 		}
@@ -337,7 +342,7 @@ func (r *Runner) Run(ctx context.Context, env *Env) error {
 		}
 	}
 
-	emit(Event{Event: "start", RunID: st.RunID, Process: process, DryRun: env.DryRun, Resume: r.Resume, Params: r.Params})
+	emit(Event{Event: "start", RunID: st.RunID, Process: process, DryRun: env.DryRun, Resume: r.Resume, Params: r.Params, Target: r.Target})
 
 	var in *answers // reads only while a step asks, which dry-run never does
 	if env.In != nil {

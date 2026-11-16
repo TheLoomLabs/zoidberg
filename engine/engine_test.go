@@ -395,3 +395,27 @@ func TestAuditRecordsParams(t *testing.T) {
 		t.Errorf("run without params wrote a params field: %s", lines[1])
 	}
 }
+
+func TestTarget(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	var seen string
+	step := &peekStep{f: func(env *Env) { seen = env.Target() }}
+	r := &Runner{Steps: []Step{step}, Options: Options{AuditPath: path, Target: "prod"}}
+	if err := r.Run(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if seen != "prod" {
+		t.Errorf("env.Target() = %q in a step", seen)
+	}
+	r = &Runner{Steps: steps(&fakeStep{name: "b"}), Options: Options{AuditPath: path}}
+	if err := r.Run(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	recs := readAudit(t, path)
+	if recs[0].Target != "prod" || recs[1].Target != "" {
+		t.Errorf("targets = %q, %q; want prod, none", recs[0].Target, recs[1].Target)
+	}
+	if (*Env)(nil).Target() != "" {
+		t.Error("nil Env has a target")
+	}
+}

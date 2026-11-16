@@ -32,6 +32,7 @@ func TestEvents(t *testing.T) {
 		&fakeStep{name: "change"},
 		&fakeStep{name: "broken", applyErr: errors.New("boom")})
 	r.Params = map[string]string{"env": "prod"}
+	r.Target = "eu"
 	var events []Event
 	var out bytes.Buffer
 	err := r.Run(t.Context(), &Env{Out: &out, Events: collect(&events), In: strings.NewReader("yes\n"), Prompt: &bytes.Buffer{}})
@@ -42,7 +43,7 @@ func TestEvents(t *testing.T) {
 		t.Errorf("start event has no run ID or process: %+v", events[0])
 	}
 	want := []Event{
-		{V: 1, Event: "start", Params: map[string]string{"env": "prod"}},
+		{V: 1, Event: "start", Params: map[string]string{"env": "prod"}, Target: "eu"},
 		{V: 1, Event: "step-start", Step: "done"},
 		{V: 1, Event: "step", Step: "done", Result: Skipped},
 		{V: 1, Event: "step-start", Step: "go"},

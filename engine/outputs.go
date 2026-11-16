@@ -99,6 +99,15 @@ func (e *Env) Params() map[string]string {
 	return maps.Clone(e.params)
 }
 
+// Target returns the name of the environment the run acts on
+// (Options.Target), or "" when there is none.
+func (e *Env) Target() string {
+	if e == nil {
+		return ""
+	}
+	return e.target
+}
+
 // noOutputError is ErrNoOutput for one step and key. ran says the step
 // completed in this run (or the one it resumes) without setting it.
 type noOutputError struct {
