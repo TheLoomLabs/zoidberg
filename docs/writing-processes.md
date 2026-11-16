@@ -1008,28 +1008,28 @@ two failed deploys, from a run that failed at `upload` and was resumed with the 
 ```console
 $ go run ./examples/guide runs
 STARTED              ACTION               TARGET  RESULT              USER  RUN       VALUES
-2026-11-16 21:54:40  site release deploy  -       failed at announce  you   085127b0  notice=5 version=1.3.9
-2026-11-16 21:54:39  site release deploy  -       failed at announce  you   ebbe4da2  notice=5 version=1.4.0
-$ go run ./examples/guide runs show ebbe4da2
-run      ebbe4da2-6958-4571-966e-1edb1ff343bc
+2026-11-16 21:58:54  site release deploy  -       failed at announce  you   b55ec622  notice=5 version=1.3.9
+2026-11-16 21:58:52  site release deploy  -       failed at announce  you   4120ee88  notice=5 version=1.4.0
+$ go run ./examples/guide runs show 4120ee88
+run      4120ee88-7d15-4674-89d9-81c5dda6551c
 action   site release deploy
 values   notice=5 version=1.4.0
-started  2026-11-16 21:54:39 by you
+started  2026-11-16 21:58:52 by you
 result   failed at announce
 steps:
-  21:54:39  started     by you
-  21:54:39  applied     releases-dir
-  21:54:39  applied     build
-  21:54:39  failed      upload: env:GUIDE_UPLOAD_TOKEN: the variable is not set
-  21:54:39  ended       failed
-  21:54:40  resumed     by you
-  21:54:40  resumed     releases-dir
-  21:54:40  resumed     build
-  21:54:40  applied     upload
-  21:54:40  confirmed   go-live (--yes, you)
-  21:54:40  failed      announce: a manual step needs a person to confirm it, but this run can't ask (input is not a terminal, or --non-interactive)
-  21:54:40  ended       failed
-continue it with: guide site release deploy --notice 5 --version 1.4.0 --resume
+  21:58:52  started     by you
+  21:58:52  applied     releases-dir
+  21:58:52  applied     build
+  21:58:52  failed      upload: env:GUIDE_UPLOAD_TOKEN: the variable is not set
+  21:58:52  ended       failed
+  21:58:53  resumed     by you
+  21:58:53  resumed     releases-dir
+  21:58:53  resumed     build
+  21:58:53  applied     upload
+  21:58:53  confirmed   go-live (--yes, you)
+  21:58:53  failed      announce: a manual step needs a person to confirm it, but this run can't ask (input is not a terminal, or --non-interactive)
+  21:58:53  ended       failed
+continue it with: guide site release deploy --notice=5 --version=1.4.0 --resume
 ```
 
 - **`runs`** shows when each run started, the action, the target, the result and the step it
@@ -1049,7 +1049,7 @@ continue it with: guide site release deploy --notice 5 --version 1.4.0 --resume
   stderr.
 
 They read the audit logs and state files and nothing else, so they show only what the audit
-log holds: parameter values and secret references, never secrets.
+log holds: parameter values and secret references.
 
 ## Checklist
 

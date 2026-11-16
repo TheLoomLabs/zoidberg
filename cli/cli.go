@@ -225,7 +225,7 @@ func New(tool string, systems ...System) *cobra.Command {
 	}
 	stateDir := root.PersistentFlags().String("state-dir", "",
 		"directory for run state and audit logs (default $XDG_STATE_HOME/"+tool+")")
-	g := &globals{tool: tool, stateDir: stateDir, params: map[string]bool{}}
+	g := &globals{tool: tool, stateDir: stateDir, params: map[string]bool{}, actions: map[string][]Param{}}
 	g.config = root.PersistentFlags().String("config", "",
 		"targets file (default $XDG_CONFIG_HOME/"+tool+"/targets.json)")
 	g.target = root.PersistentFlags().String("target", "",
@@ -253,6 +253,7 @@ func New(tool string, systems ...System) *cobra.Command {
 				for _, p := range act.Params {
 					g.params[p.Name] = true
 				}
+				g.actions[sys.Name+" "+res.Name+" "+act.Name] = act.Params
 				resCmd.AddCommand(actionCmd(g, []string{sys.Name, res.Name, act.Name}, act))
 			}
 		}
@@ -267,6 +268,9 @@ type globals struct {
 	// params are the names of all the tool's parameters, which are the
 	// keys a target may have.
 	params map[string]bool
+	// actions are each action's parameters, by its path, such as
+	// "site release deploy".
+	actions map[string][]Param
 }
 
 func actionCmd(g *globals, path []string, act Action) *cobra.Command {

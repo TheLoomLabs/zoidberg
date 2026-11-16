@@ -333,7 +333,11 @@ func loadRuns(g *globals, output string, warn io.Writer) ([]*runInfo, error) {
 }
 
 // resumeCommand is the command line that continues r: its target, and a
-// flag for each value the target doesn't set, which it refuses as a flag.
+// --name=value flag for each value the target doesn't set, which it
+// refuses as a flag. The = keeps a Bool's value and a value starting with
+// '-' with their flag. An empty value is left out when leaving the flag
+// out gives it too, since a typed parameter or one with choices refuses
+// an empty flag.
 func resumeCommand(g *globals, r *runInfo) string {
 	args := []string{g.tool}
 	if *g.stateDir != "" {
@@ -347,10 +351,16 @@ func resumeCommand(g *globals, r *runInfo) string {
 		}
 	}
 	args = append(args, r.path...)
+	defaults := map[string]string{}
+	for _, p := range g.actions[r.Action] {
+		defaults[p.Name] = p.Default
+	}
 	for _, k := range slices.Sorted(maps.Keys(r.Params)) {
-		if _, ok := tgt.value(k); !ok {
-			args = append(args, "--"+k, r.Params[k])
+		v := r.Params[k]
+		if _, ok := tgt.value(k); ok || v == "" && defaults[k] == "" {
+			continue
 		}
+		args = append(args, "--"+k+"="+v)
 	}
 	args = append(args, "--resume")
 	for i, a := range args {

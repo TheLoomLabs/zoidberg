@@ -156,7 +156,7 @@ func TestRunsShow(t *testing.T) {
 		"run      " + failedProd.ID + "\n", "action   s r flaky\n", "target   prod\n", "values   host=db.prod n=3\n",
 		"result   failed at second\n", "  started     by ", "applied     first\n", "failed      second: boom\n", "ended       failed\n",
 		// host comes from the target, which refuses it as a flag.
-		"continue it with: tool --state-dir " + dir + " --target prod s r flaky --n 3 --resume\n",
+		"continue it with: tool --state-dir " + dir + " --target prod s r flaky --n=3 --resume\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("show lacks %q:\n%s", want, out)
@@ -296,5 +296,107 @@ func TestRunsTiming(t *testing.T) {
 	t.Logf("listed 3000 runs (21000 audit lines) in %v", took)
 	if took > 5*time.Second {
 		t.Errorf("listing took %v", took)
+	}
+}
+
+// shellWords splits a command line that shellQuote wrote.
+func shellWords(t *testing.T, line string) []string {
+	t.Helper()
+	var words []string
+	var w strings.Builder
+	inWord, quoted := false, false
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+		switch {
+		case quoted && c == '\'':
+			quoted = false
+		case quoted:
+			w.WriteByte(c)
+		case c == '\'':
+			quoted, inWord = true, true
+		case c == '\\':
+			i++
+			w.WriteByte(line[i])
+		case c == ' ':
+			if inWord {
+				words = append(words, w.String())
+				w.Reset()
+			}
+			inWord = false
+		default:
+			w.WriteByte(c)
+			inWord = true
+		}
+	}
+	if quoted {
+		t.Fatalf("unclosed quote in %q", line)
+	}
+	if inWord {
+		words = append(words, w.String())
+	}
+	return words
+}
+
+// TestResumeHintRuns runs the hint runs show prints, for each kind of
+// parameter: it must parse and continue the run.
+func TestResumeHintRuns(t *testing.T) {
+	fail := true
+	var built Values
+	systems := []System{{Name: "s", Resources: []Resource{{Name: "r", Actions: []Action{{
+		Name: "a",
+		Params: []Param{
+			{Name: "force", Type: Bool},
+			{Name: "on", Type: Bool, Default: "true"},
+			{Name: "count", Type: Int, Default: "1"},
+			{Name: "env", Choices: []string{"dev", "prod"}},
+			{Name: "note", Default: "x"},
+			{Name: "msg"},
+			{Name: "plain"},
+		},
+		Build: func(v Values) ([]engine.Step, error) {
+			built = v
+			var err error
+			if fail {
+				err = errors.New("boom")
+			}
+			return []engine.Step{&fakeStep{name: "one"}, &fakeStep{name: "two", applyErr: err}}, nil
+		},
+	}}}}}}
+	tests := [][]string{
+		{"--force", "--on=false", "--count", "-3", "--env", "prod", "--note=", "--msg", "-x 'it's'"},
+		{"--count", "5"},
+	}
+	for _, args := range tests {
+		dir := t.TempDir()
+		fail = true
+		if _, _, err := execute(t.Context(), dir, systems, strings.NewReader(""), append([]string{"s", "r", "a"}, args...)...); err == nil {
+			t.Fatal("want a failure")
+		}
+		want := built
+		out, _, err := execute(t.Context(), dir, systems, strings.NewReader(""), "runs", "show", "-")
+		if err == nil {
+			t.Fatalf("show - matched: %s", out)
+		}
+		out, _, _ = execute(t.Context(), dir, systems, strings.NewReader(""), "runs", "--output", "json")
+		id := jsonRuns(t, out)[0].ID
+		out, _, err = execute(t.Context(), dir, systems, strings.NewReader(""), "runs", "show", id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, hint, ok := strings.Cut(out, "continue it with: ")
+		if !ok {
+			t.Fatalf("no hint:\n%s", out)
+		}
+		words := shellWords(t, strings.TrimSpace(hint))
+		if words[0] != "tool" {
+			t.Fatalf("hint %q", hint)
+		}
+		fail = false
+		if out, _, err := execute(t.Context(), dir, systems, strings.NewReader(""), words[1:]...); err != nil || !strings.Contains(out, "resumed     one") {
+			t.Errorf("hint %s: %v\n%s", hint, err, out)
+		}
+		if built.String() != want.String() {
+			t.Errorf("hint %s: Build got %v, want %v", hint, built, want)
+		}
 	}
 }
