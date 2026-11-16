@@ -158,6 +158,14 @@ func TestBadConfig(t *testing.T) {
 	tests := []struct {
 		name, content, want string
 	}{
+		{"misspelled setting", `{"targets": {"staging": {"settings": {"hots": "db"}}}}`,
+			"target staging: hots is not a parameter of any action (did you mean host?)"},
+		{"misspelled secret", `{"targets": {"staging": {"secrets": {"dns": "env:X"}}}}`,
+			"target staging: dns is not a parameter of any action (did you mean dsn?)"},
+		{"unknown key", `{"targets": {"staging": {"settings": {"region": "eu"}}}}`,
+			"target staging: region is not a parameter of any action"},
+		{"password in a setting", `{"targets": {"prod": {"settings": {"dsn": "postgres://u:hunter2@db/x"}}}}`,
+			"target prod: setting dsn holds a URL with a password; put it in a secret store and give a reference to it in secrets instead"},
 		{"secret value", `{"targets": {"prod": {"secrets": {"dsn": "postgres://u:hunter2@db/x"}}}}`,
 			"target prod: secret dsn is not a reference such as env:NAME, keychain:item or op://vault/item/field; put the secret there, not in this file"},
 		{"both", `{"targets": {"prod": {"settings": {"dsn": "x"}, "secrets": {"dsn": "env:X"}}}}`, "target prod: dsn is both a setting and a secret"},
@@ -316,7 +324,8 @@ func TestTargetInJSON(t *testing.T) {
 
 func TestConfigShowTargets(t *testing.T) {
 	cfg := writeConfig(t, targetsJSON)
-	systems := []System{{Name: "s", Config: map[string]string{"region": "eu"}}}
+	systems := (&targetAction{}).systems()
+	systems[0].Config = map[string]string{"region": "eu"}
 	root := New("tool", systems...)
 	var out bytes.Buffer
 	root.SetOut(&out)
@@ -344,5 +353,16 @@ func TestConfigShowTargets(t *testing.T) {
 	}
 	if out.String() != "region=eu\n" {
 		t.Errorf("config show without targets: %q", out.String())
+	}
+}
+
+func TestSettingURLWithoutPassword(t *testing.T) {
+	cfg := writeConfig(t, `{"default": "prod", "targets": {"prod": {"settings": {"host": "postgres://app@db.example/x"}}}}`)
+	a := &targetAction{}
+	if out, err := runTarget(t, t.TempDir(), cfg, a, "", "s", "r", "a"); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if a.built["host"] != "postgres://app@db.example/x" {
+		t.Errorf("Build got %v", a.built)
 	}
 }

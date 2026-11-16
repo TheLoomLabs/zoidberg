@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -91,8 +92,8 @@ func configPath(tool, flag string) (path string, given bool, err error) {
 
 // loadConfig reads the targets file. A missing file is no targets, unless
 // it was named with --config.
-func loadConfig(tool, flag string) (*config, error) {
-	path, given, err := configPath(tool, flag)
+func loadConfig(g *globals) (*config, error) {
+	path, given, err := configPath(g.tool, *g.config)
 	if err != nil {
 		return nil, err
 	}
@@ -107,13 +108,16 @@ func loadConfig(tool, flag string) (*config, error) {
 	if err := json.Unmarshal(data, c, json.RejectUnknownMembers(true)); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
-	if err := c.check(); err != nil {
+	if err := c.check(g.params); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	return c, nil
 }
 
-func (c *config) check() error {
+// check refuses a file that can't mean what it says: a key that is no
+// parameter, which would leave the parameter at its default, a secret
+// that isn't a reference, or a setting that holds a password.
+func (c *config) check(params map[string]bool) error {
 	for name, t := range c.Targets {
 		switch {
 		case !targetName.MatchString(name):
@@ -122,7 +126,22 @@ func (c *config) check() error {
 			return fmt.Errorf("target %s is null", name)
 		}
 		t.name = name
-		for key, ref := range t.Secrets {
+		for _, key := range slices.Sorted(maps.Keys(t.Settings)) {
+			if !params[key] {
+				return unknownKey(name, key, params)
+			}
+			if u, err := url.Parse(t.Settings[key]); err == nil && u.User != nil {
+				if _, ok := u.User.Password(); ok {
+					// Don't show it.
+					return fmt.Errorf("target %s: setting %s holds a URL with a password; put it in a secret store and give a reference to it in secrets instead", name, key)
+				}
+			}
+		}
+		for _, key := range slices.Sorted(maps.Keys(t.Secrets)) {
+			ref := t.Secrets[key]
+			if !params[key] {
+				return unknownKey(name, key, params)
+			}
 			if _, ok := t.Settings[key]; ok {
 				return fmt.Errorf("target %s: %s is both a setting and a secret", name, key)
 			}
@@ -136,6 +155,43 @@ func (c *config) check() error {
 		return fmt.Errorf("the default target %q is not among the targets", c.Default)
 	}
 	return nil
+}
+
+// unknownKey is the error for a target key that names no parameter, with
+// the closest parameter name when one is close.
+func unknownKey(target, key string, params map[string]bool) error {
+	msg := fmt.Sprintf("target %s: %s is not a parameter of any action", target, key)
+	best, bestDist := "", 3 // suggest only names within two edits
+	for _, p := range slices.Sorted(maps.Keys(params)) {
+		if d := distance(key, p); d < bestDist {
+			best, bestDist = p, d
+		}
+	}
+	if best != "" {
+		msg += fmt.Sprintf(" (did you mean %s?)", best)
+	}
+	return errors.New(msg)
+}
+
+// distance is the Levenshtein distance between a and b, in bytes.
+func distance(a, b string) int {
+	prev := make([]int, len(b)+1)
+	for j := range prev {
+		prev[j] = j
+	}
+	for i := range len(a) {
+		cur := make([]int, len(b)+1)
+		cur[0] = i + 1
+		for j := range len(b) {
+			cost := 1
+			if a[i] == b[j] {
+				cost = 0
+			}
+			cur[j+1] = min(prev[j+1]+1, cur[j]+1, prev[j]+cost)
+		}
+		prev = cur
+	}
+	return prev[len(b)]
 }
 
 // selectTarget returns the target named by --target, or the default one,

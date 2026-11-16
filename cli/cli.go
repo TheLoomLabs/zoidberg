@@ -80,8 +80,11 @@
 //
 // A target's settings and secrets give values to the action's parameters
 // of the same names, so Build and the steps read them as they read any
-// value; a value on the command line wins. Secrets must be references
-// (see package secret), which the steps resolve when they need them.
+// value; a value on the command line wins. Every key must name a
+// parameter of one of the tool's actions, so a misspelled key is an error
+// rather than a parameter left at its default. Secrets must be references
+// (see package secret), which the steps resolve when they need them, and a
+// setting can't be a URL with a password.
 // Without --target, the default target is used; with neither, or without
 // the file, actions run as if there were no targets.
 //
@@ -210,7 +213,7 @@ func New(tool string, systems ...System) *cobra.Command {
 	}
 	stateDir := root.PersistentFlags().String("state-dir", "",
 		"directory for run state and audit logs (default $XDG_STATE_HOME/"+tool+")")
-	g := &globals{tool: tool, stateDir: stateDir}
+	g := &globals{tool: tool, stateDir: stateDir, params: map[string]bool{}}
 	g.config = root.PersistentFlags().String("config", "",
 		"targets file (default $XDG_CONFIG_HOME/"+tool+"/targets.json)")
 	g.target = root.PersistentFlags().String("target", "",
@@ -234,6 +237,9 @@ func New(tool string, systems ...System) *cobra.Command {
 			for _, act := range res.Actions {
 				actNames.add(act.Name)
 				checkAction(sys.Name+" "+res.Name+" "+act.Name, act)
+				for _, p := range act.Params {
+					g.params[p.Name] = true
+				}
 				resCmd.AddCommand(actionCmd(g, []string{sys.Name, res.Name, act.Name}, act))
 			}
 		}
@@ -245,6 +251,9 @@ func New(tool string, systems ...System) *cobra.Command {
 type globals struct {
 	tool                     string
 	stateDir, config, target *string
+	// params are the names of all the tool's parameters, which are the
+	// keys a target may have.
+	params map[string]bool
 }
 
 func actionCmd(g *globals, path []string, act Action) *cobra.Command {
@@ -279,7 +288,7 @@ func actionCmd(g *globals, path []string, act Action) *cobra.Command {
 			if allowChanged && !resume {
 				return withCode(ExitUsage, errors.New("--allow-changed only applies with --resume"))
 			}
-			cfg, err := loadConfig(g.tool, *g.config)
+			cfg, err := loadConfig(g)
 			if err != nil {
 				return withCode(ExitUsage, err)
 			}
@@ -465,7 +474,7 @@ func configCmd(g *globals, sys System) *cobra.Command {
 			for _, k := range slices.Sorted(maps.Keys(sys.Config)) {
 				fmt.Fprintf(out, "%s=%s\n", k, sys.Config[k])
 			}
-			c, err := loadConfig(g.tool, *g.config)
+			c, err := loadConfig(g)
 			if err != nil {
 				return withCode(ExitUsage, err)
 			}
