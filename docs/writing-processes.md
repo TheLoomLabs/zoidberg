@@ -297,6 +297,8 @@ set of parameter values. This is the first line the failed run wrote:
   `Build` gets in its plain form: `05` and `+5` arrive as `5`) or `cli.Bool`
   (a switch: `--force` turns it on, `--force=false` off).
 - `Choices`, if set, are the only values allowed, such as `[]string{"dev", "staging", "prod"}`.
+  An optional parameter left out takes its `Default`, but an empty value given on the command
+  line, as `--env=` or `--env "$ENV"` with `ENV` unset, is refused unless `""` is a choice.
 - `Validate`, if set, gets the value and returns an error saying what is wrong with it. It
   isn't called for an optional parameter left empty.
 - `SameRun` marks a parameter that doesn't change which run this is; see below.

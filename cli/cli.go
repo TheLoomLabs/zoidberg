@@ -147,6 +147,8 @@ type Param struct {
 	// Type is the kind of value: String (the zero value), Int or Bool.
 	Type Type
 	// Choices, if set, are the only values allowed. They need Type String.
+	// An empty value given on the command line (--env=) is refused unless
+	// "" is one of them.
 	Choices []string
 	// Validate, if set, checks a value after its type and choices do, and
 	// says what is wrong with it. It isn't called for an optional parameter
@@ -243,7 +245,7 @@ func actionCmd(tool string, stateDir *string, path []string, act Action) *cobra.
 				if p.Required && value == "" {
 					return withCode(ExitUsage, fmt.Errorf("%s needs --%s", name, p.Name))
 				}
-				if values[p.Name], err = p.check(value); err != nil {
+				if values[p.Name], err = flagValues[p.Name].check(); err != nil {
 					return withCode(ExitUsage, err)
 				}
 				if !p.SameRun {

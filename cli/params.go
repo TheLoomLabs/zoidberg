@@ -52,12 +52,13 @@ func (v Values) Bool(name string) bool {
 type paramValue struct {
 	p     Param
 	value string
+	given bool // the flag is on the command line, maybe with an empty value
 }
 
 func (f *paramValue) String() string { return f.value }
 
 func (f *paramValue) Set(s string) error {
-	f.value = s
+	f.value, f.given = s, true
 	return nil
 }
 
@@ -71,8 +72,10 @@ func (f *paramValue) Type() string {
 
 // check returns the value the run gets, or an error naming the flag: a
 // value of the wrong type or not among the choices, or one Validate
-// refuses. An empty value isn't checked: the caller handles Required.
-func (p Param) check(value string) (string, error) {
+// refuses. An empty value isn't checked, since the caller handles Required,
+// except one given for a parameter with choices: --env= is not a choice.
+func (f *paramValue) check() (string, error) {
+	p, value := f.p, f.value
 	if p.Type == Bool {
 		if value == "" {
 			value = "false"
@@ -83,7 +86,7 @@ func (p Param) check(value string) (string, error) {
 		}
 		value = strconv.FormatBool(on)
 	}
-	if value == "" {
+	if value == "" && (!f.given || len(p.Choices) == 0) {
 		return value, nil
 	}
 	if p.Type == Int {
@@ -98,7 +101,7 @@ func (p Param) check(value string) (string, error) {
 	if len(p.Choices) > 0 && !slices.Contains(p.Choices, value) {
 		return "", fmt.Errorf("--%s: %q is not one of %s", p.Name, value, strings.Join(p.Choices, ", "))
 	}
-	if p.Validate != nil {
+	if p.Validate != nil && value != "" {
 		if err := p.Validate(value); err != nil {
 			return "", fmt.Errorf("--%s: %w", p.Name, err)
 		}

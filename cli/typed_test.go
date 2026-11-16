@@ -32,6 +32,8 @@ func (a *typedAction) systems() []System {
 				return nil
 			}},
 			{Name: "note", Usage: "untyped, as before"},
+			{Name: "size", Choices: []string{"s", "m"}, Usage: "optional choice"},
+			{Name: "tier", Choices: []string{"", "pro"}, Usage: "empty is a choice"},
 		},
 		Build: func(v Values) ([]engine.Step, error) {
 			a.built = v
@@ -53,6 +55,10 @@ func TestTypedParams(t *testing.T) {
 		{"int float", []string{"--env", "dev", "--count", "1.5"}, `--count: "1.5" is not a whole number`},
 		{"bool", []string{"--env", "dev", "--force=maybe"}, `--force: "maybe" is not true or false`},
 		{"choice", []string{"--env", "qa"}, `--env: "qa" is not one of dev, staging, prod`},
+		{"empty required choice", []string{"--env="}, "s r a needs --env"},
+		{"empty optional choice", []string{"--env", "dev", "--size="}, `--size: "" is not one of s, m`},
+		{"empty choice allowed", []string{"--env", "dev", "--tier="}, ""},
+		{"empty string", []string{"--env", "dev", "--note=", "--ticket="}, ""},
 		{"required", nil, "s r a needs --env"},
 		{"validate", []string{"--env", "dev", "--ticket", "123"}, "--ticket: use a ticket such as CHG-123"},
 	}
@@ -93,7 +99,7 @@ func TestTypedValuesReachBuild(t *testing.T) {
 	if _, _, err := execute(t.Context(), t.TempDir(), a.systems(), strings.NewReader(""), "s", "r", "a", "--env", "dev", "--dry-run"); err != nil {
 		t.Fatal(err)
 	}
-	want := Values{"count": "1", "force": "false", "env": "dev", "ticket": "", "note": ""}
+	want := Values{"count": "1", "force": "false", "env": "dev", "ticket": "", "note": "", "size": "", "tier": ""}
 	if a.built.String() != want.String() {
 		t.Errorf("Build got %v, want %v", a.built, want)
 	}
