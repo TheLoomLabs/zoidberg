@@ -61,8 +61,11 @@ const wantDocs = "# tool\n\n" +
 	"3 when a step needed a person and the run couldn't ask, 4 when another run holds the lock, " +
 	"and 129, 130 or 143 when SIGHUP, SIGINT or SIGTERM stopped it. " +
 	"`--state-dir` sets where run state and audit logs go (default `$XDG_STATE_HOME/tool`, " +
-	"or `~/.local/state/tool` when that is unset).\n\n" +
-	"## db\n\nThe database\n\n`tool db config show` prints its non-secret configuration.\n\n" +
+	"or `~/.local/state/tool` when that is unset). " +
+	"`--target NAME` runs against a target from `$XDG_CONFIG_HOME/tool/targets.json` (or `--config FILE`): " +
+	"its settings and secret references give the parameters of the same name their values, " +
+	"and runs against different targets keep separate state.\n\n" +
+	"## db\n\nThe database\n\n`tool db config show` prints its non-secret configuration and the targets.\n\n" +
 	"### db users\n\nLogin users\n\n" +
 	"#### db users drop\n\nDrop all users\n\n```sh\ntool db users drop\n```\n\n" +
 	"Steps:\n\n1. `revoke`\n" +

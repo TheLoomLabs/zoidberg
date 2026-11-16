@@ -60,7 +60,37 @@
 // checked against its Param's Type, Choices and Validate before Build runs;
 // a bad one stops the run with exit code 2.
 //
-// Every system also gets a built-in `config show` that prints its Config.
+// # Targets
+//
+// The root flag --target runs an action against a named environment, such
+// as staging or prod, from the tool's targets file: --config, or
+// $XDG_CONFIG_HOME/<tool>/targets.json (~/.config/<tool>/targets.json when
+// that is unset). The file is JSON:
+//
+//	{
+//	  "default": "staging",
+//	  "targets": {
+//	    "staging": {"settings": {"host": "db.staging.example.com"},
+//	                "secrets": {"dsn": "env:STAGING_DSN"}},
+//	    "prod": {"confirm": true,
+//	             "settings": {"host": "db.example.com"},
+//	             "secrets": {"dsn": "keychain:pgops/prod"}}
+//	  }
+//	}
+//
+// A target's settings and secrets give values to the action's parameters
+// of the same names, so Build and the steps read them as they read any
+// value; a value on the command line wins. Secrets must be references
+// (see package secret), which the steps resolve when they need them.
+// Without --target, the default target is used; with neither, or without
+// the file, actions run as if there were no targets.
+//
+// A run against a target keeps its state, lock and audit log in its own
+// directory, records the target in every audit line and the start event,
+// and, for a target with "confirm", asks first, as a gate does.
+//
+// Every system also gets a built-in `config show` that prints its Config
+// and the targets.
 //
 // `<tool> docs` prints Markdown documentation for the whole tool: every
 // action's command line, parameters and steps. `<tool> docs --check FILE`
@@ -180,6 +210,11 @@ func New(tool string, systems ...System) *cobra.Command {
 	}
 	stateDir := root.PersistentFlags().String("state-dir", "",
 		"directory for run state and audit logs (default $XDG_STATE_HOME/"+tool+")")
+	g := &globals{tool: tool, stateDir: stateDir}
+	g.config = root.PersistentFlags().String("config", "",
+		"targets file (default $XDG_CONFIG_HOME/"+tool+"/targets.json)")
+	g.target = root.PersistentFlags().String("target", "",
+		"the target to run against, from the targets file (default: its default target, if any)")
 
 	sysNames := names(tool, "help", "completion", "docs") // cobra adds help and completion
 	root.AddCommand(docsCmd(tool, systems))
@@ -189,7 +224,7 @@ func New(tool string, systems ...System) *cobra.Command {
 		root.AddCommand(sysCmd)
 
 		resNames := names(sys.Name, "config")
-		sysCmd.AddCommand(configCmd(sys))
+		sysCmd.AddCommand(configCmd(g, sys))
 		for _, res := range sys.Resources {
 			resNames.add(res.Name)
 			resCmd := group(res.Name, res.Short)
@@ -199,14 +234,20 @@ func New(tool string, systems ...System) *cobra.Command {
 			for _, act := range res.Actions {
 				actNames.add(act.Name)
 				checkAction(sys.Name+" "+res.Name+" "+act.Name, act)
-				resCmd.AddCommand(actionCmd(tool, stateDir, []string{sys.Name, res.Name, act.Name}, act))
+				resCmd.AddCommand(actionCmd(g, []string{sys.Name, res.Name, act.Name}, act))
 			}
 		}
 	}
 	return root
 }
 
-func actionCmd(tool string, stateDir *string, path []string, act Action) *cobra.Command {
+// globals are the root command's flags.
+type globals struct {
+	tool                     string
+	stateDir, config, target *string
+}
+
+func actionCmd(g *globals, path []string, act Action) *cobra.Command {
 	var dryRun, resume, yes, allowChanged, nonInteractive bool
 	var output string
 	flagValues := make(map[string]*paramValue, len(act.Params))
@@ -238,14 +279,34 @@ func actionCmd(tool string, stateDir *string, path []string, act Action) *cobra.
 			if allowChanged && !resume {
 				return withCode(ExitUsage, errors.New("--allow-changed only applies with --resume"))
 			}
+			cfg, err := loadConfig(g.tool, *g.config)
+			if err != nil {
+				return withCode(ExitUsage, err)
+			}
+			tgt, err := cfg.selectTarget(*g.target)
+			if err != nil {
+				return withCode(ExitUsage, err)
+			}
 			values := make(Values, len(act.Params))
 			run := Values{} // the values that decide which run this is
 			for _, p := range act.Params {
-				value := flagValues[p.Name].value
-				if p.Required && value == "" {
+				// The command line wins over the target, which wins over
+				// the Default.
+				f := *flagValues[p.Name]
+				fromTarget := false
+				if v, ok := tgt.value(p.Name); ok && !f.given {
+					f.value, f.given, fromTarget = v, true, true
+				}
+				if p.Required && f.value == "" {
+					if tgt != nil {
+						return withCode(ExitUsage, fmt.Errorf("%s needs --%s, or %s in target %s", name, p.Name, p.Name, tgt.name))
+					}
 					return withCode(ExitUsage, fmt.Errorf("%s needs --%s", name, p.Name))
 				}
-				if values[p.Name], err = flagValues[p.Name].check(); err != nil {
+				if values[p.Name], err = f.check(); err != nil {
+					if fromTarget {
+						err = fmt.Errorf("target %s: %w", tgt.name, err)
+					}
 					return withCode(ExitUsage, err)
 				}
 				if !p.SameRun {
@@ -267,11 +328,23 @@ func actionCmd(tool string, stateDir *string, path []string, act Action) *cobra.
 				values = nil // a fixed action: no params in the audit
 			}
 
-			base, err := defaultStateDir(tool, *stateDir)
+			base, err := defaultStateDir(g.tool, *g.stateDir)
 			if err != nil {
 				return withCode(ExitUsage, err)
 			}
 			dir := filepath.Join(append([]string{base}, path...)...)
+			var targetName string
+			if tgt != nil {
+				targetName = tgt.name
+				name += " on target " + tgt.name
+				fmt.Fprintf(env.Out, "on target %s\n", tgt.name)
+				// Runs against different targets never share state or a
+				// lock. "target-" can't clash with a run's hash or a file.
+				dir = filepath.Join(dir, "target-"+tgt.name)
+				if tgt.Confirm {
+					steps = append([]engine.Step{&engine.Gate{StepName: "target " + tgt.name}}, steps...)
+				}
+			}
 			if len(run) > 0 {
 				// Each run gets its own state, lock and audit log.
 				dir = filepath.Join(dir, run.key())
@@ -292,6 +365,7 @@ func actionCmd(tool string, stateDir *string, path []string, act Action) *cobra.
 				AuditPath:    filepath.Join(dir, "audit.jsonl"),
 				Resume:       resume,
 				Params:       values,
+				Target:       targetName,
 				Version:      act.Version,
 				AllowChanged: allowChanged,
 			}}
@@ -345,7 +419,7 @@ func checkAction(name string, act Action) {
 	case act.Build == nil && len(act.Params) > 0:
 		panic(fmt.Sprintf("cli: %s: Params need Build", name))
 	}
-	params := names(name, "dry-run", "explain", "resume", "yes", "allow-changed", "non-interactive", "output", "state-dir", "help")
+	params := names(name, "dry-run", "explain", "resume", "yes", "allow-changed", "non-interactive", "output", "state-dir", "config", "target", "help")
 	for _, p := range act.Params {
 		params.add(p.Name)
 		checkParam(name, p)
@@ -380,15 +454,40 @@ func (v Values) key() string {
 	return hex.EncodeToString(h.Sum(nil))[:16]
 }
 
-func configCmd(sys System) *cobra.Command {
+func configCmd(g *globals, sys System) *cobra.Command {
 	cfg := group("config", "Inspect "+sys.Name+" configuration")
 	cfg.AddCommand(&cobra.Command{
 		Use:   "show",
-		Short: "Print the non-secret configuration",
+		Short: "Print the non-secret configuration and the targets",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			out := cmd.OutOrStdout()
 			for _, k := range slices.Sorted(maps.Keys(sys.Config)) {
-				fmt.Fprintf(cmd.OutOrStdout(), "%s=%s\n", k, sys.Config[k])
+				fmt.Fprintf(out, "%s=%s\n", k, sys.Config[k])
+			}
+			c, err := loadConfig(g.tool, *g.config)
+			if err != nil {
+				return withCode(ExitUsage, err)
+			}
+			if c.missing {
+				return nil
+			}
+			// Secrets are references, so the whole target can be shown.
+			fmt.Fprintf(out, "targets from %s:\n", c.path)
+			for _, name := range slices.Sorted(maps.Keys(c.Targets)) {
+				t := c.Targets[name]
+				var notes []string
+				if name == c.Default {
+					notes = append(notes, "default")
+				}
+				if t.Confirm {
+					notes = append(notes, "asks before each run")
+				}
+				label := name
+				if len(notes) > 0 {
+					label += " (" + strings.Join(notes, ", ") + ")"
+				}
+				fmt.Fprintf(out, "  %s: %s\n", label, t)
 			}
 			return nil
 		},

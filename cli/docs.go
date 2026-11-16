@@ -63,12 +63,15 @@ func markdown(tool string, systems []System) string {
 		"3 when a step needed a person and the run couldn't ask, 4 when another run holds the lock, "+
 		"and 129, 130 or 143 when SIGHUP, SIGINT or SIGTERM stopped it. "+
 		"`--state-dir` sets where run state and audit logs go "+
-		"(default `$XDG_STATE_HOME/%s`, or `~/.local/state/%s` when that is unset).\n\n", tool, tool)
+		"(default `$XDG_STATE_HOME/%s`, or `~/.local/state/%s` when that is unset). "+
+		"`--target NAME` runs against a target from `$XDG_CONFIG_HOME/%s/targets.json` (or `--config FILE`): "+
+		"its settings and secret references give the parameters of the same name their values, "+
+		"and runs against different targets keep separate state.\n\n", tool, tool, tool)
 
 	for _, sys := range systems {
 		p("## %s\n\n", sys.Name)
 		para(sys.Short)
-		p("`%s %s config show` prints its non-secret configuration.\n\n", tool, sys.Name)
+		p("`%s %s config show` prints its non-secret configuration and the targets.\n\n", tool, sys.Name)
 		for _, res := range sys.Resources {
 			p("### %s %s\n\n", sys.Name, res.Name)
 			para(res.Short)
