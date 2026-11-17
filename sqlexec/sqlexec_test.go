@@ -182,3 +182,42 @@ func TestScramSHA256(t *testing.T) {
 		}
 	}
 }
+
+// Role and Grant pass names to the check as bind parameters and quote them
+// in the statement; their check says done when the query finds a row.
+func TestRoleAndGrant(t *testing.T) {
+	hostile := `ops"; DROP ROLE x; --`
+	for _, c := range []struct {
+		step      *Step
+		checkArgs []any
+		apply     string
+	}{
+		{Role("ops-role", nil, hostile), []any{hostile}, `CREATE ROLE "ops""; DROP ROLE x; --" NOLOGIN`},
+		{Grant("grant-ops", nil, hostile, "ada"), []any{hostile, "ada"}, `GRANT "ops""; DROP ROLE x; --" TO "ada"`},
+	} {
+		s := c.step
+		for _, found := range []bool{true, false} {
+			db := &Fake{Func: func(Call) (bool, error) { return found, nil }}
+			s.Exec = db
+			done, err := s.Check(t.Context(), nil)
+			if err != nil || done != found {
+				t.Errorf("%s: check with a row %v: done %v, err %v", s.Name(), found, done, err)
+			}
+			if call := db.Calls()[0]; !call.Exists || !slices.Equal(call.Args, c.checkArgs) || strings.Contains(call.SQL, "ada") {
+				t.Errorf("%s: check call %+v; names must go as arguments", s.Name(), call)
+			}
+		}
+		db := &Fake{}
+		s.Exec = db
+		if err := s.Apply(t.Context(), nil); err != nil {
+			t.Fatal(err)
+		}
+		if got := db.Calls()[0].SQL; got != c.apply {
+			t.Errorf("%s: apply ran %q, want %q", s.Name(), got, c.apply)
+		}
+		s.Exec = &Fake{Func: func(Call) (bool, error) { return false, errors.New("permission denied to create role") }}
+		if err := s.Apply(t.Context(), nil); err == nil || !strings.Contains(err.Error(), "permission denied") {
+			t.Errorf("%s: failing apply: err = %v", s.Name(), err)
+		}
+	}
+}

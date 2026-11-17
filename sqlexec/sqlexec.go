@@ -208,3 +208,33 @@ func (s *Step) Apply(ctx context.Context, _ *engine.Env) error {
 	}
 	return s.Exec.Exec(ctx, s.ApplyQuery.SQL, s.ApplyQuery.Args...)
 }
+
+// Role returns a step that makes sure the group role role exists: a role
+// that can't log in, which holds privileges for its members. The check
+// passes the name as a bind parameter and finds any role of that name; the
+// CREATE ROLE quotes it with Ident. PostgreSQL keeps only the first 63 bytes
+// of a name, so a longer one is created truncated and never found: reject
+// such names before building the step.
+func Role(name string, db Executor, role string) *Step {
+	return &Step{
+		StepName:   name,
+		CheckQuery: Query{SQL: "SELECT 1 FROM pg_roles WHERE rolname = $1", Args: []any{role}},
+		ApplyQuery: Query{SQL: "CREATE ROLE " + Ident(role) + " NOLOGIN"},
+		Exec:       db,
+	}
+}
+
+// Grant returns a step that makes sure member is a member of role, so it
+// has role's privileges. Both must exist. The check passes the names as
+// bind parameters; the GRANT quotes them with Ident.
+func Grant(name string, db Executor, role, member string) *Step {
+	return &Step{
+		StepName: name,
+		CheckQuery: Query{SQL: `SELECT 1 FROM pg_auth_members m
+			JOIN pg_roles r ON r.oid = m.roleid
+			JOIN pg_roles u ON u.oid = m.member
+			WHERE r.rolname = $1 AND u.rolname = $2`, Args: []any{role, member}},
+		ApplyQuery: Query{SQL: "GRANT " + Ident(role) + " TO " + Ident(member)},
+		Exec:       db,
+	}
+}

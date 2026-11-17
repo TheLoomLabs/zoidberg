@@ -264,3 +264,27 @@ func TestCancelStopsStatementOnServer(t *testing.T) {
 		t.Error("the cancelled ALTER TABLE ran once the lock was released")
 	}
 }
+
+// Role and Grant against a real server, with names that need quoting: the
+// first run applies both, the second finds both done.
+func TestRoleAndGrantAgainstPostgres(t *testing.T) {
+	db := startPostgres(t)
+	const group, user = `Ops "Team"; --`, "ada lovelace"
+	if err := db.Exec(t.Context(), "CREATE ROLE "+Ident(user)+" LOGIN"); err != nil {
+		t.Fatal(err)
+	}
+	steps := []engine.Step{Role("ops-role", db, group), Grant("grant-ops", db, group, user)}
+	for i, want := range []string{"applied     ops-role\napplied     grant-ops\n", "skipped     ops-role\nskipped     grant-ops\n"} {
+		var out strings.Builder
+		if err := (&engine.Runner{Steps: steps}).Run(t.Context(), &engine.Env{Out: &out}); err != nil {
+			t.Fatalf("run %d: %v", i, err)
+		}
+		if out.String() != want {
+			t.Errorf("run %d = %q, want %q", i, out.String(), want)
+		}
+	}
+	var canLogin bool
+	if err := db.DB.QueryRowContext(t.Context(), "SELECT rolcanlogin FROM pg_roles WHERE rolname = $1", group).Scan(&canLogin); err != nil || canLogin {
+		t.Errorf("group role %q: canLogin=%v err=%v; want a role that can't log in", group, canLogin, err)
+	}
+}
