@@ -26,9 +26,12 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/jackc/pgx/v5"
-	_ "github.com/jackc/pgx/v5/stdlib" // registers the "pgx" driver
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgconn/ctxwatch"
+	"github.com/jackc/pgx/v5/stdlib"
 
 	"github.com/TheLoomLabs/zoidberg/engine"
 )
@@ -52,15 +55,22 @@ type DB struct {
 func Open(dsn string) (*DB, error) {
 	// Validate first: pgx's parse errors can quote the DSN, so they are not
 	// passed on.
-	if _, err := pgx.ParseConfig(dsn); err != nil {
-		return nil, errors.New("sqlexec: invalid connection string")
-	}
-	db, err := sql.Open("pgx", dsn)
+	cfg, err := pgx.ParseConfig(dsn)
 	if err != nil {
 		return nil, errors.New("sqlexec: invalid connection string")
 	}
-	return &DB{DB: db}, nil
+	// When ctx ends (a step's timeout, Ctrl-C), ask the server to cancel the
+	// statement too. Only closing the connection, pgx's default, leaves a
+	// statement waiting on a lock to run, and commit, once it gets it.
+	cfg.BuildContextWatcherHandler = func(conn *pgconn.PgConn) ctxwatch.Handler {
+		return &pgconn.CancelRequestContextWatcherHandler{Conn: conn, DeadlineDelay: cancelGrace}
+	}
+	return &DB{DB: stdlib.OpenDB(*cfg)}, nil
 }
+
+// cancelGrace is how long a cancelled statement waits for the server to
+// confirm the cancel before the connection is closed.
+const cancelGrace = 5 * time.Second
 
 // Close closes the underlying handle.
 func (d *DB) Close() error { return d.DB.Close() }

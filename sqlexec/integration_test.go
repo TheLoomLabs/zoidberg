@@ -7,10 +7,12 @@
 package sqlexec
 
 import (
+	"context"
 	"encoding/base64"
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/TheLoomLabs/zoidberg/engine"
 	"github.com/TheLoomLabs/zoidberg/internal/pgtest"
@@ -219,5 +221,46 @@ func TestScramMatchesPostgres(t *testing.T) {
 		if err := openAs(t, port, client, pw).DB.QueryRowContext(t.Context(), "SELECT current_user").Scan(&who); err != nil || who != client {
 			t.Errorf("log in as %s with %q: user=%q err=%v", client, pw, who, err)
 		}
+	}
+}
+
+// A statement whose context ends is cancelled on the server, not left
+// waiting: here an ALTER TABLE waiting for a lock that another session
+// holds. Only closing the connection would let it run once the lock is
+// released.
+func TestCancelStopsStatementOnServer(t *testing.T) {
+	db := startPostgres(t)
+	if err := db.Exec(t.Context(), "CREATE TABLE waits (id int)"); err != nil {
+		t.Fatal(err)
+	}
+	holder, err := db.DB.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := holder.ExecContext(t.Context(), "LOCK TABLE waits IN ACCESS EXCLUSIVE MODE"); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	err = db.Exec(ctx, "ALTER TABLE waits ADD COLUMN late int")
+	if err == nil {
+		t.Fatal("ALTER TABLE succeeded while another session held the lock")
+	}
+	if elapsed := time.Since(start); elapsed > 3*time.Second {
+		t.Errorf("cancel took %v to return", elapsed)
+	}
+	if err := holder.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	// Give a statement that wasn't cancelled time to get the lock and run.
+	time.Sleep(500 * time.Millisecond)
+	added, err := db.Exists(t.Context(), "SELECT 1 FROM information_schema.columns WHERE table_name = 'waits' AND column_name = 'late'")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if added {
+		t.Error("the cancelled ALTER TABLE ran once the lock was released")
 	}
 }
