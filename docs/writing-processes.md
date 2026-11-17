@@ -840,8 +840,9 @@ func grantStep(db sqlexec.Executor, role, user string) *sqlexec.Step {
 - Checks run in a read-only transaction, so a check can't write data or schema. Functions with
   other side effects still run, so keep checks to plain queries.
 - `sqlexec.Open(dsn)` connects on first use; open it from a step, not in `Build`. PostgreSQL
-  cuts names at 63 bytes, so a check for a longer name never matches; reject such names in
-  `Build`, as the PostgreSQL example's `checkName` does.
+  keeps only the first 63 bytes of a name, in statements and in checks alike, so two longer
+  names that start the same are one role; reject such names in `Build`, as the PostgreSQL
+  example's `checkName` does.
 
 [`examples/postgres`](../examples/postgres) is a complete tool for roles, users and extensions,
 with tests against a real server.

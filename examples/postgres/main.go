@@ -282,7 +282,8 @@ func (c *createUser) Apply(ctx context.Context, _ *engine.Env) error {
 }
 
 // checkName rejects names PostgreSQL would silently truncate: it keeps 63
-// bytes of an identifier, so a check for the full name would never match.
+// bytes of an identifier, so two longer names that start the same would be
+// one role.
 func checkName(name string) error {
 	if len(name) > 63 {
 		return fmt.Errorf("%q is longer than PostgreSQL's 63-byte limit", name)

@@ -287,4 +287,18 @@ func TestRoleAndGrantAgainstPostgres(t *testing.T) {
 	if err := db.DB.QueryRowContext(t.Context(), "SELECT rolcanlogin FROM pg_roles WHERE rolname = $1", group).Scan(&canLogin); err != nil || canLogin {
 		t.Errorf("group role %q: canLogin=%v err=%v; want a role that can't log in", group, canLogin, err)
 	}
+
+	// PostgreSQL cuts a name to 63 bytes in the check as in CREATE ROLE, so a
+	// longer name is found again, and so is another that starts the same.
+	long := strings.Repeat("r", 63)
+	for i, s := range []engine.Step{Role("long", db, long+"-first"), Role("long", db, long+"-second")} {
+		want := []string{"applied     long\n", "skipped     long\n"}[min(i, 1)]
+		var out strings.Builder
+		if err := (&engine.Runner{Steps: []engine.Step{s}}).Run(t.Context(), &engine.Env{Out: &out}); err != nil {
+			t.Fatal(err)
+		}
+		if out.String() != want {
+			t.Errorf("long name %d: %q, want %q", i, out.String(), want)
+		}
+	}
 }
