@@ -86,7 +86,7 @@ func (s *fileStep) Apply(context.Context, *engine.Env) error {
 		return err
 	}
 	mode := fs.FileMode(0o644)
-	old, err := os.Stat(path)
+	old, err := statFile(path)
 	switch {
 	case err == nil:
 		mode = old.Mode().Perm()
@@ -122,6 +122,9 @@ func (s *fileStep) Apply(context.Context, *engine.Env) error {
 	}
 	return os.Rename(tmp.Name(), path)
 }
+
+// statFile is os.Stat; tests replace it to stand in for another user's file.
+var statFile = os.Stat
 
 // resolve returns the file that path names, following symbolic links, so
 // replacing it keeps a link and changes what the link points to. A path

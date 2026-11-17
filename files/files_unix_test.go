@@ -3,6 +3,7 @@
 package files
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -114,8 +115,21 @@ func TestFileOwnerNotKept(t *testing.T) {
 	if err := os.WriteFile(tmp, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := keepOwner(tmp, notMine); err == nil {
-		t.Error("keepOwner gave a file to root without being root")
+	err = keepOwner(tmp, notMine)
+	if err == nil || !strings.Contains(err.Error(), "it belongs to root, group ") || !strings.HasSuffix(err.Error(), "; run as root") {
+		t.Errorf("keepOwner for root's file, not as root: err = %v", err)
+	}
+	// Through Apply: the error names the file, and the file is untouched.
+	s := &fileStep{name: "conf", path: path, content: []byte("new\n")}
+	real, _ := filepath.EvalSymlinks(path) // the temp dir can be under a link, as on macOS
+	if err := applyAs(s, notMine); err == nil || !strings.Contains(err.Error(), "keep the owner and group of "+real+": it belongs to root") {
+		t.Errorf("apply: err = %v", err)
+	}
+	if b, _ := os.ReadFile(path); string(b) != "old\n" {
+		t.Errorf("file = %q after a failed apply, want it untouched", b)
+	}
+	if entries, _ := os.ReadDir(filepath.Dir(path)); len(entries) != 2 {
+		t.Errorf("%d entries left; a temporary file stayed", len(entries))
 	}
 }
 
@@ -125,3 +139,10 @@ type fakeInfo struct {
 }
 
 func (f fakeInfo) Sys() any { return f.sys }
+
+// applyAs runs s's Apply as if the file it replaces had info's owner.
+func applyAs(s *fileStep, info os.FileInfo) error {
+	defer func(f func(string) (os.FileInfo, error)) { statFile = f }(statFile)
+	statFile = func(string) (os.FileInfo, error) { return info, nil }
+	return s.Apply(context.Background(), nil)
+}
