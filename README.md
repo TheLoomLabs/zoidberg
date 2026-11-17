@@ -455,8 +455,10 @@ The contract:
 - Cancelling works as for shell commands. A Ctrl-C typed in the terminal reaches the script
   and the commands it runs. A SIGINT, SIGTERM or SIGHUP sent only to the tool, or the step's
   timeout, stops the script and, on Linux and macOS, everything it started that is still running
-  under it, background processes (`cmd &`) included. Scripts stay in the tool's process group so that `sudo` or `ssh` in them can still ask for a
-  password on the terminal.
+  under it, background processes (`cmd &`) included, except processes it can't signal, such as
+  what `sudo` runs, and ones that left its process tree, such as a daemon. Scripts stay in the
+  tool's process group so that `sudo` or `ssh` in them can still ask for a password on the
+  terminal.
 - Only the first 1 MiB of a script's stdout and of its stderr is kept and shown, followed by
   `[output cut at 1 MiB]` when it reached the limit.
 
@@ -868,7 +870,8 @@ go test -tags integration ./...
   them and their children, and terminal prompts such as `sudo` and `ssh` work. A signal sent
   only to the tool's process, or a step's timeout, stops the running command and, on Linux and
   macOS, every process it started that is still its descendant; elsewhere, the command alone.
-  A process that left the tree, such as a daemon, keeps running.
+  Two kinds keep running: processes the tool can't signal, such as what `sudo` runs, and ones
+  that left the tree, such as a daemon.
 - **Starting services.** A step may start a background process; the step finishes at most
   one second after its command exits, and the process keeps running. Its output pipes are
   closed at that point, so a leftover process that writes to stdout or stderr is killed by

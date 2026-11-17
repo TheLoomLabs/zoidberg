@@ -10,7 +10,8 @@ import (
 // stopOnCancel makes cancelling cmd's context kill the command and every
 // process it started that is still its descendant, not the command alone:
 // a step that timed out leaves nothing running. A process that left the
-// tree, such as a daemon, keeps running.
+// tree, such as a daemon, keeps running, and so does one the tool may not
+// signal, such as what sudo runs.
 func stopOnCancel(cmd *exec.Cmd) {
 	cmd.Cancel = func() error {
 		stopTree(cmd.Process.Pid)

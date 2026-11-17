@@ -69,6 +69,8 @@ const waitDelay = time.Second
 // Cancelling ctx (a step's timeout, or a SIGINT or SIGTERM sent only to
 // the tool) kills the command and, on Linux and macOS, every process it
 // started that is still its descendant; elsewhere, the command alone.
+// Processes the tool can't signal, such as what sudo runs, and ones that
+// left the tree, such as a daemon, keep running.
 //
 // A command that exits normally leaves its children running, so a step can
 // start a service. Exec returns at most waitDelay (1s) after the command

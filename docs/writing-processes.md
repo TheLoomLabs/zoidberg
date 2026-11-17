@@ -575,7 +575,8 @@ reached that.
 scripts stay in the tool's process group (so that `sudo` and `ssh` in them can still ask for a
 password). A SIGINT, SIGTERM or SIGHUP sent only to the tool, or the step's timeout, stops the
 script and, on Linux and macOS, everything it started that is still running under it,
-background processes (`cmd &`) included.
+background processes (`cmd &`) included, except processes it can't signal, such as what
+`sudo` runs, and ones that left its process tree, such as a daemon.
 
 [`examples/script`](../examples/script) has a second example, with two scripts that pass an
 output from one to the other.
