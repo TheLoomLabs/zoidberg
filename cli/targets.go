@@ -170,10 +170,11 @@ func (c *config) check(params map[string]bool) error {
 }
 
 // credentialKey matches key=value pairs that carry a credential, as in a
-// libpq connection string's password=. The key starts the value or
-// follows a character that isn't a letter or digit, so pass= matches in
-// user=u;pass=x and access_token= matches, but bypass= and compass= don't.
-var credentialKey = regexp.MustCompile(`(?i)(^|[^a-z0-9])(password|passwd|pass|pwd|token|secret|api_?key)\s*=`)
+// libpq connection string's password=. The words match inside a longer
+// key too, such as sslpassword=, PGPASSWORD= or mytoken=, except pass,
+// which must start the value or follow a character that isn't a letter
+// or digit: user=u;pass=x matches, bypass= and compass= don't.
+var credentialKey = regexp.MustCompile(`(?i)((password|passwd|pwd|token|secret|api_?key)|(^|[^a-z0-9])pass)\s*=`)
 
 // holdsPassword reports whether a setting looks like it carries a
 // credential: user:password@host, with or without a scheme, or a pair such

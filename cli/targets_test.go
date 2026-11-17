@@ -409,6 +409,10 @@ func TestHoldsPassword(t *testing.T) {
 		"user=u;Pass=abc",
 		"PASS = abc",
 		"access_token=abc",
+		"sslpassword=x",
+		"PGPASSWORD=x",
+		"dbPassword=x",
+		"mytoken=abc",
 	} {
 		if !holdsPassword(v) {
 			t.Errorf("holdsPassword(%q) = false", v)
@@ -419,7 +423,6 @@ func TestHoldsPassword(t *testing.T) {
 		"compass=north",
 		"surpass=1",
 		"tokens=3", // not followed by '='
-		"mytoken=abc",
 		"postgres://app@db.example/x",
 		"https://db.example:8443/x",
 		"db.example:5432",

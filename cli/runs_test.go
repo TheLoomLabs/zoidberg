@@ -505,6 +505,7 @@ func TestShellQuoteControlCharacters(t *testing.T) {
 		"plain":           "plain",
 		"it's":            `'it'\''s'`,
 		"a\x1bb":          `$'a\x1bb'`,
+		"c1 \u009b31m":    `$'c1 \xc2\x9b31m'`,
 		"it's\n\"x\"\\ ✓": `$'it\'s\n"x"\\ ✓'`,
 	} {
 		if got := shellQuote(in); got != want {

@@ -403,7 +403,10 @@ func resumeCommand(g *globals, r *runInfo) string {
 	return strings.Join(args, " ")
 }
 
-var plainWord = regexp.MustCompile(`^[A-Za-z0-9_./:@%+=,-]+$`)
+var (
+	plainWord = regexp.MustCompile(`^[A-Za-z0-9_./:@%+=,-]+$`)
+	c1Escape  = regexp.MustCompile(`\\u00([89][0-9a-f])`)
+)
 
 // shellQuote quotes s for a POSIX shell when it needs it. A value with a
 // control character is written as $'...' with the character escaped, as
@@ -417,6 +420,8 @@ func shellQuote(s string) string {
 		// $'...' reads, even in macOS's bash 3.2; other text stays as it
 		// is. Only a quote needs escaping there, and a double quote doesn't.
 		body := strings.ReplaceAll(q[1:len(q)-1], `\"`, `"`)
+		// bash 3.2 doesn't read \u: write a C1 control as its UTF-8 bytes.
+		body = c1Escape.ReplaceAllString(body, `\xc2\x$1`)
 		return "$'" + strings.ReplaceAll(body, "'", `\'`) + "'"
 	}
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
