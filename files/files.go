@@ -50,9 +50,13 @@ func (s *dirStep) Apply(context.Context, *engine.Env) error {
 }
 
 // File returns a step that makes sure the file at path holds exactly
-// content. Apply writes a temporary file beside it and renames it over
-// path, so the file never holds part of the content; a new file gets mode
-// 0644, and a replaced one keeps its mode. The directory
+// content. Apply writes a temporary file beside it, syncs it and renames it
+// over the file, so the file never holds part of the content. A new file
+// gets mode 0644. A replaced file keeps its mode and, on Unix, its owner and
+// group; when they can't be kept, for example because the tool doesn't run
+// as root and the file belongs to another user, Apply fails and leaves the
+// file as it was. When path is a symbolic link, the file it points to is
+// replaced and the link kept; a link to nothing is an error. The directory
 // must exist: put a Dir step before it.
 func File(name, path, content string) engine.Step {
 	return &fileStep{name: name, path: path, content: []byte(content)}
@@ -77,16 +81,31 @@ func (s *fileStep) Check(context.Context, *engine.Env) (bool, error) {
 }
 
 func (s *fileStep) Apply(context.Context, *engine.Env) error {
-	mode := fs.FileMode(0o644)
-	if info, err := os.Stat(s.path); err == nil {
-		mode = info.Mode().Perm()
+	path, err := resolve(s.path)
+	if err != nil {
+		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(s.path), "."+filepath.Base(s.path)+".tmp*")
+	mode := fs.FileMode(0o644)
+	old, err := os.Stat(path)
+	switch {
+	case err == nil:
+		mode = old.Mode().Perm()
+	case errors.Is(err, fs.ErrNotExist):
+		old = nil
+	default:
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp*")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(tmp.Name()) // after a failure; a rename leaves nothing to remove
 	if _, err := tmp.Write(s.content); err != nil {
+		tmp.Close()
+		return err
+	}
+	// Synced before the rename, so a power loss can't leave the file empty.
+	if err := tmp.Sync(); err != nil {
 		tmp.Close()
 		return err
 	}
@@ -96,7 +115,29 @@ func (s *fileStep) Apply(context.Context, *engine.Env) error {
 	if err := os.Chmod(tmp.Name(), mode); err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), s.path)
+	if old != nil {
+		if err := keepOwner(tmp.Name(), old); err != nil {
+			return fmt.Errorf("keep the owner and group of %s: %w", path, err)
+		}
+	}
+	return os.Rename(tmp.Name(), path)
+}
+
+// resolve returns the file that path names, following symbolic links, so
+// replacing it keeps a link and changes what the link points to. A path
+// where nothing is yet is returned as it is.
+func resolve(path string) (string, error) {
+	real, err := filepath.EvalSymlinks(path)
+	if err == nil {
+		return real, nil
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		return "", err
+	}
+	if _, err := os.Lstat(path); err == nil {
+		return "", fmt.Errorf("%s is a symbolic link to a file that doesn't exist", path)
+	}
+	return path, nil
 }
 
 // Absent returns a step that makes sure nothing is at path, removing a file,

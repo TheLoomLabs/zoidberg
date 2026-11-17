@@ -45,9 +45,9 @@ The idea comes from Maximos Nikiforakis's post
   step name, result and error, between a line for the run's start, with who started it, and
   one for its end, with how it ended. The file is only ever appended to.
 - **Ready-made steps.** `files.Dir`, `files.File` and `files.Absent` make sure a directory
-  exists, a file holds given content (written atomically) or nothing is at a path, in one
-  line each; `sqlexec.Role` and `sqlexec.Grant` do the same for PostgreSQL group roles and
-  memberships. See [the guide](docs/writing-processes.md#ready-made-steps).
+  exists, a file holds given content (written atomically, keeping its mode, owner and group)
+  or nothing is at a path, in one line each; `sqlexec.Role` and `sqlexec.Grant` do the same
+  for PostgreSQL group roles and memberships. See [the guide](docs/writing-processes.md#ready-made-steps).
 - **Shell executor.** `shell.Step` builds a step from a check command and an apply command.
   Commands are argument lists passed straight to the OS; nothing goes through a shell
   unless a step asks for one explicitly with `sh -c`. A check that exits 0 means done; a
