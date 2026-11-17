@@ -28,9 +28,9 @@
 //
 // Cancelling works as for shell commands: a Ctrl-C typed in the terminal
 // reaches the script and what it runs; a SIGINT or SIGTERM sent only to the
-// tool stops the script, but what it started may keep running, and so may
-// a background process, which the script's shell starts with Ctrl-C
-// ignored. The script stays in the tool's process group so that sudo or
+// tool, or the step's timeout, stops the script and, on Linux and macOS,
+// every process it started that hasn't left its process tree, background
+// processes included. The script stays in the tool's process group so that sudo or
 // ssh in it can still ask for a password on the terminal. Only the first
 // 1 MiB of its stdout and of its stderr is kept.
 //

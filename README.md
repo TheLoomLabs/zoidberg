@@ -453,10 +453,9 @@ The contract:
   users of the machine can see. Once it exits, its stdout goes to the tool's stdout (stderr with
   `--output json`) and its stderr to the tool's stderr, with its secrets replaced by `[redacted]`, and so do errors.
 - Cancelling works as for shell commands. A Ctrl-C typed in the terminal reaches the script
-  and the commands it runs. A SIGINT, SIGTERM or SIGHUP sent only to the tool stops the script, but what
-  it started may keep running; so may a background process (`cmd &`), which a script's shell
-  starts with Ctrl-C ignored. A script that starts one should stop it, for example with `trap`.
-  Scripts stay in the tool's process group so that `sudo` or `ssh` in them can still ask for a
+  and the commands it runs. A SIGINT, SIGTERM or SIGHUP sent only to the tool, or the step's
+  timeout, stops the script and, on Linux and macOS, everything it started that is still running
+  under it, background processes (`cmd &`) included. Scripts stay in the tool's process group so that `sudo` or `ssh` in them can still ask for a
   password on the terminal.
 - Only the first 1 MiB of a script's stdout and of its stderr is kept and shown, followed by
   `[output cut at 1 MiB]` when it reached the limit.
@@ -867,8 +866,9 @@ go test -tags integration ./...
   (`tool &`) in a script on SIGINT.
 - **Child processes.** Commands run in the tool's process group, so a terminal Ctrl-C reaches
   them and their children, and terminal prompts such as `sudo` and `ssh` work. A signal sent
-  only to the tool's process stops the running command, but processes it started may keep
-  running.
+  only to the tool's process, or a step's timeout, stops the running command and, on Linux and
+  macOS, every process it started that is still its descendant; elsewhere, the command alone.
+  A process that left the tree, such as a daemon, keeps running.
 - **Starting services.** A step may start a background process; the step finishes at most
   one second after its command exits, and the process keeps running. Its output pipes are
   closed at that point, so a leftover process that writes to stdout or stderr is killed by

@@ -44,21 +44,50 @@ func TestExecBackgroundChildDoesNotBlock(t *testing.T) {
 	}
 }
 
-func TestExecCancelReturnsWhileChildRuns(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+// Cancelling stops the command and everything it started, so a step that
+// timed out leaves nothing running: here a background child and a
+// grandchild.
+func TestExecCancelStopsDescendants(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
 	defer cancel()
 	start := time.Now()
-	// sh is killed on cancel; its child keeps the pipes open until WaitDelay.
-	stdout, _, err := Exec{}.Run(ctx, "sh", "-c", "sleep 30 & echo $!; wait")
+	stdout, _, err := Exec{}.Run(ctx, "sh", "-c", `sleep 30 & echo $!; sh -c 'sleep 30 & echo $!; wait' & wait`)
 	elapsed := time.Since(start)
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("err = %v, want context.DeadlineExceeded", err)
 	}
-	pid := pidOf(t, stdout)
-	t.Cleanup(func() { syscall.Kill(pid, syscall.SIGKILL) })
-	if elapsed > waitDelay+2*time.Second {
+	var pids []int
+	for line := range strings.FieldsSeq(string(stdout)) {
+		pids = append(pids, pidOf(t, []byte(line)))
+	}
+	if len(pids) != 2 {
+		t.Fatalf("pids = %v from %q, want a child's and a grandchild's", pids, stdout)
+	}
+	t.Cleanup(func() {
+		for _, pid := range pids {
+			syscall.Kill(pid, syscall.SIGKILL)
+		}
+	})
+	if elapsed > 2*time.Second {
 		t.Errorf("cancel took %v to return", elapsed)
 	}
+	for _, pid := range pids {
+		if !gone(pid) {
+			t.Errorf("process %d still runs after the command was cancelled", pid)
+		}
+	}
+}
+
+// gone reports whether pid has exited within two seconds; an orphan that
+// was killed is reaped by init soon after.
+func gone(pid int) bool {
+	for range 40 {
+		if !alive(pid) {
+			return true
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	return false
 }
 
 // TestExecKeepsProcessGroup guards terminal prompts: a command in another

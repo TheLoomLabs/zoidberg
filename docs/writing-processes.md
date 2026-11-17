@@ -573,10 +573,9 @@ reached that.
 
 **Stopping.** A Ctrl-C typed on the terminal reaches the script and everything it runs, since
 scripts stay in the tool's process group (so that `sudo` and `ssh` in them can still ask for a
-password). A SIGINT, SIGTERM or SIGHUP sent only to the tool stops the script, but what the
-script started may keep running, and so may a background process (`cmd &`), which the
-script's shell starts with Ctrl-C ignored. A script that starts one should stop it, for
-example with `trap`.
+password). A SIGINT, SIGTERM or SIGHUP sent only to the tool, or the step's timeout, stops the
+script and, on Linux and macOS, everything it started that is still running under it,
+background processes (`cmd &`) included.
 
 [`examples/script`](../examples/script) has a second example, with two scripts that pass an
 output from one to the other.

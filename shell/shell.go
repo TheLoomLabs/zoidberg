@@ -66,8 +66,9 @@ const waitDelay = time.Second
 //
 // Commands stay in the tool's process group, so they can prompt on the
 // terminal (sudo, ssh) and a terminal Ctrl-C reaches them and their children.
-// Cancelling ctx (for example a SIGINT sent only to the tool) kills the
-// command itself; children it started may keep running.
+// Cancelling ctx (a step's timeout, or a SIGINT or SIGTERM sent only to
+// the tool) kills the command and, on Linux and macOS, every process it
+// started that is still its descendant; elsewhere, the command alone.
 //
 // A command that exits normally leaves its children running, so a step can
 // start a service. Exec returns at most waitDelay (1s) after the command
@@ -89,6 +90,7 @@ func (Exec) RunEnv(ctx context.Context, env []string, name string, args ...strin
 	cmd.Env = env
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	cmd.WaitDelay = waitDelay
+	stopOnCancel(cmd)
 	err := cmd.Run()
 	if errors.Is(err, exec.ErrWaitDelay) && cmd.ProcessState.Success() {
 		// The command succeeded; only a background child still held the pipes.
