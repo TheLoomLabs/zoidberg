@@ -26,6 +26,7 @@ one-letter secret gets redacted wherever that letter appears.
 - [Script steps](#script-steps)
 - [Secrets](#secrets)
 - [Targets](#targets)
+- [Ready-made steps](#ready-made-steps)
 - [The executors](#the-executors)
 - [Testing a process](#testing-a-process)
 - [Running from CI, cron and bots](#running-from-ci-cron-and-bots)
@@ -141,11 +142,7 @@ func deployAction(root string) cli.Action {
 			releases := filepath.Join(root, "releases")
 			dir, current := filepath.Join(releases, version), filepath.Join(root, "current")
 			return []engine.Step{
-				&shell.Step{
-					StepName:  "releases-dir",
-					CheckArgv: []string{"test", "-d", releases},
-					ApplyArgv: []string{"mkdir", "-p", releases},
-				},
+				files.Dir("releases-dir", releases),
 				&buildStep{dir: dir, version: version},
 				&script.Step{
 					StepName: "upload",
@@ -746,6 +743,34 @@ The checks on settings also refuse one that looks like it holds a password, such
 with `user:password@` or a connection string with `password=`. That check is a guard, not a
 proof: the rule is that a secret goes in `secrets`, as a reference.
 
+## Ready-made steps
+
+Some steps are the same in every process. Package `files` makes the most common file-system
+ones in a line each, and package `sqlexec` the most common PostgreSQL ones:
+
+```go
+steps := []engine.Step{
+	files.Dir("site-dir", site),
+	files.File("maintenance-page", filepath.Join(site, "maintenance.html"), "<h1>Back soon</h1>\n"),
+	files.Absent("old-cache", filepath.Join(root, "cache")),
+}
+```
+
+- `files.Dir` makes sure a directory exists, with its parents. It fails if something else is
+  there.
+- `files.File` makes sure a file holds exactly the given content. It writes a temporary file
+  and renames it into place, so the file never holds part of it; a replaced file keeps its
+  mode. Put a `files.Dir` step before it.
+- `files.Absent` makes sure nothing is at a path, removing a file or a whole directory.
+- `sqlexec.Role("readers-role", db, "readers")` makes sure a group role (one that can't log in)
+  exists, and `sqlexec.Grant("grant-readers", db, "readers", user)` that a role is a member of
+  another. They are ordinary `sqlexec.Step`s, built as the [SQL](#sql) section shows.
+
+They use Go's `os` package rather than commands, so they work the same on every system. Their
+checks only read, and they are ordinary steps: they take parameters' values like any other,
+and [timeouts and retries](#timeouts-and-retries). A step that needs more, such as a file built
+from an earlier step's output, implements `engine.Step` itself, as `buildStep` does.
+
 ## The executors
 
 Each executor makes a step from two operations: one that checks and one that applies. All of
@@ -806,6 +831,8 @@ func grantStep(db sqlexec.Executor, role, user string) *sqlexec.Step {
   those values with `sqlexec.Literal`. For a password, store a verifier instead, with
   `sqlexec.ScramSHA256`, so the password never reaches the server's log; the PostgreSQL
   example's `createUser` does both.
+- `sqlexec.Grant` builds the step above, and `sqlexec.Role` a group role's; see
+  [Ready-made steps](#ready-made-steps).
 - Checks run in a read-only transaction, so a check can't write data or schema. Functions with
   other side effects still run, so keep checks to plain queries.
 - `sqlexec.Open(dsn)` connects on first use; open it from a step, not in `Build`. PostgreSQL

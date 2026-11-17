@@ -120,14 +120,7 @@ func newTool(getenv func(string) string, secrets secret.Resolver, connect func(d
 					Build: func(v cli.Values) ([]engine.Step, error) {
 						name := v["name"]
 						exec := db(v["dsn"])
-						return []engine.Step{
-							&sqlexec.Step{
-								StepName:   "create-role",
-								CheckQuery: sqlexec.Query{SQL: "SELECT 1 FROM pg_roles WHERE rolname = $1", Args: []any{name}},
-								ApplyQuery: sqlexec.Query{SQL: "CREATE ROLE " + sqlexec.Ident(name) + " NOLOGIN"},
-								Exec:       exec,
-							},
-						}, nil
+						return []engine.Step{sqlexec.Role("create-role", exec, name)}, nil
 					},
 				}},
 			},
@@ -152,15 +145,7 @@ func newTool(getenv func(string) string, secrets secret.Resolver, connect func(d
 							// Two steps with their own checks, so a failure after the
 							// user exists resumes at the grant.
 							&createUser{exec: exec, user: user, password: func(ctx context.Context) (string, error) { return setting(ctx, passwordEnv) }},
-							&sqlexec.Step{
-								StepName: "grant-role",
-								CheckQuery: sqlexec.Query{SQL: `SELECT 1 FROM pg_auth_members m
-									JOIN pg_roles r ON r.oid = m.roleid
-									JOIN pg_roles u ON u.oid = m.member
-									WHERE r.rolname = $1 AND u.rolname = $2`, Args: []any{role, user}},
-								ApplyQuery: sqlexec.Query{SQL: "GRANT " + sqlexec.Ident(role) + " TO " + sqlexec.Ident(user)},
-								Exec:       exec,
-							},
+							sqlexec.Grant("grant-role", exec, role, user),
 						}, nil
 					},
 				}},

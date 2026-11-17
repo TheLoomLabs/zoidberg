@@ -8,6 +8,7 @@ import (
 
 	"github.com/TheLoomLabs/zoidberg/cli"
 	"github.com/TheLoomLabs/zoidberg/engine"
+	"github.com/TheLoomLabs/zoidberg/files"
 	"github.com/TheLoomLabs/zoidberg/shell"
 )
 
@@ -26,11 +27,7 @@ func main() {
 				Name:  "create",
 				Short: "Archive the data directory",
 				Steps: []engine.Step{
-					&shell.Step{
-						StepName:  "backup-dir",
-						CheckArgv: []string{"test", "-d", dir},
-						ApplyArgv: []string{"mkdir", "-p", dir},
-					},
+					files.Dir("backup-dir", dir),
 					&shell.Step{
 						StepName:  "archive",
 						CheckArgv: []string{"test", "-f", archive},

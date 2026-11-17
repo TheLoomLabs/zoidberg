@@ -44,6 +44,10 @@ The idea comes from Maximos Nikiforakis's post
 - **Audit log.** Every step outcome is appended to a JSON Lines file with the time, run ID,
   step name, result and error, between a line for the run's start, with who started it, and
   one for its end, with how it ended. The file is only ever appended to.
+- **Ready-made steps.** `files.Dir`, `files.File` and `files.Absent` make sure a directory
+  exists, a file holds given content (written atomically) or nothing is at a path, in one
+  line each; `sqlexec.Role` and `sqlexec.Grant` do the same for PostgreSQL group roles and
+  memberships. See [the guide](docs/writing-processes.md#ready-made-steps).
 - **Shell executor.** `shell.Step` builds a step from a check command and an apply command.
   Commands are argument lists passed straight to the OS; nothing goes through a shell
   unless a step asks for one explicitly with `sh -c`. A check that exits 0 means done; a
@@ -292,6 +296,7 @@ import (
 
 	"github.com/TheLoomLabs/zoidberg/cli"
 	"github.com/TheLoomLabs/zoidberg/engine"
+	"github.com/TheLoomLabs/zoidberg/files"
 	"github.com/TheLoomLabs/zoidberg/shell"
 )
 
@@ -310,11 +315,7 @@ func main() {
 				Name:  "create",
 				Short: "Archive the data directory",
 				Steps: []engine.Step{
-					&shell.Step{
-						StepName:  "backup-dir",
-						CheckArgv: []string{"test", "-d", dir},
-						ApplyArgv: []string{"mkdir", "-p", dir},
-					},
+					files.Dir("backup-dir", dir),
 					&shell.Step{
 						StepName:  "archive",
 						CheckArgv: []string{"test", "-f", archive},
@@ -337,8 +338,9 @@ A check must only report done when the step's result is complete. If an apply ca
 halfway, as `tar` can, make it build the result somewhere else and move it into place last;
 otherwise the next run sees the partial result and skips the step.
 
-Step names must be unique within an action, because `--resume` finds steps by name. For a
-step that isn't a shell command, implement `engine.Step` directly:
+Step names must be unique within an action, because `--resume` finds steps by name.
+`files.Dir` above is one of the [ready-made steps](docs/writing-processes.md#ready-made-steps).
+For a step that neither they nor the executors cover, implement `engine.Step` directly:
 
 ```go
 type Step interface {
@@ -545,13 +547,7 @@ var tenantAdd = cli.Action{
 	},
 	Build: func(v cli.Values) ([]engine.Step, error) {
 		dir := filepath.Join(v["root"], v["name"])
-		return []engine.Step{
-			&shell.Step{
-				StepName:  "tenant-dir",
-				CheckArgv: []string{"test", "-d", dir},
-				ApplyArgv: []string{"mkdir", "-p", dir},
-			},
-		}, nil
+		return []engine.Step{files.Dir("tenant-dir", dir)}, nil
 	},
 }
 ```

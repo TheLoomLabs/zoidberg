@@ -21,8 +21,8 @@ import (
 
 	"github.com/TheLoomLabs/zoidberg/cli"
 	"github.com/TheLoomLabs/zoidberg/engine"
+	"github.com/TheLoomLabs/zoidberg/files"
 	"github.com/TheLoomLabs/zoidberg/script"
-	"github.com/TheLoomLabs/zoidberg/shell"
 )
 
 // stepsDir holds the scripts, relative to the working directory.
@@ -64,11 +64,7 @@ func deployAction(root string) cli.Action {
 			releases := filepath.Join(root, "releases")
 			dir, current := filepath.Join(releases, version), filepath.Join(root, "current")
 			return []engine.Step{
-				&shell.Step{
-					StepName:  "releases-dir",
-					CheckArgv: []string{"test", "-d", releases},
-					ApplyArgv: []string{"mkdir", "-p", releases},
-				},
+				files.Dir("releases-dir", releases),
 				&buildStep{dir: dir, version: version},
 				&script.Step{
 					StepName: "upload",

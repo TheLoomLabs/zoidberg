@@ -8,8 +8,8 @@ import (
 
 	"github.com/TheLoomLabs/zoidberg/cli"
 	"github.com/TheLoomLabs/zoidberg/engine"
+	"github.com/TheLoomLabs/zoidberg/files"
 	"github.com/TheLoomLabs/zoidberg/httpexec"
-	"github.com/TheLoomLabs/zoidberg/shell"
 	"github.com/TheLoomLabs/zoidberg/sshexec"
 )
 
@@ -30,13 +30,7 @@ var tenantAdd = cli.Action{
 	},
 	Build: func(v cli.Values) ([]engine.Step, error) {
 		dir := filepath.Join(v["root"], v["name"])
-		return []engine.Step{
-			&shell.Step{
-				StepName:  "tenant-dir",
-				CheckArgv: []string{"test", "-d", dir},
-				ApplyArgv: []string{"mkdir", "-p", dir},
-			},
-		}, nil
+		return []engine.Step{files.Dir("tenant-dir", dir)}, nil
 	},
 }
 

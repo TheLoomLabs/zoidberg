@@ -30,6 +30,7 @@ import (
 
 	"github.com/TheLoomLabs/zoidberg/cli"
 	"github.com/TheLoomLabs/zoidberg/engine"
+	"github.com/TheLoomLabs/zoidberg/files"
 	"github.com/TheLoomLabs/zoidberg/shell"
 )
 
@@ -54,17 +55,8 @@ func newTool() *cobra.Command {
 				Name:  "publish",
 				Short: "Create, write and publish the site",
 				Steps: []engine.Step{
-					&shell.Step{
-						StepName:  "create-dir",
-						CheckArgv: []string{"test", "-d", dir},
-						ApplyArgv: []string{"mkdir", "-p", dir},
-					},
-					&shell.Step{
-						StepName:  "write-page",
-						CheckArgv: []string{"test", "-f", page},
-						// The shell is explicit: this step needs a redirect.
-						ApplyArgv: []string{"sh", "-c", `echo '<h1>notes</h1>' > "$1"`, "sh", page},
-					},
+					files.Dir("create-dir", dir),
+					files.File("write-page", page, "<h1>notes</h1>\n"),
 					&shell.Step{
 						StepName:  "publish",
 						CheckArgv: []string{"test", "-f", published},
@@ -84,16 +76,8 @@ func newTool() *cobra.Command {
 						StepName:    "tell-readers",
 						Instruction: "Post a notice that the notes site is going away.\nLink to the archive at https://example.com/notes-archive.",
 					},
-					&shell.Step{
-						StepName:  "unpublish",
-						CheckArgv: []string{"sh", "-c", `! test -e "$1"`, "sh", published},
-						ApplyArgv: []string{"rm", "-f", published},
-					},
-					&shell.Step{
-						StepName:  "delete-dir",
-						CheckArgv: []string{"sh", "-c", `! test -e "$1"`, "sh", dir},
-						ApplyArgv: []string{"rm", "-rf", dir},
-					},
+					files.Absent("unpublish", published),
+					files.Absent("delete-dir", dir),
 				},
 			}, {
 				Name:    "archive",
