@@ -11,10 +11,12 @@ import (
 // them to any step with Limit.
 type Limits struct {
 	// Timeout bounds each call of the step's Check and of its Apply. When
-	// it runs out, the call's context ends, which stops a shell command or
-	// script with what it started, an SSH command and a SQL statement, and
-	// the call fails with a *TimeoutError: "timed out after 5m". A Go step
-	// stops only if it watches its context. Zero means no limit.
+	// it runs out, the call's context ends, and the call fails with a
+	// *TimeoutError: "timed out after 5m". Ending the context stops a shell
+	// command or script with what it started (see package shell), cancels a
+	// SQL statement on the server, and closes an SSH session, which stops
+	// its command on OpenSSH servers. A Go step stops only if it watches
+	// its context. Zero means no limit.
 	Timeout time.Duration
 	// Attempts is how many times the step is tried in all; zero or one
 	// means once. Before each attempt after the first, the runner waits and
