@@ -5,6 +5,7 @@
 //
 //	files.Dir("releases-dir", "/srv/site/releases")
 //	files.File("motd", "/etc/motd", "Maintenance on Sunday.\n")
+//	files.File("app-env", "/etc/app/env", "DB_HOST=db1\n").WithMode(0o600)
 //	files.Absent("old-cache", "/var/cache/site")
 //
 // Their checks only read. A check that can't tell, for example because of a
@@ -17,8 +18,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"strconv"
 
 	"github.com/TheLoomLabs/zoidberg/engine"
 )
@@ -51,25 +54,40 @@ func (s *dirStep) Apply(context.Context, *engine.Env) error {
 
 // File returns a step that makes sure the file at path holds exactly
 // content. Apply writes a temporary file beside it, syncs it and renames it
-// over the file, so the file never holds part of the content. A new file
-// gets mode 0644. A replaced file keeps its mode and, on Unix, its owner and
-// group; when they can't be kept, for example because the tool doesn't run
-// as root and the file belongs to another user, Apply fails and leaves the
-// file as it was. When path is a symbolic link, the file it points to is
-// replaced and the link kept; a link to nothing is an error. The directory
-// must exist: put a Dir step before it.
-func File(name, path, content string) engine.Step {
-	return &fileStep{name: name, path: path, content: []byte(content)}
+// over the file, so the file never holds part of the content.
+//
+// A new file gets mode 0644, less the umask, as Dir's directories do. A
+// replaced file keeps its mode and, on Unix, its owner and group; when they
+// can't be kept, for example because the tool doesn't run as root and the
+// file belongs to another user, Apply fails and leaves the file as it was.
+// WithMode sets the mode instead: use 0600 for a file that holds
+// credentials.
+//
+// When path is a symbolic link, the file it points to is replaced and the
+// link kept; a link to nothing is an error. The directory must exist: put a
+// Dir step before it.
+func File(name, path, content string) *FileStep {
+	return &FileStep{name: name, path: path, content: []byte(content)}
 }
 
-type fileStep struct {
+// FileStep is the step File returns.
+type FileStep struct {
 	name, path string
 	content    []byte
+	mode       fs.FileMode // 0: a new file's default, or the old file's
 }
 
-func (s *fileStep) Name() string { return s.name }
+// WithMode makes the file's permissions exactly mode, such as 0600, for a
+// new file and a replaced one: the check also says not done when the file
+// has another mode. The umask doesn't apply.
+func (s *FileStep) WithMode(mode fs.FileMode) *FileStep {
+	s.mode = mode.Perm()
+	return s
+}
 
-func (s *fileStep) Check(context.Context, *engine.Env) (bool, error) {
+func (s *FileStep) Name() string { return s.name }
+
+func (s *FileStep) Check(context.Context, *engine.Env) (bool, error) {
 	have, err := os.ReadFile(s.path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
@@ -77,25 +95,38 @@ func (s *fileStep) Check(context.Context, *engine.Env) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return bytes.Equal(have, s.content), nil
+	if !bytes.Equal(have, s.content) {
+		return false, nil
+	}
+	if s.mode == 0 {
+		return true, nil
+	}
+	info, err := os.Stat(s.path)
+	if err != nil {
+		return false, err
+	}
+	return info.Mode().Perm() == s.mode, nil
 }
 
-func (s *fileStep) Apply(context.Context, *engine.Env) error {
+func (s *FileStep) Apply(context.Context, *engine.Env) error {
 	path, err := resolve(s.path)
 	if err != nil {
 		return err
 	}
-	mode := fs.FileMode(0o644)
+	mode := s.mode
 	old, err := statFile(path)
 	switch {
 	case err == nil:
-		mode = old.Mode().Perm()
+		if mode == 0 {
+			mode = old.Mode().Perm()
+		}
 	case errors.Is(err, fs.ErrNotExist):
 		old = nil
 	default:
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp*")
+	// Created 0644 less the umask; chmod below when the mode is known.
+	tmp, err := createTemp(path, 0o644)
 	if err != nil {
 		return err
 	}
@@ -112,8 +143,10 @@ func (s *fileStep) Apply(context.Context, *engine.Env) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	if err := os.Chmod(tmp.Name(), mode); err != nil {
-		return err
+	if mode != 0 {
+		if err := os.Chmod(tmp.Name(), mode); err != nil {
+			return err
+		}
 	}
 	if old != nil {
 		if err := keepOwner(tmp.Name(), old); err != nil {
@@ -121,6 +154,19 @@ func (s *fileStep) Apply(context.Context, *engine.Env) error {
 		}
 	}
 	return os.Rename(tmp.Name(), path)
+}
+
+// createTemp creates a new file beside path with permissions perm less the
+// umask, which os.CreateTemp can't do: it always uses 0600.
+func createTemp(path string, perm fs.FileMode) (*os.File, error) {
+	dir, base := filepath.Dir(path), filepath.Base(path)
+	for {
+		name := filepath.Join(dir, "."+base+".tmp"+strconv.FormatUint(rand.Uint64(), 36))
+		f, err := os.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_EXCL, perm)
+		if !errors.Is(err, fs.ErrExist) {
+			return f, err
+		}
+	}
 }
 
 // statFile is os.Stat; tests replace it to stand in for another user's file.

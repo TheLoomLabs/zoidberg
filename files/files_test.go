@@ -83,8 +83,8 @@ func TestFile(t *testing.T) {
 	if err := File("fresh", fresh, "x").Apply(t.Context(), nil); err != nil {
 		t.Fatal(err)
 	}
-	if info, err := os.Stat(fresh); err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0o644 {
-		t.Errorf("new file: %v, %v; want mode 0644", info, err)
+	if b, err := os.ReadFile(fresh); err != nil || string(b) != "x" {
+		t.Errorf("new file = %q, %v", b, err)
 	}
 
 	if err := File("f", filepath.Join(dir, "missing", "f"), "x").Apply(t.Context(), nil); err == nil {

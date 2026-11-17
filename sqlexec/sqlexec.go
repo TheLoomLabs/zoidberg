@@ -213,8 +213,9 @@ func (s *Step) Apply(ctx context.Context, _ *engine.Env) error {
 // that can't log in, which holds privileges for its members. The check
 // passes the name as a bind parameter and finds any role of that name; the
 // CREATE ROLE quotes it with Ident. PostgreSQL keeps only the first 63 bytes
-// of a name, so a longer one is created truncated and never found: reject
-// such names before building the step.
+// of a name, in the statement and in the check alike, so two names that
+// differ only after that are the same role: reject longer names before
+// building the step.
 func Role(name string, db Executor, role string) *Step {
 	return &Step{
 		StepName:   name,

@@ -759,9 +759,11 @@ steps := []engine.Step{
 - `files.Dir` makes sure a directory exists, with its parents. It fails if something else is
   there.
 - `files.File` makes sure a file holds exactly the given content. It writes a temporary file
-  and renames it into place, so the file never holds part of it. A replaced file keeps its
-  mode, owner and group; when the owner can't be kept (the tool isn't root, and the file is
-  another user's), the step fails and the file stays as it was. Through a symbolic link, it
+  and renames it into place, so the file never holds part of it. A new file gets mode 0644
+  less the umask; a replaced file keeps its mode, owner and group, and when the owner can't
+  be kept (the tool isn't root, and the file is another user's), the step fails and the file
+  stays as it was. `.WithMode(0o600)` sets the mode exactly instead, on a new file and an
+  existing one; use 0600 for anything that holds credentials. Through a symbolic link, it
   replaces the file the link points to and keeps the link. Put a `files.Dir` step before it.
 - `files.Absent` makes sure nothing is at a path, removing a file or a whole directory.
 - `sqlexec.Role("readers-role", db, "readers")` makes sure a group role (one that can't log in)

@@ -4,6 +4,7 @@ package files
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -126,7 +127,7 @@ func TestFileOwnerNotKept(t *testing.T) {
 		t.Errorf("keepOwner for the user's own file in a foreign group: err = %v", err)
 	}
 	// Through Apply: the error names the file, and the file is untouched.
-	s := &fileStep{name: "conf", path: path, content: []byte("new\n")}
+	s := &FileStep{name: "conf", path: path, content: []byte("new\n")}
 	real, _ := filepath.EvalSymlinks(path) // the temp dir can be under a link, as on macOS
 	if err := applyAs(s, notMine); err == nil || !strings.Contains(err.Error(), "keep the owner and group of "+real+": it belongs to root") {
 		t.Errorf("apply: err = %v", err)
@@ -147,7 +148,7 @@ type fakeInfo struct {
 func (f fakeInfo) Sys() any { return f.sys }
 
 // applyAs runs s's Apply as if the file it replaces had info's owner.
-func applyAs(s *fileStep, info os.FileInfo) error {
+func applyAs(s *FileStep, info os.FileInfo) error {
 	defer func(f func(string) (os.FileInfo, error)) { statFile = f }(statFile)
 	statFile = func(string) (os.FileInfo, error) { return info, nil }
 	return s.Apply(context.Background(), nil)
@@ -167,4 +168,89 @@ func foreignGroup(t *testing.T) uint32 {
 	}
 	t.Skip("the test's user is in every group")
 	return 0
+}
+
+// withUmask runs f with the process's umask set to mask.
+func withUmask(mask int, f func()) {
+	old := syscall.Umask(mask)
+	defer syscall.Umask(old)
+	f()
+}
+
+func perm(t *testing.T, path string) os.FileMode {
+	t.Helper()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return info.Mode().Perm()
+}
+
+// A new file gets 0644 less the umask, as a directory from Dir gets 0755
+// less it.
+func TestFileUmask(t *testing.T) {
+	root := t.TempDir()
+	for _, c := range []struct {
+		mask      int
+		file, dir os.FileMode
+	}{{0o077, 0o600, 0o700}, {0o022, 0o644, 0o755}, {0o027, 0o640, 0o750}} {
+		withUmask(c.mask, func() {
+			dir := filepath.Join(root, fmt.Sprintf("d%03o", c.mask))
+			path := filepath.Join(dir, "conf")
+			if err := Dir("d", dir).Apply(t.Context(), nil); err != nil {
+				t.Fatal(err)
+			}
+			if err := File("f", path, "x").Apply(t.Context(), nil); err != nil {
+				t.Fatal(err)
+			}
+			if got := perm(t, path); got != c.file {
+				t.Errorf("umask %03o: new file mode %v, want %v", c.mask, got, c.file)
+			}
+			if got := perm(t, dir); got != c.dir {
+				t.Errorf("umask %03o: new directory mode %v, want %v", c.mask, got, c.dir)
+			}
+		})
+	}
+}
+
+// WithMode sets the mode exactly, whatever the umask, on a new file and on
+// one that exists, and the check holds the file to it.
+func TestFileWithMode(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "env")
+	s := File("env", path, "TOKEN_REF=env:T\n").WithMode(0o600)
+	withUmask(0, func() {
+		if err := s.Apply(t.Context(), nil); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if got := perm(t, path); got != 0o600 {
+		t.Errorf("new file mode %v with umask 0, want 0600", got)
+	}
+	if !check(t, s) {
+		t.Error("check says not done after apply")
+	}
+
+	// Same content, wrong mode: not done until apply fixes the mode.
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if check(t, s) {
+		t.Error("check says done for mode 0644, want 0600")
+	}
+	if err := s.Apply(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := perm(t, path); got != 0o600 || !check(t, s) {
+		t.Errorf("after apply: mode %v, done %v; want 0600 and done", got, check(t, s))
+	}
+
+	// Without WithMode, a file's mode isn't the step's business.
+	plain := File("env", path, "TOKEN_REF=env:T\n")
+	if err := os.Chmod(path, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if !check(t, plain) {
+		t.Error("check without a mode looked at the mode")
+	}
 }
