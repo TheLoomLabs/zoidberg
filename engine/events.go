@@ -3,6 +3,8 @@ package engine
 import (
 	"fmt"
 	"io"
+
+	"github.com/TheLoomLabs/zoidberg/internal/printable"
 )
 
 // EventVersion is the version of the Event schema. It changes only when a
@@ -50,7 +52,7 @@ func writeText(out io.Writer, e Event) {
 	}
 	switch e.Result {
 	case Unknown:
-		fmt.Fprintf(out, "%-11s %s (%s)\n", e.Result, e.Step, e.Error)
+		fmt.Fprintf(out, "%-11s %s (%s)\n", e.Result, e.Step, printable.Line(e.Error))
 	case WouldAsk:
 		fmt.Fprintf(out, "%-11s %s\n", e.Result, e.Step)
 		indent(out, e.Text)

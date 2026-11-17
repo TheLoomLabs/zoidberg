@@ -1050,7 +1050,10 @@ continue it with: guide site release deploy --notice=5 --version=1.4.0 --resume
   is skipped with a warning on stderr, and the rest still list.
 
 They read the audit logs and state files and nothing else, so they show only what the audit
-log holds: parameter values and secret references.
+log holds: parameter values and secret references. An error or value there can hold a remote server's text;
+both print its control characters as escapes such as `\x1b`, so it can't move the cursor,
+change colours or retitle the terminal. `--output json` keeps the text exact. A gate's plan,
+which can carry a check's error, is printed the same way.
 
 ## Checklist
 

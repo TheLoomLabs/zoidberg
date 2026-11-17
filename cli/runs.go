@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -20,6 +21,8 @@ import (
 	"encoding/json/v2"
 
 	"github.com/spf13/cobra"
+
+	"github.com/TheLoomLabs/zoidberg/internal/printable"
 )
 
 // auditLine is one line of an action's audit log (see engine): a step's
@@ -242,8 +245,11 @@ func runsCmd(g *globals) *cobra.Command {
 				if r.FailedStep != "" {
 					res += " at " + r.FailedStep
 				}
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", r.Started.Local().Format(time.DateTime), r.Action,
-					dash(r.Target), dash(res), dash(r.User), r.ID[:min(8, len(r.ID))], Values(r.Params))
+				// Everything here comes from the audit log, whose values
+				// and errors can hold escape sequences.
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", r.Started.Local().Format(time.DateTime), printable.Line(r.Action),
+					printable.Line(dash(r.Target)), printable.Line(dash(res)), printable.Line(dash(r.User)),
+					printable.Line(r.ID[:min(8, len(r.ID))]), printable.Line(Values(r.Params).String()))
 			}
 			return w.Flush()
 		},
@@ -288,35 +294,37 @@ func runShowCmd(g *globals) *cobra.Command {
 				return nil
 			}
 			w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-			fmt.Fprintf(w, "run\t%s\n", r.ID)
-			fmt.Fprintf(w, "action\t%s\n", r.Action)
+			// Everything shown comes from the audit log, whose values and
+			// errors can hold escape sequences.
+			fmt.Fprintf(w, "run\t%s\n", printable.Line(r.ID))
+			fmt.Fprintf(w, "action\t%s\n", printable.Line(r.Action))
 			if r.Target != "" {
-				fmt.Fprintf(w, "target\t%s\n", r.Target)
+				fmt.Fprintf(w, "target\t%s\n", printable.Line(r.Target))
 			}
 			if len(r.Params) > 0 {
-				fmt.Fprintf(w, "values\t%s\n", Values(r.Params))
+				fmt.Fprintf(w, "values\t%s\n", printable.Line(Values(r.Params).String()))
 			}
 			started := r.Started.Local().Format(time.DateTime)
 			if r.User != "" {
 				started += " by " + r.User
 			}
-			fmt.Fprintf(w, "started\t%s\n", started)
+			fmt.Fprintf(w, "started\t%s\n", printable.Line(started))
 			res := dash(r.Result)
 			if r.FailedStep != "" {
 				res += " at " + r.FailedStep
 			}
-			fmt.Fprintf(w, "result\t%s\n", res)
+			fmt.Fprintf(w, "result\t%s\n", printable.Line(res))
 			w.Flush()
 			fmt.Fprintln(out, "steps:")
 			for _, l := range r.Lines {
 				at := l.Time.Local().Format(time.TimeOnly)
 				switch {
 				case l.Run == "start" && l.Resume:
-					fmt.Fprintf(out, "  %s  %-11s by %s\n", at, "resumed", dash(l.User))
+					fmt.Fprintf(out, "  %s  %-11s by %s\n", at, "resumed", printable.Line(dash(l.User)))
 				case l.Run == "start":
-					fmt.Fprintf(out, "  %s  %-11s by %s\n", at, "started", dash(l.User))
+					fmt.Fprintf(out, "  %s  %-11s by %s\n", at, "started", printable.Line(dash(l.User)))
 				case l.Run == "end":
-					fmt.Fprintf(out, "  %s  %-11s %s\n", at, "ended", l.Result)
+					fmt.Fprintf(out, "  %s  %-11s %s\n", at, "ended", printable.Line(l.Result))
 				default:
 					line := fmt.Sprintf("  %s  %-11s %s", at, l.Result, l.Step)
 					switch {
@@ -328,7 +336,7 @@ func runShowCmd(g *globals) *cobra.Command {
 					if l.Error != "" {
 						line += ": " + l.Error
 					}
-					fmt.Fprintln(out, line)
+					fmt.Fprintln(out, printable.Line(line))
 				}
 			}
 			if r.Resumable {
@@ -397,10 +405,19 @@ func resumeCommand(g *globals, r *runInfo) string {
 
 var plainWord = regexp.MustCompile(`^[A-Za-z0-9_./:@%+=,-]+$`)
 
-// shellQuote quotes s for a POSIX shell when it needs it.
+// shellQuote quotes s for a POSIX shell when it needs it. A value with a
+// control character is written as $'...' with the character escaped, as
+// bash and zsh read it, so the hint never prints the character itself.
 func shellQuote(s string) string {
 	if plainWord.MatchString(s) {
 		return s
+	}
+	if q := strconv.Quote(s); printable.Line(s) != s {
+		// Quote's escapes for control characters (\x1b, \n, \a) are ones
+		// $'...' reads, even in macOS's bash 3.2; other text stays as it
+		// is. Only a quote needs escaping there, and a double quote doesn't.
+		body := strings.ReplaceAll(q[1:len(q)-1], `\"`, `"`)
+		return "$'" + strings.ReplaceAll(body, "'", `\'`) + "'"
 	}
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }

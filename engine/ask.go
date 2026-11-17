@@ -9,6 +9,8 @@ import (
 	"os"
 	"os/user"
 	"strings"
+
+	"github.com/TheLoomLabs/zoidberg/internal/printable"
 )
 
 // Manual is a step a person does by hand. The run prints Instruction and
@@ -275,7 +277,9 @@ func indent(out io.Writer, text string) {
 		if line == "" {
 			fmt.Fprintln(out)
 		} else {
-			fmt.Fprintf(out, "    %s\n", line)
+			// Text from a check or a remote server can hold escape
+			// sequences; they must not reach the terminal as such.
+			fmt.Fprintf(out, "    %s\n", printable.Text(line))
 		}
 	}
 }

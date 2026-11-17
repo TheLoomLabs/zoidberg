@@ -419,3 +419,19 @@ func TestGateSummaryAndPlan(t *testing.T) {
 		t.Errorf("%d ask events", asked)
 	}
 }
+
+// A gate's plan can hold a check's error, which can hold a remote server's
+// text: the prompt shows its control characters as escapes, and the ask
+// event keeps the text exact.
+func TestPlanEscapesControlCharacters(t *testing.T) {
+	r := runner(t, &Gate{StepName: "go"}, &fakeStep{name: "probe", checkErr: errors.New("bad \x1b]0;pwned\x07")})
+	var prompt bytes.Buffer
+	var events []Event
+	r.Run(t.Context(), &Env{In: strings.NewReader("no\n"), Prompt: &prompt, Events: collect(&events)})
+	if strings.ContainsAny(prompt.String(), "\x1b\x07") || !strings.Contains(prompt.String(), `bad \x1b]0;pwned\x07`) {
+		t.Errorf("prompt:\n%q", prompt.String())
+	}
+	if len(events) < 3 || !strings.Contains(events[2].Text, "bad \x1b]0;pwned\x07") {
+		t.Errorf("ask event: %+v", events)
+	}
+}

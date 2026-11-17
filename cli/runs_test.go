@@ -446,3 +446,69 @@ func TestRunsUnreadable(t *testing.T) {
 		t.Errorf("show: %v", err)
 	}
 }
+
+// Text from the audit log reaches the terminal without its control
+// characters: a stored error or value can't move the cursor, change
+// colours or set the window title. JSON keeps it exact.
+func TestRunsEscapeControlCharacters(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "s", "r", "flaky", "abc", "audit.jsonl")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	evil := "\x1b]0;pwned\x07\x1b[31mred\x1b[2J"
+	line := func(extra string) string {
+		params, _ := json.Marshal(map[string]string{"n": "1", "host": "h\x1b[1A"})
+		return `{"time":"2026-01-01T10:00:00Z","run_id":"esc","params":` + string(params) + `,` + extra + "}\n"
+	}
+	msg, _ := json.Marshal(evil)
+	audit := line(`"run":"start","user":"ops\u001b[0m"`) + line(`"step":"first","result":"failed","error":`+string(msg)) + line(`"run":"end","result":"failed"`)
+	if err := os.WriteFile(path, []byte(audit), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(filepath.Dir(path), "state.json"), []byte(`{"run_id":"esc","completed":[]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	no := false
+	for _, args := range [][]string{{"runs"}, {"runs", "show", "esc"}} {
+		out, _, err := history(t, dir, &no, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.ContainsAny(out, "\x1b\x07") {
+			t.Errorf("%s prints control characters:\n%q", args, out)
+		}
+		for _, want := range []string{`h\x1b[1A`, `ops\x1b[0m`} {
+			if !strings.Contains(out, want) {
+				t.Errorf("%s lacks %s:\n%s", args, want, out)
+			}
+		}
+	}
+	out, _, _ := history(t, dir, &no, "runs", "show", "esc")
+	for _, want := range []string{`failed      first: \x1b]0;pwned\x07\x1b[31mred\x1b[2J`, `$'--host=h\x1b[1A'`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("show lacks %s:\n%s", want, out)
+		}
+	}
+	out, _, _ = history(t, dir, &no, "runs", "show", "esc", "--output", "json")
+	var r runInfo
+	if err := json.Unmarshal([]byte(out), &r); err != nil {
+		t.Fatal(err)
+	}
+	if r.Error != evil || r.Params["host"] != "h\x1b[1A" {
+		t.Errorf("JSON isn't exact: %q, %q", r.Error, r.Params["host"])
+	}
+}
+
+func TestShellQuoteControlCharacters(t *testing.T) {
+	for in, want := range map[string]string{
+		"plain":           "plain",
+		"it's":            `'it'\''s'`,
+		"a\x1bb":          `$'a\x1bb'`,
+		"it's\n\"x\"\\ ✓": `$'it\'s\n"x"\\ ✓'`,
+	} {
+		if got := shellQuote(in); got != want {
+			t.Errorf("shellQuote(%q) = %s, want %s", in, got, want)
+		}
+	}
+}
