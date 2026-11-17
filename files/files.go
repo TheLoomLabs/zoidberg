@@ -14,7 +14,6 @@ package files
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -141,11 +140,16 @@ func (s *FileStep) Apply(context.Context, *engine.Env) error {
 	default:
 		return err
 	}
-	// Created with the final mode, never wider, so content such as a
-	// credential is never readable by more users than the file will be:
-	// the umask can only narrow it, and the chmod below makes it exact. A
-	// new file without WithMode keeps 0644 less the umask.
-	tmp, err := createTemp(path, cmp.Or(mode, 0o644))
+	// Content such as a credential must never be readable by more users
+	// than the file will be. When the final mode is known, the temporary
+	// file is the owner's alone until its owner and group are the final
+	// ones, and only then gets that mode. A new file without WithMode is
+	// created with its final mode, 0644 less the umask, and keeps it.
+	perm := fs.FileMode(0o644)
+	if mode != 0 {
+		perm = mode & 0o700
+	}
+	tmp, err := createTemp(path, perm)
 	if err != nil {
 		return err
 	}
@@ -163,14 +167,14 @@ func (s *FileStep) Apply(context.Context, *engine.Env) error {
 		return err
 	}
 	written(tmp.Name())
-	if mode != 0 {
-		if err := os.Chmod(tmp.Name(), mode); err != nil {
-			return err
-		}
-	}
 	if old != nil {
 		if err := keepOwner(tmp.Name(), old); err != nil {
 			return fmt.Errorf("keep the owner and group of %s: %w", path, err)
+		}
+	}
+	if mode != 0 {
+		if err := os.Chmod(tmp.Name(), mode); err != nil {
+			return err
 		}
 	}
 	return os.Rename(tmp.Name(), path)

@@ -284,6 +284,19 @@ func TestFileTempModeNeverWider(t *testing.T) {
 			t.Errorf("replacing a 0600 file: the content was written at %v", seen)
 		}
 
+		// A group-readable file: written for the owner alone, since the
+		// temporary file's group isn't the final one yet.
+		shared := filepath.Join(dir, "shared")
+		if err := os.WriteFile(shared, []byte("PASSWORD=old\n"), 0o640); err != nil {
+			t.Fatal(err)
+		}
+		if err := File("shared", shared, "PASSWORD=new\n").Apply(t.Context(), nil); err != nil {
+			t.Fatal(err)
+		}
+		if seen != 0o600 || perm(t, shared) != 0o640 {
+			t.Errorf("replacing a 0640 file: written at %v, final %v; want 0600, then 0640", seen, perm(t, shared))
+		}
+
 		if err := File("plain", filepath.Join(dir, "plain"), "x").Apply(t.Context(), nil); err != nil {
 			t.Fatal(err)
 		}
