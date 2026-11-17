@@ -405,12 +405,21 @@ func TestHoldsPassword(t *testing.T) {
 		"secret=abc",
 		"apikey=abc",
 		"api_key=abc",
+		"passwd=abc",
+		"user=u;Pass=abc",
+		"PASS = abc",
+		"access_token=abc",
 	} {
 		if !holdsPassword(v) {
 			t.Errorf("holdsPassword(%q) = false", v)
 		}
 	}
 	for _, v := range []string{
+		"bypass=on",
+		"compass=north",
+		"surpass=1",
+		"tokens=3", // not followed by '='
+		"mytoken=abc",
 		"postgres://app@db.example/x",
 		"https://db.example:8443/x",
 		"db.example:5432",

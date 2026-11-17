@@ -170,12 +170,15 @@ func (c *config) check(params map[string]bool) error {
 }
 
 // credentialKey matches key=value pairs that carry a credential, as in a
-// libpq connection string's password=.
-var credentialKey = regexp.MustCompile(`(?i)(password|pwd|token|secret|api_?key)\s*=`)
+// libpq connection string's password=. The key starts the value or
+// follows a character that isn't a letter or digit, so pass= matches in
+// user=u;pass=x and access_token= matches, but bypass= and compass= don't.
+var credentialKey = regexp.MustCompile(`(?i)(^|[^a-z0-9])(password|passwd|pass|pwd|token|secret|api_?key)\s*=`)
 
 // holdsPassword reports whether a setting looks like it carries a
 // credential: user:password@host, with or without a scheme, or a pair such
-// as password=, pwd=, token=, secret= or apikey=. It is a best-effort guard
+// as password=, passwd=, pass=, pwd=, token=, secret= or apikey=. It is a
+// best-effort guard
 // against a pasted connection string, not a proof that a value is safe:
 // the rule is that secrets go in secrets, as references.
 func holdsPassword(v string) bool {
