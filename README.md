@@ -26,6 +26,10 @@ The idea comes from Maximos Nikiforakis's post
   operator to type yes, so a runbook can become a process before every step is automated.
   `engine.Gate` shows what is about to happen and asks before going on. `--yes` passes gates,
   never manual steps. Without a terminal to ask on, both fail at once instead of waiting.
+- **Timeouts and retries.** `engine.Limit` gives any step a timeout, which stops what the
+  step was running, and retries with growing waits. Before each retry the step's check runs
+  again, so an apply that failed but made its change isn't repeated. See
+  [the guide](docs/writing-processes.md#timeouts-and-retries).
 - **Automation.** `--output json` writes the run to stdout as JSON events, one per line, and
   the exit code says how it ended: a failed step, a wrong command line, a step that needed a
   person, or another run holding the lock. `--non-interactive` never asks. See
@@ -697,7 +701,7 @@ that work:
   | `start` | `run_id`, `process` (the steps' fingerprint), `dry_run`, `resume`, `params`, `target` | The run began. |
   | `step-start` | `step` | A step is about to be checked. Steps a resumed run skips have none. |
   | `ask` | `step`, `kind` (`manual` or `gate`), `text` | A step needs the operator's answer: before the question, or when the run can't ask. `text` is the instruction or summary; for a gate without a summary, the plan of the steps up to the next gate, when the run can ask. |
-  | `step` | `step`, `result`, `error`, `text` | A step's result, the same words the text output uses. `error` when it failed; `text` for a dry run's `would-ask`. |
+  | `step` | `step`, `result`, `error`, `text`, `attempt`, `wait` | A step's result, the same words the text output uses. `error` when it failed; `text` for a dry run's `would-ask`. A step with [retries](docs/writing-processes.md#timeouts-and-retries) has `attempt`, and a `retrying` result with `error` and `wait` for each attempt that failed but the last. |
   | `end` | `result`, `exit_code`, `error` | Always the last line, unless the command line couldn't be parsed. `result` is `ok`, `failed`, `usage`, `needs-person`, `locked`, `hangup`, `interrupted` or `terminated`, matching the exit code. |
 
   Fields with no value are left out. `v` changes only when a change could break a reader: a

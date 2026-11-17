@@ -103,10 +103,13 @@ var (
 type Result string
 
 const (
-	Applied    Result = "applied"     // Check said not done; Apply succeeded.
-	Skipped    Result = "skipped"     // Check said done.
-	Resumed    Result = "resumed"     // Recorded as completed by an earlier run; not checked.
-	Failed     Result = "failed"      // Check or Apply returned an error.
+	Applied Result = "applied" // Check said not done; Apply succeeded.
+	Skipped Result = "skipped" // Check said done.
+	Resumed Result = "resumed" // Recorded as completed by an earlier run; not checked.
+	Failed  Result = "failed"  // Check or Apply returned an error.
+	// Retrying is an attempt that failed when the step's Limits allow
+	// another: the runner waits and tries again.
+	Retrying   Result = "retrying"
 	WouldApply Result = "would-apply" // Dry run: Check said not done.
 	WouldSkip  Result = "would-skip"  // Dry run: Check said done.
 	// Unknown is a dry run's result for a step whose Check needs an output
@@ -204,6 +207,9 @@ type auditRecord struct {
 	Yes bool `json:"yes,omitzero"`
 	// Process is the fingerprint of the process that ran the step.
 	Process string `json:"process,omitempty"`
+	// Attempt numbers the attempts of a step that Limits let be tried more
+	// than once, from 1.
+	Attempt int `json:"attempt,omitzero"`
 }
 
 // Run executes the steps. It stops at the first error and returns a
@@ -321,7 +327,7 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 	// write reports a step's result and appends it to the audit log; rec
 	// brings the step, the result and who answered, if anyone did.
 	write := func(rec auditRecord, stepErr error) error {
-		e := Event{Event: "step", Step: rec.Step, Result: rec.Result}
+		e := Event{Event: "step", Step: rec.Step, Result: rec.Result, Attempt: rec.Attempt}
 		if stepErr != nil {
 			e.Error = stepErr.Error()
 		}
@@ -392,17 +398,59 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 
 		env.step = name
 		emit(Event{Event: "step-start", Step: name})
-		done, err := s.Check(ctx, env)
+		q, asks := s.(question)
+		limits := LimitsOf(s)
+		var (
+			done  bool
+			err   error
+			phase string
+			// result is Applied when this attempt's Apply succeeded;
+			// applied is set when an earlier attempt's Apply ran.
+			result  Result
+			applied bool
+			attempt int // numbered only when there can be several
+			wait    = limits.Wait
+		)
+		for try := 1; ; try++ {
+			if limits.Attempts > 1 {
+				attempt = try
+			}
+			phase, result = "check", ""
+			done, err = s.Check(ctx, env)
+			if err == nil && !done && !env.DryRun && !asks {
+				phase = "apply"
+				if err = s.Apply(ctx, env); err == nil {
+					result = Applied
+				}
+			}
+			if err == nil || env.DryRun || try >= limits.Attempts || ctx.Err() != nil || errors.Is(err, ErrNoOutput) {
+				break
+			}
+			applied = applied || phase == "apply"
+			emit(Event{Event: "step", Step: name, Result: Retrying, Attempt: attempt, Error: err.Error(), Wait: short(wait)})
+			if err := appendAudit(auditRecord{Step: name, Result: Retrying, Attempt: attempt, Error: err.Error()}); err != nil {
+				return err
+			}
+			select {
+			case <-ctx.Done():
+				// Stopped while waiting, by Ctrl-C or SIGTERM: the step
+				// failed, and --resume tries it again.
+				err := fmt.Errorf("stopped before attempt %d: %w", try+1, context.Cause(ctx))
+				stepErr := &StepError{Step: name, Phase: "wait", Err: err}
+				return errors.Join(stepErr, write(auditRecord{Step: name, Result: Failed, Attempt: attempt}, err))
+			case <-time.After(wait):
+			}
+			wait = min(wait*2, maxWait)
+		}
 		if err != nil && env.DryRun && errors.Is(err, ErrNoOutput) {
 			// An earlier step's Apply would set it; a dry run can't know.
 			emit(Event{Event: "step", Step: name, Result: Unknown, Error: err.Error() + " yet"})
 			continue
 		}
 		if err != nil {
-			stepErr := &StepError{Step: name, Phase: "check", Err: err}
-			return errors.Join(stepErr, record(name, Failed, err))
+			stepErr := &StepError{Step: name, Phase: phase, Err: err}
+			return errors.Join(stepErr, write(auditRecord{Step: name, Result: Failed, Attempt: attempt}, err))
 		}
-		q, asks := s.(question)
 		switch {
 		case env.DryRun && done:
 			err = record(name, WouldSkip, nil)
@@ -412,7 +460,13 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 		case env.DryRun:
 			err = record(name, WouldApply, nil)
 		case done:
-			if err = record(name, Skipped, nil); err == nil {
+			// After a failed Apply, Check finding the step done means that
+			// Apply made the change.
+			res := Skipped
+			if applied {
+				res = Applied
+			}
+			if err = write(auditRecord{Step: name, Result: res, Attempt: attempt}, nil); err == nil {
 				err = complete(name)
 			}
 		case asks:
@@ -430,12 +484,8 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 			if err = write(rec, nil); err == nil {
 				err = complete(name)
 			}
-		default:
-			if applyErr := s.Apply(ctx, env); applyErr != nil {
-				stepErr := &StepError{Step: name, Phase: "apply", Err: applyErr}
-				return errors.Join(stepErr, record(name, Failed, applyErr))
-			}
-			if err = record(name, Applied, nil); err == nil {
+		default: // result is Applied: Apply succeeded above
+			if err = write(auditRecord{Step: name, Result: result, Attempt: attempt}, nil); err == nil {
 				err = complete(name)
 			}
 		}

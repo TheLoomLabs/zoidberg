@@ -39,6 +39,9 @@ type auditLine struct {
 	Resume bool              `json:"resume,omitzero"`
 	User   string            `json:"user,omitempty"`
 	Yes    bool              `json:"yes,omitzero"`
+	// Attempt numbers the attempts of a step that can be tried more than
+	// once.
+	Attempt int `json:"attempt,omitzero"`
 }
 
 // runInfo is one run, from its lines in the audit log: a first run and
@@ -327,6 +330,9 @@ func runShowCmd(g *globals) *cobra.Command {
 					fmt.Fprintf(out, "  %s  %-11s %s\n", at, "ended", printable.Line(l.Result))
 				default:
 					line := fmt.Sprintf("  %s  %-11s %s", at, l.Result, l.Step)
+					if l.Attempt > 0 {
+						line += fmt.Sprintf(" (attempt %d)", l.Attempt)
+					}
 					switch {
 					case l.Yes:
 						line += " (--yes, " + l.User + ")"

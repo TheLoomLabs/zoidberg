@@ -22,6 +22,7 @@ one-letter secret gets redacted wherever that letter appears.
 - [Parameters](#parameters)
 - [Passing data between steps](#passing-data-between-steps)
 - [Manual steps and gates](#manual-steps-and-gates)
+- [Timeouts and retries](#timeouts-and-retries)
 - [Script steps](#script-steps)
 - [Secrets](#secrets)
 - [Targets](#targets)
@@ -497,6 +498,54 @@ anything important with `engine.Gate`. From the example:
   come.
 - The audit log records who answered (the OS user) and, for gates passed by `--yes`,
   `"yes":true`. It doesn't record what was typed.
+
+## Timeouts and retries
+
+A step can hang a run: an SSH command that never returns, a statement stuck on a lock. And a
+one-second network blip can fail one. `engine.Limit` gives any step a timeout, retries, or
+both:
+
+```go
+upload := engine.Limit(&shell.Step{
+	StepName:  "upload",
+	ApplyArgv: []string{"rsync", "-a", "site/", "web1:/srv/site/"},
+}, engine.Limits{
+	Timeout:  5 * time.Minute,  // for each check and each apply
+	Attempts: 3,                // in all
+	Wait:     10 * time.Second, // before the second attempt; 20s before the third
+})
+```
+
+- **`Timeout`** bounds each check and each apply. When it runs out, the step's context ends,
+  and the step fails with `timed out after 5m`: the run stops with exit code 1, as for any
+  failed step, and `--resume` continues from that step. Ending the context stops a shell
+  command or script with what it started (except processes the tool can't signal, such as
+  what `sudo` runs, and ones that left its process tree), cancels a SQL statement on the
+  server, closes an SSH session, which stops the command on OpenSSH servers, and stops an
+  HTTP request. A Go step stops only if it watches its context. The checks a gate runs to
+  show its plan get the timeout too.
+- **`Attempts`** is how many times the step is tried in all. Before each attempt after the
+  first, the run waits, `Wait` and then twice as long each time (up to an hour), and **runs
+  the check again**. If it now says done, the failed apply made its change after all: the
+  step counts as applied, and its apply isn't repeated. That is what makes retrying safe, so
+  give a retried step a check that sees its whole effect. A check that fails is tried again
+  too. Every error is retried, including one that won't go away, such as a missing secret, so
+  keep `Attempts` small.
+- The output shows each attempt that failed, and the attempt that ended it:
+
+  ```text
+  retrying    upload (attempt 1 failed: connection reset by peer; next in 10ms)
+  applied     upload (attempt 2)
+  ```
+
+  With `--output json`, step events carry `attempt`, and a `retrying` event carries `error`
+  and `wait`. The audit log has a line for every attempt, and `runs show` lists them.
+- Ctrl-C or SIGTERM during a wait stops the run at once, with the usual exit code (130 or
+  143), and `--resume` tries the step again.
+- `--dry-run` tries each check once, and never waits.
+- `<tool> docs` lists each step's limits.
+- A manual step or a gate can't have limits, since a person answers them: `Limit` panics when
+  the program builds one.
 
 ## Script steps
 
@@ -1071,6 +1120,8 @@ Before a process goes into use:
 - [ ] Values reach SQL as bind parameters or through `Ident` and `Literal`, remote commands
       through `Quote`, and request bodies through an encoder.
 - [ ] Every manual step has a `Done`, if there is any way to check the work.
+- [ ] A step that can hang, such as one over the network, has a `Timeout`; one that a blip can
+      fail has a few `Attempts`, and a check that sees its whole effect.
 - [ ] Anything that changes production is behind a gate, or a target with `"confirm": true`.
 - [ ] What differs between environments, such as hosts and secret references, comes from
       targets, not from flags typed each time.

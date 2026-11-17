@@ -156,7 +156,11 @@ func action(b *strings.Builder, path string, act Action) {
 				item(b, s.Summary)
 			}
 		default:
-			p("%d. `%s`\n", i+1, s.Name())
+			if limits := engine.LimitsOf(s).String(); limits != "" {
+				p("%d. `%s`: %s\n", i+1, s.Name(), limits)
+			} else {
+				p("%d. `%s`\n", i+1, s.Name())
+			}
 		}
 	}
 	p("\n")

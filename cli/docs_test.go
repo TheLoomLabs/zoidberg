@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/TheLoomLabs/zoidberg/engine"
 )
@@ -24,7 +25,7 @@ func docsSystems(built *Values) []System {
 					&engine.Gate{StepName: "confirm"},
 					&engine.Manual{StepName: "tell-users", Instruction: "Tell the users.\n\nThen wait a day.\n"},
 					&engine.Gate{StepName: "last-chance", Summary: "Drops every user."},
-					&fakeStep{name: "drop"},
+					engine.Limit(&fakeStep{name: "drop"}, engine.Limits{Timeout: 5 * time.Minute, Attempts: 3, Wait: 10 * time.Second}),
 				}},
 				{
 					Name:  "create",
@@ -75,7 +76,7 @@ const wantDocs = "# tool\n\n" +
 	"   Tell the users.\n\n   Then wait a day.\n\n" +
 	"4. `last-chance`, a confirmation: the run asks before going on, after showing:\n\n" +
 	"   Drops every user.\n\n" +
-	"5. `drop`\n\n" +
+	"5. `drop`: times out after 5m; tried up to 3 times, 10s apart, doubling\n\n" +
 	"#### db users create\n\nCreate a user\n\n```sh\ntool db users create --name <name>\n```\n\n" +
 	"| Flag | Type | Required | Default | Description |\n|---|---|---|---|---|\n" +
 	"| `--name` | string | yes |  | user name |\n" +
