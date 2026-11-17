@@ -420,6 +420,7 @@ func TestHoldsPassword(t *testing.T) {
 	}
 	for _, v := range []string{
 		"bypass=on",
+		"bypasswd=on",
 		"compass=north",
 		"surpass=1",
 		"tokens=3", // not followed by '='
