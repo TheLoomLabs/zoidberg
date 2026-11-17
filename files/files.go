@@ -14,6 +14,7 @@ package files
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -21,6 +22,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 
 	"github.com/TheLoomLabs/zoidberg/engine"
@@ -79,7 +81,9 @@ type FileStep struct {
 
 // WithMode makes the file's permissions exactly mode, such as 0600, for a
 // new file and a replaced one: the check also says not done when the file
-// has another mode. The umask doesn't apply.
+// has another mode. The umask doesn't apply. On Windows, where a file is
+// only read-only or not, that is all WithMode sets and the check compares:
+// a mode without the owner's write bit, such as 0444, makes it read-only.
 func (s *FileStep) WithMode(mode fs.FileMode) *FileStep {
 	s.mode = mode.Perm()
 	return s
@@ -105,7 +109,17 @@ func (s *FileStep) Check(context.Context, *engine.Env) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return info.Mode().Perm() == s.mode, nil
+	return sameMode(runtime.GOOS, info.Mode().Perm(), s.mode), nil
+}
+
+// sameMode reports whether a file with permissions have meets want. Windows
+// keeps only whether a file is read-only, which Go shows as the owner's
+// write bit, so there only that bit is compared.
+func sameMode(goos string, have, want fs.FileMode) bool {
+	if goos == "windows" {
+		return have&0o200 == want&0o200
+	}
+	return have == want
 }
 
 func (s *FileStep) Apply(context.Context, *engine.Env) error {
@@ -125,8 +139,11 @@ func (s *FileStep) Apply(context.Context, *engine.Env) error {
 	default:
 		return err
 	}
-	// Created 0644 less the umask; chmod below when the mode is known.
-	tmp, err := createTemp(path, 0o644)
+	// Created with the final mode, never wider, so content such as a
+	// credential is never readable by more users than the file will be:
+	// the umask can only narrow it, and the chmod below makes it exact. A
+	// new file without WithMode keeps 0644 less the umask.
+	tmp, err := createTemp(path, cmp.Or(mode, 0o644))
 	if err != nil {
 		return err
 	}
@@ -143,6 +160,7 @@ func (s *FileStep) Apply(context.Context, *engine.Env) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
+	written(tmp.Name())
 	if mode != 0 {
 		if err := os.Chmod(tmp.Name(), mode); err != nil {
 			return err
@@ -171,6 +189,10 @@ func createTemp(path string, perm fs.FileMode) (*os.File, error) {
 
 // statFile is os.Stat; tests replace it to stand in for another user's file.
 var statFile = os.Stat
+
+// written is called with the temporary file's name once the content is in
+// it; tests replace it to see the file as it was written.
+var written = func(string) {}
 
 // resolve returns the file that path names, following symbolic links, so
 // replacing it keeps a link and changes what the link points to. A path

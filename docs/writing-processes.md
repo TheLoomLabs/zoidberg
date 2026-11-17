@@ -763,7 +763,8 @@ steps := []engine.Step{
   less the umask; a replaced file keeps its mode, owner and group, and when the owner can't
   be kept (the tool isn't root, and the file is another user's), the step fails and the file
   stays as it was. `.WithMode(0o600)` sets the mode exactly instead, on a new file and an
-  existing one; use 0600 for anything that holds credentials. Through a symbolic link, it
+  existing one (on Windows, only whether it is read-only); use 0600 for anything that holds
+  credentials. The content is never in a file readable by more users than the final one. Through a symbolic link, it
   replaces the file the link points to and keeps the link. Put a `files.Dir` step before it.
 - `files.Absent` makes sure nothing is at a path, removing a file or a whole directory.
 - `sqlexec.Role("readers-role", db, "readers")` makes sure a group role (one that can't log in)

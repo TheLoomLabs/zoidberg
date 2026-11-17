@@ -254,3 +254,41 @@ func TestFileWithMode(t *testing.T) {
 		t.Error("check without a mode looked at the mode")
 	}
 }
+
+// The temporary file that holds the content is never readable by more
+// users than the final file: a credential isn't exposed while it's
+// written.
+func TestFileTempModeNeverWider(t *testing.T) {
+	var seen os.FileMode
+	defer func(f func(string)) { written = f }(written)
+	written = func(name string) { seen = perm(t, name) }
+
+	dir := t.TempDir()
+	withUmask(0o022, func() {
+		path := filepath.Join(dir, "new")
+		if err := File("new", path, "PASSWORD=x\n").WithMode(0o600).Apply(t.Context(), nil); err != nil {
+			t.Fatal(err)
+		}
+		if seen != 0o600 {
+			t.Errorf("WithMode(0600): the content was written at %v", seen)
+		}
+
+		old := filepath.Join(dir, "old")
+		if err := os.WriteFile(old, []byte("PASSWORD=old\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := File("old", old, "PASSWORD=new\n").Apply(t.Context(), nil); err != nil {
+			t.Fatal(err)
+		}
+		if seen != 0o600 {
+			t.Errorf("replacing a 0600 file: the content was written at %v", seen)
+		}
+
+		if err := File("plain", filepath.Join(dir, "plain"), "x").Apply(t.Context(), nil); err != nil {
+			t.Fatal(err)
+		}
+		if seen != 0o644 {
+			t.Errorf("a new file without a mode: written at %v, want 0644 less umask 022", seen)
+		}
+	})
+}
