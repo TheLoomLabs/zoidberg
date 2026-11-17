@@ -53,3 +53,18 @@ jobs:
           go test -count=1 -tags integration -v ./... > test.log 2>&1 || { grep -E '^(--- FAIL|FAIL|panic)' -A20 test.log; tail -50 test.log; exit 1; }
           grep -E '^ok|^\?' test.log
           if grep -q 'could not be downloaded' test.log; then echo "PostgreSQL binaries could not be downloaded"; exit 1; fi
+
+  # A broken release config fails here, on a normal push, rather than on a
+  # tag. Same action and GoReleaser version as the release workflow.
+  release-config:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          distribution: goreleaser
+          version: v2.20.2
+          args: check
