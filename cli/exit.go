@@ -9,6 +9,8 @@ import (
 	"syscall"
 
 	"github.com/TheLoomLabs/zoidberg/engine"
+
+	"github.com/TheLoomLabs/zoidberg/internal/printable"
 )
 
 // Exit codes. A tool's main passes the error from Execute to ExitCode and
@@ -43,13 +45,20 @@ func ExitCode(err error) int {
 	return ExitUsage
 }
 
-// exitError gives err an exit code. Its message is err's.
+// exitError gives err an exit code. Its message is err's, with control
+// characters escaped.
 type exitError struct {
 	code int
 	err  error
 }
 
-func (e *exitError) Error() string { return e.err.Error() }
+// Error is the error's text with its control characters shown as escapes:
+// it is what the tool prints after "Error: ", and an error from a shell
+// command or an SSH host carries that program's stderr, which can hold
+// escape sequences. raw is the text itself.
+func (e *exitError) Error() string { return printable.Text(e.err.Error()) }
+
+func (e *exitError) raw() string   { return e.err.Error() }
 func (e *exitError) Unwrap() error { return e.err }
 
 func withCode(code int, err error) error {
@@ -108,6 +117,9 @@ func newEndEvent(err error) endEvent {
 	e := endEvent{V: engine.EventVersion, Event: "end", Result: endResults[code], ExitCode: code}
 	if err != nil {
 		e.Error = err.Error()
+		if ee, ok := err.(*exitError); ok {
+			e.Error = ee.raw() // JSON escapes it already
+		}
 	}
 	return e
 }

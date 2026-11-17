@@ -243,3 +243,27 @@ func TestDocsWriteFails(t *testing.T) {
 		t.Errorf("exit code %d, want %d", code, ExitFailed)
 	}
 }
+
+// A failed run prints its error with control characters as escapes: a
+// shell or SSH error carries the program's stderr. The JSON end event
+// keeps the text exact.
+func TestErrorLineEscapesControlCharacters(t *testing.T) {
+	stderr := "remote: \x1b]0;pwned\x07\x1b[2J\ngone"
+	systems := []System{{Name: "s", Resources: []Resource{{Name: "r", Actions: []Action{{
+		Name: "a", Steps: []engine.Step{&fakeStep{name: "x", applyErr: errors.New(stderr)}},
+	}}}}}}
+	_, errOut, err := execute(t.Context(), t.TempDir(), systems, strings.NewReader(""), "s", "r", "a")
+	if err == nil {
+		t.Fatal("want a failure")
+	}
+	if strings.ContainsAny(errOut, "\x1b\x07") || !strings.Contains(errOut, `remote: \x1b]0;pwned\x07\x1b[2J`+"\ngone") {
+		t.Errorf("stderr:\n%q", errOut)
+	}
+	if ExitCode(err) != ExitFailed {
+		t.Errorf("exit code %d", ExitCode(err))
+	}
+	out, _, _ := execute(t.Context(), t.TempDir(), systems, strings.NewReader(""), "s", "r", "a", "--output", "json")
+	if !strings.Contains(out, `"error":"step \"x\": apply: remote: \u001b]0;pwned\u0007\u001b[2J\ngone"`) {
+		t.Errorf("end event isn't exact:\n%s", out)
+	}
+}
