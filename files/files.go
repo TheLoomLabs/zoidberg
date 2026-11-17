@@ -81,7 +81,9 @@ type FileStep struct {
 
 // WithMode makes the file's permissions exactly mode, such as 0600, for a
 // new file and a replaced one: the check also says not done when the file
-// has another mode. The umask doesn't apply. On Windows, where a file is
+// has another mode. The umask doesn't apply. Only the permission bits
+// (0777) are used, so setuid, setgid and sticky are dropped, and 0 means no
+// mode, as without WithMode. On Windows, where a file is
 // only read-only or not, that is all WithMode sets and the check compares:
 // a mode without the owner's write bit, such as 0444, makes it read-only.
 func (s *FileStep) WithMode(mode fs.FileMode) *FileStep {
