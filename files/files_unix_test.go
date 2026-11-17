@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -119,6 +120,11 @@ func TestFileOwnerNotKept(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "it belongs to root, group ") || !strings.HasSuffix(err.Error(), "; run as root") {
 		t.Errorf("keepOwner for root's file, not as root: err = %v", err)
 	}
+	// The run's own file with a group the user isn't in: only root helps.
+	mine := fakeInfo{FileInfo: old, sys: &syscall.Stat_t{Uid: uint32(os.Getuid()), Gid: foreignGroup(t)}}
+	if err := keepOwner(tmp, mine); err == nil || !strings.HasSuffix(err.Error(), "; run as root") {
+		t.Errorf("keepOwner for the user's own file in a foreign group: err = %v", err)
+	}
 	// Through Apply: the error names the file, and the file is untouched.
 	s := &fileStep{name: "conf", path: path, content: []byte("new\n")}
 	real, _ := filepath.EvalSymlinks(path) // the temp dir can be under a link, as on macOS
@@ -145,4 +151,20 @@ func applyAs(s *fileStep, info os.FileInfo) error {
 	defer func(f func(string) (os.FileInfo, error)) { statFile = f }(statFile)
 	statFile = func(string) (os.FileInfo, error) { return info, nil }
 	return s.Apply(context.Background(), nil)
+}
+
+// foreignGroup returns a group the test's user isn't in.
+func foreignGroup(t *testing.T) uint32 {
+	t.Helper()
+	groups, err := os.Getgroups()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for gid := uint32(1); gid < 1<<16; gid++ {
+		if !slices.Contains(groups, int(gid)) && gid != uint32(os.Getgid()) {
+			return gid
+		}
+	}
+	t.Skip("the test's user is in every group")
+	return 0
 }

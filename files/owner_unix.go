@@ -30,8 +30,8 @@ func keepOwner(name string, old fs.FileInfo) error {
 	if errors.Is(err, fs.ErrPermission) {
 		who := userName(want.Uid)
 		run := "run as " + who + " or as root"
-		if want.Uid == 0 {
-			run = "run as root"
+		if want.Uid == 0 || int(want.Uid) == os.Getuid() {
+			run = "run as root" // the group is what this user can't give
 		}
 		return fmt.Errorf("it belongs to %s, group %s, which this run may not give a file; %s", who, groupName(want.Gid), run)
 	}
