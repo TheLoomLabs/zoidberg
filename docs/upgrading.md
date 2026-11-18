@@ -101,8 +101,9 @@ From v0.1.0.
   `--allow-changed`. A run started by v0.1.0 has no fingerprint: it resumes, with a warning
   that changes can't be detected.
 - **Shell output is cut at 1 MiB.** `shell.Exec` keeps only the first 1 MiB of a command's
-  stdout and of its stderr, with no marker, so a check that reads a longer listing sees part
-  of it. Filter in the command instead, for example with `grep -q`.
+  stdout and of its stderr, with no marker. A Go step that reads a command's output through
+  it sees only that much, and so does the output an apply prints; `shell.Step`'s check uses
+  only the exit code. Filter in the command, for example with `grep`, to read less.
 - **Step names** must be valid UTF-8: a run refuses to start with one that isn't.
 - **`shell.ExitError`** gains `Signal`, naming the signal that killed the command; `Code` is -1
   then, as before.
