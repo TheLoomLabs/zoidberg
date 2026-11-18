@@ -113,7 +113,7 @@ func readRuns(base string, q runQuery, warn io.Writer) ([]*runInfo, error) {
 			}
 		}
 		found, err := readAudit(l, q, stateRunID(filepath.Dir(l.path)), warn)
-		if err != nil {
+		if err != nil && !errors.Is(err, fs.ErrNotExist) { // a log removed since it was found has no runs
 			// One unreadable file hides only its own runs.
 			warnUnreadable(warn, err)
 		}
@@ -154,6 +154,9 @@ func auditLogs(base string, q runQuery, warn io.Writer) ([]auditLog, error) {
 			}
 			if path == base {
 				return err
+			}
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil // removed since it was listed, as runs clean does
 			}
 			// One unreadable directory hides only its own runs.
 			warnUnreadable(warn, err)

@@ -513,3 +513,31 @@ func TestShellQuoteControlCharacters(t *testing.T) {
 		}
 	}
 }
+
+// A log removed between being found and being read, as runs clean removes
+// one, has no runs, and runs doesn't warn that its runs are missing. A
+// dangling link stands in for it here.
+func TestRunsLogRemovedWhileListing(t *testing.T) {
+	base := t.TempDir()
+	historyLog(t, base, "s/r/a", time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), ids("a", 3), nil)
+	gone := filepath.Join(base, "s/r/b/audit.jsonl")
+	if err := os.MkdirAll(filepath.Dir(gone), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(base, "nowhere"), gone); err != nil {
+		t.Fatal(err)
+	}
+	no := false
+	for _, limit := range []string{"0", "2"} {
+		out, errOut, err := history(t, base, &no, "runs", "--limit", limit, "--output", "json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if errOut != "" {
+			t.Errorf("--limit %s warns: %s", limit, errOut)
+		}
+		if got := runIDs(t, out); len(got) == 0 || got[0] != "a-002" {
+			t.Errorf("--limit %s lists %v", limit, got)
+		}
+	}
+}
