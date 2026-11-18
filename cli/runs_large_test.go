@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"encoding/json/v2"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -100,6 +101,75 @@ func TestRunsLimitNewestAcrossLogs(t *testing.T) {
 		if got := runIDs(t, out); !slices.Equal(got, c.want) {
 			t.Errorf("runs %s = %v, want %v", strings.Join(c.args, " "), got, c.want)
 		}
+	}
+}
+
+// writeLog writes lines to the audit log of the action dir under base and
+// sets its modification time to modified.
+func writeLog(t *testing.T, base, dir string, modified time.Time, lines ...string) {
+	t.Helper()
+	path := filepath.Join(base, dir, "audit.jsonl")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(path, modified, modified); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// On a file system that keeps modification times to the second, a log can
+// look older than the runs in it: runs still finds its newest run.
+func TestRunsLimitCoarseModTimes(t *testing.T) {
+	base := t.TempDir()
+	at := func(ms int) string {
+		return time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC).Add(time.Duration(ms) * time.Millisecond).Format(time.RFC3339Nano)
+	}
+	second := time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC)
+	// old started first and ended last; new ran in between. Both logs'
+	// times are cut to the second.
+	writeLog(t, base, "s/r/old", second.Add(time.Second),
+		`{"time":"`+at(300)+`","run_id":"old","run":"start"}`,
+		`{"time":"`+at(1900)+`","run_id":"old","run":"end","result":"ok"}`)
+	writeLog(t, base, "s/r/new", second,
+		`{"time":"`+at(500)+`","run_id":"new","run":"start"}`,
+		`{"time":"`+at(900)+`","run_id":"new","run":"end","result":"ok"}`)
+	no := false
+	out, _, err := history(t, base, &no, "runs", "--limit", "1", "--output", "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := runIDs(t, out); !slices.Equal(got, []string{"new"}) {
+		t.Errorf("runs --limit 1 = %v, want [new]", got)
+	}
+}
+
+// Lines written at the same time keep the order they were written in.
+func TestRunsShowSameTimeOrder(t *testing.T) {
+	base := t.TempDir()
+	const at = `"time":"2026-03-01T10:00:00Z","run_id":"same"`
+	writeLog(t, base, "s/r/a", time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC),
+		`{`+at+`,"run":"start"}`,
+		`{`+at+`,"step":"first","result":"applied"}`,
+		`{`+at+`,"step":"second","result":"applied"}`,
+		`{`+at+`,"run":"end","result":"ok"}`)
+	no := false
+	out, _, err := history(t, base, &no, "runs", "show", "same", "--output", "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var r runInfo
+	if err := json.Unmarshal([]byte(out), &r); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, l := range r.Lines {
+		got = append(got, l.Run+l.Step)
+	}
+	if want := []string{"start", "first", "second", "end"}; !slices.Equal(got, want) {
+		t.Errorf("lines in order %v, want %v", got, want)
 	}
 }
 

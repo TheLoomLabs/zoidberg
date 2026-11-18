@@ -87,8 +87,8 @@ type runQuery struct {
 // a run's lines are together, in the order they were written. So each log
 // is read from its end, and reading stops once it has given its newest runs;
 // and the logs are read newest first, by the time each was last written,
-// which no run in it started after, until no older log can hold a newer
-// run.
+// which no run in it started after (give or take mtimeAllowance), until no
+// older log can hold a newer run.
 func readRuns(base string, q runQuery, warn io.Writer) ([]*runInfo, error) {
 	logs, err := auditLogs(base, q, warn)
 	if err != nil {
@@ -105,7 +105,7 @@ func readRuns(base string, q runQuery, warn io.Writer) ([]*runInfo, error) {
 	for _, l := range logs {
 		if q.limit > 0 && len(runs) >= q.limit {
 			newest()
-			if l.modified.Before(runs[len(runs)-1].Started) {
+			if l.modified.Add(mtimeAllowance).Before(runs[len(runs)-1].Started) {
 				break // this log and every later one hold only older runs
 			}
 		}
@@ -119,6 +119,10 @@ func readRuns(base string, q runQuery, warn io.Writer) ([]*runInfo, error) {
 	newest()
 	return runs, nil
 }
+
+// mtimeAllowance is how much earlier than its last line an audit log's
+// modification time can be.
+const mtimeAllowance = time.Minute
 
 // auditLog is one action directory's audit log.
 type auditLog struct {
