@@ -3,6 +3,7 @@
 package engine
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -52,4 +53,58 @@ func TestLockRemovedByHolder(t *testing.T) {
 		t.Fatalf("after the directory was removed: %v", err)
 	}
 	f.Close()
+}
+
+// A run whose state directory is missing makes it, owner-only, and keeps
+// its state and audit log there.
+func TestRunMakesMissingStateDir(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "gone", "run")
+	opts := Options{StatePath: filepath.Join(dir, "state.json"), AuditPath: filepath.Join(dir, "audit.jsonl")}
+	if err := (&Runner{Steps: steps(&fakeStep{name: "a"}), Options: opts}).Run(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o700 {
+		t.Errorf("state directory mode %v, want 0700", info.Mode().Perm())
+	}
+	for _, name := range []string{"state.json", "audit.jsonl"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+			t.Error(err)
+		}
+	}
+}
+
+// A lock file removed while it is held can't give two holders: the next
+// lock takes the new file, and the old holder's lock no longer counts.
+func TestLockAfterLockFileRemoved(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json.lock")
+	held, err := lock(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	// A second lock while the file is in place is refused.
+	if f, err := lock(path); !errors.Is(err, ErrLocked) {
+		f.Close()
+		t.Fatalf("second lock: %v, want ErrLocked", err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	f, err := lock(path)
+	if err != nil {
+		t.Fatalf("lock after the file was removed: %v", err)
+	}
+	defer f.Close()
+	now, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mine, _ := f.Stat()
+	if !os.SameFile(mine, now) {
+		t.Error("the lock taken isn't on the file at its path")
+	}
 }
