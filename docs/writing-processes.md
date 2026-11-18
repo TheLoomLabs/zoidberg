@@ -620,9 +620,9 @@ reached that.
 **Stopping.** A Ctrl-C typed on the terminal reaches the script and everything it runs, since
 scripts stay in the tool's process group (so that `sudo` and `ssh` in them can still ask for a
 password). A SIGINT, SIGTERM or SIGHUP sent only to the tool, or the step's timeout, stops the
-script and, on Linux and macOS, everything it started that is still running under it,
-background processes (`cmd &`) included, except processes it can't signal, such as what
-`sudo` runs, and ones that left its process tree, such as a daemon.
+script and everything it started that is still running under it, background processes
+(`cmd &`) included, except processes it can't signal, such as what `sudo` runs, and ones that
+left its process tree, such as a daemon.
 
 [`examples/script`](../examples/script) has a second example, with two scripts that pass an
 output from one to the other.
@@ -763,7 +763,7 @@ steps := []engine.Step{
   less the umask; a replaced file keeps its mode, owner and group, and when the owner can't
   be kept (the tool isn't root, and the file is another user's), the step fails and the file
   stays as it was. `.WithMode(0o600)` sets the mode exactly instead, on a new file and an
-  existing one (on Windows, only whether it is read-only); use 0600 for anything that holds
+  existing one; use 0600 for anything that holds
   credentials. The content is never in a file readable by more users than the final one. Through a symbolic link, it
   replaces the file the link points to and keeps the link. Put a `files.Dir` step before it.
 - `files.Absent` makes sure nothing is at a path, removing a file or a whole directory.
@@ -771,7 +771,7 @@ steps := []engine.Step{
   exists, and `sqlexec.Grant("grant-readers", db, "readers", user)` that a role is a member of
   another. They are ordinary `sqlexec.Step`s, built as the [SQL](#sql) section shows.
 
-They use Go's `os` package rather than commands, so they work the same on every system. Their
+They use Go's `os` package rather than commands, so they need no shell and no quoting. Their
 checks only read, and they are ordinary steps: they take parameters' values like any other,
 and [timeouts and retries](#timeouts-and-retries). A step that needs more, such as a file built
 from an earlier step's output, implements `engine.Step` itself, as `buildStep` does.

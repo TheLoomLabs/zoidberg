@@ -1,7 +1,7 @@
 // Package files makes steps for the most common file-system work: a
 // directory that exists, a file with given content, and a path with nothing
-// at it. They use Go's os package, not commands, so they work the same on
-// every system and need no quoting.
+// at it. They use Go's os package, not commands, so they need no shell and
+// no quoting.
 //
 //	files.Dir("releases-dir", "/srv/site/releases")
 //	files.File("motd", "/etc/motd", "Maintenance on Sunday.\n")
@@ -82,9 +82,7 @@ type FileStep struct {
 // new file and a replaced one: the check also says not done when the file
 // has another mode. The umask doesn't apply. Only the permission bits
 // (0777) are used, so setuid, setgid and sticky are dropped, and 0 means no
-// mode, as without WithMode. On Windows, where a file is
-// only read-only or not, that is all WithMode sets and the check compares:
-// a mode without the owner's write bit, such as 0444, makes it read-only.
+// mode, as without WithMode.
 func (s *FileStep) WithMode(mode fs.FileMode) *FileStep {
 	s.mode = mode.Perm()
 	return s

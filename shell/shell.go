@@ -67,8 +67,8 @@ const waitDelay = time.Second
 // Commands stay in the tool's process group, so they can prompt on the
 // terminal (sudo, ssh) and a terminal Ctrl-C reaches them and their children.
 // Cancelling ctx (a step's timeout, or a SIGINT or SIGTERM sent only to
-// the tool) kills the command and, on Linux and macOS, every process it
-// started that is still its descendant; elsewhere, the command alone.
+// the tool) kills the command and every process it started that is still
+// its descendant.
 // Processes the tool can't signal, such as what sudo runs, and ones that
 // left the tree, such as a daemon, keep running.
 //

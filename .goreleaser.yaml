@@ -26,9 +26,19 @@ archives:
   - formats: [tar.gz]
     files:
       - README.md
+      - LICENSE
 
 checksum:
   name_template: checksums.txt
+
+# Every release page links the upgrade notes for its version first; their
+# headings are the tags, so v0.4.0 is the anchor #v040.
+release:
+  header: |
+    Upgrading from an earlier version? Read what this release breaks or needs in
+    [docs/upgrading.md](https://github.com/TheLoomLabs/zoidberg/blob/{{ .Tag }}/docs/upgrading.md#{{ replace .Tag "." "" }}).
+  footer: |
+    All releases' upgrade notes: [docs/upgrading.md](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/upgrading.md).
 
 changelog:
   sort: asc

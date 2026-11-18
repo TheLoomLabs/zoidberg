@@ -141,25 +141,3 @@ func TestRunner(t *testing.T) {
 		t.Errorf("page = %q, %v", b, err)
 	}
 }
-
-// On Windows only the read-only bit can be kept, so only it is compared;
-// elsewhere the whole mode is.
-func TestSameMode(t *testing.T) {
-	for _, c := range []struct {
-		goos       string
-		have, want os.FileMode
-		same       bool
-	}{
-		{"linux", 0o600, 0o600, true},
-		{"linux", 0o644, 0o600, false},
-		{"darwin", 0o640, 0o600, false},
-		{"windows", 0o666, 0o600, true},  // writable, as 0600 is
-		{"windows", 0o444, 0o600, false}, // read-only, 0600 isn't
-		{"windows", 0o444, 0o400, true},
-		{"windows", 0o666, 0o444, false},
-	} {
-		if got := sameMode(c.goos, c.have, c.want); got != c.same {
-			t.Errorf("sameMode(%s, %v, %v) = %v, want %v", c.goos, c.have, c.want, got, c.same)
-		}
-	}
-}

@@ -40,7 +40,7 @@ The idea comes from Maximos Nikiforakis's post
   and, when it can be continued, the command that resumes it. Both read the audit logs, and
   both take `--output json`.
 - **Run locking.** A second run of the same action while one is in progress fails at once
-  with a clear message instead of interleaving with the first (Unix only).
+  with a clear message instead of interleaving with the first.
 - **Audit log.** Every step outcome is appended to a JSON Lines file with the time, run ID,
   step name, result and error, between a line for the run's start, with who started it, and
   one for its end, with how it ended. The file is only ever appended to.
@@ -181,7 +181,8 @@ That deletes the `zoidberg-demo` directory too, so `publish` starts over from th
 
 ## Install
 
-The `zoidberg` command starts new tools. While the repository is private, every way of
+zoidberg runs on Linux and macOS, on amd64 and arm64; other systems aren't supported. The
+`zoidberg` command starts new tools. While the repository is private, every way of
 installing it needs your GitHub access, and Go needs to know the module is private. This adds
 it to your `GOPRIVATE` and keeps what is already there:
 
@@ -206,7 +207,8 @@ tar -xzf zoidberg_*_darwin_arm64.tar.gz zoidberg
 ```
 
 `zoidberg --version` prints the installed version, and `zoidberg init` requires that version
-in the projects it creates.
+in the projects it creates. Before moving a tool to a newer release, read
+[Upgrading](docs/upgrading.md): what each release breaks or needs.
 
 ## Start a new tool
 
@@ -461,9 +463,9 @@ The contract:
   `--output json`) and its stderr to the tool's stderr, with its secrets replaced by `[redacted]`, and so do errors.
 - Cancelling works as for shell commands. A Ctrl-C typed in the terminal reaches the script
   and the commands it runs. A SIGINT, SIGTERM or SIGHUP sent only to the tool, or the step's
-  timeout, stops the script and, on Linux and macOS, everything it started that is still running
-  under it, background processes (`cmd &`) included, except processes it can't signal, such as
-  what `sudo` runs, and ones that left its process tree, such as a daemon. Scripts stay in the
+  timeout, stops the script and everything it started that is still running under it,
+  background processes (`cmd &`) included, except processes it can't signal, such as what
+  `sudo` runs, and ones that left its process tree, such as a daemon. Scripts stay in the
   tool's process group so that `sudo` or `ssh` in them can still ask for a password on the
   terminal.
 - Only the first 1 MiB of a script's stdout and of its stderr is kept and shown, followed by
@@ -858,8 +860,8 @@ go test -tags integration ./...
 
 ## Known limitations
 
-- **Unix only.** The run lock uses `flock`, so runs that write state fail on other
-  platforms.
+- **Linux and macOS only.** Other systems aren't supported or tested: the run lock uses
+  `flock`, and commands and scripts run through a Unix shell.
 - **Interrupts.** The first SIGINT (Ctrl-C), SIGTERM or SIGHUP (a dropped ssh session) cancels
   the run's context: a running shell command is killed, the step is recorded as failed, the
   tool exits 130, 143 or 129, and `--resume` continues from it. A Go step stops only if it
@@ -869,9 +871,8 @@ go test -tags integration ./...
   (`tool &`) in a script on SIGINT.
 - **Child processes.** Commands run in the tool's process group, so a terminal Ctrl-C reaches
   them and their children, and terminal prompts such as `sudo` and `ssh` work. A signal sent
-  only to the tool's process, or a step's timeout, stops the running command and, on Linux and
-  macOS, every process it started that is still its descendant; elsewhere, the command alone.
-  Two kinds keep running: processes the tool can't signal, such as what `sudo` runs, and ones
+  only to the tool's process, or a step's timeout, stops the running command and every
+  process it started that is still its descendant. Two kinds keep running: processes the tool can't signal, such as what `sudo` runs, and ones
   that left the tree, such as a daemon.
 - **Starting services.** A step may start a background process; the step finishes at most
   one second after its command exits, and the process keeps running. Its output pipes are
@@ -883,13 +884,12 @@ go test -tags integration ./...
 
 ## Status
 
-The first two milestones are done: the step engine, the command tree, dry-run, resume,
-locking, the audit log, the shell and SQL executors, action parameters, and the PostgreSQL
-example. Generated documentation, the `zoidberg` command that starts new tools, secret
-references, the HTTP and SSH executors, CI and release builds are done too.
-
-The API may still change before the first release.
+The latest release is v0.4.0. It has the step engine with dry-run, resume, locking and the
+audit log; manual steps and gates; outputs between steps; shell, script, SQL, HTTP and SSH
+steps; typed parameters and targets; run history; timeouts and retries; and ready-made steps.
+The API can still change between releases: [Upgrading](docs/upgrading.md) lists what
+each one breaks or needs.
 
 ## License
 
-A license hasn't been chosen yet.
+zoidberg is licensed under the [Apache License 2.0](LICENSE).
