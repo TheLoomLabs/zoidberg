@@ -872,8 +872,8 @@ go test -tags integration ./...
 - **Child processes.** Commands run in the tool's process group, so a terminal Ctrl-C reaches
   them and their children, and terminal prompts such as `sudo` and `ssh` work. A signal sent
   only to the tool's process, or a step's timeout, stops the running command and every
-  process it started that is still its descendant. Two kinds keep running: processes the tool can't signal, such as what `sudo` runs, and ones
-  that left the tree, such as a daemon.
+  process it started that is still its descendant. Two kinds keep running: processes the
+  tool can't signal, such as what `sudo` runs, and ones that left the tree, such as a daemon.
 - **Starting services.** A step may start a background process; the step finishes at most
   one second after its command exits, and the process keeps running. Its output pipes are
   closed at that point, so a leftover process that writes to stdout or stderr is killed by

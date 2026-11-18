@@ -6,7 +6,7 @@ listed newest first; to skip versions, go through each section between yours and
 To upgrade a tool, from its module:
 
 ```sh
-go get github.com/TheLoomLabs/zoidberg@v0.4.0
+go get github.com/TheLoomLabs/zoidberg@latest   # or the version you're moving to
 go mod tidy
 go run . docs > DOCS.md   # if the tool keeps generated docs
 go test ./...
@@ -35,9 +35,9 @@ From v0.3.0.
   keeps the exact text.
 - **Cancelled commands.** A shell command or script that is cancelled (a SIGINT or SIGTERM sent
   to the tool alone, or the new timeouts) is now stopped with every process it started that is
-  still its descendant, not alone; a Ctrl-C typed in the terminal reached them already. A step that started a background process and was then
-  cancelled no longer leaves it running. A service started by a step that finished is not
-  affected.
+  still its descendant, not alone; a Ctrl-C typed in the terminal reached them already. A
+  step that started a background process and was then cancelled no longer leaves it running.
+  A service started by a step that finished is not affected.
 - **Cancelled SQL.** A cancelled `sqlexec` statement is now cancelled on the server too.
   Before, one waiting on a lock went on waiting, and ran, once it got the lock.
 
@@ -96,8 +96,6 @@ From v0.1.0.
 **Breaks or changes:**
 - **Reserved names.** A parameter can't be named `yes`, `allow-changed`, `non-interactive` or
   `output`: `cli.New` panics on them. They are the new flags.
-- **stdout and stderr.** Questions, instructions and plans now go to stderr (`Env.Prompt`), so
-  stdout carries only step results.
 - **Resuming a v0.1.0 run.** Runs now record the process's fingerprint (`Action.Version` and the
   step names), and `--resume` refuses a run whose steps changed unless given
   `--allow-changed`. A run started by v0.1.0 has no fingerprint: it resumes, with a warning
@@ -109,7 +107,8 @@ From v0.1.0.
   recorded as failed and `--resume` continues it. A signal the tool started with ignored, as
   under `nohup`, stays ignored.
 
-**New, nothing to change:** manual steps and gates; outputs between steps; `script.Step`;
+**New, nothing to change:** manual steps and gates, whose questions go to stderr
+(`Env.Prompt`) so stdout keeps only results; outputs between steps; `script.Step`;
 `--output json` events, `--non-interactive` and `--yes`; `shell.EnvRunner` and `RunEnv`.
 
 ## v0.1.0
