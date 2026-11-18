@@ -120,29 +120,39 @@ func writeLog(t *testing.T, base, dir string, modified time.Time, lines ...strin
 	}
 }
 
-// On a file system that keeps modification times to the second, a log can
-// look older than the runs in it: runs still finds its newest run.
-func TestRunsLimitCoarseModTimes(t *testing.T) {
-	base := t.TempDir()
+// runs goes by the times in the logs, not by their files' modification
+// times, which can be earlier than the lines in them: kept to the second,
+// or stamped by a clock that was behind.
+func TestRunsLimitIgnoresModTimes(t *testing.T) {
 	at := func(ms int) string {
 		return time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC).Add(time.Duration(ms) * time.Millisecond).Format(time.RFC3339Nano)
 	}
 	second := time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC)
-	// old started first and ended last; new ran in between. Both logs'
-	// times are cut to the second.
-	writeLog(t, base, "s/r/old", second.Add(time.Second),
-		`{"time":"`+at(300)+`","run_id":"old","run":"start"}`,
-		`{"time":"`+at(1900)+`","run_id":"old","run":"end","result":"ok"}`)
-	writeLog(t, base, "s/r/new", second,
-		`{"time":"`+at(500)+`","run_id":"new","run":"start"}`,
-		`{"time":"`+at(900)+`","run_id":"new","run":"end","result":"ok"}`)
-	no := false
-	out, _, err := history(t, base, &no, "runs", "--limit", "1", "--output", "json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := runIDs(t, out); !slices.Equal(got, []string{"new"}) {
-		t.Errorf("runs --limit 1 = %v, want [new]", got)
+	for _, c := range []struct {
+		name     string
+		old, new time.Time // the logs' modification times
+	}{
+		{"cut to the second", second.Add(time.Second), second},
+		{"five minutes behind", second.Add(time.Second), second.Add(-5 * time.Minute)},
+		{"years behind", second.Add(time.Second), time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC)},
+	} {
+		base := t.TempDir()
+		// old started first and ended last; new ran in between.
+		writeLog(t, base, "s/r/old", c.old,
+			`{"time":"`+at(300)+`","run_id":"old","run":"start"}`,
+			`{"time":"`+at(1900)+`","run_id":"old","run":"end","result":"ok"}`)
+		writeLog(t, base, "s/r/new", c.new,
+			`{"time":"`+at(500)+`","run_id":"new","run":"start"}`,
+			`{"time":"`+at(900)+`","run_id":"new","run":"end","result":"ok"}`,
+			`not a record, as a run being written leaves`)
+		no := false
+		out, _, err := history(t, base, &no, "runs", "--limit", "1", "--output", "json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := runIDs(t, out); !slices.Equal(got, []string{"new"}) {
+			t.Errorf("%s: runs --limit 1 = %v, want [new]", c.name, got)
+		}
 	}
 }
 

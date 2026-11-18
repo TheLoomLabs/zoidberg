@@ -11,9 +11,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"text/tabwriter"
 	"time"
 
@@ -86,15 +88,16 @@ type runQuery struct {
 // run after run, since a run holds its directory's lock while it writes:
 // a run's lines are together, in the order they were written. So each log
 // is read from its end, and reading stops once it has given its newest runs;
-// and the logs are read newest first, by the time each was last written,
-// which no run in it started after (give or take mtimeAllowance), until no
-// older log can hold a newer run.
+// and the logs are read newest first, by the time of each one's last line,
+// which no run in it started after, until no older log can hold a newer
+// run. That rests on the clock: runs written after it was set back are
+// listed by where they are in their log, not by when they started.
 func readRuns(base string, q runQuery, warn io.Writer) ([]*runInfo, error) {
 	logs, err := auditLogs(base, q, warn)
 	if err != nil {
 		return nil, err
 	}
-	slices.SortFunc(logs, func(a, b auditLog) int { return b.modified.Compare(a.modified) })
+	slices.SortFunc(logs, func(a, b auditLog) int { return b.last.Compare(a.last) })
 	var runs []*runInfo
 	newest := func() {
 		slices.SortStableFunc(runs, func(a, b *runInfo) int { return b.Started.Compare(a.Started) })
@@ -105,7 +108,7 @@ func readRuns(base string, q runQuery, warn io.Writer) ([]*runInfo, error) {
 	for _, l := range logs {
 		if q.limit > 0 && len(runs) >= q.limit {
 			newest()
-			if l.modified.Add(mtimeAllowance).Before(runs[len(runs)-1].Started) {
+			if l.last.Before(runs[len(runs)-1].Started) {
 				break // this log and every later one hold only older runs
 			}
 		}
@@ -120,20 +123,30 @@ func readRuns(base string, q runQuery, warn io.Writer) ([]*runInfo, error) {
 	return runs, nil
 }
 
-// mtimeAllowance is how much earlier than its last line an audit log's
-// modification time can be.
-const mtimeAllowance = time.Minute
-
 // auditLog is one action directory's audit log.
 type auditLog struct {
-	path     string
-	action   []string // system, resource, action
-	modified time.Time
+	path   string
+	action []string  // system, resource, action
+	last   time.Time // the time of its last audit record
 }
 
 // auditLogs finds the audit logs under base that can hold runs q wants.
 func auditLogs(base string, q runQuery, warn io.Writer) ([]auditLog, error) {
-	var logs []auditLog
+	var found []*auditLog
+	// With a limit, each log's last time is read as it is found: one small
+	// read a log, which for many logs is many system calls, done side by
+	// side and beside the walk's own.
+	var wg sync.WaitGroup
+	read := make(chan *auditLog, 1024)
+	if q.limit > 0 {
+		for range runtime.GOMAXPROCS(0) {
+			wg.Go(func() {
+				for l := range read {
+					l.last = lastTime(l.path)
+				}
+			})
+		}
+	}
 	err := filepath.WalkDir(base, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if errors.Is(err, fs.ErrNotExist) && path == base {
@@ -175,15 +188,40 @@ func auditLogs(base string, q runQuery, warn io.Writer) ([]auditLog, error) {
 		if q.target != "" && target != q.target {
 			return nil
 		}
-		info, err := d.Info()
-		if err != nil {
-			warnUnreadable(warn, err)
-			return nil
+		l := &auditLog{path: path, action: parts[:3]}
+		found = append(found, l)
+		if q.limit > 0 {
+			read <- l
 		}
-		logs = append(logs, auditLog{path: path, action: parts[:3], modified: info.ModTime()})
 		return nil
 	})
+	close(read)
+	wg.Wait()
+	logs := make([]auditLog, len(found))
+	for i, l := range found {
+		logs[i] = *l
+	}
 	return logs, err
+}
+
+// lastTime is the time of the last audit record in the log at path, or
+// zero when it has none or can't be read.
+func lastTime(path string) time.Time {
+	f, err := os.Open(path)
+	if err != nil {
+		return time.Time{}
+	}
+	defer f.Close()
+	var last time.Time
+	lastLines(f, func(data []byte, _ int64) bool {
+		var line auditLine
+		if json.Unmarshal(data, &line) != nil || line.RunID == "" || line.Time.IsZero() {
+			return true // a half-written line, say
+		}
+		last = line.Time
+		return false
+	})
+	return last
 }
 
 // warnUnreadable warns that the runs in a file or directory err couldn't
@@ -285,11 +323,13 @@ func lastLines(f *os.File, fn func(line []byte, offset int64) bool) error {
 	if err != nil {
 		return err
 	}
-	const chunk = 64 << 10
+	// Most reads want a line or two: start small.
+	chunk := int64(4 << 10)
 	end := info.Size()
 	var tail []byte // the start of the file's unread part, after its last newline
 	for end > 0 {
 		start := max(end-chunk, 0)
+		chunk = min(2*chunk, 64<<10)
 		buf := make([]byte, end-start, int(end-start)+len(tail))
 		if _, err := f.ReadAt(buf, start); err != nil && err != io.EOF {
 			return err
