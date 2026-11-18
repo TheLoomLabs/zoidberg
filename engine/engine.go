@@ -13,8 +13,10 @@
 // for its whole duration, so a second run of the same process fails fast with
 // ErrLocked instead of interleaving with the first. Locking is unix-only.
 //
-// Every step outcome is appended to an audit log as one JSON line. The log is
-// opened with O_APPEND and never truncated or rewritten.
+// Every step outcome is appended to an audit log as one JSON line. A run
+// opens the log with O_APPEND and never truncates or rewrites it. Removing
+// old runs from it (as the cli's runs clean does) replaces the log only
+// while holding the state lock, so never while a run writes to it.
 //
 // Dry-run mode (Env.DryRun) calls only Check, prints whether each step would
 // run or be skipped, and writes neither the state file nor the audit log.
@@ -125,6 +127,7 @@ const (
 // Options configures a Runner.
 type Options struct {
 	// StatePath is the state file used for resume. Empty disables state.
+	// A run makes its directory if it is missing.
 	StatePath string
 	// AuditPath is the append-only JSONL audit log. Empty disables auditing.
 	AuditPath string

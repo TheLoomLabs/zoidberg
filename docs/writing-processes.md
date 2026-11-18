@@ -1137,6 +1137,40 @@ both print its control characters as escapes such as `\x1b`, so it can't move th
 change colours or retitle the terminal. `--output json` keeps the text exact. A gate's plan,
 which can carry a check's error, is printed the same way.
 
+### Removing old runs
+
+Audit logs and state grow with every run. `runs clean` removes old runs, their audit lines and
+their state: `--older-than 90d` (or a duration such as `12h`) removes the runs that ended longer
+ago than that, and `--keep 50` keeps the newest 50 and removes the rest. Given both, a run goes
+only when it is old and not among the newest. `--action` and `--target` pick the runs it looks
+at, as for `runs`, and `--keep` counts only those. `--dry-run` lists what would go and changes
+nothing. Here, with two failed deploys like those above, keeping the newer one:
+
+```console
+$ go run ./examples/guide runs clean --keep 1 --dry-run
+would remove 0 runs
+kept 1 run that --resume can continue; --include-resumable removes them too
+$ go run ./examples/guide runs clean --keep 1 --include-resumable
+STARTED              ACTION               TARGET  RESULT              RUN
+2026-11-18 20:30:36  site release deploy  -       failed at announce  fc81ce5e
+removed 1 run
+$ go run ./examples/guide runs
+STARTED              ACTION               TARGET  RESULT              USER  RUN       VALUES
+2026-11-18 20:30:36  site release deploy  -       failed at announce  you   0c8937da  notice=5 version=1.3.9
+```
+
+- **A run `--resume` can continue stays**, and so does its state, unless `--include-resumable`
+  is given: above, the 1.4.0 deploy could still be resumed.
+- **An action that is running is left alone.** `runs clean` takes the lock a run holds, one run
+  directory at a time, and skips a directory whose lock a run holds, with a warning. A run
+  started in the moment its directory is being cleaned fails at once with exit code 4, as when
+  another run is in progress, and changes nothing; start it again.
+- **The audit log stays whole.** A run only appends to its log, and only while holding its
+  lock. `runs clean` holds the same lock while it writes a new log without the removed runs'
+  lines and renames it over the old one, so no line a run writes is lost, and a reader sees the
+  old log or the new one, never part of each. A line that isn't an audit record stays. A
+  directory left with no runs is removed.
+
 ## Checklist
 
 Before a process goes into use:

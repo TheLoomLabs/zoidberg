@@ -66,7 +66,7 @@ const wantDocs = "# tool\n\n" +
 	"`--target NAME` runs against a target from `$XDG_CONFIG_HOME/tool/targets.json` (or `--config FILE`): " +
 	"its settings and secret references give the parameters of the same name their values, " +
 	"and runs against different targets keep separate state. " +
-	"`tool runs` lists recent runs, newest first, and `tool runs show RUN` shows one run's steps.\n\n" +
+	"`tool runs` lists recent runs, newest first, `tool runs show RUN` shows one run's steps, and `tool runs clean` removes old runs.\n\n" +
 	"## db\n\nThe database\n\n`tool db config show` prints its non-secret configuration and the targets.\n\n" +
 	"### db users\n\nLogin users\n\n" +
 	"#### db users drop\n\nDrop all users\n\n```sh\ntool db users drop\n```\n\n" +

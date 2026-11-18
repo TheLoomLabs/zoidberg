@@ -38,12 +38,15 @@ The idea comes from Maximos Nikiforakis's post
   action, target, result and failed step, who started it, its ID and its values, with
   filters for the action, target and result. `<tool> runs show RUN` shows one run's steps
   and, when it can be continued, the command that resumes it. Both read the audit logs, and
-  both take `--output json`.
+  both take `--output json`. `<tool> runs clean` removes old runs, by age (`--older-than 90d`)
+  or by keeping the newest (`--keep 50`), with a dry run; it keeps the runs `--resume` can
+  continue and leaves an action that is running alone.
 - **Run locking.** A second run of the same action while one is in progress fails at once
   with a clear message instead of interleaving with the first.
 - **Audit log.** Every step outcome is appended to a JSON Lines file with the time, run ID,
   step name, result and error, between a line for the run's start, with who started it, and
-  one for its end, with how it ended. The file is only ever appended to.
+  one for its end, with how it ended. A run only ever appends to the file; `runs clean`
+  removes old runs from it while holding the run's lock.
 - **Ready-made steps.** `files.Dir`, `files.File` and `files.Absent` make sure a directory
   exists, a file holds given content (written atomically, keeping its owner and group, with an
   optional mode such as 0600) or nothing is at a path, in one line each; `sqlexec.Role` and

@@ -67,7 +67,8 @@ func markdown(tool string, systems []System) string {
 		"`--target NAME` runs against a target from `$XDG_CONFIG_HOME/%s/targets.json` (or `--config FILE`): "+
 		"its settings and secret references give the parameters of the same name their values, "+
 		"and runs against different targets keep separate state. "+
-		"`%s runs` lists recent runs, newest first, and `%s runs show RUN` shows one run's steps.\n\n", tool, tool, tool, tool, tool)
+		"`%s runs` lists recent runs, newest first, `%s runs show RUN` shows one run's steps, "+
+		"and `%s runs clean` removes old runs.\n\n", tool, tool, tool, tool, tool, tool)
 
 	for _, sys := range systems {
 		p("## %s\n\n", sys.Name)

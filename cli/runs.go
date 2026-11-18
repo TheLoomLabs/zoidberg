@@ -368,6 +368,14 @@ func (r *runInfo) finish() {
 	r.Resumable = r.Resumable && r.Result != "ok" && r.Result != ""
 }
 
+// resultText is how the run ended, with the step it failed at.
+func (r *runInfo) resultText() string {
+	if r.FailedStep != "" {
+		return dash(r.Result) + " at " + r.FailedStep
+	}
+	return dash(r.Result)
+}
+
 func runsCmd(g *globals) *cobra.Command {
 	var action, target, result, output string
 	var limit int
@@ -400,14 +408,10 @@ func runsCmd(g *globals) *cobra.Command {
 			w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 			fmt.Fprintln(w, "STARTED\tACTION\tTARGET\tRESULT\tUSER\tRUN\tVALUES")
 			for _, r := range shown {
-				res := r.Result
-				if r.FailedStep != "" {
-					res += " at " + r.FailedStep
-				}
 				// Everything here comes from the audit log, whose values
 				// and errors can hold escape sequences.
 				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", r.Started.Local().Format(time.DateTime), printable.Line(r.Action),
-					printable.Line(dash(r.Target)), printable.Line(dash(res)), printable.Line(dash(r.User)),
+					printable.Line(dash(r.Target)), printable.Line(r.resultText()), printable.Line(dash(r.User)),
 					printable.Line(r.ID[:min(8, len(r.ID))]), printable.Line(Values(r.Params).String()))
 			}
 			return w.Flush()
@@ -419,7 +423,7 @@ func runsCmd(g *globals) *cobra.Command {
 	f.StringVar(&result, "result", "", "only runs with this result: ok, failed or unfinished")
 	f.IntVar(&limit, "limit", 20, "show at most this many runs; 0 shows all")
 	f.StringVar(&output, "output", "text", "text, or json for one JSON object per run")
-	cmd.AddCommand(runShowCmd(g))
+	cmd.AddCommand(runShowCmd(g), runsCleanCmd(g))
 	return cmd
 }
 
@@ -465,11 +469,7 @@ func runShowCmd(g *globals) *cobra.Command {
 				started += " by " + r.User
 			}
 			fmt.Fprintf(w, "started\t%s\n", printable.Line(started))
-			res := dash(r.Result)
-			if r.FailedStep != "" {
-				res += " at " + r.FailedStep
-			}
-			fmt.Fprintf(w, "result\t%s\n", printable.Line(res))
+			fmt.Fprintf(w, "result\t%s\n", printable.Line(r.resultText()))
 			w.Flush()
 			fmt.Fprintln(out, "steps:")
 			for _, l := range r.Lines {

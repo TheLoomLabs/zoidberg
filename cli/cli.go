@@ -105,7 +105,8 @@
 // `<tool> runs` lists recent runs from the audit logs, newest first, with
 // filters for the action, target and result, and `<tool> runs show RUN`
 // shows one run's steps and, when it can be continued, the command that
-// resumes it. Both take --output json.
+// resumes it. Both take --output json. `<tool> runs clean` removes old runs
+// by age or by count, keeping the ones --resume can continue.
 //
 // `<tool> docs` prints Markdown documentation for the whole tool: every
 // action's command line, parameters and steps. `<tool> docs --check FILE`
