@@ -1164,7 +1164,9 @@ STARTED              ACTION               TARGET  RESULT              USER  RUN 
 - **An action that is running is left alone.** `runs clean` takes the lock a run holds, one run
   directory at a time, and skips a directory whose lock a run holds, with a warning. A run
   started in the moment its directory is being cleaned fails at once with exit code 4, as when
-  another run is in progress, and changes nothing; start it again.
+  another run is in progress, and changes nothing; start it again. When `runs clean` is
+  scheduled next to scheduled runs, run it when they don't, or have the runs retry on exit
+  code 4.
 - **The audit log stays whole.** A run only appends to its log, and only while holding its
   lock. `runs clean` holds the same lock while it writes a new log without the removed runs'
   lines and renames it over the old one, so no line a run writes is lost, and a reader sees the
