@@ -100,6 +100,9 @@ From v0.1.0.
   step names), and `--resume` refuses a run whose steps changed unless given
   `--allow-changed`. A run started by v0.1.0 has no fingerprint: it resumes, with a warning
   that changes can't be detected.
+- **Shell output is cut at 1 MiB.** `shell.Exec` keeps only the first 1 MiB of a command's
+  stdout and of its stderr, with no marker, so a check that reads a longer listing sees part
+  of it. Filter in the command instead, for example with `grep -q`.
 - **Step names** must be valid UTF-8: a run refuses to start with one that isn't.
 - **`shell.ExitError`** gains `Signal`, naming the signal that killed the command; `Code` is -1
   then, as before.
