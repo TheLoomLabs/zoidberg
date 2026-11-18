@@ -504,6 +504,13 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 	return nil
 }
 
+// LockState takes the lock that a run with Options.StatePath statePath
+// holds for its whole duration, so a program can change the run's files
+// while no run uses them; the cli's runs clean does. It fails at once, with
+// ErrLocked, when a run holds it. Closing the file releases it. Locking is
+// unix-only.
+func LockState(statePath string) (*os.File, error) { return lock(statePath + ".lock") }
+
 func (r *Runner) validate() error {
 	if r.Resume && r.StatePath == "" {
 		return errors.New("resume needs a state file")

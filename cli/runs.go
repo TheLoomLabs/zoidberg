@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bufio"
 	"bytes"
 	"cmp"
 	"errors"
@@ -62,13 +61,75 @@ type runInfo struct {
 	Resumable bool        `json:"resumable,omitzero"`
 	Lines     []auditLine `json:"lines,omitempty"`
 	path      []string
+	log       string // the audit log that holds the run
 	hasStart  bool
 }
 
-// readRuns reads every audit log under base. A line that isn't an audit
-// record is skipped with a warning on warn.
-func readRuns(base string, warn io.Writer) ([]*runInfo, error) {
-	byID := map[string]*runInfo{}
+// runQuery says which runs readRuns returns.
+type runQuery struct {
+	// action and target, when set, keep only the runs of that action (or
+	// of the actions under it) and against that target. A run's directory
+	// says both, so other audit logs aren't read.
+	action, target string
+	// keep, when set, keeps only the runs it accepts.
+	keep func(*runInfo) bool
+	// limit, when above 0, returns only the newest runs, at most that many.
+	limit int
+	// lines keeps each run's audit lines, which runs show prints.
+	lines bool
+}
+
+// readRuns returns the runs in the audit logs under base, newest first. A
+// line that isn't an audit record is skipped with a warning on warn.
+//
+// With a limit it reads as little as it can. An audit log is appended to
+// run after run, since a run holds its directory's lock while it writes:
+// a run's lines are together, in the order they were written. So each log
+// is read from its end, and reading stops once it has given its newest runs;
+// and the logs are read newest first, by the time each was last written,
+// which no run in it started after, until no older log can hold a newer
+// run.
+func readRuns(base string, q runQuery, warn io.Writer) ([]*runInfo, error) {
+	logs, err := auditLogs(base, q, warn)
+	if err != nil {
+		return nil, err
+	}
+	slices.SortFunc(logs, func(a, b auditLog) int { return b.modified.Compare(a.modified) })
+	var runs []*runInfo
+	newest := func() {
+		slices.SortStableFunc(runs, func(a, b *runInfo) int { return b.Started.Compare(a.Started) })
+		if q.limit > 0 && len(runs) > q.limit {
+			runs = runs[:q.limit]
+		}
+	}
+	for _, l := range logs {
+		if q.limit > 0 && len(runs) >= q.limit {
+			newest()
+			if l.modified.Before(runs[len(runs)-1].Started) {
+				break // this log and every later one hold only older runs
+			}
+		}
+		found, err := readAudit(l, q, stateRunID(filepath.Dir(l.path)), warn)
+		if err != nil {
+			// One unreadable file hides only its own runs.
+			warnUnreadable(warn, err)
+		}
+		runs = append(runs, found...)
+	}
+	newest()
+	return runs, nil
+}
+
+// auditLog is one action directory's audit log.
+type auditLog struct {
+	path     string
+	action   []string // system, resource, action
+	modified time.Time
+}
+
+// auditLogs finds the audit logs under base that can hold runs q wants.
+func auditLogs(base string, q runQuery, warn io.Writer) ([]auditLog, error) {
+	var logs []auditLog
 	err := filepath.WalkDir(base, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if errors.Is(err, fs.ErrNotExist) && path == base {
@@ -87,8 +148,7 @@ func readRuns(base string, warn io.Writer) ([]*runInfo, error) {
 		if d.IsDir() || d.Name() != "audit.jsonl" {
 			return nil
 		}
-		dir := filepath.Dir(path)
-		rel, err := filepath.Rel(base, dir)
+		rel, err := filepath.Rel(base, filepath.Dir(path))
 		if err != nil {
 			return err
 		}
@@ -96,21 +156,30 @@ func readRuns(base string, warn io.Writer) ([]*runInfo, error) {
 		if len(parts) < 3 {
 			return nil // not an action's directory
 		}
-		if err := readAudit(path, parts[:3], stateRunID(dir), byID, warn); err != nil {
-			// One unreadable file hides only its own runs.
-			warnUnreadable(warn, err)
+		action := strings.Join(parts[:3], " ")
+		if q.action != "" && action != q.action && !strings.HasPrefix(action, q.action+" ") {
+			return nil
 		}
+		// A run against a target keeps its state under target-<name>.
+		var target string
+		if len(parts) > 3 {
+			target, _ = strings.CutPrefix(parts[3], "target-")
+			if target == parts[3] {
+				target = ""
+			}
+		}
+		if q.target != "" && target != q.target {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			warnUnreadable(warn, err)
+			return nil
+		}
+		logs = append(logs, auditLog{path: path, action: parts[:3], modified: info.ModTime()})
 		return nil
 	})
-	if err != nil {
-		return nil, err
-	}
-	runs := slices.Collect(maps.Values(byID))
-	for _, r := range runs {
-		r.finish()
-	}
-	slices.SortFunc(runs, func(a, b *runInfo) int { return b.Started.Compare(a.Started) })
-	return runs, nil
+	return logs, err
 }
 
 // warnUnreadable warns that the runs in a file or directory err couldn't
@@ -137,36 +206,125 @@ func stateRunID(dir string) string {
 	return st.RunID
 }
 
-func readAudit(path string, action []string, current string, byID map[string]*runInfo, warn io.Writer) error {
-	f, err := os.Open(path)
+// readAudit returns the runs in one audit log that q wants, newest first,
+// reading it from its end and stopping once it has q.limit of them. current
+// is the ID of the run its directory's state holds.
+func readAudit(l auditLog, q runQuery, current string, warn io.Writer) ([]*runInfo, error) {
+	f, err := os.Open(l.path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	var (
+		found    []*runInfo
+		byID     = map[string]*runInfo{}
+		finished = map[*runInfo]bool{}
+		cur      *runInfo // the run whose lines are being read
+	)
+	// done finishes cur, whose first line has been read, and reports
+	// whether more runs are wanted.
+	done := func() bool {
+		if cur == nil {
+			return true
+		}
+		r := cur
+		cur, finished[r] = nil, true
+		slices.Reverse(r.Lines) // read last first
+		r.finish()
+		if !q.lines {
+			r.Lines = nil
+		}
+		if q.keep != nil && !q.keep(r) {
+			r.Lines = nil
+			return true
+		}
+		found = append(found, r)
+		return q.limit <= 0 || len(found) < q.limit
+	}
+	err = lastLines(f, func(data []byte, offset int64) bool {
+		var line auditLine
+		if jerr := json.Unmarshal(data, &line); jerr != nil || line.RunID == "" || line.Time.IsZero() {
+			fmt.Fprintf(warn, "warning: %s:%d: skipped a line that isn't an audit record\n", homeRelative(l.path), lineNumber(f, offset))
+			return true
+		}
+		run := byID[line.RunID]
+		if run == nil {
+			run = &runInfo{ID: line.RunID, Action: strings.Join(l.action, " "), path: l.action, log: l.path, Resumable: line.RunID == current}
+			byID[line.RunID] = run
+		}
+		if run != cur {
+			if !done() {
+				return false
+			}
+			if finished[run] {
+				// A run seen again further up the file, which a log
+				// written as runs say isn't: it stays as first found.
+				return true
+			}
+			cur = run
+		}
+		run.Lines = append(run.Lines, line)
+		return true
+	})
+	if err != nil {
+		return found, err
+	}
+	done()
+	return found, nil
+}
+
+// lastLines calls fn with each non-empty line of f, the last line first,
+// and the offset it starts at, until fn returns false. A line can be of any
+// length.
+func lastLines(f *os.File, fn func(line []byte, offset int64) bool) error {
+	info, err := f.Stat()
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-	r := bufio.NewReader(f)
-	for n := 1; ; n++ {
-		data, err := r.ReadBytes('\n') // no limit on a line's length
-		if len(bytes.TrimSpace(data)) > 0 {
-			var line auditLine
-			if jerr := json.Unmarshal(data, &line); jerr != nil || line.RunID == "" || line.Time.IsZero() {
-				fmt.Fprintf(warn, "warning: %s:%d: skipped a line that isn't an audit record\n", homeRelative(path), n)
-			} else {
-				run := byID[line.RunID]
-				if run == nil {
-					run = &runInfo{ID: line.RunID, Action: strings.Join(action, " "), path: action}
-					byID[line.RunID] = run
-				}
-				run.Resumable = line.RunID == current
-				run.Lines = append(run.Lines, line)
-			}
-		}
-		if err == io.EOF {
-			return nil
-		}
-		if err != nil {
+	const chunk = 64 << 10
+	end := info.Size()
+	var tail []byte // the start of the file's unread part, after its last newline
+	for end > 0 {
+		start := max(end-chunk, 0)
+		buf := make([]byte, end-start, int(end-start)+len(tail))
+		if _, err := f.ReadAt(buf, start); err != nil && err != io.EOF {
 			return err
 		}
+		buf = append(buf, tail...)
+		// Every line after a newline in buf is whole.
+		for {
+			i := bytes.LastIndexByte(buf, '\n')
+			if i < 0 {
+				break
+			}
+			if line := buf[i+1:]; len(bytes.TrimSpace(line)) > 0 && !fn(line, start+int64(i)+1) {
+				return nil
+			}
+			buf = buf[:i]
+		}
+		tail = buf
+		end = start
 	}
+	if len(bytes.TrimSpace(tail)) > 0 {
+		fn(tail, 0)
+	}
+	return nil
+}
+
+// lineNumber is the number of the line that starts at offset in f, for a
+// warning.
+func lineNumber(f *os.File, offset int64) int {
+	n := 1
+	buf := make([]byte, 64<<10)
+	for pos := int64(0); pos < offset; {
+		k, err := f.ReadAt(buf[:min(int64(len(buf)), offset-pos)], pos)
+		n += bytes.Count(buf[:k], []byte("\n"))
+		pos += int64(k)
+		if err != nil {
+			break
+		}
+	}
+	return n
 }
 
 // finish works out the run's summary from its lines.
@@ -214,19 +372,13 @@ func runsCmd(g *globals) *cobra.Command {
 		Short: "List recent runs, newest first",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			runs, err := loadRuns(g, output, cmd.ErrOrStderr())
+			q := runQuery{action: action, target: target, limit: limit}
+			if result != "" {
+				q.keep = func(r *runInfo) bool { return r.Result == result }
+			}
+			shown, err := loadRuns(g, output, q, cmd.ErrOrStderr())
 			if err != nil {
 				return err
-			}
-			var shown []*runInfo
-			for _, r := range runs {
-				if (action == "" || r.Action == action || strings.HasPrefix(r.Action, action+" ")) &&
-					(target == "" || r.Target == target) && (result == "" || r.Result == result) {
-					shown = append(shown, r)
-				}
-				if limit > 0 && len(shown) == limit {
-					break
-				}
 			}
 			out := cmd.OutOrStdout()
 			if output == "json" {
@@ -274,15 +426,12 @@ func runShowCmd(g *globals) *cobra.Command {
 		Short: "Show one run's steps; <run> is its ID or the start of it",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			runs, err := loadRuns(g, output, cmd.ErrOrStderr())
+			match, err := loadRuns(g, output, runQuery{
+				keep:  func(r *runInfo) bool { return strings.HasPrefix(r.ID, args[0]) },
+				lines: true,
+			}, cmd.ErrOrStderr())
 			if err != nil {
 				return err
-			}
-			var match []*runInfo
-			for _, r := range runs {
-				if strings.HasPrefix(r.ID, args[0]) {
-					match = append(match, r)
-				}
 			}
 			switch {
 			case len(match) == 0:
@@ -356,7 +505,7 @@ func runShowCmd(g *globals) *cobra.Command {
 }
 
 // loadRuns reads the runs in the state directory.
-func loadRuns(g *globals, output string, warn io.Writer) ([]*runInfo, error) {
+func loadRuns(g *globals, output string, q runQuery, warn io.Writer) ([]*runInfo, error) {
 	if output != "text" && output != "json" {
 		return nil, withCode(ExitUsage, fmt.Errorf("--output must be text or json, not %q", output))
 	}
@@ -364,7 +513,7 @@ func loadRuns(g *globals, output string, warn io.Writer) ([]*runInfo, error) {
 	if err != nil {
 		return nil, withCode(ExitUsage, err)
 	}
-	return readRuns(base, warn)
+	return readRuns(base, q, warn)
 }
 
 // resumeCommand is the command line that continues r: its target, and a
