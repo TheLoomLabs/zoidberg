@@ -141,3 +141,21 @@ func TestRunner(t *testing.T) {
 		t.Errorf("page = %q, %v", b, err)
 	}
 }
+
+// On Linux and macOS the whole mode is compared.
+func TestSameMode(t *testing.T) {
+	for _, c := range []struct {
+		goos       string
+		have, want os.FileMode
+		same       bool
+	}{
+		{"linux", 0o600, 0o600, true},
+		{"linux", 0o644, 0o600, false},
+		{"darwin", 0o640, 0o600, false},
+		{"darwin", 0o600, 0o640, false},
+	} {
+		if got := sameMode(c.goos, c.have, c.want); got != c.same {
+			t.Errorf("sameMode(%s, %v, %v) = %v, want %v", c.goos, c.have, c.want, got, c.same)
+		}
+	}
+}
