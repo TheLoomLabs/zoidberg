@@ -1170,8 +1170,13 @@ STARTED              ACTION               TARGET  RESULT              USER  RUN 
 - **The audit log stays whole.** A run only appends to its log, and only while holding its
   lock. `runs clean` holds the same lock while it writes a new log without the removed runs'
   lines and renames it over the old one, so no line a run writes is lost, and a reader sees the
-  old log or the new one, never part of each. A line that isn't an audit record stays. A
-  directory left with no runs is removed.
+  old log or the new one, never part of each. The new log keeps the old one's owner, group and
+  mode, so the runs can go on writing it; a clean that can't give it them (run by another user,
+  not root) leaves that log alone. A line that isn't an audit record stays. A directory left with no runs
+  is removed.
+- **A directory it can't clean** is reported with a warning, the others are still cleaned, and
+  `runs clean` exits with code 1. Two cleans at once each leave the other's directories alone,
+  as they would a running action's, and between them remove everything.
 
 ## Checklist
 

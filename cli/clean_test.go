@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -172,7 +173,7 @@ func TestRunsCleanLocked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, "removed 5 runs\nleft 10 runs of actions that are running\n") || !strings.Contains(errOut, "warning: s r a is running") {
+	if !strings.Contains(out, "removed 5 runs\nleft 10 runs of actions in use\n") || !strings.Contains(errOut, "warning: s r a is in use, by a run or another clean") {
 		t.Errorf("clean says:\n%s%s", out, errOut)
 	}
 	after, err := os.ReadFile(filepath.Join(dir, "audit.jsonl"))
@@ -354,5 +355,101 @@ func TestRunsCleanRemovesDirectoryWhileRunning(t *testing.T) {
 	t.Logf("%d runs, %d found the lock taken, %d cleans", ran, locked, cleans)
 	if ran == 0 {
 		t.Error("no run ran")
+	}
+}
+
+// The rewritten log keeps its group, so whoever cleans it, the runs that
+// write it still can.
+func TestRunsCleanKeepsGroup(t *testing.T) {
+	base := cleanHistory(t)
+	path := filepath.Join(base, "s/r/b/target-prod/audit.jsonl")
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	have := int(info.Sys().(*syscall.Stat_t).Gid)
+	groups, _ := os.Getgroups()
+	other := slices.IndexFunc(groups, func(g int) bool { return g != have })
+	if other < 0 {
+		t.Skip("this user is in one group only")
+	}
+	gid := groups[other]
+	if err := os.Chown(path, -1, gid); err != nil {
+		t.Fatal(err)
+	}
+	clean(t, base, "--keep", "2", "--target", "prod")
+	info, err = os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := int(info.Sys().(*syscall.Stat_t).Gid); got != gid {
+		t.Errorf("the log's group is %d, want %d", got, gid)
+	}
+}
+
+// Two cleans at once each leave the other's directories alone, and
+// between them remove everything.
+func TestRunsCleanTwiceAtOnce(t *testing.T) {
+	for range 3 {
+		base := t.TempDir()
+		for i := range 200 {
+			historyLog(t, base, fmt.Sprintf("s/r/a/%016x", i), time.Now().Add(-100*24*time.Hour), ids(fmt.Sprint(i), 2), nil)
+		}
+		var wg sync.WaitGroup
+		for range 2 {
+			wg.Go(func() {
+				no := false
+				if _, errOut, err := history(t, base, &no, "runs", "clean", "--keep", "0"); err != nil {
+					t.Errorf("clean: %v\n%s", err, errOut)
+				}
+			})
+		}
+		wg.Wait()
+		clean(t, base, "--keep", "0") // what each left to the other
+		entries, err := os.ReadDir(filepath.Join(base, "s/r/a"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) != 0 {
+			t.Errorf("%d directories are left, such as %s", len(entries), entries[0].Name())
+		}
+	}
+}
+
+// A new log a killed clean was writing is removed by the next clean there.
+func TestRunsCleanRemovesItsTemps(t *testing.T) {
+	base := cleanHistory(t)
+	temp := filepath.Join(base, "s/r/b/target-prod/audit.jsonl.tmp123")
+	if err := os.WriteFile(temp, []byte("partial"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	clean(t, base, "--keep", "3")
+	if _, err := os.Stat(temp); !os.IsNotExist(err) {
+		t.Errorf("the temporary file is left: %v", err)
+	}
+}
+
+// A directory that can't be cleaned is reported, the others are cleaned,
+// and the exit code is 1.
+func TestRunsCleanUnwritableDirectory(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root can write anywhere")
+	}
+	base := cleanHistory(t)
+	dir := filepath.Join(base, "s/r/a/0123456789abcdef")
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(dir, 0o700) })
+	no := false
+	out, errOut, err := history(t, base, &no, "runs", "clean", "--keep", "0")
+	if ExitCode(err) != ExitFailed {
+		t.Errorf("exit %d (%v), want %d", ExitCode(err), err, ExitFailed)
+	}
+	if !strings.Contains(out, "removed 5 runs\nleft 10 runs that couldn't be removed\n") || !strings.Contains(errOut, "permission denied; its runs are left") {
+		t.Errorf("clean says:\n%s%s", out, errOut)
+	}
+	if got := listed(t, base); !slices.Equal(got, newest("a", 0, 9)) {
+		t.Errorf("left %v", got)
 	}
 }

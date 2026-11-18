@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -40,7 +41,8 @@ looked at, and --keep counts only those.
 A run that --resume could still continue is kept, unless --include-resumable
 is given. An action that is running is left alone. A run started while its
 history is being cleaned fails at once, changing nothing, as when another
-run is in progress; start it again.`,
+run is in progress; start it again. A log keeps its owner, group and mode.
+A directory that can't be cleaned is reported, and the exit code is 1.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if olderThan == "" && !cmd.Flags().Changed("keep") {
@@ -78,7 +80,7 @@ run is in progress; start it again.`,
 				}
 			}
 			var removed []*runInfo
-			running := 0
+			inUse, failed := 0, 0
 			if dryRun {
 				removed = old
 			} else {
@@ -90,11 +92,14 @@ run is in progress; start it again.`,
 					gone, kept, err := cleanLog(base, log, byLog[log], includeResumable)
 					switch {
 					case errors.Is(err, engine.ErrLocked):
-						running += len(byLog[log])
-						fmt.Fprintf(warn, "warning: %s is running; its runs are left\n", strings.Join(byLog[log][0].path, " "))
+						inUse += len(byLog[log])
+						fmt.Fprintf(warn, "warning: %s is in use, by a run or another clean; its runs are left\n", strings.Join(byLog[log][0].path, " "))
 						continue
 					case err != nil:
-						return err
+						// One directory that can't be cleaned doesn't stop the others.
+						failed += len(byLog[log])
+						fmt.Fprintf(warn, "warning: %v; its runs are left\n", err)
+						continue
 					}
 					removed = append(removed, gone...)
 					resumable += kept
@@ -119,8 +124,12 @@ run is in progress; start it again.`,
 			if resumable > 0 {
 				fmt.Fprintf(out, "kept %s that --resume can continue; --include-resumable removes them too\n", plural(resumable, "run"))
 			}
-			if running > 0 {
-				fmt.Fprintf(out, "left %s of actions that are running\n", plural(running, "run"))
+			if inUse > 0 {
+				fmt.Fprintf(out, "left %s of actions in use\n", plural(inUse, "run"))
+			}
+			if failed > 0 {
+				fmt.Fprintf(out, "left %s that couldn't be removed\n", plural(failed, "run"))
+				return withCode(ExitFailed, fmt.Errorf("couldn't remove %s; see the warnings", plural(failed, "run")))
 			}
 			return nil
 		},
@@ -171,15 +180,24 @@ func plural(n int, word string) string {
 // it is never seen half written. Under the lock the log is read again: the
 // runs it says --resume can continue now are kept unless includeResumable.
 // A directory left with no runs is removed, and its parents up to the
-// action's, if they are empty.
+// action's, if they are empty; so is one whose log another clean removed
+// after this one listed it.
 func cleanLog(base, path string, runs []*runInfo, includeResumable bool) (removed []*runInfo, resumable int, err error) {
 	dir := filepath.Dir(path)
 	statePath := filepath.Join(dir, "state.json")
 	lock, err := engine.LockState(statePath)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, fmt.Errorf("clean %s: %w", homeRelative(dir), err)
 	}
 	defer lock.Close()
+	// With the lock held nothing else writes here: a new log a clean was
+	// writing when it was killed is only taking space.
+	removeTemps(dir, "audit.jsonl.tmp")
+	action := filepath.Join(append([]string{base}, runs[0].path...)...)
+	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
+		sweep(dir, action) // another clean was here first
+		return nil, 0, nil
+	}
 	current := stateRunID(dir)
 	now, err := readAudit(auditLog{path: path, action: runs[0].path}, runQuery{}, current, io.Discard)
 	if err != nil {
@@ -210,29 +228,40 @@ func cleanLog(base, path string, runs []*runInfo, includeResumable bool) (remove
 			return removed, resumable, err
 		}
 	}
-	if left {
-		return removed, resumable, nil
+	if !left {
+		sweep(dir, action)
 	}
-	if _, err := os.Stat(statePath); err == nil {
-		return removed, resumable, nil // the state of a run with no audit lines
-	}
-	// Nothing is left but the lock and temporary files a crashed run left.
-	// The lock file goes last: a run that opens it afterwards makes a new
-	// one and holds that, and the directory then isn't empty to remove.
-	entries, _ := os.ReadDir(dir)
-	for _, e := range entries {
-		if strings.HasPrefix(e.Name(), "state.json.tmp") || strings.HasPrefix(e.Name(), "audit.jsonl.tmp") {
-			os.Remove(filepath.Join(dir, e.Name()))
+	return removed, resumable, nil
+}
+
+// sweep removes the run directory dir, whose lock the caller holds, when it
+// has no audit log and no state left, and then its parents up to the action
+// directory, when they are empty. The lock file goes last: a run that opens
+// it afterwards makes a new one and holds that, and the directory then
+// isn't empty to remove.
+func sweep(dir, action string) {
+	for _, name := range []string{"audit.jsonl", "state.json"} {
+		if _, err := os.Lstat(filepath.Join(dir, name)); !errors.Is(err, fs.ErrNotExist) {
+			return
 		}
 	}
-	os.Remove(statePath + ".lock")
-	action := filepath.Join(append([]string{base}, runs[0].path...)...)
+	removeTemps(dir, "state.json.tmp") // left by a run that crashed
+	os.Remove(filepath.Join(dir, "state.json.lock"))
 	for d := dir; d != action && strings.HasPrefix(d, action); d = filepath.Dir(d) {
 		if os.Remove(d) != nil {
 			break // not empty
 		}
 	}
-	return removed, resumable, nil
+}
+
+// removeTemps removes the files in dir whose names start with prefix.
+func removeTemps(dir, prefix string) {
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), prefix) {
+			os.Remove(filepath.Join(dir, e.Name()))
+		}
+	}
 }
 
 // rewriteAudit replaces the audit log at path with one without the lines of
@@ -280,6 +309,11 @@ func rewriteAudit(path string, drop map[string]bool) (left bool, err error) {
 		return false, os.Remove(path)
 	}
 	if err := w.Flush(); err != nil {
+		return false, err
+	}
+	// The log stays its owner's and group's, so the runs that write it can
+	// go on doing so whoever cleans it.
+	if err := keepOwner(tmp, info); err != nil {
 		return false, err
 	}
 	if err := tmp.Chmod(info.Mode().Perm()); err != nil {
