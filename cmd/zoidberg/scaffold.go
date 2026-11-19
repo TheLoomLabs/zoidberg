@@ -166,7 +166,10 @@ func initProject(dir string, p project) error {
 	if err := root.Execute(); err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dir, "DOCS.md"), doc.Bytes(), 0o644)
+	if err := os.WriteFile(filepath.Join(dir, "DOCS.md"), doc.Bytes(), 0o644); err != nil {
+		return err
+	}
+	return writeRelease(dir, p.Tool)
 }
 
 // newAction adds a stub action to the project in dir and rewrites its

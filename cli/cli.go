@@ -108,6 +108,8 @@
 // resumes it. Both take --output json. `<tool> runs clean` removes old runs
 // by age or by count, keeping the ones --resume can continue.
 //
+// `<tool> --version` prints [Version], which a release build sets.
+//
 // `<tool> docs` prints Markdown documentation for the whole tool: every
 // action's command line, parameters and steps. `<tool> docs --check FILE`
 // fails when FILE differs from it, so a test can keep committed docs current.
@@ -123,6 +125,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -217,12 +220,34 @@ type Param struct {
 // Values maps each declared parameter name to its value.
 type Values map[string]string
 
+// Version is what a tool's --version prints. A release build sets it, as
+// the release setup zoidberg init writes does, with
+//
+//	-ldflags "-X github.com/TheLoomLabs/zoidberg/cli.Version=v1.2.0"
+//
+// Left empty, --version prints the version Go recorded in the build: the
+// one go install was given, or one made up from the commit. A tool built
+// with neither has no --version.
+var Version string
+
+// toolVersion is the version --version prints, or "" for none.
+func toolVersion() string {
+	if Version != "" {
+		return Version
+	}
+	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "(devel)" {
+		return info.Main.Version
+	}
+	return ""
+}
+
 // New returns the root command for tool. It panics on an empty, duplicate
 // or reserved name, since those are programming errors in the registration.
 func New(tool string, systems ...System) *cobra.Command {
 	root := &cobra.Command{
 		Use:          tool,
 		SilenceUsage: true,
+		Version:      toolVersion(),
 	}
 	stateDir := root.PersistentFlags().String("state-dir", "",
 		"directory for run state and audit logs (default $XDG_STATE_HOME/"+tool+")")

@@ -265,3 +265,25 @@ func TestBadRegistrationPanics(t *testing.T) {
 		})
 	}
 }
+
+// A release build's Version is what --version prints, and an action can
+// still have a parameter named version.
+func TestToolVersion(t *testing.T) {
+	old := Version
+	t.Cleanup(func() { Version = old })
+	Version = "v1.2.0"
+	dir := t.TempDir()
+	systems := []System{{Name: "s", Resources: []Resource{{Name: "r", Actions: []Action{{
+		Name:   "deploy",
+		Params: []Param{{Name: "version", Required: true}},
+		Build:  func(Values) ([]engine.Step, error) { return []engine.Step{&fakeStep{name: "one"}}, nil },
+	}}}}}}
+	out, _, err := execute(t.Context(), dir, systems, strings.NewReader(""), "--version")
+	if err != nil || out != "tool version v1.2.0\n" {
+		t.Errorf("--version: %q, %v", out, err)
+	}
+	out, _, err = execute(t.Context(), dir, systems, strings.NewReader(""), "s", "r", "deploy", "--version", "1.4.0")
+	if err != nil || !strings.Contains(out, "version=1.4.0") {
+		t.Errorf("deploy --version 1.4.0: %v\n%s", err, out)
+	}
+}

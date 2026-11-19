@@ -90,3 +90,63 @@ func TestEndToEnd(t *testing.T) {
 		t.Errorf("go fmt changed: %s", out)
 	}
 }
+
+// TestReleaseBuild checks a new project's release setup with GoReleaser:
+// goreleaser check passes, and a build of a tagged commit, made the way the
+// release makes it, prints the tag as its --version. It needs goreleaser on
+// PATH and skips without it, unless ZOIDBERG_TEST_GORELEASER is set, as CI
+// sets it.
+func TestReleaseBuild(t *testing.T) {
+	goreleaser, err := exec.LookPath("goreleaser")
+	if err != nil {
+		if os.Getenv("ZOIDBERG_TEST_GORELEASER") != "" {
+			t.Fatal(err)
+		}
+		t.Skip("goreleaser isn't on PATH")
+	}
+	repo, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(t.TempDir())
+	if err := initProject("ops", project{Tool: "ops", Module: "example.com/ops", Replace: repo}); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir("ops")
+	run := func(name string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command(name, args...)
+		// A throwaway repository: no settings of the user's, such as signing.
+		// Go would also stamp a clean tagged commit's version into the build,
+		// which --version falls back to: -buildvcs=false leaves the config's
+		// ldflags as the only source.
+		cmd.Env = append(os.Environ(), "GOFLAGS=-mod=mod -buildvcs=false", "GOPROXY=off", "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1",
+			"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.com", "GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@example.com")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s %s: %v\n%s", name, strings.Join(args, " "), err, out)
+		}
+		return string(out)
+	}
+	run("go", "mod", "tidy")
+	run("git", "init", "-q")
+	// GoReleaser finds the GitHub repository to release to from the remote;
+	// nothing is fetched or pushed.
+	run("git", "remote", "add", "origin", "https://github.com/example/ops.git")
+	run("git", "add", "-A")
+	run("git", "commit", "-q", "-m", "ops")
+	run("git", "tag", "v1.2.3")
+	run(goreleaser, "check")
+	run(goreleaser, "build", "--clean", "--single-target")
+	bins, _ := filepath.Glob("dist/*/ops")
+	if len(bins) != 1 {
+		t.Fatalf("built %v", bins)
+	}
+	if out := run(bins[0], "--version"); out != "ops version v1.2.3\n" {
+		t.Errorf("--version: %q", out)
+	}
+	// The build left the repository clean: dist/ is ignored.
+	if out := run("git", "status", "--porcelain"); out != "" {
+		t.Errorf("git status after the build:\n%s", out)
+	}
+}
