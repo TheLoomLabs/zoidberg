@@ -49,9 +49,10 @@ func (s *absentStep) Describe(context.Context, *engine.Env) (string, error) {
 // would change; and a change of mode.
 //
 // Content is shown only when it can't be a secret the file keeps from other
-// users: a file whose mode lets only some users read it, such as one made
-// with WithMode(0o600) or a new one under a umask such as 027, shows sizes,
-// not content.
+// users: when the file, before and after, lets everyone read it. A file
+// whose mode lets only some users read it, such as one made with
+// WithMode(0o600), a new one under a umask such as 027, or a 0600 file
+// about to be made 0644, shows that it changes, not its content.
 func (s *FileStep) Describe(context.Context, *engine.Env) (string, error) {
 	path, err := resolve(s.path)
 	if err != nil {
@@ -96,6 +97,9 @@ func (s *FileStep) Describe(context.Context, *engine.Env) (string, error) {
 	switch {
 	case mode == 0:
 		out = append(out, "content not shown: the new file's mode isn't known; WithMode sets it")
+	case exists && have&0o004 == 0:
+		// The old content is shown too, as removed lines.
+		out = append(out, fmt.Sprintf("content not shown: mode %04o doesn't let everyone read it", have))
 	case mode&0o004 == 0:
 		out = append(out, fmt.Sprintf("content not shown: mode %04o doesn't let everyone read it", mode))
 	case !isText(old) || !isText(s.content):

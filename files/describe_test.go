@@ -81,6 +81,8 @@ func TestDescribeFile(t *testing.T) {
 			"change " + secret + "\ncontent not shown: mode 0600 doesn't let everyone read it"},
 		{"made secret", File("motd", motd, "PASSWORD=new-hunter3\n").WithMode(0o600),
 			"change " + motd + "\nmode 0644 -> 0600\ncontent not shown: mode 0600 doesn't let everyone read it"},
+		{"secret made readable", File("env", secret, "DB_HOST=db1\n").WithMode(0o644),
+			"change " + secret + "\nmode 0600 -> 0644\ncontent not shown: mode 0600 doesn't let everyone read it"},
 		{"mode only", File("motd", motd, "one\ntwo\nthree\n").WithMode(0o640),
 			"mode 0644 -> 0640"},
 		{"binary", File("bin", bin, "a\x00c"),
@@ -97,20 +99,29 @@ func TestDescribeFile(t *testing.T) {
 }
 
 // A secret-bearing file's content appears nowhere in a dry run, as text or
-// as JSON.
+// as JSON: not when it is written, and not when it is about to be replaced
+// by a file everyone can read.
 func TestDryRunHidesSecretContent(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "env")
-	step := File("app-env", path, "DB_PASSWORD=s3cret-value\n").WithMode(0o600)
-	var out bytes.Buffer
-	var events []engine.Event
-	for _, env := range []*engine.Env{{Out: &out, DryRun: true}, {DryRun: true, Events: func(e engine.Event) { events = append(events, e) }}} {
-		if err := (&engine.Runner{Steps: []engine.Step{step}}).Run(t.Context(), env); err != nil {
-			t.Fatal(err)
-		}
+	dir := t.TempDir()
+	old := filepath.Join(dir, "old-env")
+	if err := os.WriteFile(old, []byte("DB_HOST=db1\nDB_PASSWORD=s3cret-old\n"), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	all := out.String() + fmt.Sprint(events)
-	if strings.Contains(all, "s3cret") || !strings.Contains(out.String(), "content not shown: mode 0600") {
-		t.Errorf("dry run:\n%s\nevents: %+v", out.String(), events)
+	for _, step := range []engine.Step{
+		File("app-env", filepath.Join(dir, "env"), "DB_PASSWORD=s3cret-value\n").WithMode(0o600),
+		File("old-env", old, "DB_HOST=db1\n").WithMode(0o644),
+	} {
+		var out bytes.Buffer
+		var events []engine.Event
+		for _, env := range []*engine.Env{{Out: &out, DryRun: true}, {DryRun: true, Events: func(e engine.Event) { events = append(events, e) }}} {
+			if err := (&engine.Runner{Steps: []engine.Step{step}}).Run(t.Context(), env); err != nil {
+				t.Fatal(err)
+			}
+		}
+		all := out.String() + fmt.Sprint(events)
+		if strings.Contains(all, "s3cret") || !strings.Contains(out.String(), "content not shown: mode 0600") {
+			t.Errorf("%s dry run:\n%s\nevents: %+v", step.Name(), out.String(), events)
+		}
 	}
 }
 
