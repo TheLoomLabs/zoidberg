@@ -279,19 +279,22 @@ The project has:
 - `todo.go`, the failing stand-in step;
 - `DOCS.md` and a test that fails when it no longer matches the code. After adding or
   changing actions, regenerate it with `go run . docs > DOCS.md`.
-- a release setup like zoidberg's own. `.goreleaser.yaml` builds the tool for Linux and
-  macOS, amd64 and arm64, with `checksums.txt`, and makes its `--version` print the tag.
+- GitHub Actions workflows and a release setup like zoidberg's own.
   `.github/workflows/ci.yml` runs `go vet` and the tests on every push to `main` and every
-  pull request, and for a pushed tag such as `v1.0.0` publishes a GitHub release with
-  GoReleaser. It pins its actions and GoReleaser as zoidberg's own workflows do, and needs no
-  secret beyond the default `GITHUB_TOKEN`. If you ship the tool another way, delete both files.
+  pull request. `.github/workflows/release.yml` tests a pushed tag such as `v1.0.0` and
+  publishes a GitHub release with GoReleaser: `.goreleaser.yaml` builds the tool for Linux
+  and macOS, amd64 and arm64, with `checksums.txt`, and makes its `--version` print the tag.
+  They pin their actions and GoReleaser as zoidberg's own workflows do, and need no secret
+  beyond the default `GITHUB_TOKEN`. If you ship the tool another way, delete
+  `release.yml` and `.goreleaser.yaml`.
 
 To release, push a tag: `git tag v1.0.0 && git push origin v1.0.0`. A project made before
-`init` wrote the release setup gets it with `zoidberg release-setup`, which replaces no file:
+`init` wrote the release setup gets it with `zoidberg release-setup`, which leaves the
+project's own CI alone and replaces no file:
 
 ```console
 $ zoidberg release-setup
-created .goreleaser.yaml and .github/workflows/ci.yml
+created .goreleaser.yaml and .github/workflows/release.yml
 next: commit them, then release with: git tag v1.0.0 && git push origin v1.0.0
 ```
 

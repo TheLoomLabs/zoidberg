@@ -18,16 +18,19 @@ func TestInitWritesRelease(t *testing.T) {
 		!strings.Contains(cfg, "-X github.com/TheLoomLabs/zoidberg/cli.Version={{ if .IsSnapshot }}") {
 		t.Errorf(".goreleaser.yaml:\n%s", cfg)
 	}
-	if wf := read(t, dir, ".github/workflows/ci.yml"); !strings.Contains(wf, "args: release --clean") || !strings.Contains(wf, "GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}") {
+	if wf := read(t, dir, ".github/workflows/ci.yml"); !strings.Contains(wf, "args: check") || strings.Contains(wf, "release --clean") {
 		t.Errorf("ci.yml:\n%s", wf)
+	}
+	if wf := read(t, dir, ".github/workflows/release.yml"); !strings.Contains(wf, "args: release --clean") || !strings.Contains(wf, "GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}") {
+		t.Errorf("release.yml:\n%s", wf)
 	}
 	if ig := read(t, dir, ".gitignore"); ig != "/dist/\n" {
 		t.Errorf(".gitignore: %q", ig)
 	}
 }
 
-// release-setup adds the release files to a project that has none, adds
-// /dist/ to its .gitignore once, and replaces nothing.
+// release-setup adds the release files to a project that has none, leaves
+// its own CI alone, adds /dist/ to its .gitignore once, and replaces nothing.
 func TestReleaseSetup(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "ops")
 	if err := initProject(dir, project{Tool: "ops", Module: "example.com/ops"}); err != nil {
@@ -42,6 +45,13 @@ func TestReleaseSetup(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("*.out"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	// The project's own CI.
+	if err := os.MkdirAll(filepath.Join(dir, ".github/workflows"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".github/workflows/ci.yml"), []byte("ours\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	t.Chdir(dir)
 	zoidberg := func(args ...string) (string, error) {
 		var out strings.Builder
@@ -53,7 +63,7 @@ func TestReleaseSetup(t *testing.T) {
 		return out.String(), err
 	}
 	out, err := zoidberg("release-setup")
-	if err != nil || !strings.Contains(out, "created .goreleaser.yaml and .github/workflows/ci.yml\n") {
+	if err != nil || !strings.Contains(out, "created .goreleaser.yaml and .github/workflows/release.yml\n") {
 		t.Fatalf("release-setup: %v\n%s", err, out)
 	}
 	if cfg := read(t, dir, ".goreleaser.yaml"); !strings.Contains(cfg, "binary: ops\n") {
@@ -62,11 +72,14 @@ func TestReleaseSetup(t *testing.T) {
 	if ig := read(t, dir, ".gitignore"); ig != "*.out\n/dist/\n" {
 		t.Errorf(".gitignore: %q", ig)
 	}
+	if ci := read(t, dir, ".github/workflows/ci.yml"); ci != "ours\n" {
+		t.Errorf("the project's CI changed: %q", ci)
+	}
 	// Again: it refuses, and changes nothing.
 	if err := os.WriteFile(".goreleaser.yaml", []byte("mine\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := zoidberg("release-setup"); err == nil || !strings.Contains(out, "Error: .github/workflows/ci.yml and .goreleaser.yaml already exist; remove them first") {
+	if out, err := zoidberg("release-setup"); err == nil || !strings.Contains(out, "Error: .github/workflows/release.yml and .goreleaser.yaml already exist; remove them first") {
 		t.Errorf("second release-setup: %v\n%s", err, out)
 	}
 	if cfg := read(t, dir, ".goreleaser.yaml"); cfg != "mine\n" {
@@ -111,7 +124,7 @@ func TestReleasePinsMatchOurs(t *testing.T) {
 	if err := initProject(dir, project{Tool: "ops", Module: "example.com/ops"}); err != nil {
 		t.Fatal(err)
 	}
-	for name := range releaseFiles {
+	for _, name := range []string{".goreleaser.yaml", ciFile, ".github/workflows/release.yml"} {
 		text := read(t, dir, name)
 		for _, m := range uses.FindAllStringSubmatch(text, -1) {
 			if !slices.Contains(ours[m[1]], m[2]+" "+m[3]) {

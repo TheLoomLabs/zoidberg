@@ -7,8 +7,9 @@
 //
 // Each action gets its own file with a stub that fails until its steps are
 // written. registry.go, which lists them, is generated; main.go is yours.
-// init also writes a release setup: a GoReleaser config and a GitHub
-// Actions workflow that tests every push and releases a pushed tag.
+// init also writes GitHub Actions workflows that test every push and release
+// a pushed tag with GoReleaser; release-setup adds the release part to an
+// existing project.
 package main
 
 import (
@@ -74,12 +75,12 @@ func command() *cobra.Command {
 
 	releaseCmd := &cobra.Command{
 		Use:   "release-setup",
-		Short: "Add a GoReleaser config and a GitHub Actions workflow to the tool in the current directory",
+		Short: "Add a GoReleaser config and a release workflow to the tool in the current directory",
 		Long: `Add the release setup zoidberg init writes to the tool in the current
 directory: .goreleaser.yaml, which builds the tool for Linux and macOS with
---version showing the tag, and .github/workflows/ci.yml, which tests every
-push and releases a pushed tag such as v1.2.0. It adds /dist/ to .gitignore,
-and replaces no file.`,
+--version showing the tag, and .github/workflows/release.yml, which tests a
+pushed tag such as v1.2.0 and releases it. It adds /dist/ to .gitignore,
+leaves the project's own CI alone, and replaces no file.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			tool, err := projectTool(".")
@@ -89,7 +90,7 @@ and replaces no file.`,
 			if err := writeRelease(".", tool); err != nil {
 				return err
 			}
-			fmt.Fprintln(cmd.OutOrStdout(), "created .goreleaser.yaml and .github/workflows/ci.yml\nnext: commit them, then release with: git tag v1.0.0 && git push origin v1.0.0")
+			fmt.Fprintln(cmd.OutOrStdout(), "created .goreleaser.yaml and .github/workflows/release.yml\nnext: commit them, then release with: git tag v1.0.0 && git push origin v1.0.0")
 			return nil
 		},
 	}

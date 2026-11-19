@@ -169,6 +169,9 @@ func initProject(dir string, p project) error {
 	if err := os.WriteFile(filepath.Join(dir, "DOCS.md"), doc.Bytes(), 0o644); err != nil {
 		return err
 	}
+	if err := writeCI(dir); err != nil {
+		return err
+	}
 	return writeRelease(dir, p.Tool)
 }
 

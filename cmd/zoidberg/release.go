@@ -13,12 +13,23 @@ import (
 )
 
 // releaseFiles are the files of a project's release setup: a GoReleaser
-// config and a GitHub Actions workflow that tests every push and releases a
-// tag. Their action and GoReleaser versions are zoidberg's own, which a test
-// keeps the same.
+// config and a GitHub Actions workflow that releases a pushed tag. init also
+// writes ciFile, a workflow that tests every push; release-setup leaves a
+// project's own CI alone. Their action and GoReleaser versions are
+// zoidberg's own, which a test keeps the same.
 var releaseFiles = map[string]*template.Template{
-	".goreleaser.yaml":         goreleaserTmpl,
-	".github/workflows/ci.yml": workflowTmpl,
+	".goreleaser.yaml":              goreleaserTmpl,
+	".github/workflows/release.yml": releaseTmpl,
+}
+
+const ciFile = ".github/workflows/ci.yml"
+
+// writeCI writes the workflow that tests every push into the project in dir.
+func writeCI(dir string) error {
+	if err := os.MkdirAll(filepath.Join(dir, ".github", "workflows"), 0o755); err != nil {
+		return err
+	}
+	return render(filepath.Join(dir, ciFile), ciTmpl, nil)
 }
 
 // writeRelease writes the release setup for tool into the project in dir.
@@ -97,13 +108,13 @@ func projectTool(dir string) (string, error) {
 // stay as they are.
 
 var goreleaserTmpl = template.Must(template.New(".goreleaser.yaml").Delims("[[", "]]").Parse(`# Builds [[.Tool]] for Linux and macOS when a tag such as v1.2.0 is pushed:
-# the release job in .github/workflows/ci.yml runs it, and it publishes the
-# archives and checksums.txt as a GitHub release. To try it without
-# publishing (it writes dist/):
+# .github/workflows/release.yml runs it, and it publishes the archives and
+# checksums.txt as a GitHub release. To try it without publishing (it writes
+# dist/):
 #
 #	go run github.com/goreleaser/goreleaser/v2@v2.20.2 release --snapshot --clean
 #
-# If you ship [[.Tool]] another way, delete this file and that release job.
+# If you ship [[.Tool]] another way, delete this file and release.yml.
 version: 2
 
 builds:
@@ -132,18 +143,13 @@ changelog:
   sort: asc
 `))
 
-var workflowTmpl = template.Must(template.New("ci.yml").Delims("[[", "]]").Parse(`# Tests every push to main and every pull request. A pushed tag such as
-# v1.2.0 is tested too, and then released with GoReleaser (.goreleaser.yaml):
-#
-#	git tag v1.2.0 && git push origin v1.2.0
-#
-# If you ship [[.Tool]] another way, delete the release job and .goreleaser.yaml.
+var ciTmpl = template.Must(template.New("ci.yml").Parse(`# Tests every push to main and every pull request. Releases are in
+# release.yml.
 name: CI
 
 on:
   push:
     branches: [main]
-    tags: ['v*']
   pull_request:
 
 permissions:
@@ -168,14 +174,28 @@ jobs:
           distribution: goreleaser
           version: v2.20.2
           args: check
+`))
 
+var releaseTmpl = template.Must(template.New("release.yml").Delims("[[", "]]").Parse(`# Releases [[.Tool]] when a tag such as v1.2.0 is pushed:
+#
+#	git tag v1.2.0 && git push origin v1.2.0
+#
+# It tests the tagged commit, then GoReleaser (.goreleaser.yaml) builds it
+# and publishes a GitHub release. If you ship [[.Tool]] another way, delete
+# this file and .goreleaser.yaml.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write # to publish the release
+
+jobs:
   release:
-    needs: test
-    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    permissions:
-      contents: write # to publish the release
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -184,6 +204,8 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
+      - run: go vet ./...
+      - run: go test -race ./...
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           distribution: goreleaser
