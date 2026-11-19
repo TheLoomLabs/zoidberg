@@ -100,6 +100,20 @@ func (l *limited) Apply(ctx context.Context, env *Env) error {
 	return l.bounded(ctx, func(ctx context.Context) error { return l.Step.Apply(ctx, env) })
 }
 
+// Describe is the step's own description, with the timeout, so a step keeps
+// it when given limits. A step that isn't a Describer describes nothing.
+func (l *limited) Describe(ctx context.Context, env *Env) (text string, err error) {
+	d, ok := l.Step.(Describer)
+	if !ok {
+		return "", nil
+	}
+	err = l.bounded(ctx, func(ctx context.Context) error {
+		text, err = d.Describe(ctx, env)
+		return err
+	})
+	return text, err
+}
+
 // bounded runs call with the timeout, and turns the error of a call that
 // ran out of time into a *TimeoutError.
 func (l *limited) bounded(ctx context.Context, call func(context.Context) error) error {

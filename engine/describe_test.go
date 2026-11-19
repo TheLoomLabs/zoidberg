@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 // describedStep is a step whose Describe returns text, or err.
@@ -121,5 +122,42 @@ func TestWouldChange(t *testing.T) {
 		if env.WouldChange != c.want {
 			t.Errorf("%s: WouldChange = %d, want %d", c.name, env.WouldChange, c.want)
 		}
+	}
+}
+
+// A step given Limits keeps its description, and its Describe gets the
+// timeout.
+func TestLimitedDescribes(t *testing.T) {
+	slow := &slowDescriber{fakeStep: fakeStep{name: "slow"}}
+	steps := []Step{
+		Limit(&describedStep{fakeStep: fakeStep{name: "motd"}, text: "change /etc/motd"}, Limits{Timeout: time.Minute, Attempts: 3}),
+		Limit(&fakeStep{name: "plain"}, Limits{Timeout: time.Minute}),
+		Limit(slow, Limits{Timeout: time.Millisecond}),
+	}
+	var out bytes.Buffer
+	if err := (&Runner{Steps: steps}).Run(t.Context(), &Env{Out: &out, DryRun: true}); err != nil {
+		t.Fatal(err)
+	}
+	want := `would-apply motd
+    change /etc/motd
+would-apply plain
+would-apply slow
+    can't say what would change: timed out after 1ms
+`
+	if out.String() != want {
+		t.Errorf("dry run:\n%s\nwant:\n%s", out.String(), want)
+	}
+}
+
+// slowDescriber's Describe waits for its context to end, or says it
+// had no timeout.
+type slowDescriber struct{ fakeStep }
+
+func (s *slowDescriber) Describe(ctx context.Context, _ *Env) (string, error) {
+	select {
+	case <-ctx.Done():
+		return "", ctx.Err()
+	case <-time.After(10 * time.Second):
+		return "no timeout", nil
 	}
 }
