@@ -14,8 +14,12 @@ The idea comes from Maximos Nikiforakis's post
 - **Check before apply.** Every step has a `Check` and an `Apply`. A step whose check says
   it's already done is skipped, so re-running a process is safe.
 - **`--dry-run` (or `--explain`).** Runs each step's check only and prints what would run or
-  be skipped. It never applies a step and writes no state or audit log. Note that the
-  check commands themselves do run, so keep them read-only.
+  be skipped, and what each step that can say so would change: a diff of a file, a directory
+  to create, the SQL a role or grant would run. A file's content is shown only when everyone
+  can read the file, so a credential never appears. It never applies a step and writes no
+  state or audit log. Note that the check commands themselves do run, so keep them
+  read-only. With `--exit-code` it exits 5 when anything would change, so cron or CI can
+  tell when a system has drifted from what the process leaves.
 - **`--resume`.** Progress is saved to a state file after every step. After a failure,
   `--resume` skips the steps the failed run completed and carries on from the step that
   failed. Without `--resume`, a run starts fresh and checks every step again. If the action's
@@ -118,12 +122,16 @@ $ go run ./examples/demo notes config show
 dir=/tmp/zoidberg-demo
 ```
 
-Preview the run. Nothing is changed:
+Preview the run. It shows what each step would change, and changes nothing:
 
 ```console
 $ go run ./examples/demo notes site publish --dry-run
 would-apply create-dir
+    create directory /tmp/zoidberg-demo
 would-apply write-page
+    create /tmp/zoidberg-demo/index.html (1 line)
+    @@ -0,0 +1,1 @@
+    +<h1>notes</h1>
 would-apply publish
 ```
 
@@ -168,7 +176,9 @@ $ go run ./examples/demo notes site unpublish
 asking      confirm
     would-ask   tell-readers
     would-apply unpublish
+        remove file /tmp/zoidberg-demo/PUBLISHED (0 bytes)
     would-apply delete-dir
+        remove directory /tmp/zoidberg-demo and the 2 entries in it
 Proceed? Type yes to go on; anything else stops the run: yes
 confirmed   confirm
 asking      tell-readers
@@ -702,6 +712,7 @@ that work:
   | 2 | A wrong command line: an unknown flag or command, a missing parameter, `--resume` with nothing to resume or with steps that changed. |
   | 3 | A manual step or gate needed a person, and the run couldn't ask. |
   | 4 | Another run of the same action is in progress. |
+  | 5 | A dry run with `--exit-code` found a step that would change something. A gate or manual step that would ask doesn't count. |
   | 129 | SIGHUP stopped the run, as when an ssh session drops. `--resume` continues it. |
   | 130 | SIGINT (Ctrl-C) stopped the run. `--resume` continues it. |
   | 143 | SIGTERM stopped the run. `--resume` continues it. |
@@ -734,8 +745,8 @@ that work:
   | `start` | `run_id`, `process` (the steps' fingerprint), `dry_run`, `resume`, `params`, `target` | The run began. |
   | `step-start` | `step` | A step is about to be checked. Steps a resumed run skips have none. |
   | `ask` | `step`, `kind` (`manual` or `gate`), `text` | A step needs the operator's answer: before the question, or when the run can't ask. `text` is the instruction or summary; for a gate without a summary, the plan of the steps up to the next gate, when the run can ask. |
-  | `step` | `step`, `result`, `error`, `text`, `attempt`, `wait` | A step's result, the same words the text output uses. `error` when it failed; `text` for a dry run's `would-ask`. A step with [retries](docs/writing-processes.md#timeouts-and-retries) has `attempt`, and a `retrying` result with `error` and `wait` for each attempt that failed but the last. |
-  | `end` | `result`, `exit_code`, `error` | Always the last line, unless the command line couldn't be parsed. `result` is `ok`, `failed`, `usage`, `needs-person`, `locked`, `hangup`, `interrupted` or `terminated`, matching the exit code. |
+  | `step` | `step`, `result`, `error`, `text`, `changes`, `attempt`, `wait` | A step's result, the same words the text output uses. `error` when it failed; `text` for a dry run's `would-ask`; `changes`, what a dry run's `would-apply` would change, when the step says.  A step with [retries](docs/writing-processes.md#timeouts-and-retries) has `attempt`, and a `retrying` result with `error` and `wait` for each attempt that failed but the last. |
+  | `end` | `result`, `exit_code`, `error` | Always the last line, unless the command line couldn't be parsed. `result` is `ok`, `failed`, `usage`, `needs-person`, `locked`, `would-change`, `hangup`, `interrupted` or `terminated`, matching the exit code. `would-change` has no `error`. |
 
   Fields with no value are left out. `v` changes only when a change could break a reader: a
   field removed, renamed or given a new meaning. New fields and events don't change it.
@@ -796,6 +807,7 @@ $ ./pgops postgres role create --name app --dry-run
 with dsn=env:LOCAL_DSN name=app
 on target local
 would-apply create-role
+    run: CREATE ROLE "app" NOLOGIN
 $ ./pgops postgres role create --name app
 with dsn=env:LOCAL_DSN name=app
 on target local

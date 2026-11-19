@@ -198,6 +198,7 @@ checks:
 $ go run ./examples/guide site release deploy --version 1.4.0 --dry-run
 with notice=5 version=1.4.0
 would-apply releases-dir
+    create directory /tmp/zoidberg-guide/releases
 would-apply build
 failed      upload
 Error: step "upload": check: env:GUIDE_UPLOAD_TOKEN: the variable is not set
@@ -696,6 +697,7 @@ $ go run ./examples/guide site release deploy --version 1.4.0 --dry-run
 with notice=0 version=1.4.0
 on target staging
 would-apply releases-dir
+    create directory /tmp/zoidberg-guide/releases
 would-apply build
 would-apply upload
 would-ask   go-live
@@ -708,6 +710,7 @@ on target prod
 would-ask   target prod
     Run against target prod: notice=30
 would-apply releases-dir
+    create directory /tmp/zoidberg-guide/releases
 would-apply build
 would-apply upload
 would-ask   go-live
@@ -767,14 +770,25 @@ steps := []engine.Step{
   credentials. The content is never in a file readable by more users than the final one. Through a symbolic link, it
   replaces the file the link points to and keeps the link. Put a `files.Dir` step before it.
 - `files.Absent` makes sure nothing is at a path, removing a file or a whole directory.
+- In a dry run, and in a gate's plan, each says what it would change: the directory to
+  create, what would be removed, or for a file a diff of its content and a change of mode.
+  A file's content is shown only when the file lets everyone read it before and after, so a
+  file with mode 0600, or one about to be made 0644 from 0600, shows only that it changes.
 - `sqlexec.Role("readers-role", db, "readers")` makes sure a group role (one that can't log in)
   exists, and `sqlexec.Grant("grant-readers", db, "readers", user)` that a role is a member of
-  another. They are ordinary `sqlexec.Step`s, built as the [SQL](#sql) section shows.
+  another. They are ordinary `sqlexec.Step`s, built as the [SQL](#sql) section shows, and a
+  dry run shows the statement each would run. A `sqlexec.Step` of your own shows its `Change`,
+  if you set one; it is shown as it is, so never put a secret in it.
 
 They use Go's `os` package rather than commands, so they need no shell and no quoting. Their
 checks only read, and they are ordinary steps: they take parameters' values like any other,
 and [timeouts and retries](#timeouts-and-retries). A step that needs more, such as a file built
-from an earlier step's output, implements `engine.Step` itself, as `buildStep` does.
+from an earlier step's output, implements `engine.Step` itself, as `buildStep` does. Such a
+step can also implement `engine.Describer`: `Describe(ctx, env) (string, error)` returns what
+its `Apply` would change, one line each, and the dry run shows it under the step. Like
+`Check`, it must only read, and it must not show content that may be secret: say that it
+changes instead. The postgres example's `createUser` describes the user it would create and
+says the password isn't shown.
 
 ## The executors
 
@@ -1080,6 +1094,65 @@ exit 3
   The [README](../README.md#automation) lists every event and field.
 - A run started with `nohup`, or in the background of a script, keeps the signals it was
   started with ignored, so it isn't stopped when the session ends.
+
+### Checking for drift
+
+Someone edits a server by hand, a file is deleted, a role is dropped: the system no longer
+is what the process leaves. `--dry-run --exit-code` finds that without changing anything: it
+exits 0 when no step would change anything, 5 when one would, and 1 when a check fails, as
+any run does. After the 1.4.0 deploy above, nothing has drifted. The gate still would ask,
+since a gate asks on every run, but that isn't a change, and neither is a manual step that
+would ask. Then a release directory is deleted:
+
+```console
+$ ./guide site release deploy --version 1.4.0 --dry-run --exit-code; echo "exit $?"
+with notice=5 version=1.4.0
+would-skip  releases-dir
+would-skip  build
+would-skip  upload
+would-ask   go-live
+would-skip  announce
+would-skip  make-current
+exit 0
+$ rm -r "$TMPDIR/zoidberg-guide/releases/1.4.0"
+$ ./guide site release deploy --version 1.4.0 --dry-run --exit-code; echo "exit $?"
+with notice=5 version=1.4.0
+would-skip  releases-dir
+would-apply build
+would-skip  upload
+would-ask   go-live
+would-skip  announce
+unknown     make-current (step "build" has not set output "dir" yet)
+2 steps would change something
+exit 5
+```
+
+An `unknown` step counts as a change: it can't be known not to be one. A check that can't run
+is a failure, not drift:
+
+```console
+$ GUIDE_UPLOAD_TOKEN= ./guide site release deploy --version 1.4.0 --dry-run --exit-code; echo "exit $?"
+with notice=5 version=1.4.0
+would-skip  releases-dir
+would-apply build
+failed      upload
+Error: step "upload": check: env:GUIDE_UPLOAD_TOKEN: the secret is empty
+exit 1
+```
+
+A cron job or a scheduled CI job can then tell the three apart:
+
+```sh
+./guide site release deploy --version 1.4.0 --dry-run --exit-code > drift.log 2>&1
+case $? in
+0) ;;
+5) mail -s "deploy 1.4.0 drifted" ops@example.com < drift.log ;;
+*) mail -s "drift check failed" ops@example.com < drift.log ;;
+esac
+```
+
+With `--output json`, the `end` event's `result` is `would-change` and its `exit_code` 5, and
+each `would-apply` step event carries `changes`.
 
 ## Run history
 
