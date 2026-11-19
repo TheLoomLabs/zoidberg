@@ -293,7 +293,10 @@ variables, Actions) holding a fine-grained personal access token with TheLoomLab
 resource owner, access to the `TheLoomLabs/zoidberg` repository only, and one permission:
 Contents, read-only. Each workflow's first step gives git that token for zoidberg's
 repository alone and sets `GOPRIVATE`; without the secret, it stops there and says which
-secret to add. Publishing the release uses the default `GITHUB_TOKEN`, as before. If
+secret to add. A fine-grained token expires: once it has, CI fails at `go vet` with a git
+error instead, so note when to renew it. Pull requests from forks get no secrets and can't
+fetch zoidberg; Dependabot's get only Dependabot secrets, so if you use Dependabot, add the
+same secret there too. Publishing the release uses the default `GITHUB_TOKEN`, as before. If
 zoidberg becomes public, the secret isn't needed: delete the step "Access to the private
 zoidberg module" from both workflows. On your own machine, set `GOPRIVATE` as in
 [Install](#install); git fetches with your own GitHub access.
