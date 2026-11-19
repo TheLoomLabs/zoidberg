@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -184,38 +185,37 @@ func TestPrivateAccessStep(t *testing.T) {
 			return string(out), home, err
 		}
 
-		out, _, err := bash("")
+		out, _, err := bash(" \n")
 		if err == nil || !strings.Contains(out, "::error::Add the repository secret ZOIDBERG_READ_TOKEN: a fine-grained token with read-only access to the contents of TheLoomLabs/zoidberg.") {
 			t.Errorf("%s without the secret: %v\n%s", name, err, out)
 		}
 
 		const token = "tok-not-a-real-one"
-		out, home, err := bash(token)
+		// Pasted with a newline, as a secret often is: it is trimmed.
+		out, home, err := bash(token + "\n")
 		if err != nil || strings.Contains(out, token) {
 			t.Errorf("%s with the secret: %v\n%s", name, err, out)
 		}
 		if env, _ := os.ReadFile(filepath.Join(home, "github_env")); string(env) != "GOPRIVATE=github.com/TheLoomLabs/zoidberg\n" {
 			t.Errorf("%s: GITHUB_ENV got %q", name, env)
 		}
-		// git now fetches zoidberg's repository, and no other, with the token.
-		repo := t.TempDir()
+		// git now sends the token to zoidberg's repository, and to no other.
 		gitOut := func(args ...string) string {
-			cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
+			cmd := exec.Command("git", args...)
 			cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "GIT_CONFIG_NOSYSTEM=1"}
-			b, err := cmd.CombinedOutput()
-			if err != nil {
-				t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, b)
-			}
+			b, _ := cmd.Output() // no match exits 1
 			return strings.TrimSpace(string(b))
 		}
-		gitOut("init", "-q")
-		gitOut("remote", "add", "zoidberg", "https://github.com/TheLoomLabs/zoidberg")
-		gitOut("remote", "add", "other", "https://github.com/TheLoomLabs/other")
-		if got := gitOut("remote", "get-url", "zoidberg"); got != "https://x-access-token:"+token+"@github.com/TheLoomLabs/zoidberg" {
-			t.Errorf("%s: zoidberg is fetched from %s", name, got)
-		}
-		if got := gitOut("remote", "get-url", "other"); got != "https://github.com/TheLoomLabs/other" {
-			t.Errorf("%s: another repository is fetched from %s", name, got)
+		auth := "Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte("x-access-token:"+token))
+		for url, want := range map[string]string{
+			"https://github.com/TheLoomLabs/zoidberg":                                   auth,
+			"https://github.com/TheLoomLabs/zoidberg/info/refs?service=git-upload-pack": auth,
+			"https://github.com/TheLoomLabs/zoidberg-other":                             "",
+			"https://github.com/TheLoomLabs/other":                                      "",
+		} {
+			if got := gitOut("config", "--get-urlmatch", "http.extraheader", url); got != want {
+				t.Errorf("%s: git sends %q to %s, want %q", name, got, url, want)
+			}
 		}
 	}
 }

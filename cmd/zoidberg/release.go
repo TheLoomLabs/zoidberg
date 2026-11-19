@@ -162,18 +162,24 @@ changelog:
 
 // privateAccess is the step both workflows run before the go command needs
 // zoidberg.
-const privateAccess = `      # zoidberg is a private module: Go fetches it with git, using a
-      # read-only token from the repository secret [[.Secret]] for that
-      # one repository. Remove this step if zoidberg becomes public.
+const privateAccess = `      # zoidberg is a private module: Go fetches it with git, which sends a
+      # read-only token from the repository secret [[.Secret]] to that one
+      # repository. Remove this step if zoidberg becomes public.
       - name: Access to the private zoidberg module
         env:
           [[.Secret]]: ${{ secrets.[[.Secret]] }}
         run: |
-          if [ -z "$[[.Secret]]" ]; then
+          # A token pasted with a newline or spaces would break the header.
+          token=$(printf %s "$[[.Secret]]" | tr -d ' \t\r\n')
+          if [ -z "$token" ]; then
             echo "::error::Add the repository secret [[.Secret]]: a fine-grained token with read-only access to the contents of [[.Repo]]."
             exit 1
           fi
-          git config --global url."https://x-access-token:${[[.Secret]]}@[[.Zoidberg]]".insteadOf "https://[[.Zoidberg]]"
+          # http.<url> matches whole path segments: the header goes to
+          # [[.Repo]] and not to a repository whose name only starts so.
+          auth=$(printf 'x-access-token:%s' "$token" | openssl base64 -A)
+          echo "::add-mask::$auth"
+          git config --global "http.https://[[.Zoidberg]].extraheader" "Authorization: Basic $auth"
           echo "GOPRIVATE=[[.Zoidberg]]" >> "$GITHUB_ENV"
 `
 
