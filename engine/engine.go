@@ -19,7 +19,8 @@
 // while holding the state lock, so never while a run writes to it.
 //
 // Dry-run mode (Env.DryRun) calls only Check, prints whether each step would
-// run or be skipped, and writes neither the state file nor the audit log.
+// run or be skipped, and writes neither the state file nor the audit log. A
+// step that is a [Describer] also says what it would change.
 // With Options.Resume it reads the state file to show the resume plan.
 //
 // A [Manual] step or a [Gate] asks the operator, reading the answer from
@@ -53,6 +54,17 @@ type Step interface {
 	Apply(ctx context.Context, env *Env) error
 }
 
+// A Describer is a step that can say what its Apply would change. A dry run
+// and a gate's plan call Describe when Check reports the step not done, and
+// show what it returns under the step: one change a line, such as a short
+// diff. Like Check, Describe must only read. Content that may be secret
+// must not be in it: a step that can't know its content is safe to show
+// says only that it would change. An empty description shows nothing, and a
+// long one is cut. A Describe that fails is shown, and doesn't fail the run.
+type Describer interface {
+	Describe(ctx context.Context, env *Env) (string, error)
+}
+
 // Env is what steps and the runner share during a run.
 type Env struct {
 	// Out receives human-readable progress. Nil discards it.
@@ -84,6 +96,13 @@ type Env struct {
 	// results being printed to Out; steps still write their own output to
 	// Out. The cli uses it for --output json.
 	Events func(Event)
+
+	// WouldChange is set by a dry run: how many steps would change
+	// something, because their Check said not done (would-apply), or
+	// couldn't tell before an earlier step's Apply (unknown). A gate or a
+	// manual step that would ask isn't counted: a gate asks on every run,
+	// and a manual step's work is a person's, not the process's.
+	WouldChange int
 
 	// outputs holds the steps' outputs by step name, then key; step is the
 	// step being checked or applied. The runner sets both.
@@ -447,6 +466,7 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 		}
 		if err != nil && env.DryRun && errors.Is(err, ErrNoOutput) {
 			// An earlier step's Apply would set it; a dry run can't know.
+			env.WouldChange++
 			emit(Event{Event: "step", Step: name, Result: Unknown, Error: err.Error() + " yet"})
 			continue
 		}
@@ -461,7 +481,9 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 			text, _ := q.question()
 			emit(Event{Event: "step", Step: name, Result: WouldAsk, Text: text})
 		case env.DryRun:
-			err = record(name, WouldApply, nil)
+			// A dry run writes no audit log: the event is all there is.
+			env.WouldChange++
+			emit(Event{Event: "step", Step: name, Result: WouldApply, Changes: describe(ctx, env, s)})
 		case done:
 			// After a failed Apply, Check finding the step done means that
 			// Apply made the change.
@@ -619,4 +641,47 @@ func removeStaleTemps(path string) {
 			os.Remove(filepath.Join(dir, e.Name()))
 		}
 	}
+}
+
+// Descriptions are cut at maxChangeLines lines of at most maxChangeLine
+// bytes each, so a large diff can't bury the plan.
+const (
+	maxChangeLines = 30
+	maxChangeLine  = 200
+)
+
+// describe is what step s says its Apply would change, cut to size, or ""
+// when it says nothing.
+func describe(ctx context.Context, env *Env, s Step) string {
+	d, ok := s.(Describer)
+	if !ok {
+		return ""
+	}
+	text, err := d.Describe(ctx, env)
+	if err != nil {
+		return "can't say what would change: " + err.Error()
+	}
+	text = strings.TrimRight(text, "\n")
+	if text == "" {
+		return ""
+	}
+	lines := strings.Split(text, "\n")
+	cut := 0
+	if len(lines) > maxChangeLines {
+		cut = len(lines) - (maxChangeLines - 1)
+		lines = lines[:maxChangeLines-1]
+	}
+	for i, l := range lines {
+		if len(l) > maxChangeLine {
+			l = l[:maxChangeLine]
+			for !utf8.ValidString(l) {
+				l = l[:len(l)-1]
+			}
+			lines[i] = l + " [...]"
+		}
+	}
+	if cut > 0 {
+		lines = append(lines, fmt.Sprintf("[%d more lines not shown]", cut))
+	}
+	return strings.Join(lines, "\n")
 }

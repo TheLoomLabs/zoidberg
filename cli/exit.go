@@ -21,6 +21,7 @@ const (
 	ExitUsage       = 2   // a wrong command line, or a --resume that can't continue
 	ExitNeedsPerson = 3   // a manual step or gate needed an answer, and the run couldn't ask
 	ExitLocked      = 4   // another run of the same action is in progress
+	ExitWouldChange = 5   // with --dry-run --exit-code: a step would change something
 	ExitHangup      = 129 // SIGHUP stopped the run, as when an ssh session drops (128 + 1)
 	ExitInterrupted = 130 // SIGINT stopped the run (128 + 2, as shells report it)
 	ExitTerminated  = 143 // SIGTERM stopped the run (128 + 15)
@@ -98,6 +99,7 @@ var endResults = map[int]string{
 	ExitUsage:       "usage",
 	ExitNeedsPerson: "needs-person",
 	ExitLocked:      "locked",
+	ExitWouldChange: "would-change",
 	ExitHangup:      "hangup",
 	ExitInterrupted: "interrupted",
 	ExitTerminated:  "terminated",
@@ -115,7 +117,7 @@ type endEvent struct {
 func newEndEvent(err error) endEvent {
 	code := ExitCode(err)
 	e := endEvent{V: engine.EventVersion, Event: "end", Result: endResults[code], ExitCode: code}
-	if err != nil {
+	if err != nil && code != ExitWouldChange {
 		e.Error = err.Error()
 		if ee, ok := err.(*exitError); ok {
 			e.Error = ee.raw() // JSON escapes it already
@@ -134,3 +136,7 @@ func writeJSON(w io.Writer, v any) {
 	}
 	w.Write(append(line, '\n'))
 }
+
+// errWouldChange ends a dry run with --exit-code that found steps that would
+// change something. It isn't printed as an error.
+var errWouldChange = errors.New("steps would change something")

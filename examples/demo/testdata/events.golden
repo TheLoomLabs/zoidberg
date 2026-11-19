@@ -1,9 +1,9 @@
 # demo notes site publish --dry-run --output json
 {"v":1,"event":"start","run_id":"<run_id>","process":"a5d3e85416315390","dry_run":true}
 {"v":1,"event":"step-start","step":"create-dir"}
-{"v":1,"event":"step","step":"create-dir","result":"would-apply"}
+{"v":1,"event":"step","step":"create-dir","result":"would-apply","changes":"create directory $TMPDIR/zoidberg-demo"}
 {"v":1,"event":"step-start","step":"write-page"}
-{"v":1,"event":"step","step":"write-page","result":"would-apply"}
+{"v":1,"event":"step","step":"write-page","result":"would-apply","changes":"create $TMPDIR/zoidberg-demo/index.html (1 line)\n@@ -0,0 +1,1 @@\n+<h1>notes</h1>"}
 {"v":1,"event":"step-start","step":"publish"}
 {"v":1,"event":"step","step":"publish","result":"would-apply"}
 {"v":1,"event":"end","result":"ok","exit_code":0}

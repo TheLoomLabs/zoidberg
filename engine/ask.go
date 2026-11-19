@@ -241,6 +241,9 @@ func plan(ctx context.Context, env *Env, rest []Step) string {
 			fmt.Fprintf(&out, "%-11s %s\n", WouldAsk, s.Name())
 		default:
 			fmt.Fprintf(&out, "%-11s %s\n", WouldApply, s.Name())
+			if changes := describe(ctx, env, s); changes != "" {
+				fmt.Fprintf(&out, "    %s\n", strings.ReplaceAll(changes, "\n", "\n    "))
+			}
 		}
 	}
 	return strings.TrimSuffix(out.String(), "\n")

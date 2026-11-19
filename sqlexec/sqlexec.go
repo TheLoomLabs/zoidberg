@@ -181,9 +181,16 @@ type Step struct {
 	CheckQuery Query
 	ApplyQuery Query
 	Exec       Executor
+	// Change, when set, is what a dry run and a gate's plan show the step
+	// would change, such as the statement it would run. It is shown as it
+	// is, so it must not hold a secret. Role and Grant set it.
+	Change string
 }
 
 func (s *Step) Name() string { return s.StepName }
+
+// Describe returns Change.
+func (s *Step) Describe(context.Context, *engine.Env) (string, error) { return s.Change, nil }
 
 func (s *Step) Check(ctx context.Context, _ *engine.Env) (bool, error) {
 	if s.CheckQuery.SQL == "" {
@@ -222,6 +229,7 @@ func Role(name string, db Executor, role string) *Step {
 		CheckQuery: Query{SQL: "SELECT 1 FROM pg_roles WHERE rolname = $1", Args: []any{role}},
 		ApplyQuery: Query{SQL: "CREATE ROLE " + Ident(role) + " NOLOGIN"},
 		Exec:       db,
+		Change:     "run: CREATE ROLE " + Ident(role) + " NOLOGIN",
 	}
 }
 
@@ -237,5 +245,6 @@ func Grant(name string, db Executor, role, member string) *Step {
 			WHERE r.rolname = $1 AND u.rolname = $2`, Args: []any{role, member}},
 		ApplyQuery: Query{SQL: "GRANT " + Ident(role) + " TO " + Ident(member)},
 		Exec:       db,
+		Change:     "run: GRANT " + Ident(role) + " TO " + Ident(member),
 	}
 }

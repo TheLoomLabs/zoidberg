@@ -12,12 +12,14 @@
 //
 // Every action command takes:
 //
-//	--dry-run   run each step's Check only and print the plan (alias --explain)
+//	--dry-run   run each step's Check only and print the plan, with what
+//	            each step would change (alias --explain)
 //	--resume    continue the last run of this action after a failure
 //	--yes       pass confirmation gates without asking
 //	--allow-changed    with --resume: continue even though the action's steps changed
 //	--non-interactive  never ask; a step that needs an answer fails
 //	--output json      write the run as JSON events on stdout
+//	--exit-code        with --dry-run: exit 5 when a step would change something
 //
 // Manual steps and gates ([engine.Manual], [engine.Gate]) read the
 // operator's answer from stdin. When stdin is not a terminal, or with
@@ -30,7 +32,9 @@
 // the run succeeded, 1 when a step failed or was refused, 2 for a wrong
 // command line or a --resume that can't continue, 3 when a manual step or
 // gate needed a person and the run couldn't ask, 4 when another run of the
-// action holds its lock, and 129, 130 or 143 when SIGHUP, SIGINT or SIGTERM
+// action holds its lock, 5 when a dry run with --exit-code found a step
+// that would change something (a gate or manual step that would ask
+// doesn't count), and 129, 130 or 143 when SIGHUP, SIGINT or SIGTERM
 // stopped the run (128 plus the signal number, as shells report it).
 //
 // # JSON output
@@ -44,8 +48,8 @@
 //
 //	{"v":1,"event":"end","result":"failed","exit_code":1,"error":"..."}
 //
-// result is one of ok, failed, usage, needs-person, locked, hangup,
-// interrupted and terminated, matching the exit code. An ask event for a
+// result is one of ok, failed, usage, needs-person, locked, would-change,
+// hangup, interrupted and terminated, matching the exit code. An ask event for a
 // gate without a Summary carries the plan of the steps up to the next gate,
 // when the run can ask: one that can't fails before building the plan,
 // whose checks may resolve secrets and connect.
@@ -300,7 +304,7 @@ type globals struct {
 }
 
 func actionCmd(g *globals, path []string, act Action) *cobra.Command {
-	var dryRun, resume, yes, allowChanged, nonInteractive bool
+	var dryRun, resume, yes, allowChanged, nonInteractive, exitCode bool
 	var output string
 	flagValues := make(map[string]*paramValue, len(act.Params))
 	cmd := &cobra.Command{
@@ -330,6 +334,9 @@ func actionCmd(g *globals, path []string, act Action) *cobra.Command {
 			name := strings.Join(path, " ")
 			if allowChanged && !resume {
 				return withCode(ExitUsage, errors.New("--allow-changed only applies with --resume"))
+			}
+			if exitCode && !dryRun {
+				return withCode(ExitUsage, errors.New("--exit-code only applies with --dry-run"))
 			}
 			cfg, err := loadConfig(g)
 			if err != nil {
@@ -434,6 +441,12 @@ func actionCmd(g *globals, path []string, act Action) *cobra.Command {
 			ctx, stop := cancelOnSignal(cmd.Context())
 			defer stop()
 			err = r.Run(ctx, env)
+			if err == nil && exitCode && env.WouldChange > 0 {
+				// Not an error: the plan above says what would change.
+				cmd.SilenceErrors = true
+				fmt.Fprintf(cmd.ErrOrStderr(), "%s would change something\n", plural(env.WouldChange, "step"))
+				return withCode(ExitWouldChange, errWouldChange)
+			}
 			code := runCode(ctx, err)
 			switch {
 			case errors.Is(err, engine.ErrNoPreviousRun):
@@ -456,6 +469,7 @@ func actionCmd(g *globals, path []string, act Action) *cobra.Command {
 	f.BoolVar(&yes, "yes", false, "pass confirmation gates without asking; manual steps still need a person")
 	f.BoolVar(&nonInteractive, "non-interactive", false, "never ask: a manual step or gate that needs an answer fails (exit code 3); the default when stdin is not a terminal")
 	f.StringVar(&output, "output", "text", "text, or json for one JSON event per line on stdout")
+	f.BoolVar(&exitCode, "exit-code", false, "with --dry-run: exit with code 5 when a step would change something, 0 when none would")
 	for _, p := range act.Params {
 		usage := p.Usage
 		if len(p.Choices) > 0 {
@@ -481,7 +495,7 @@ func checkAction(name string, act Action) {
 	case act.Build == nil && len(act.Params) > 0:
 		panic(fmt.Sprintf("cli: %s: Params need Build", name))
 	}
-	params := names(name, "dry-run", "explain", "resume", "yes", "allow-changed", "non-interactive", "output", "state-dir", "config", "target", "help")
+	params := names(name, "dry-run", "explain", "resume", "yes", "allow-changed", "non-interactive", "output", "exit-code", "state-dir", "config", "target", "help")
 	for _, p := range act.Params {
 		params.add(p.Name)
 		checkParam(name, p)

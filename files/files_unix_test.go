@@ -305,3 +305,21 @@ func TestFileTempModeNeverWider(t *testing.T) {
 		}
 	})
 }
+
+// A new file without WithMode gets 0644 less the umask: its content shows
+// when that lets everyone read it.
+func TestDescribeNewFileUmask(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "new")
+	old := syscall.Umask(0o022)
+	defer syscall.Umask(old)
+	if got := describe(t, File("new", path, "a\n")); got != "create "+path+" (1 line)\n@@ -0,0 +1,1 @@\n+a" {
+		t.Errorf("umask 022: %q", got)
+	}
+	syscall.Umask(0o027)
+	if got := describe(t, File("new", path, "a\n")); got != "create "+path+" (1 line)\ncontent not shown: mode 0640 doesn't let everyone read it" {
+		t.Errorf("umask 027: %q", got)
+	}
+	if mask, _ := umask(); mask != 0o027 {
+		t.Errorf("umask() = %04o, want 0027", mask)
+	}
+}

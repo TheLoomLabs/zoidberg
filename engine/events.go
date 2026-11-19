@@ -23,7 +23,8 @@ const EventVersion = 1
 //	            run can't ask and the step fails. A gate without a Summary
 //	            has the plan of the steps up to the next gate as its Text
 //	step        a step's result: Step, Result, and Error when it failed;
-//	            Text for a dry run's would-ask. A step whose Limits allow
+//	            Text for a dry run's would-ask; Changes for a would-apply
+//	            whose step is a Describer. A step whose Limits allow
 //	            several attempts has Attempt, and a "retrying" result,
 //	            with Error and Wait, for each attempt that failed but one
 //
@@ -44,6 +45,9 @@ type Event struct {
 	// Text is a manual step's instruction or a gate's summary.
 	Text  string `json:"text,omitempty"`
 	Error string `json:"error,omitempty"`
+	// Changes says what a dry run's would-apply step would change, one
+	// change a line, from its Describe.
+	Changes string `json:"changes,omitempty"`
 	// Attempt numbers the attempts of a step that its Limits let be tried
 	// more than once, from 1.
 	Attempt int `json:"attempt,omitzero"`
@@ -64,6 +68,9 @@ func writeText(out io.Writer, e Event) {
 	case WouldAsk:
 		fmt.Fprintf(out, "%-11s %s\n", e.Result, e.Step)
 		indent(out, e.Text)
+	case WouldApply:
+		fmt.Fprintf(out, "%-11s %s\n", e.Result, e.Step)
+		indent(out, e.Changes)
 	case Retrying:
 		fmt.Fprintf(out, "%-11s %s (attempt %d failed: %s; next in %s)\n", e.Result, e.Step, e.Attempt, printable.Line(e.Error), e.Wait)
 	default:

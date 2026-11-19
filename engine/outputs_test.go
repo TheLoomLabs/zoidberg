@@ -298,8 +298,13 @@ func TestDryRunOutputs(t *testing.T) {
 	useNew := &outStep{name: "use-new", needs: [][2]string{{"create", "id"}}}
 	last := &fakeStep{name: "last"}
 	var out bytes.Buffer
-	if err := runner(t, done, create, useDone, useNew, last).Run(t.Context(), &Env{Out: &out, DryRun: true}); err != nil {
+	env := &Env{Out: &out, DryRun: true}
+	if err := runner(t, done, create, useDone, useNew, last).Run(t.Context(), env); err != nil {
 		t.Fatal(err)
+	}
+	// The unknown counts: it can't be known not to change anything.
+	if env.WouldChange != 4 {
+		t.Errorf("WouldChange = %d, want 4", env.WouldChange)
 	}
 	want := "would-skip  existing\n" +
 		"would-apply create\n" +

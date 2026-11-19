@@ -352,7 +352,8 @@ func TestUserPasswordOnlyWhenCreating(t *testing.T) {
 	// A dry run doesn't need the password.
 	fake := &sqlexec.Fake{Func: groupRoleOnly}
 	out, _, err := run(t, map[string]string{dsnEnv: "postgres://u@h/db"}, fake, append(args, "--dry-run")...)
-	if want := "with dsn=\"\" name=alice role=app\nwould-skip  require-role\nwould-apply create-user\nwould-apply grant-role\n"; err != nil || out != want {
+	if want := "with dsn=\"\" name=alice role=app\nwould-skip  require-role\nwould-apply create-user\n" +
+		"    create login role \"alice\", with the password from PGOPS_PASSWORD (not shown)\nwould-apply grant-role\n    run: GRANT \"app\" TO \"alice\"\n"; err != nil || out != want {
 		t.Errorf("dry run without a password = %q, %v; want %q", out, err, want)
 	}
 }

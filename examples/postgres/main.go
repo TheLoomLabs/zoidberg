@@ -262,6 +262,12 @@ func (c *createUser) Check(ctx context.Context, _ *engine.Env) (bool, error) {
 	return c.exec.Exists(ctx, "SELECT 1 FROM pg_roles WHERE rolname = $1", c.user)
 }
 
+// Describe says what a dry run would create. It names the user, never the
+// password, and doesn't read it.
+func (c *createUser) Describe(context.Context, *engine.Env) (string, error) {
+	return "create login role " + sqlexec.Ident(c.user) + ", with the password from " + passwordEnv + " (not shown)", nil
+}
+
 func (c *createUser) Apply(ctx context.Context, _ *engine.Env) error {
 	password, err := c.password(ctx)
 	if err != nil {

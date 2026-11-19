@@ -221,3 +221,22 @@ func TestRoleAndGrant(t *testing.T) {
 		}
 	}
 }
+
+// Role and Grant say the statement they would run; a step built by hand
+// says what its author set, or nothing.
+func TestDescribe(t *testing.T) {
+	for _, c := range []struct {
+		step *Step
+		want string
+	}{
+		{Role("r", nil, `app"readers`), `run: CREATE ROLE "app""readers" NOLOGIN`},
+		{Grant("g", nil, "readers", "alice"), `run: GRANT "readers" TO "alice"`},
+		{&Step{StepName: "s", ApplyQuery: Query{SQL: "SELECT 1"}}, ""},
+		{&Step{StepName: "s", Change: "vacuum the table"}, "vacuum the table"},
+	} {
+		got, err := c.step.Describe(t.Context(), nil)
+		if err != nil || got != c.want {
+			t.Errorf("%s: %q, %v; want %q", c.step.StepName, got, err, c.want)
+		}
+	}
+}
