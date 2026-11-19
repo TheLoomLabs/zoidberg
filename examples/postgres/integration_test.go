@@ -126,7 +126,7 @@ func TestRolesUsersExtensions(t *testing.T) {
 	s := newServer(t)
 
 	// Dry runs show the plan and change nothing on the server.
-	s.must("with dsn=\"\" name=app\nwould-apply create-role\n", "", "postgres", "role", "create", "--name", "app", "--dry-run")
+	s.must("with dsn=\"\" name=app\nwould-apply create-role\n    run: CREATE ROLE \"app\" NOLOGIN\n", "", "postgres", "role", "create", "--name", "app", "--dry-run")
 	s.must("with dsn=\"\" name=pgcrypto\nwould-apply create-extension\n", "", "postgres", "extension", "enable", "--name", "pgcrypto", "--dry-run")
 	if s.exists("SELECT 1 FROM pg_roles WHERE rolname = 'app'") || s.exists("SELECT 1 FROM pg_extension WHERE extname = 'pgcrypto'") {
 		t.Fatal("a dry run changed the server")
@@ -138,7 +138,8 @@ func TestRolesUsersExtensions(t *testing.T) {
 	s.must("with dsn=\"\" name=pgcrypto\napplied     create-extension\n", "", "postgres", "extension", "enable", "--name", "pgcrypto")
 
 	// A dry run of a user that would be created leaves it absent.
-	s.must("with dsn=\"\" name=bob role=app\nwould-skip  require-role\nwould-apply create-user\nwould-apply grant-role\n",
+	s.must("with dsn=\"\" name=bob role=app\nwould-skip  require-role\nwould-apply create-user\n"+
+		"    create login role \"bob\", with the password from PGOPS_PASSWORD (not shown)\nwould-apply grant-role\n    run: GRANT \"app\" TO \"bob\"\n",
 		pw, "postgres", "user", "create", "--name", "bob", "--role", "app", "--dry-run")
 	if s.exists("SELECT 1 FROM pg_roles WHERE rolname = 'bob'") {
 		t.Error("dry run created bob")
