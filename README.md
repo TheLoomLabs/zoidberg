@@ -284,9 +284,19 @@ The project has:
   pull request. `.github/workflows/release.yml` tests a pushed tag such as `v1.0.0` and
   publishes a GitHub release with GoReleaser: `.goreleaser.yaml` builds the tool for Linux
   and macOS, amd64 and arm64, with `checksums.txt`, and makes its `--version` print the tag.
-  They pin their actions and GoReleaser as zoidberg's own workflows do, and need no secret
-  beyond the default `GITHUB_TOKEN`. If you ship the tool another way, delete
-  `release.yml` and `.goreleaser.yaml`.
+  They pin their actions and GoReleaser as zoidberg's own workflows do. If you ship the
+  tool another way, delete `release.yml` and `.goreleaser.yaml`.
+
+zoidberg is a private module, so the workflows need a token to fetch it. In the tool's
+GitHub repository, add a secret named `ZOIDBERG_READ_TOKEN` (Settings, Secrets and
+variables, Actions) holding a fine-grained personal access token with TheLoomLabs as its
+resource owner, access to the `TheLoomLabs/zoidberg` repository only, and one permission:
+Contents, read-only. Each workflow's first step gives git that token for zoidberg's
+repository alone and sets `GOPRIVATE`; without the secret, it stops there and says which
+secret to add. Publishing the release uses the default `GITHUB_TOKEN`, as before. If
+zoidberg becomes public, the secret isn't needed: delete the step "Access to the private
+zoidberg module" from both workflows. On your own machine, set `GOPRIVATE` as in
+[Install](#install); git fetches with your own GitHub access.
 
 To release, push a tag: `git tag v1.0.0 && git push origin v1.0.0`. A project made before
 `init` wrote the release setup gets it with `zoidberg release-setup`, which leaves the

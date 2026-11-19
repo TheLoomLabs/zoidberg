@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -14,7 +15,7 @@ func TestInitWritesRelease(t *testing.T) {
 	if err := initProject(dir, project{Tool: "ops", Module: "example.com/ops"}); err != nil {
 		t.Fatal(err)
 	}
-	if cfg := read(t, dir, ".goreleaser.yaml"); !strings.Contains(cfg, "binary: ops\n") ||
+	if cfg := read(t, dir, ".goreleaser.yaml"); !strings.Contains(cfg, `binary: "ops" #`) ||
 		!strings.Contains(cfg, "-X github.com/TheLoomLabs/zoidberg/cli.Version={{ if .IsSnapshot }}") {
 		t.Errorf(".goreleaser.yaml:\n%s", cfg)
 	}
@@ -66,7 +67,7 @@ func TestReleaseSetup(t *testing.T) {
 	if err != nil || !strings.Contains(out, "created .goreleaser.yaml and .github/workflows/release.yml\n") {
 		t.Fatalf("release-setup: %v\n%s", err, out)
 	}
-	if cfg := read(t, dir, ".goreleaser.yaml"); !strings.Contains(cfg, "binary: ops\n") {
+	if cfg := read(t, dir, ".goreleaser.yaml"); !strings.Contains(cfg, `binary: "ops" #`) {
 		t.Errorf(".goreleaser.yaml:\n%s", cfg)
 	}
 	if ig := read(t, dir, ".gitignore"); ig != "*.out\n/dist/\n" {
@@ -136,5 +137,97 @@ func TestReleasePinsMatchOurs(t *testing.T) {
 				t.Errorf("%s: GoReleaser %s, zoidberg's own: %v", name, v, ourGoreleaser)
 			}
 		}
+	}
+}
+
+// stepScript is the run: | script of the step named name in a workflow,
+// and the line the step starts on.
+func stepScript(t *testing.T, workflow, name string) (string, int) {
+	t.Helper()
+	lines := strings.Split(workflow, "\n")
+	start := slices.IndexFunc(lines, func(l string) bool { return strings.TrimSpace(l) == "- name: "+name })
+	if start < 0 {
+		t.Fatalf("no step %q in:\n%s", name, workflow)
+	}
+	run := start + slices.IndexFunc(lines[start:], func(l string) bool { return strings.TrimSpace(l) == "run: |" })
+	indent := len(lines[run]) - len(strings.TrimLeft(lines[run], " ")) + 2
+	var script []string
+	for _, l := range lines[run+1:] {
+		if strings.TrimSpace(l) != "" && len(l)-len(strings.TrimLeft(l, " ")) < indent {
+			break
+		}
+		script = append(script, strings.TrimPrefix(l, strings.Repeat(" ", indent)))
+	}
+	return strings.Join(script, "\n"), start
+}
+
+// Both workflows give git the read token for zoidberg's repository before
+// the go command needs the module, and fail at once, saying what to add,
+// without it. The token is never printed.
+func TestPrivateAccessStep(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "ops")
+	if err := initProject(dir, project{Tool: "ops", Module: "example.com/ops"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{ciFile, ".github/workflows/release.yml"} {
+		workflow := read(t, dir, name)
+		script, at := stepScript(t, workflow, "Access to the private zoidberg module")
+		if goAt := strings.Index(workflow, "run: go "); goAt < 0 || strings.Count(workflow[:goAt], "\n") < at {
+			t.Errorf("%s: the go command runs before the access step", name)
+		}
+		bash := func(token string) (string, string, error) {
+			home := t.TempDir()
+			envFile := filepath.Join(home, "github_env")
+			cmd := exec.Command("bash", "-e", "-c", script)
+			cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "GIT_CONFIG_NOSYSTEM=1", "GITHUB_ENV=" + envFile, readSecret + "=" + token}
+			out, err := cmd.CombinedOutput()
+			return string(out), home, err
+		}
+
+		out, _, err := bash("")
+		if err == nil || !strings.Contains(out, "::error::Add the repository secret ZOIDBERG_READ_TOKEN: a fine-grained token with read-only access to the contents of TheLoomLabs/zoidberg.") {
+			t.Errorf("%s without the secret: %v\n%s", name, err, out)
+		}
+
+		const token = "tok-not-a-real-one"
+		out, home, err := bash(token)
+		if err != nil || strings.Contains(out, token) {
+			t.Errorf("%s with the secret: %v\n%s", name, err, out)
+		}
+		if env, _ := os.ReadFile(filepath.Join(home, "github_env")); string(env) != "GOPRIVATE=github.com/TheLoomLabs/zoidberg\n" {
+			t.Errorf("%s: GITHUB_ENV got %q", name, env)
+		}
+		// git now fetches zoidberg's repository, and no other, with the token.
+		repo := t.TempDir()
+		gitOut := func(args ...string) string {
+			cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
+			cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "GIT_CONFIG_NOSYSTEM=1"}
+			b, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, b)
+			}
+			return strings.TrimSpace(string(b))
+		}
+		gitOut("init", "-q")
+		gitOut("remote", "add", "zoidberg", "https://github.com/TheLoomLabs/zoidberg")
+		gitOut("remote", "add", "other", "https://github.com/TheLoomLabs/other")
+		if got := gitOut("remote", "get-url", "zoidberg"); got != "https://x-access-token:"+token+"@github.com/TheLoomLabs/zoidberg" {
+			t.Errorf("%s: zoidberg is fetched from %s", name, got)
+		}
+		if got := gitOut("remote", "get-url", "other"); got != "https://github.com/TheLoomLabs/other" {
+			t.Errorf("%s: another repository is fetched from %s", name, got)
+		}
+	}
+}
+
+// The templates get zoidberg's module path and repository from modulePath,
+// not from a copy of their own.
+func TestReleaseTemplatesUseModulePath(t *testing.T) {
+	src, err := os.ReadFile("release.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(src), "TheLoomLabs") {
+		t.Error("release.go names zoidberg's repository itself; use modulePath")
 	}
 }

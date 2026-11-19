@@ -24,12 +24,29 @@ var releaseFiles = map[string]*template.Template{
 
 const ciFile = ".github/workflows/ci.yml"
 
+// readSecret names the repository secret the workflows fetch the private
+// zoidberg module with.
+const readSecret = "ZOIDBERG_READ_TOKEN"
+
+// workflowData is what the release templates are filled in with.
+type workflowData struct {
+	Tool string
+	// Zoidberg is zoidberg's module path, and Repo its GitHub repository,
+	// such as owner/zoidberg.
+	Zoidberg, Repo string
+	Secret         string
+}
+
+func newWorkflowData(tool string) workflowData {
+	return workflowData{Tool: tool, Zoidberg: modulePath, Repo: strings.TrimPrefix(modulePath, "github.com/"), Secret: readSecret}
+}
+
 // writeCI writes the workflow that tests every push into the project in dir.
-func writeCI(dir string) error {
+func writeCI(dir, tool string) error {
 	if err := os.MkdirAll(filepath.Join(dir, ".github", "workflows"), 0o755); err != nil {
 		return err
 	}
-	return render(filepath.Join(dir, ciFile), ciTmpl, nil)
+	return render(filepath.Join(dir, ciFile), ciTmpl, newWorkflowData(tool))
 }
 
 // writeRelease writes the release setup for tool into the project in dir.
@@ -51,7 +68,7 @@ func writeRelease(dir, tool string) error {
 	if err := os.MkdirAll(filepath.Join(dir, ".github", "workflows"), 0o755); err != nil {
 		return err
 	}
-	data := struct{ Tool, Zoidberg string }{tool, modulePath}
+	data := newWorkflowData(tool)
 	for name, tmpl := range releaseFiles {
 		if err := render(filepath.Join(dir, name), tmpl, data); err != nil {
 			return err
@@ -118,7 +135,7 @@ var goreleaserTmpl = template.Must(template.New(".goreleaser.yaml").Delims("[[",
 version: 2
 
 builds:
-  - binary: [[.Tool]]
+  - binary: "[[.Tool]]" # quoted: a tool can be named null or yes
     env:
       - CGO_ENABLED=0
     # Linux and macOS only: zoidberg runs steps through a Unix shell.
@@ -143,7 +160,24 @@ changelog:
   sort: asc
 `))
 
-var ciTmpl = template.Must(template.New("ci.yml").Parse(`# Tests every push to main and every pull request. Releases are in
+// privateAccess is the step both workflows run before the go command needs
+// zoidberg.
+const privateAccess = `      # zoidberg is a private module: Go fetches it with git, using a
+      # read-only token from the repository secret [[.Secret]] for that
+      # one repository. Remove this step if zoidberg becomes public.
+      - name: Access to the private zoidberg module
+        env:
+          [[.Secret]]: ${{ secrets.[[.Secret]] }}
+        run: |
+          if [ -z "$[[.Secret]]" ]; then
+            echo "::error::Add the repository secret [[.Secret]]: a fine-grained token with read-only access to the contents of [[.Repo]]."
+            exit 1
+          fi
+          git config --global url."https://x-access-token:${[[.Secret]]}@[[.Zoidberg]]".insteadOf "https://[[.Zoidberg]]"
+          echo "GOPRIVATE=[[.Zoidberg]]" >> "$GITHUB_ENV"
+`
+
+var ciTmpl = template.Must(template.New("ci.yml").Delims("[[", "]]").Parse(`# Tests every push to main and every pull request. Releases are in
 # release.yml.
 name: CI
 
@@ -163,7 +197,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+` + privateAccess + `      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
       - run: go vet ./...
@@ -201,7 +235,7 @@ jobs:
         with:
           fetch-depth: 0 # the changelog needs the history since the last tag
           persist-credentials: false
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+` + privateAccess + `      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
       - run: go vet ./...
