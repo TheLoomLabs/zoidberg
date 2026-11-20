@@ -47,17 +47,19 @@ From v0.4.0.
   `audit.jsonl` and renaming it over the old one, under the run's lock, keeping its owner,
   group and mode. A run still only appends. Something that follows the file by its open
   handle, such as `tail -f` or a log shipper, must reopen it by name (`tail -F`) to see lines
-  written after a clean.
+  written after a clean. While a clean holds a run directory's lock, a run of that action
+  exits 4 as if another run held it; a cron job that retries on 4 already copes.
 - **`runs` order.** `runs` orders the actions' histories by the time of their last line, not
   the file's modification time, so a copied or touched log no longer jumps ahead.
 
 **New, nothing to change:** `runs clean`; a dry run's description of what each step would
 change (`engine.Describer`; `changes` in the JSON step event); `--dry-run --exit-code`, which
 exits 5 and ends with the result `would-change` when a step would change something;
-`engine.Documented`, `engine.Purpose` and `Action.Examples` for `docs` and `--help`;
-`cli.Version` and `--version` for every tool; `zoidberg release-setup`, which adds the release
-setup `zoidberg init` now writes to a project made before; `engine.LockState`. The JSON event
-schema version stays 1.
+`Env.WouldChange`, the count of steps a dry run found would change; `sqlexec.Step.Change`, what
+a dry run shows the step would run; `engine.Documented`, `engine.Purpose` and `Action.Examples`
+for `docs` and `--help`; `cli.Version` and `--version` for every tool;
+`zoidberg release-setup`, which adds the release setup `zoidberg init` now writes to a project made
+before; `engine.LockState`. The JSON event schema version stays 1.
 
 ## v0.4.0
 
