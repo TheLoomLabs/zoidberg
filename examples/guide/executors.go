@@ -1,9 +1,13 @@
 package main
 
 import (
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json/v2"
+	"errors"
 	"net/http"
 	"net/url"
+	"os"
 
 	"github.com/TheLoomLabs/zoidberg/engine"
 	"github.com/TheLoomLabs/zoidberg/httpexec"
@@ -140,6 +144,91 @@ func incidentSteps(title, assignee string) ([]engine.Step, error) {
 			ApplyRequest: httpexec.Request{Method: http.MethodPatch, SecretHeaders: auth, Body: assign, Prepare: ticketURL},
 		},
 	}, nil
+}
+
+// flagSteps turn feature flags on through an API that takes OAuth2 client
+// credentials. The steps share one ClientCredentials, so the run asks for
+// one token, and for another only when that one expires.
+func flagSteps(flags ...string) []engine.Step {
+	creds := &httpexec.ClientCredentials{
+		TokenURL:        "https://auth.example.com/oauth2/token",
+		ClientIDRef:     "env:FLAGS_CLIENT_ID",
+		ClientSecretRef: "env:FLAGS_CLIENT_SECRET",
+		Scopes:          []string{"flags:write"},
+	}
+	var steps []engine.Step
+	for _, flag := range flags {
+		u := "https://flags.example.com/v1/flags/" + url.PathEscape(flag)
+		steps = append(steps, &httpexec.Step{
+			StepName:     "enable-" + flag,
+			CheckRequest: httpexec.Request{URL: u},
+			Done: func(status int, body []byte) (bool, error) {
+				if status != http.StatusOK {
+					return false, &httpexec.StatusError{Method: http.MethodGet, URL: u, StatusCode: status}
+				}
+				var f struct {
+					Enabled bool `json:"enabled"`
+				}
+				err := json.Unmarshal(body, &f)
+				return f.Enabled, err
+			},
+			ApplyRequest: httpexec.Request{
+				Method: http.MethodPatch,
+				URL:    u,
+				Header: map[string]string{"Content-Type": "application/json"},
+				Body:   []byte(`{"enabled":true}`),
+			},
+			OAuth2: creds,
+		})
+	}
+	return steps
+}
+
+// announceStep posts text to a chat channel's incoming webhook. The
+// webhook's URL is the secret: it comes from SecretRefs, and Prepare puts
+// it in place when the step runs.
+func announceStep(text string) (*httpexec.Step, error) {
+	body, err := json.Marshal(map[string]string{"text": text})
+	if err != nil {
+		return nil, err
+	}
+	return &httpexec.Step{
+		StepName: "announce",
+		ApplyRequest: httpexec.Request{
+			Method:     http.MethodPost,
+			Header:     map[string]string{"Content-Type": "application/json"},
+			Body:       body,
+			SecretRefs: map[string]string{"webhook": "env:CHAT_WEBHOOK_URL"},
+			Prepare: func(_ *engine.Env, r *httpexec.Request) error {
+				r.URL = r.Secret("webhook")
+				return nil
+			},
+		},
+	}, nil
+}
+
+// internalClient is for an internal API whose server certificate comes
+// from the company's own CA, and which wants a client certificate (mutual
+// TLS). It is NewClient's client, keeping its timeout and redirect rule,
+// with Go's default transport set up for both.
+func internalClient(caFile, certFile, keyFile string) (*http.Client, error) {
+	pem, err := os.ReadFile(caFile)
+	if err != nil {
+		return nil, err
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(pem) {
+		return nil, errors.New(caFile + ": no certificates")
+	}
+	cert, err := tls.LoadX509KeyPair(certFile, keyFile)
+	if err != nil {
+		return nil, err
+	}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.TLSClientConfig = &tls.Config{RootCAs: roots, Certificates: []tls.Certificate{cert}}
+	client := httpexec.NewClient()
+	client.Transport = transport
+	return client, nil
 }
 
 // enableStep enables and starts a systemd unit on a host. Quote makes the

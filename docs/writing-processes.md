@@ -660,9 +660,9 @@ value:
   new user's password in `Apply` only, so a dry run, or a resume past it, doesn't need one.
 - **Keep the value out of everything the run records.** A reference may appear in errors,
   output and state; the value must not. The executors take references, not values, and redact
-  them: script steps take `Secrets`, HTTP steps `SecretHeaders`, SSH clients a
-  `PassphraseRef`. A Go step that resolves a secret itself must keep it out of its errors and
-  output.
+  them: script steps take `Secrets`, HTTP steps `SecretHeaders`, `SecretRefs` and `OAuth2`,
+  SSH clients a `PassphraseRef`. A Go step that resolves a secret itself must keep it out of
+  its errors and output.
 - **`secret.Local`** resolves all three kinds and is what steps use when you don't set a
   resolver. Tests pass a `secret.Fake` instead, a map from reference to value (see [Testing a
   process](#testing-a-process)).
@@ -923,14 +923,149 @@ func dnsStep(name, ip string) (*httpexec.Step, error) {
 
 - A check may only use GET or HEAD. For an API that answers a read only to POST, set
   `UnsafeCheck`; the check must still change nothing.
-- Put tokens in `SecretHeaders`, never in the URL or `Header`. Header values and secrets never
-  appear in errors, and response text in errors and output has the request's secrets replaced
-  by `[redacted]`.
+- Put tokens in `SecretHeaders`, never in `Header` or a URL written into the step. Header
+  values and secrets never appear in errors, and response text in errors and output has the
+  request's secrets replaced by `[redacted]`. For a secret in the URL, the query or the body,
+  or an OAuth2 token, see [API tokens and secrets](#api-tokens-and-secrets).
 - The apply fails unless the response is 2xx, and its body goes to the run's output.
 - By default, redirects are followed only to the same scheme and host, and each request times
   out after 30 seconds. A step with its own `Exec` gets that executor's behaviour instead.
 - Build bodies with a JSON encoder, as above, not by joining strings, so a value can't change
   the request's structure.
+
+#### API tokens and secrets
+
+An API that takes OAuth2's client credentials grant gives out short-lived tokens for a client
+ID and secret. Set a step's `OAuth2`, and it gets a token from the token URL before its first
+request and sends it as `Authorization: Bearer <token>`:
+
+```go
+// flagSteps turn feature flags on through an API that takes OAuth2 client
+// credentials. The steps share one ClientCredentials, so the run asks for
+// one token, and for another only when that one expires.
+func flagSteps(flags ...string) []engine.Step {
+	creds := &httpexec.ClientCredentials{
+		TokenURL:        "https://auth.example.com/oauth2/token",
+		ClientIDRef:     "env:FLAGS_CLIENT_ID",
+		ClientSecretRef: "env:FLAGS_CLIENT_SECRET",
+		Scopes:          []string{"flags:write"},
+	}
+	var steps []engine.Step
+	for _, flag := range flags {
+		u := "https://flags.example.com/v1/flags/" + url.PathEscape(flag)
+		steps = append(steps, &httpexec.Step{
+			StepName:     "enable-" + flag,
+			CheckRequest: httpexec.Request{URL: u},
+			Done: func(status int, body []byte) (bool, error) {
+				if status != http.StatusOK {
+					return false, &httpexec.StatusError{Method: http.MethodGet, URL: u, StatusCode: status}
+				}
+				var f struct {
+					Enabled bool `json:"enabled"`
+				}
+				err := json.Unmarshal(body, &f)
+				return f.Enabled, err
+			},
+			ApplyRequest: httpexec.Request{
+				Method: http.MethodPatch,
+				URL:    u,
+				Header: map[string]string{"Content-Type": "application/json"},
+				Body:   []byte(`{"enabled":true}`),
+			},
+			OAuth2: creds,
+		})
+	}
+	return steps
+}
+```
+
+- **One `ClientCredentials` for the steps that share an API**, as above: the run then asks
+  for one token, keeps it, and asks for another when it is within 10 seconds of its
+  `expires_in`. A token without `expires_in` is kept for the run.
+- The client ID and secret are secret references, sent as HTTP Basic authentication; set
+  `CredentialsInBody` for a server that wants them in the form instead. `Scopes` are asked
+  for, separated by spaces.
+- A server that refuses fails the step before the API request, with what it said and nothing
+  secret: `get an OAuth2 token from https://auth.example.com/oauth2/token: 401
+  Unauthorized: invalid_client`.
+- The token and both credentials are secrets of every request the step sends: `[redacted]`
+  in errors, output, the audit log and JSON events, like `SecretHeaders`.
+- The token request goes through the step's `Exec`, with its redirect rule and timeout, so
+  tests can fake the token server too.
+
+Some secrets aren't headers. A chat service's incoming webhook URL is itself the secret, and
+some APIs want a key in the query or the body. Name them in `SecretRefs`, and put them in
+place in `Prepare` with `r.Secret(name)` when the step runs:
+
+```go
+// announceStep posts text to a chat channel's incoming webhook. The
+// webhook's URL is the secret: it comes from SecretRefs, and Prepare puts
+// it in place when the step runs.
+func announceStep(text string) (*httpexec.Step, error) {
+	body, err := json.Marshal(map[string]string{"text": text})
+	if err != nil {
+		return nil, err
+	}
+	return &httpexec.Step{
+		StepName: "announce",
+		ApplyRequest: httpexec.Request{
+			Method:     http.MethodPost,
+			Header:     map[string]string{"Content-Type": "application/json"},
+			Body:       body,
+			SecretRefs: map[string]string{"webhook": "env:CHAT_WEBHOOK_URL"},
+			Prepare: func(_ *engine.Env, r *httpexec.Request) error {
+				r.URL = r.Secret("webhook")
+				return nil
+			},
+		},
+	}, nil
+}
+```
+
+- A secret goes in through `url.Values` for a query (`url.Values{"key": {r.Secret("key")}}.Encode()`)
+  and a JSON encoder for a body, as for any value, so it can't change the request's structure.
+- Every value `SecretRefs` resolves is a secret of the request: in errors, the URL included,
+  in output, the audit log and JSON events it shows as `[redacted]`. `announce` failing reads
+  `POST [redacted]: 404 Not Found: ...`.
+- `docs` shows the reference, never the value: `secret: webhook from env:CHAT_WEBHOOK_URL`.
+- `SecretRefs` without a `Prepare` to use them fail the step at its check, before it sends
+  anything.
+
+An internal API may use a certificate from the company's own CA, and want a client
+certificate (mutual TLS). That needs no setting on the step: give it a client that has them,
+as its `Exec`.
+
+```go
+// internalClient is for an internal API whose server certificate comes
+// from the company's own CA, and which wants a client certificate (mutual
+// TLS). It is NewClient's client, keeping its timeout and redirect rule,
+// with Go's default transport set up for both.
+func internalClient(caFile, certFile, keyFile string) (*http.Client, error) {
+	pem, err := os.ReadFile(caFile)
+	if err != nil {
+		return nil, err
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(pem) {
+		return nil, errors.New(caFile + ": no certificates")
+	}
+	cert, err := tls.LoadX509KeyPair(certFile, keyFile)
+	if err != nil {
+		return nil, err
+	}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.TLSClientConfig = &tls.Config{RootCAs: roots, Certificates: []tls.Certificate{cert}}
+	client := httpexec.NewClient()
+	client.Transport = transport
+	return client, nil
+}
+```
+
+Set the step's `Exec` to the client, for example `step.Exec, err =
+internalClient("/etc/ssl/corp-ca.pem", "/etc/deploy/client.pem", "/etc/deploy/client.key")`.
+Starting from `httpexec.NewClient()` keeps the 30-second timeout and the redirect rule, and
+cloning Go's default transport keeps its proxy settings. Keep the key file readable only by
+the user that runs the tool.
 
 #### Using what an API returns
 

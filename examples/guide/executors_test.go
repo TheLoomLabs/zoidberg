@@ -1,11 +1,25 @@
 package main
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
 	"errors"
+	"fmt"
+	"io"
+	"math/big"
 	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/TheLoomLabs/zoidberg/engine"
 	"github.com/TheLoomLabs/zoidberg/httpexec"
@@ -190,5 +204,153 @@ func TestIncidentSteps(t *testing.T) {
 	}
 	if posts != 1 || patches != 1 {
 		t.Errorf("%d POSTs and %d PATCHes, want 1 each", posts, patches)
+	}
+}
+
+// TestFlagSteps runs flagSteps against a fake authorization server and
+// flags API: two flags take one token, and a second run finds both on.
+func TestFlagSteps(t *testing.T) {
+	var tokens int
+	on := map[string]bool{}
+	api := &httpexec.Fake{Func: func(req *http.Request) (*http.Response, error) {
+		if req.URL.String() == "https://auth.example.com/oauth2/token" {
+			if id, secret, _ := req.BasicAuth(); id != "flags-ci" || secret != "s3cret" {
+				return httpexec.Response(401, `{"error":"invalid_client"}`), nil
+			}
+			tokens++
+			return httpexec.Response(200, `{"access_token":"tok-flags","token_type":"bearer","expires_in":3600}`), nil
+		}
+		if req.Header.Get("Authorization") != "Bearer tok-flags" {
+			return httpexec.Response(401, ""), nil
+		}
+		flag := strings.TrimPrefix(req.URL.Path, "/v1/flags/")
+		if req.Method == http.MethodPatch {
+			on[flag] = true
+		}
+		return httpexec.Response(200, fmt.Sprintf(`{"enabled":%v}`, on[flag])), nil
+	}}
+	run := func() string {
+		steps := flagSteps("new-checkout", "dark-mode")
+		for _, s := range steps {
+			s.(*httpexec.Step).Exec = api
+			s.(*httpexec.Step).Secrets = secret.Fake{"env:FLAGS_CLIENT_ID": "flags-ci", "env:FLAGS_CLIENT_SECRET": "s3cret"}
+		}
+		var out strings.Builder
+		if err := (&engine.Runner{Steps: steps}).Run(t.Context(), &engine.Env{Out: &out}); err != nil {
+			t.Fatal(err)
+		}
+		return out.String()
+	}
+	if got, want := run(), "{\"enabled\":true}\napplied     enable-new-checkout\n{\"enabled\":true}\napplied     enable-dark-mode\n"; got != want || tokens != 1 {
+		t.Errorf("first run, %d tokens:\n%s\nwant:\n%s", tokens, got, want)
+	}
+	if got, want := run(), "skipped     enable-new-checkout\nskipped     enable-dark-mode\n"; got != want {
+		t.Errorf("second run:\n%s\nwant:\n%s", got, want)
+	}
+
+	// The guide quotes this error.
+	step := flagSteps("x")[0].(*httpexec.Step)
+	step.Exec = api
+	step.Secrets = secret.Fake{"env:FLAGS_CLIENT_ID": "flags-ci", "env:FLAGS_CLIENT_SECRET": "wrong"}
+	_, err := step.Check(t.Context(), &engine.Env{})
+	if want := "get an OAuth2 token from https://auth.example.com/oauth2/token: 401 Unauthorized: invalid_client"; err == nil || err.Error() != want {
+		t.Errorf("err = %v, want %s", err, want)
+	}
+}
+
+// TestAnnounceStep posts to the webhook, and a failure doesn't show its
+// URL.
+func TestAnnounceStep(t *testing.T) {
+	const hook = "https://chat.example.com/hooks/T01/B02/aBcD3fGh"
+	status := http.StatusOK
+	chat := &httpexec.Fake{Func: func(req *http.Request) (*http.Response, error) {
+		return httpexec.Response(status, "no channel at "+req.URL.String()), nil
+	}}
+	step, err := announceStep("v1.4.2 is out")
+	if err != nil {
+		t.Fatal(err)
+	}
+	step.Exec = chat
+	step.Secrets = secret.Fake{"env:CHAT_WEBHOOK_URL": hook}
+	if err := step.Apply(t.Context(), &engine.Env{}); err != nil {
+		t.Fatal(err)
+	}
+	r := chat.Requests()[0]
+	body, _ := io.ReadAll(r.Body)
+	if r.URL.String() != hook || string(body) != `{"text":"v1.4.2 is out"}` {
+		t.Errorf("sent %s %s", r.URL, body)
+	}
+	status = http.StatusNotFound
+	err = step.Apply(t.Context(), &engine.Env{})
+	if want := "POST [redacted]: 404 Not Found: no channel at [redacted]"; err == nil || err.Error() != want {
+		t.Errorf("err = %v, want %s", err, want)
+	}
+	if want := "check: none, so apply always runs\napply: POST, its URL filled in when the step runs\nsecret: webhook from env:CHAT_WEBHOOK_URL"; step.Doc() != want {
+		t.Errorf("Doc() =\n%s\nwant\n%s", step.Doc(), want)
+	}
+}
+
+// TestInternalClient reaches a server that wants a client certificate,
+// with the CA, certificate and key from files; and the default client
+// can't.
+func TestInternalClient(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, kind string, der []byte) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: kind, Bytes: der}), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{CommonName: "deploy-bot"},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clientCert, _ := x509.ParseCertificate(der)
+
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "hello "+r.TLS.PeerCertificates[0].Subject.CommonName)
+	}))
+	clients := x509.NewCertPool()
+	clients.AddCert(clientCert)
+	srv.TLS = &tls.Config{ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: clients}
+	srv.StartTLS()
+	defer srv.Close()
+
+	client, err := internalClient(write("ca.pem", "CERTIFICATE", srv.Certificate().Raw),
+		write("client.pem", "CERTIFICATE", der), write("client.key", "PRIVATE KEY", keyDER))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	step := &httpexec.Step{StepName: "x", ApplyRequest: httpexec.Request{URL: srv.URL}, Exec: client}
+	if err := step.Apply(t.Context(), &engine.Env{Out: &out}); err != nil || out.String() != "hello deploy-bot\n" {
+		t.Errorf("err %v, output %q", err, out.String())
+	}
+	if client.Timeout != httpexec.DefaultTimeout || client.CheckRedirect == nil {
+		t.Errorf("not NewClient's client: timeout %v", client.Timeout)
+	}
+
+	step.Exec = nil
+	if err := step.Apply(t.Context(), &engine.Env{}); err == nil {
+		t.Error("the default client reached the server")
+	}
+	if _, err := internalClient(write("bad.pem", "NOTHING", nil), "", ""); err == nil || !strings.HasSuffix(err.Error(), "bad.pem: no certificates") {
+		t.Errorf("err = %v", err)
 	}
 }

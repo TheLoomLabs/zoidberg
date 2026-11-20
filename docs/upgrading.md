@@ -25,7 +25,10 @@ Nothing breaks.
 **New, nothing to change:** an HTTP step saves parts of a response as outputs
 (`httpexec.Output`, `Step.Outputs`, `Step.CheckOutputs`), and a request can be filled in from
 earlier outputs when the step runs (`Request.Prepare`). `docs` lists them.
-`engine.NoRetry` marks an error a step's `Attempts` don't retry.
+`engine.NoRetry` marks an error a step's `Attempts` don't retry. An HTTP step gets an
+OAuth2 token with client credentials (`httpexec.ClientCredentials`, `Step.OAuth2`), and a
+request can put secrets in its URL, query or body (`Request.SecretRefs`, `Request.Secret`),
+redacted wherever the request's secrets are, the URL included.
 
 ## v0.5.0
 
