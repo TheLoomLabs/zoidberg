@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -229,21 +228,47 @@ func fence(text string) string {
 }
 
 // portable returns text with the temporary directory shown as $TMPDIR and
-// the home directory as ~, wherever they start a path, so a tool's docs are
-// the same on every machine and don't show whose home they were made in.
+// the home directory as ~, wherever they are a whole path or start one, so
+// a tool's docs are the same on every machine and don't show whose home
+// they were made in. /tmp, and /private/tmp it is on macOS, show as $TMPDIR
+// too: on one machine they are the temporary directory and on another not,
+// and a path written as /tmp/x must show the same on both.
 func portable(text string) string {
 	home, _ := os.UserHomeDir()
-	for _, d := range []struct{ dir, as string }{{os.TempDir(), "$TMPDIR"}, {home, "~"}} {
+	for _, d := range []struct{ dir, as string }{
+		{os.TempDir(), "$TMPDIR"}, {"/private/tmp", "$TMPDIR"}, {"/tmp", "$TMPDIR"}, {home, "~"},
+	} {
 		dir := filepath.Clean(d.dir)
-		if d.dir == "" || !filepath.IsAbs(dir) || dir == string(filepath.Separator) {
-			continue
+		if d.dir != "" && filepath.IsAbs(dir) && dir != string(filepath.Separator) {
+			text = replacePath(text, dir, d.as)
 		}
-		// Not where the path only starts the same, as /home/ada in
-		// /home/adam.
-		re := regexp.MustCompile(regexp.QuoteMeta(dir) + `([^A-Za-z0-9._-]|$)`)
-		text = re.ReplaceAllString(text, strings.ReplaceAll(d.as, "$", "$$")+"${1}")
 	}
 	return text
+}
+
+// replacePath replaces dir in text with as where it is a whole path or
+// starts one: not inside a longer name or path, as /tmp in /private/tmp or
+// /home/ada in /home/adam.
+func replacePath(text, dir, as string) string {
+	pathChar := func(c byte) bool {
+		return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.IndexByte("._-", c) >= 0
+	}
+	var b strings.Builder
+	done := 0 // text[:done] is written
+	for from := 0; ; {
+		i := strings.Index(text[from:], dir)
+		if i < 0 {
+			break
+		}
+		i += from
+		end := i + len(dir)
+		if (i == 0 || !pathChar(text[i-1])) && (end == len(text) || !pathChar(text[end])) {
+			b.WriteString(text[done:i] + as)
+			done = end
+		}
+		from = end
+	}
+	return b.String() + text[done:]
 }
 
 // cell makes s safe inside a Markdown table cell.

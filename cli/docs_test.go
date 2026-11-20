@@ -223,7 +223,7 @@ func TestDocsReadyMadeSteps(t *testing.T) {
 		&shell.Step{StepName: "sh", CheckArgv: []string{"test", "-e", "/srv/x"}, ApplyArgv: []string{"touch", "/srv/x"}},
 		&sqlexec.Step{StepName: "sql", CheckQuery: sqlexec.Query{SQL: "SELECT 1 FROM t WHERE k = $1", Args: []any{"s3cret-arg"}}, ApplyQuery: sqlexec.Query{SQL: "INSERT INTO t VALUES ($1)", Args: []any{"s3cret-arg"}}},
 		&httpexec.Step{StepName: "http",
-			ApplyRequest: httpexec.Request{Method: "POST", URL: "https://user:s3cret-pw@api.example.com/v1/x",
+			ApplyRequest: httpexec.Request{Method: "POST", URL: "https://user:s3cret-pw@api.example.com/v1/x?api_key=s3cret-key&channel=ops#s3cret-frag",
 				SecretHeaders: []httpexec.SecretHeader{{Name: "Authorization", Prefix: "Bearer ", Ref: "keychain:api/token"}}},
 			Secrets: secret.Fake{"keychain:api/token": "s3cret-token"}},
 		&script.Step{StepName: "script", Path: "./rotate.sh", Secrets: map[string]string{"TOKEN": "keychain:api/token"}, Resolver: secret.Fake{"keychain:api/token": "s3cret-token"}},
@@ -232,7 +232,7 @@ func TestDocsReadyMadeSteps(t *testing.T) {
 	)
 	want := "1. `sh`\n\n   ```\n   check: test -e /srv/x\n   apply: touch /srv/x\n   ```\n\n" +
 		"2. `sql`\n\n   ```\n   check: SELECT 1 FROM t WHERE k = $1\n   apply: INSERT INTO t VALUES ($1)\n   ```\n\n" +
-		"3. `http`\n\n   ```\n   check: none, so apply always runs\n   apply: POST https://api.example.com/v1/x\n   secret: the Authorization header from keychain:api/token\n   ```\n\n" +
+		"3. `http`\n\n   ```\n   check: none, so apply always runs\n   apply: POST https://api.example.com/v1/x?api_key=...&channel=...\n   secret: the Authorization header from keychain:api/token\n   ```\n\n" +
 		"4. `script`\n\n   ```\n   check: ./rotate.sh check\n   apply: ./rotate.sh apply\n   secret: TOKEN from keychain:api/token\n   ```\n\n" +
 		"5. `ssh`\n\n   ```\n   on: deploy@web1\n   check: none, so apply always runs\n   apply: uptime\n   ```\n\n" +
 		"6. `file`\n\n   ```\n   file: /etc/app/env, mode 0600\n   ```\n"
@@ -259,6 +259,16 @@ func TestDocsPortablePaths(t *testing.T) {
 		"   apply: cp '~/x y' /home/adam/z " + tmp + "2 $TMPDIR\n   ```\n"
 	if got != want {
 		t.Errorf("steps:\n%s\nwant:\n%s", got, want)
+	}
+
+	// A literal /tmp path shows as $TMPDIR whatever the temporary directory
+	// is, so docs made on macOS pass docs --check on Linux.
+	for _, tmpdir := range []string{"/tmp", "/private/tmp/", tmp} {
+		t.Setenv("TMPDIR", tmpdir)
+		got := docsOf(t, &documented{fakeStep: fakeStep{name: "p"}, doc: "check: test -f '/tmp/a b' /private/tmp/c /tmpx x/tmp/tmp /tmp/tmp:/tmp"})
+		if want := "check: test -f '$TMPDIR/a b' $TMPDIR/c /tmpx x/tmp/tmp $TMPDIR/tmp:$TMPDIR"; !strings.Contains(got, want) {
+			t.Errorf("TMPDIR=%s:\n%s\nwant it to contain %s", tmpdir, got, want)
+		}
 	}
 
 	// A home of / is left alone.

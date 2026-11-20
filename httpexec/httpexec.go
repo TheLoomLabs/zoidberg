@@ -145,8 +145,8 @@ type Step struct {
 func (s *Step) Name() string { return s.StepName }
 
 // Doc returns the method and URL of the check and apply requests, without
-// any user name or password in the URL, and the secret references their
-// headers use, for docs.
+// the URL's user name, password, query values or fragment, and the secret
+// references their headers use, for docs.
 func (s *Step) Doc() string {
 	check := "none, so apply always runs"
 	if s.CheckRequest.URL != "" {
@@ -162,14 +162,24 @@ func (s *Step) Doc() string {
 	return strings.Join(lines, "\n")
 }
 
-// doc is the request's method and URL, with the URL's user information
-// left out.
+// doc is the request's method and URL without what may be a credential:
+// the URL's user information and fragment are left out, and its query keeps
+// only its keys, as in ?api_key=...&channel=...
 func (r Request) doc() string {
 	u, err := url.Parse(r.URL)
-	if err != nil {
+	if err != nil || u.Opaque != "" {
+		// An opaque URL, such as http:user:pw@host, has no parts to leave
+		// out.
 		return r.method() + " (a URL that doesn't parse, not shown)"
 	}
-	u.User = nil
+	u.User, u.Fragment, u.RawFragment = nil, "", ""
+	var keys []string
+	for pair := range strings.SplitSeq(u.RawQuery, "&") {
+		if key, _, _ := strings.Cut(pair, "="); key != "" {
+			keys = append(keys, key+"=...")
+		}
+	}
+	u.RawQuery, u.ForceQuery = strings.Join(keys, "&"), false
 	return r.method() + " " + u.String()
 }
 

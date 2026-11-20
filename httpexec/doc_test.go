@@ -17,7 +17,7 @@ func TestDoc(t *testing.T) {
 			Body:          []byte("body-not-shown"),
 		},
 	}
-	want := "check: GET https://api.example.com/v1/items/x?full=1\n" +
+	want := "check: GET https://api.example.com/v1/items/x?full=...\n" +
 		"apply: PUT https://api.example.com/v1/items/x\n" +
 		"secret: the Authorization header from keychain:api/token\n" +
 		"secret: the X-Key header from env:API_KEY"
@@ -31,8 +31,23 @@ func TestDoc(t *testing.T) {
 		}
 	}
 
-	s = &Step{StepName: "x", ApplyRequest: Request{Method: "POST", URL: "http://a b.example/%zz"}}
-	if got, want := s.Doc(), "check: none, so apply always runs\napply: POST (a URL that doesn't parse, not shown)"; got != want {
-		t.Errorf("Doc() = %q, want %q", got, want)
+	// A query keeps only its keys, and a fragment is left out.
+	for url, want := range map[string]string{
+		"https://alice:pw@api.example.com/v1/hook?api_key=s3cret&channel=ops#s3cret-frag": "https://api.example.com/v1/hook?api_key=...&channel=...",
+		"https://h.example/p?X-Amz-Signature=s3cret&&flag":                                "https://h.example/p?X-Amz-Signature=...&flag=...",
+		"https://h.example/p?":       "https://h.example/p",
+		"https://h.example/p#s3cret": "https://h.example/p",
+	} {
+		s := &Step{StepName: "x", ApplyRequest: Request{Method: "POST", URL: url}}
+		if got := s.Doc(); got != "check: none, so apply always runs\napply: POST "+want {
+			t.Errorf("Doc() of %s = %q, want POST %s", url, got, want)
+		}
+	}
+
+	for _, url := range []string{"http://a b.example/%zz", "http:opaque:s3cret@host/p"} {
+		s = &Step{StepName: "x", ApplyRequest: Request{Method: "POST", URL: url}}
+		if got, want := s.Doc(), "check: none, so apply always runs\napply: POST (a URL that doesn't parse, not shown)"; got != want {
+			t.Errorf("Doc() of %s = %q, want %q", url, got, want)
+		}
 	}
 }
