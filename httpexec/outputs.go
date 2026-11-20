@@ -27,7 +27,9 @@ type Output struct {
 	// number or a boolean: a string is saved as it is, a number or a
 	// boolean as its JSON text, such as 12345678901234567890 or true.
 	JSON string
-	// Header is a response header, such as Location, saved as it is.
+	// Header is a response header, such as Location, saved as it is. A
+	// header that carries credentials, such as Set-Cookie or Authorization,
+	// is refused: the step fails before it sends anything.
 	Header string
 }
 
@@ -62,6 +64,33 @@ func save(env *engine.Env, outputs []Output, what string, header http.Header, bo
 	// Set them only once all are found, so a step never leaves some.
 	for _, o := range outputs {
 		env.SetOutput(o.Key, values[o.Key])
+	}
+	return nil
+}
+
+// credentialHeaders are the headers that carry credentials, which an
+// output may not be saved from.
+var credentialHeaders = map[string]bool{
+	"Authorization": true, "Proxy-Authorization": true,
+	"Authentication-Info": true, "Proxy-Authentication-Info": true,
+	"Cookie": true, "Set-Cookie": true, "Set-Cookie2": true,
+}
+
+// validate checks the step's outputs before it sends anything, so a step
+// that would save a credential, or whose outputs are unclear, fails at its
+// check, in a dry run too, and never makes its change.
+func (s *Step) validate() error {
+	for _, outs := range [][]Output{s.Outputs, s.CheckOutputs} {
+		for _, o := range outs {
+			switch {
+			case o.Key == "":
+				return fmt.Errorf("an output of %s has no Key", o.where())
+			case (o.JSON == "") == (o.Header == ""):
+				return fmt.Errorf("output %q: set JSON or Header, not both or neither", o.Key)
+			case credentialHeaders[http.CanonicalHeaderKey(o.Header)]:
+				return fmt.Errorf("output %q: the %s header carries credentials, and outputs are kept as plain text", o.Key, o.Header)
+			}
+		}
 	}
 	return nil
 }

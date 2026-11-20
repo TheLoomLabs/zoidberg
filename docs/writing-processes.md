@@ -1017,7 +1017,10 @@ func incidentSteps(title, assignee string) ([]engine.Step, error) {
   ```
 
 - **Outputs are never secrets:** they are kept in the run's state as plain text. A value that
-  holds a secret the request sent is refused. The apply's response body is printed with those
+  holds a secret the request sent is refused. So is an output from a header that carries
+  credentials, such as `Set-Cookie` or `Authorization`: the step fails at its check, before
+  it sends anything. Nothing can tell a token in the body, such as `/access_token`, from an
+  ID: never point an output at one. The apply's response body is printed with those
   secrets redacted, as before.
 - `docs` lists each step's outputs, and says which URLs are filled in when the step runs.
 - Member names in JSON match exactly, as `encoding/json/v2` matches them: give a struct

@@ -222,6 +222,9 @@ func (r Request) doc() string {
 }
 
 func (s *Step) Check(ctx context.Context, env *engine.Env) (bool, error) {
+	if err := s.validate(); err != nil {
+		return false, err
+	}
 	req, err := prepared(env, s.CheckRequest, "check")
 	if err != nil || req.URL == "" {
 		return false, err
@@ -248,6 +251,9 @@ func (s *Step) Check(ctx context.Context, env *engine.Env) (bool, error) {
 }
 
 func (s *Step) Apply(ctx context.Context, env *engine.Env) error {
+	if err := s.validate(); err != nil {
+		return err
+	}
 	req, err := prepared(env, s.ApplyRequest, "apply")
 	if err != nil {
 		return err

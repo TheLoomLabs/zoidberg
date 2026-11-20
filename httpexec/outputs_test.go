@@ -316,3 +316,46 @@ func TestDocOutputs(t *testing.T) {
 		t.Errorf("Doc() =\n%s\nwant\n%s", got, want)
 	}
 }
+
+// A step whose outputs would save a credential header, or are unclear,
+// fails at its check, in a dry run too, before it sends anything; and its
+// Apply refuses as well.
+func TestOutputsRefusedBeforeSending(t *testing.T) {
+	for _, c := range []struct {
+		outputs, checkOutputs []Output
+		want                  string
+	}{
+		{[]Output{{Key: "session", Header: "set-cookie"}}, nil,
+			`output "session": the set-cookie header carries credentials, and outputs are kept as plain text`},
+		{[]Output{{Key: "auth", Header: "Authorization"}}, nil, `output "auth": the Authorization header carries credentials`},
+		{nil, []Output{{Key: "auth", Header: "proxy-authorization"}}, `output "auth": the proxy-authorization header carries credentials`},
+		{[]Output{{Key: "c", Header: "Cookie"}}, nil, `the Cookie header carries credentials`},
+		{[]Output{{Key: "c", Header: "Set-Cookie2"}}, nil, `the Set-Cookie2 header carries credentials`},
+		{[]Output{{Key: "i", Header: "Authentication-Info"}}, nil, `the Authentication-Info header carries credentials`},
+		{[]Output{{Key: "i", Header: "Proxy-Authentication-Info"}}, nil, `the Proxy-Authentication-Info header carries credentials`},
+		{[]Output{{Key: "id", JSON: "/id", Header: "Location"}}, nil, `output "id": set JSON or Header, not both or neither`},
+		{[]Output{{Key: "id"}}, nil, `output "id": set JSON or Header, not both or neither`},
+		{[]Output{{JSON: "/id"}}, nil, `an output of JSON /id has no Key`},
+	} {
+		fake := &Fake{}
+		s := &Step{
+			StepName:     "x",
+			CheckRequest: Request{URL: ticketsAPI + "/x"},
+			ApplyRequest: Request{Method: "POST", URL: ticketsAPI + "/x"},
+			Outputs:      c.outputs, CheckOutputs: c.checkOutputs,
+			Exec: fake,
+		}
+		for _, dry := range []bool{true, false} {
+			err := (&engine.Runner{Steps: []engine.Step{s}}).Run(t.Context(), &engine.Env{DryRun: dry, Out: io.Discard})
+			if err == nil || !strings.Contains(err.Error(), c.want) || !strings.Contains(err.Error(), "check") {
+				t.Errorf("dry run %v, outputs %+v %+v: err = %v\nwant it at the check, with %s", dry, c.outputs, c.checkOutputs, err, c.want)
+			}
+		}
+		if err := s.Apply(t.Context(), &engine.Env{}); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("Apply: err = %v, want %s", err, c.want)
+		}
+		if n := len(fake.Requests()); n != 0 {
+			t.Errorf("outputs %+v: %d requests sent", c.outputs, n)
+		}
+	}
+}
