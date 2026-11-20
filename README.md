@@ -674,7 +674,7 @@ runs, so "create a ticket, then assign it" needs no Go step of your own. See
 
 For an API that takes OAuth2's client credentials, set the step's `OAuth2`: it gets a token
 with a client ID and secret from secret references, keeps it for the run, and gets a new one
-when it expires. A secret that isn't a header, such as a webhook URL, a key in the query or a
+when it expires or the API refuses it. A secret that isn't a header, such as a webhook URL, a key in the query or a
 token in the body, comes from `SecretRefs` and goes in place in `Prepare`. Every such secret
 is `[redacted]` in errors, the URL included, output, the audit log and JSON events. A custom
 CA or a client certificate needs no setting: give the step a client that has them. See

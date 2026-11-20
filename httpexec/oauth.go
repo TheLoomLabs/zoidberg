@@ -24,7 +24,8 @@ import (
 // are secret references, resolved when a token is needed.
 //
 // It keeps the token and gets a new one when the token expires, as its
-// expires_in said, or within 10 seconds of that. Give the steps of an
+// expires_in said, or within 10 seconds of that, or when the API answers a
+// request that sent it with 401 Unauthorized. Give the steps of an
 // action one ClientCredentials, and they share the token for the run.
 //
 // The token, the client ID and the client secret are secrets of every
@@ -85,6 +86,15 @@ func (c *ClientCredentials) get(ctx context.Context, s *Step) (token string, cre
 		c.expires = now().Add(time.Duration(expiresIn) * time.Second)
 	}
 	return token, credentials, nil
+}
+
+// drop forgets token, unless another request has replaced it already.
+func (c *ClientCredentials) drop(token string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.token == token {
+		c.token = ""
+	}
 }
 
 // fetch asks the token endpoint for a token, through the step's executor.

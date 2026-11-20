@@ -981,7 +981,9 @@ func flagSteps(flags ...string) []engine.Step {
 
 - **One `ClientCredentials` for the steps that share an API**, as above: the run then asks
   for one token, keeps it, and asks for another when it is within 10 seconds of its
-  `expires_in`. A token without `expires_in` is kept for the run.
+  `expires_in`. A token without `expires_in` is kept for the run. When the API answers 401
+  Unauthorized, as for a revoked token, the step fails and the token is dropped: the next
+  [attempt](#timeouts-and-retries), or the next step, gets a new one.
 - The client ID and secret are secret references, sent as HTTP Basic authentication; set
   `CredentialsInBody` for a server that wants them in the form instead. `Scopes` are asked
   for, separated by spaces.

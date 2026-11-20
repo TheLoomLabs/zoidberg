@@ -431,3 +431,51 @@ func TestDocSecrets(t *testing.T) {
 		t.Errorf("Doc() =\n%s\nwant\n%s", got, want)
 	}
 }
+
+// A token the API refuses with 401 is dropped: the step fails, and its
+// next attempt gets a new token.
+func TestOAuth2TokenRefused(t *testing.T) {
+	ts := &tokenServer{answer: func(n int) (int, string) { return 200, `{"access_token":"tok-` + itoa(n) + `"}` }}
+	fake := ts.fake()
+	inner := fake.Func
+	fake.Func = func(r *http.Request) (*http.Response, error) {
+		if r.URL.String() != tokenURL && r.Header.Get("Authorization") == "Bearer tok-1" {
+			ts.api = append(ts.api, r)
+			return Response(http.StatusUnauthorized, `{"error":"invalid_token"}`), nil
+		}
+		return inner(r)
+	}
+	c := &ClientCredentials{TokenURL: tokenURL, ClientIDRef: "env:CLIENT_ID", ClientSecretRef: "env:CLIENT_SECRET"}
+	s := engine.Limit(oauthStep("a", c, fake), engine.Limits{Attempts: 2, Wait: time.Millisecond})
+	if err := (&engine.Runner{Steps: []engine.Step{s}}).Run(t.Context(), &engine.Env{Out: io.Discard}); err != nil {
+		t.Fatal(err)
+	}
+	if ts.issued != 2 || len(ts.api) != 2 {
+		t.Errorf("%d tokens issued, %d API requests; want 2 and 2", ts.issued, len(ts.api))
+	}
+
+	// Another refusal, such as 403 for a missing scope, keeps the token.
+	forbidden := &Fake{Func: func(r *http.Request) (*http.Response, error) {
+		if r.URL.String() == tokenURL {
+			return Response(200, `{"access_token":"tok-9"}`), nil
+		}
+		return Response(http.StatusForbidden, `{"error":"insufficient_scope"}`), nil
+	}}
+	c2 := &ClientCredentials{TokenURL: tokenURL, ClientIDRef: "env:CLIENT_ID", ClientSecretRef: "env:CLIENT_SECRET"}
+	for range 2 {
+		if err := oauthStep("b", c2, forbidden).Apply(t.Context(), &engine.Env{}); err == nil {
+			t.Error("403: no error")
+		}
+	}
+	if n := len(forbidden.Requests()); n != 3 {
+		t.Errorf("403: %d requests, want 1 token request and 2 API requests", n)
+	}
+
+	// A refresh by another step isn't undone by a late 401 for the old
+	// token.
+	c.token = "tok-new"
+	c.drop("tok-old")
+	if c.token != "tok-new" {
+		t.Errorf("token = %q", c.token)
+	}
+}

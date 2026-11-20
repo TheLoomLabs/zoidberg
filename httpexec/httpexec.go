@@ -174,7 +174,9 @@ type Step struct {
 	Secrets secret.Resolver
 	// OAuth2, if set, gets an access token with the client credentials
 	// grant and sends it on both requests as "Authorization: Bearer
-	// <token>", in place of any Authorization header the requests set.
+	// <token>", in place of any Authorization header the requests set. A
+	// 401 answer still fails the step, and the next request gets a new
+	// token: with Limits' Attempts, the next attempt.
 	OAuth2 *ClientCredentials
 
 	// Outputs saves parts of the apply response as the step's outputs, for
@@ -380,8 +382,10 @@ func (s *Step) send(ctx context.Context, r Request, ok func(status int) bool) (r
 		req.Header.Set(h.Name, h.Prefix+value)
 		secrets = append(secrets, value)
 	}
+	var token string
 	if s.OAuth2 != nil {
-		token, credentials, err := s.OAuth2.get(ctx, s)
+		var credentials []string
+		token, credentials, err = s.OAuth2.get(ctx, s)
 		if err != nil {
 			return response{}, err
 		}
@@ -401,6 +405,11 @@ func (s *Step) send(ctx context.Context, r Request, ok func(status int) bool) (r
 		return response{}, redacted(err, forms)
 	}
 	defer resp.Body.Close()
+	if token != "" && resp.StatusCode == http.StatusUnauthorized {
+		// The API refused the token, revoked or expired early: the next
+		// attempt, or the next step sharing it, gets a new one.
+		s.OAuth2.drop(token)
+	}
 	longest := 0
 	if len(forms) > 0 {
 		longest = len(forms[0])
