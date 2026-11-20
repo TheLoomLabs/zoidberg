@@ -181,6 +181,20 @@ type Action struct {
 	// `docs` calls it with placeholder values to list the steps. Do that work
 	// in the steps, which run only when the action does.
 	Build func(Values) ([]engine.Step, error)
+
+	// Examples are ways to run the action, which --help and docs show.
+	Examples []Example
+}
+
+// Example is one way to run an action, such as {"--name app --target prod",
+// "Create the app role on prod"}.
+type Example struct {
+	// Args follow the action's command. Each flag in them must be one the
+	// action takes: New panics on another, so a renamed parameter can't
+	// leave an example that no longer works.
+	Args string
+	// Text says what the example does, in one line.
+	Text string
 }
 
 // Param declares one action parameter, given as --<Name> <value>.
@@ -308,9 +322,10 @@ func actionCmd(g *globals, path []string, act Action) *cobra.Command {
 	var output string
 	flagValues := make(map[string]*paramValue, len(act.Params))
 	cmd := &cobra.Command{
-		Use:   act.Name,
-		Short: act.Short,
-		Args:  cobra.NoArgs,
+		Use:     act.Name,
+		Short:   act.Short,
+		Example: examples(g.tool+" "+strings.Join(path, " "), act.Examples, "  "),
+		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) (err error) {
 			env := &engine.Env{
 				Out: cmd.OutOrStdout(), Prompt: cmd.ErrOrStderr(), DryRun: dryRun,
@@ -495,12 +510,43 @@ func checkAction(name string, act Action) {
 	case act.Build == nil && len(act.Params) > 0:
 		panic(fmt.Sprintf("cli: %s: Params need Build", name))
 	}
-	params := names(name, "dry-run", "explain", "resume", "yes", "allow-changed", "non-interactive", "output", "exit-code", "state-dir", "config", "target", "help")
+	params := names(name, sharedFlags...)
 	for _, p := range act.Params {
 		params.add(p.Name)
 		checkParam(name, p)
 	}
+	for _, ex := range act.Examples {
+		if strings.ContainsAny(ex.Args+ex.Text, "\r\n") {
+			panic(fmt.Sprintf("cli: %s: example %q: Args and Text are one line each", name, ex.Args))
+		}
+		for f := range strings.FieldsSeq(ex.Args) {
+			flag, ok := strings.CutPrefix(f, "--")
+			if flag, _, _ = strings.Cut(flag, "="); ok && !params.seen[flag] {
+				panic(fmt.Sprintf("cli: %s: example %q: no flag --%s", name, ex.Args, flag))
+			}
+		}
+	}
 }
+
+// examples writes an action's examples as shell lines, each command after a
+// comment saying what it does, every line after indent; "" for none.
+func examples(command string, exs []Example, indent string) string {
+	var lines []string
+	for i, ex := range exs {
+		if i > 0 {
+			lines = append(lines, "")
+		}
+		if ex.Text != "" {
+			lines = append(lines, indent+"# "+ex.Text)
+		}
+		lines = append(lines, indent+strings.TrimSpace(command+" "+ex.Args))
+	}
+	return strings.Join(lines, "\n")
+}
+
+// sharedFlags are the flags every action takes, which a parameter can't be
+// named.
+var sharedFlags = []string{"dry-run", "explain", "resume", "yes", "allow-changed", "non-interactive", "output", "exit-code", "state-dir", "config", "target", "help"}
 
 // String formats the values as sorted name=value pairs, quoting values that
 // are empty or contain spaces, quotes or '='.

@@ -27,6 +27,16 @@ pgops postgres role create --name <name>
 | `--name` | string | yes |  | role name |
 | `--dsn` | string | no |  | a secret reference to the connection string, such as keychain:pgops/prod; usually from the target (default: PGOPS_DSN) |
 
+Examples:
+
+```sh
+# See whether the app role would be created
+pgops postgres role create --name app --dry-run
+
+# Create the app role on the prod target
+pgops postgres role create --name app --target prod
+```
+
 Steps, as built for the command above:
 
 1. `create-role`: the role users are granted, which holds the privileges
@@ -53,6 +63,13 @@ pgops postgres user create --name <name> --role <role>
 | `--name` | string | yes |  | user name |
 | `--role` | string | yes |  | existing group role to grant |
 | `--dsn` | string | no |  | a secret reference to the connection string, such as keychain:pgops/prod; usually from the target (default: PGOPS_DSN) |
+
+Examples:
+
+```sh
+# Create the login ada, with the password in PGOPS_PASSWORD, as a member of app
+pgops postgres user create --name ada --role app
+```
 
 Steps, as built for the command above:
 

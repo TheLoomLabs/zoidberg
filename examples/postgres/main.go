@@ -117,6 +117,10 @@ func newTool(getenv func(string) string, secrets secret.Resolver, connect func(d
 					Name:   "create",
 					Short:  "Create a NOLOGIN group role",
 					Params: []cli.Param{{Name: "name", Usage: "role name", Required: true, Validate: checkName}, dsn},
+					Examples: []cli.Example{
+						{Args: "--name app --dry-run", Text: "See whether the app role would be created"},
+						{Args: "--name app --target prod", Text: "Create the app role on the prod target"},
+					},
 					Build: func(v cli.Values) ([]engine.Step, error) {
 						name := v["name"]
 						exec := db(v["dsn"])
@@ -136,6 +140,9 @@ func newTool(getenv func(string) string, secrets secret.Resolver, connect func(d
 						{Name: "name", Usage: "user name", Required: true, Validate: checkName},
 						{Name: "role", Usage: "existing group role to grant", Required: true, Validate: checkName},
 						dsn,
+					},
+					Examples: []cli.Example{
+						{Args: "--name ada --role app", Text: "Create the login ada, with the password in PGOPS_PASSWORD, as a member of app"},
 					},
 					Build: func(v cli.Values) ([]engine.Step, error) {
 						user, role := v["name"], v["role"]

@@ -133,6 +133,11 @@ func action(b *strings.Builder, path string, act Action) {
 		p("\n")
 	}
 
+	if len(act.Examples) > 0 {
+		text := printable.Text(examples(path, act.Examples, ""))
+		p("Examples:\n\n%ssh\n%s\n%[1]s\n\n", fence(text), text)
+	}
+
 	steps, heading := act.Steps, "Steps:"
 	if act.Build != nil {
 		var err error
@@ -206,15 +211,21 @@ func block(b *strings.Builder, indent, text string) {
 	if text == "" {
 		return
 	}
-	fence := "```"
-	for strings.Contains(text, fence) {
-		fence += "`"
-	}
-	b.WriteString("\n" + indent + fence + "\n")
+	f := fence(text)
+	b.WriteString("\n" + indent + f + "\n")
 	for line := range strings.SplitSeq(text, "\n") {
 		b.WriteString(indent + line + "\n")
 	}
-	b.WriteString(indent + fence + "\n\n")
+	b.WriteString(indent + f + "\n\n")
+}
+
+// fence returns a code fence longer than any run of backticks in text.
+func fence(text string) string {
+	f := "```"
+	for strings.Contains(text, f) {
+		f += "`"
+	}
+	return f
 }
 
 // portable returns text with the temporary directory shown as $TMPDIR and

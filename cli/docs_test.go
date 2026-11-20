@@ -267,3 +267,66 @@ func TestDocsPortablePaths(t *testing.T) {
 		t.Errorf("home /: %s", got)
 	}
 }
+
+// An action's examples show in docs, before its steps, and in --help.
+func TestExamples(t *testing.T) {
+	sys := []System{{Name: "db", Resources: []Resource{{Name: "users", Actions: []Action{{
+		Name:   "create",
+		Params: []Param{{Name: "name", Required: true}, {Name: "shell"}},
+		Build:  func(Values) ([]engine.Step, error) { return []engine.Step{&fakeStep{name: "create"}}, nil },
+		Examples: []Example{
+			{Args: "--name ada --target prod", Text: "Create ada on prod"},
+			{Args: "--name=bob --shell /bin/zsh --dry-run", Text: "See what creating bob would change \x1b[2J"},
+			{Args: "--name carol"},
+		},
+	}}}}}}
+	out, err := run(t, t.TempDir(), sys, "docs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "Examples:\n\n```sh\n" +
+		"# Create ada on prod\ntool db users create --name ada --target prod\n\n" +
+		"# See what creating bob would change \\x1b[2J\ntool db users create --name=bob --shell /bin/zsh --dry-run\n\n" +
+		"tool db users create --name carol\n" +
+		"```\n\nSteps, as built for the command above:"
+	if !strings.Contains(out, want) {
+		t.Errorf("docs:\n%s\nwant it to contain:\n%s", out, want)
+	}
+
+	out, err = run(t, t.TempDir(), sys, "db", "users", "create", "--help")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want = "Examples:\n" +
+		"  # Create ada on prod\n  tool db users create --name ada --target prod\n\n" +
+		"  # See what creating bob would change \x1b[2J\n  tool db users create --name=bob --shell /bin/zsh --dry-run\n\n" +
+		"  tool db users create --name carol\n"
+	if !strings.Contains(out, want) {
+		t.Errorf("--help:\n%s\nwant it to contain:\n%s", out, want)
+	}
+}
+
+// An example that names a flag the action doesn't take, or has more than
+// one line, is a registration error.
+func TestExamplesChecked(t *testing.T) {
+	for _, ex := range []Example{
+		{Args: "--nmae ada"},
+		{Args: "--name ada --colour=red"},
+		{Args: "--version"},
+		{Args: "--name ada", Text: "two\nlines"},
+		{Args: "--name ada\n--yes"},
+	} {
+		func() {
+			defer func() {
+				if r := recover(); r == nil || !strings.Contains(fmt.Sprint(r), "example") {
+					t.Errorf("example %+v: recovered %v, want a panic", ex, r)
+				}
+			}()
+			New("tool", System{Name: "db", Resources: []Resource{{Name: "users", Actions: []Action{{
+				Name: "create", Params: []Param{{Name: "name"}},
+				Build:    func(Values) ([]engine.Step, error) { return nil, nil },
+				Examples: []Example{ex},
+			}}}}})
+		}()
+	}
+}
