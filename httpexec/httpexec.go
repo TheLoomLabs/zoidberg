@@ -115,7 +115,7 @@ type Request struct {
 // so a misspelled name never sends an empty secret.
 func (r *Request) Secret(name string) string {
 	value, ok := r.secrets[name]
-	if !ok && r.unknown == "" {
+	if !ok && r.secrets != nil && r.unknown == "" { // only while Prepare runs
 		r.unknown = name
 	}
 	return value
@@ -340,6 +340,7 @@ func (s *Step) prepared(ctx context.Context, env *engine.Env, r Request, which s
 	r.SecretHeaders = slices.Clone(r.SecretHeaders)
 	r.Body = slices.Clone(r.Body)
 	r.secrets = make(map[string]string, len(r.SecretRefs))
+	r.unknown = ""
 	for name, ref := range r.SecretRefs {
 		value, err := s.resolver().Resolve(ctx, ref)
 		if err != nil {

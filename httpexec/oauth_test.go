@@ -504,6 +504,15 @@ func TestSecretUnknownName(t *testing.T) {
 	if n := len(fake.Requests()); n != 0 || prepared != 2 {
 		t.Errorf("%d requests sent, Prepare called %d times for 2 runs", n, prepared)
 	}
+
+	// Outside Prepare, Secret returns "" and changes nothing.
+	s = webhookStep(&Fake{Func: func(*http.Request) (*http.Response, error) { return Response(200, `{"ts":"1"}`), nil }})
+	if v := s.ApplyRequest.Secret("nope") + s.ApplyRequest.Secret("hook"); v != "" {
+		t.Errorf("Secret outside Prepare = %q", v)
+	}
+	if err := s.Apply(t.Context(), &engine.Env{}); err != nil {
+		t.Errorf("after Secret outside Prepare: %v", err)
+	}
 }
 
 // A token server that echoes the token request's Authorization header, in
