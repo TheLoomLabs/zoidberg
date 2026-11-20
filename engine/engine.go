@@ -448,7 +448,7 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 					result = Applied
 				}
 			}
-			if err == nil || env.DryRun || try >= limits.Attempts || ctx.Err() != nil || errors.Is(err, ErrNoOutput) {
+			if err == nil || env.DryRun || try >= limits.Attempts || ctx.Err() != nil || errors.Is(err, ErrNoOutput) || isNoRetry(err) {
 				break
 			}
 			applied = applied || phase == "apply"

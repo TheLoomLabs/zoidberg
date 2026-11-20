@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -284,5 +285,33 @@ func TestLimits(t *testing.T) {
 		if got := c.l.String(); got != c.want {
 			t.Errorf("%+v.String() = %q, want %q", c.l, got, c.want)
 		}
+	}
+}
+
+// An error marked with NoRetry stops the attempts at once, from Apply or
+// from Check, and keeps its message and what it wraps.
+func TestNoRetry(t *testing.T) {
+	inner := errors.New("made the change, then the response was no use")
+	for _, phase := range []string{"apply", "check"} {
+		f := &fakeStep{name: "x"}
+		if phase == "apply" {
+			f.applyErr = NoRetry(fmt.Errorf("wrapped: %w", inner))
+		} else {
+			f.checkErr = NoRetry(fmt.Errorf("wrapped: %w", inner))
+		}
+		var out strings.Builder
+		err := (&Runner{Steps: []Step{Limit(f, Limits{Attempts: 3, Wait: time.Millisecond})}}).Run(t.Context(), &Env{Out: &out})
+		if !errors.Is(err, inner) || !strings.Contains(err.Error(), "wrapped: made the change") {
+			t.Errorf("%s: err = %v", phase, err)
+		}
+		if f.checks != 1 || f.applies != map[string]int{"apply": 1, "check": 0}[phase] || strings.Contains(out.String(), "retrying") {
+			t.Errorf("%s: %d checks, %d applies, output %q", phase, f.checks, f.applies, out.String())
+		}
+	}
+	if NoRetry(nil) != nil {
+		t.Error("NoRetry(nil) isn't nil")
+	}
+	if got := NoRetry(inner).Error(); got != inner.Error() {
+		t.Errorf("message %q", got)
 	}
 }

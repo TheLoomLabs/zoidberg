@@ -551,6 +551,8 @@ upload := engine.Limit(&shell.Step{
   143), and `--resume` tries the step again.
 - `--dry-run` tries each check once, and never waits.
 - `<tool> docs` lists each step's limits.
+- A step of your own can return `engine.NoRetry(err)` for an error another attempt can't
+  fix, or one that would repeat a change: the step isn't tried again.
 - A manual step or a gate can't have limits, since a person answers them: `Limit` panics when
   the program builds one.
 
@@ -1000,11 +1002,16 @@ func incidentSteps(title, assignee string) ([]engine.Step, error) {
   `Location`. A string is saved as it is, a number or a boolean as its JSON text, exactly
   (`12345678901234567890` stays that). A part that isn't there fails the step with a message
   naming it, such as `output "key": the apply response: no /data/key: the object at /data
-  has no member "key"`, and the step saves none of its outputs.
+  has no member "key"`, and the step saves none of its outputs. The request succeeded, so
+  the step isn't tried again even with [retries](#timeouts-and-retries): another attempt
+  would open a second ticket.
 - **`CheckOutputs`** are saved from the check response when the check finds the step done.
   When the ticket is open already, from an earlier run or from one that failed after opening
   it, `open-ticket` is skipped and `assign-ticket` still needs the key. Give a step that
   saves outputs a check that saves them too. A resumed run has the outputs from its state.
+  A step that creates something and has `Attempts` needs such a check in any case: when an
+  attempt fails after the server made the change, as on a timeout, the next attempt's check
+  must find it, or the step creates it again.
 - **`Prepare`** fills a request in when the step sends it: it gets a copy of the request and
   the run's `Env`, so it can read earlier steps' outputs and the parameters. Escape what you
   put in: `url.PathEscape` for a path, `url.QueryEscape` for a query, a JSON encoder for a

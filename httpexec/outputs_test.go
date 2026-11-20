@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/TheLoomLabs/zoidberg/engine"
 	"github.com/TheLoomLabs/zoidberg/secret"
@@ -359,5 +360,26 @@ func TestOutputsRefusedBeforeSending(t *testing.T) {
 		if n := len(fake.Requests()); n != 0 {
 			t.Errorf("outputs %+v: %d requests sent", c.outputs, n)
 		}
+	}
+}
+
+// A missing output after the apply's request succeeded isn't retried, even
+// with Attempts: another POST would open a second ticket.
+func TestOutputMissingNotRetried(t *testing.T) {
+	a := &ticketAPI{createBody: `{}`}
+	s := &Step{
+		StepName:     "create-ticket",
+		ApplyRequest: Request{Method: "POST", URL: ticketsAPI + "/tickets?token=s3cret"},
+		Outputs:      []Output{{Key: "key", JSON: "/key"}},
+		Exec:         a.fake(),
+	}
+	var out strings.Builder
+	err := (&engine.Runner{Steps: []engine.Step{engine.Limit(s, engine.Limits{Attempts: 3, Wait: time.Millisecond})}}).Run(t.Context(), &engine.Env{Out: &out})
+	want := `POST https://tickets.example.com/tickets?token=... succeeded, so it isn't sent again, but output "key": the apply response: no /key: the object at / has no member "key"`
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("err = %v\nwant it to contain %s", err, want)
+	}
+	if a.posts != 1 || strings.Contains(out.String(), "retrying") {
+		t.Errorf("%d POSTs, output:\n%s", a.posts, out.String())
 	}
 }

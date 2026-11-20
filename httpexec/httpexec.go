@@ -153,9 +153,11 @@ type Step struct {
 	Secrets secret.Resolver
 
 	// Outputs saves parts of the apply response as the step's outputs, for
-	// later steps. A part that is missing fails the step, naming it; the
-	// change was made, so give the step CheckOutputs too, and a rerun or a
-	// resume finds the step done and saves them from the check.
+	// later steps. A part that is missing fails the step, naming it, and
+	// the step isn't tried again even with Limits' Attempts: the request
+	// succeeded, so another attempt would repeat the change. Give such a
+	// step a check that finds what it made, with CheckOutputs, so a rerun
+	// or a resume finds it done and saves the outputs from the check.
 	Outputs []Output
 	// CheckOutputs saves parts of the check response as the step's outputs
 	// when the check finds the step done, so a run that skips the step still
@@ -223,7 +225,7 @@ func (r Request) doc() string {
 
 func (s *Step) Check(ctx context.Context, env *engine.Env) (bool, error) {
 	if err := s.validate(); err != nil {
-		return false, err
+		return false, engine.NoRetry(err)
 	}
 	req, err := prepared(env, s.CheckRequest, "check")
 	if err != nil || req.URL == "" {
@@ -252,7 +254,7 @@ func (s *Step) Check(ctx context.Context, env *engine.Env) (bool, error) {
 
 func (s *Step) Apply(ctx context.Context, env *engine.Env) error {
 	if err := s.validate(); err != nil {
-		return err
+		return engine.NoRetry(err)
 	}
 	req, err := prepared(env, s.ApplyRequest, "apply")
 	if err != nil {
@@ -272,7 +274,13 @@ func (s *Step) Apply(ctx context.Context, env *engine.Env) error {
 			return err
 		}
 	}
-	return save(env, s.Outputs, "the apply response", resp.header, resp.body, resp.forms)
+	if err := save(env, s.Outputs, "the apply response", resp.header, resp.body, resp.forms); err != nil {
+		// The change was made: another attempt would make it again, and
+		// would get the same response.
+		req.Prepare = nil
+		return engine.NoRetry(fmt.Errorf("%s succeeded, so it isn't sent again, but %w", req.doc(), err))
+	}
+	return nil
 }
 
 // prepared returns r after its Prepare, if it has one, on a copy; which

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -22,7 +23,8 @@ type Limits struct {
 	// means once. Before each attempt after the first, the runner waits and
 	// then runs Check again, so an Apply that failed but made its change
 	// anyway isn't repeated: the step counts as applied. An attempt whose
-	// Check fails is tried again too. A dry run tries once.
+	// Check fails is tried again too. A dry run tries once. An error marked
+	// with NoRetry isn't tried again.
 	Attempts int
 	// Wait is the pause before the second attempt. Each later pause is
 	// twice the one before, up to an hour.
@@ -138,6 +140,27 @@ func (l *wrapped) bounded(ctx context.Context, call func(context.Context) error)
 		return &TimeoutError{After: l.limits.Timeout}
 	}
 	return err
+}
+
+// NoRetry returns err marked so that a step's Limits don't try the step
+// again: for an error another attempt can't fix, or one that would repeat a
+// change, such as after the apply's request succeeded. The message and
+// errors.Is and errors.As are err's own. NoRetry(nil) is nil.
+func NoRetry(err error) error {
+	if err == nil {
+		return nil
+	}
+	return noRetry{err}
+}
+
+type noRetry struct{ error }
+
+func (e noRetry) Unwrap() error { return e.error }
+
+// isNoRetry reports whether NoRetry marked err, or an error it wraps.
+func isNoRetry(err error) bool {
+	_, ok := errors.AsType[noRetry](err)
+	return ok
 }
 
 // TimeoutError is the error of a step's Check or Apply that ran out of the

@@ -25,6 +25,7 @@ Nothing breaks.
 **New, nothing to change:** an HTTP step saves parts of a response as outputs
 (`httpexec.Output`, `Step.Outputs`, `Step.CheckOutputs`), and a request can be filled in from
 earlier outputs when the step runs (`Request.Prepare`). `docs` lists them.
+`engine.NoRetry` marks an error a step's `Attempts` don't retry.
 
 ## v0.5.0
 
