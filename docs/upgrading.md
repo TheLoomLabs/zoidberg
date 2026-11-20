@@ -57,7 +57,7 @@ change (`engine.Describer`; `changes` in the JSON step event); `--dry-run --exit
 exits 5 and ends with the result `would-change` when a step would change something;
 `Env.WouldChange`, the count of steps a dry run found would change; `sqlexec.Step.Change`, what
 a dry run shows the step would run; `engine.Documented`, `engine.Purpose` and `Action.Examples`
-for `docs` and `--help`; `cli.Version` and `--version` for every tool;
+for `docs` and `--help`; `cli.Version`, and `--version` for every tool built with a version (a release build's ldflags, or `go install` of a tagged version);
 `zoidberg release-setup`, which adds the release setup `zoidberg init` now writes to a project made
 before; `engine.LockState`. The JSON event schema version stays 1.
 

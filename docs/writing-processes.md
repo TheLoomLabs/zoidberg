@@ -1004,17 +1004,8 @@ Where each part comes from:
   statement, with bind parameters as `$1`; `httpexec` the method and URL of each request,
   without the URL's user, password, query values or fragment; `script` its command lines;
   `files` the path, and the mode `WithMode` sets, never the content. A step of your own can
-  say what it does too, as `buildStep` does:
-
-  ```go
-  // Doc says what the step does, for docs.
-  func (s *buildStep) Doc() string {
-  	return "writes: " + filepath.Join(s.dir, "index.html") + "\noutput: dir, the release's directory"
-  }
-  ```
-
-  `docs` calls `Doc` on the steps `Build` made from placeholder values, so it must only read
-  the step's own fields. A step without a `Doc` is listed by its name.
+  say what it does too, as `buildStep` does (below). A step without a `Doc` is listed by its
+  name.
 - **Why it is there** is a line you give any step, your own or a ready-made one, with
   `engine.Purpose(step, "...")`, as the deploy action does for `upload`. It keeps the
   step's [limits](#timeouts-and-retries), and `Limit` keeps its purpose. A manual step or a
@@ -1030,6 +1021,16 @@ Where each part comes from:
 - **Paths** under the temporary directory show as `$TMPDIR`, and under your home directory
   as `~`, so `DOCS.md` is the same on every machine and doesn't name whose home it was made
   in. `/tmp` always shows as `$TMPDIR`.
+
+`buildStep` says what it does with a `Doc` method. `docs` calls it on the steps `Build` made
+from placeholder values, so it must only read the step's own fields:
+
+```go
+// Doc says what the step does, for docs.
+func (s *buildStep) Doc() string {
+	return "writes: " + filepath.Join(s.dir, "index.html") + "\noutput: dir, the release's directory"
+}
+```
 
 `DOCS.md` opens with a table of the flags every action takes and one of the exit codes. A
 tool with six actions or more also gets a table of contents.

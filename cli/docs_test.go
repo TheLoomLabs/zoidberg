@@ -257,33 +257,36 @@ func TestDocsReadyMadeSteps(t *testing.T) {
 // docs are the same on every machine and don't name whose home they were
 // made in; a path that only starts the same is kept.
 func TestDocsPortablePaths(t *testing.T) {
-	tmp := t.TempDir()
-	t.Setenv("TMPDIR", tmp+"/")
+	tmp := t.TempDir() // before TMPDIR is changed below
+	// A temporary directory not under /tmp, so a path that only starts
+	// the same as it isn't one /tmp would turn into $TMPDIR anyway.
+	t.Setenv("TMPDIR", "/var/tmpdir-test/")
 	t.Setenv("HOME", "/home/ada")
-	got := docsOf(t, &documented{fakeStep: fakeStep{name: "p"}, doc: "file: " + tmp + "/site\n" +
+	got := portable("file: /var/tmpdir-test/site\n" +
 		"check: test -d /home/ada/.cache and /home/ada\n" +
-		"apply: cp '/home/ada/x y' /home/adam/z " + tmp + "2 " + tmp})
-	want := "1. `p`\n\n   ```\n   file: $TMPDIR/site\n" +
-		"   check: test -d ~/.cache and ~\n" +
-		"   apply: cp '~/x y' /home/adam/z " + tmp + "2 $TMPDIR\n   ```\n"
+		"apply: cp '/home/ada/x y' /home/adam/z /var/tmpdir-test2 /var/tmpdir-test")
+	want := "file: $TMPDIR/site\n" +
+		"check: test -d ~/.cache and ~\n" +
+		"apply: cp '~/x y' /home/adam/z /var/tmpdir-test2 $TMPDIR"
 	if got != want {
-		t.Errorf("steps:\n%s\nwant:\n%s", got, want)
+		t.Errorf("portable:\n%s\nwant:\n%s", got, want)
 	}
 
-	// A literal /tmp path shows as $TMPDIR whatever the temporary directory
-	// is, so docs made on macOS pass docs --check on Linux.
+	// A home of / is left alone.
+	t.Setenv("HOME", "/")
+	if got := portable("check: ls / /etc/motd"); got != "check: ls / /etc/motd" {
+		t.Errorf("home /: %s", got)
+	}
+
+	// Through docs, a literal /tmp path shows as $TMPDIR whatever the
+	// temporary directory is, so docs made on macOS pass docs --check on
+	// Linux.
 	for _, tmpdir := range []string{"/tmp", "/private/tmp/", tmp} {
 		t.Setenv("TMPDIR", tmpdir)
 		got := docsOf(t, &documented{fakeStep: fakeStep{name: "p"}, doc: "check: test -f '/tmp/a b' /private/tmp/c /tmpx x/tmp/tmp /tmp/tmp:/tmp"})
 		if want := "check: test -f '$TMPDIR/a b' $TMPDIR/c /tmpx x/tmp/tmp $TMPDIR/tmp:$TMPDIR"; !strings.Contains(got, want) {
 			t.Errorf("TMPDIR=%s:\n%s\nwant it to contain %s", tmpdir, got, want)
 		}
-	}
-
-	// A home of / is left alone.
-	t.Setenv("HOME", "/")
-	if got := docsOf(t, &documented{fakeStep: fakeStep{name: "p"}, doc: "check: ls / /etc/motd"}); !strings.Contains(got, "check: ls / /etc/motd") {
-		t.Errorf("home /: %s", got)
 	}
 }
 

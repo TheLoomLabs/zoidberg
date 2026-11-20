@@ -39,7 +39,9 @@ func deploy(t *testing.T, state, answers string, args ...string) (string, error)
 
 // TestDeploy runs the real steps and script in a temporary directory.
 func TestDeploy(t *testing.T) {
+	old := stepsDir
 	stepsDir = "steps"
+	t.Cleanup(func() { stepsDir = old })
 	tmp := t.TempDir()
 	t.Setenv("TMPDIR", tmp)
 	t.Setenv("GUIDE_UPLOAD_TOKEN", "tok-123")
