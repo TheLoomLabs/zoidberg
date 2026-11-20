@@ -83,6 +83,11 @@ var credentialHeaders = map[string]bool{
 // that would save a credential, or whose outputs are unclear, fails at its
 // check, in a dry run too, and never makes its change.
 func (s *Step) validate() error {
+	for i, r := range []Request{s.CheckRequest, s.ApplyRequest} {
+		if len(r.SecretRefs) > 0 && r.Prepare == nil {
+			return fmt.Errorf("the %s request has SecretRefs but no Prepare to put them in it", []string{"check", "apply"}[i])
+		}
+	}
 	for _, outs := range [][]Output{s.Outputs, s.CheckOutputs} {
 		for _, o := range outs {
 			switch {

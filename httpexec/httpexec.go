@@ -2,8 +2,10 @@
 //
 // A Step is made of a check request, whose response says whether the change
 // is already done, and an apply request, which makes it. Headers can come
-// from secret references, resolved when the request is sent, and neither
-// header values nor resolved secrets ever appear in errors.
+// from secret references, resolved when the request is sent; so can an
+// OAuth2 token (ClientCredentials), and secrets for the URL, the query or the
+// body (Request.SecretRefs). Neither header values nor resolved secrets ever
+// appear in errors.
 //
 // Redirects are followed only within the same scheme and host, at most 9
 // times as in Go's default client; a redirect anywhere else is an error.
@@ -72,14 +74,21 @@ var defaultClient = sync.OnceValue(NewClient)
 type Request struct {
 	// Method defaults to GET.
 	Method string
-	// URL is shown in errors with any password removed. Don't put secrets
-	// in it; use SecretHeaders.
+	// URL is shown in errors with any password, and every secret the
+	// request sends, removed. A URL that holds a secret, such as a webhook
+	// URL, comes from SecretRefs through Prepare.
 	URL    string
 	Header map[string]string
 	// SecretHeaders set headers from secret references, resolved when the
 	// request is sent.
 	SecretHeaders []SecretHeader
-	Body          []byte
+	// SecretRefs names secret references, such as {"webhook":
+	// "keychain:slack/deploys"}, resolved when the request is sent, for
+	// Prepare to put in the URL, the query or the body with Secret. Every
+	// resolved value is replaced by [redacted] wherever the request's
+	// secrets are: in errors, the audit log, JSON events and output.
+	SecretRefs map[string]string
+	Body       []byte
 	// Prepare, if set, fills the request in when the step sends it, from
 	// what is known only then: earlier steps' outputs (env.Output) and the
 	// run's parameters. It gets a copy of the request and changes it, for
@@ -90,7 +99,18 @@ type Request struct {
 	// engine.ErrNoOutput: return it, and a dry run shows the step as
 	// unknown.
 	Prepare func(env *engine.Env, r *Request) error
+
+	// secrets are SecretRefs resolved, while Prepare runs.
+	secrets map[string]string
 }
+
+// Secret returns the value of the secret SecretRefs names name, for
+// Prepare: a webhook URL that is the secret itself is r.URL =
+// r.Secret("webhook"); a token in the query goes through url.Values, and
+// one in a body through a JSON encoder, so it can't change the request's
+// structure. Outside Prepare, and for a name SecretRefs doesn't have, it
+// returns "".
+func (r *Request) Secret(name string) string { return r.secrets[name] }
 
 // SecretHeader sets the header Name to Prefix followed by the secret Ref
 // names, for example {Name: "Authorization", Prefix: "Bearer ", Ref:
@@ -149,8 +169,13 @@ type Step struct {
 	// Exec sends the requests. Nil means NewClient's client. Another
 	// executor also replaces its redirect rule.
 	Exec Executor
-	// Secrets resolves SecretHeaders. Nil means &secret.Local{}.
+	// Secrets resolves SecretHeaders, SecretRefs and OAuth2's credentials.
+	// Nil means &secret.Local{}.
 	Secrets secret.Resolver
+	// OAuth2, if set, gets an access token with the client credentials
+	// grant and sends it on both requests as "Authorization: Bearer
+	// <token>", in place of any Authorization header the requests set.
+	OAuth2 *ClientCredentials
 
 	// Outputs saves parts of the apply response as the step's outputs, for
 	// later steps. A part that is missing fails the step, naming it, and
@@ -176,10 +201,21 @@ func (s *Step) Doc() string {
 		check = s.CheckRequest.doc()
 	}
 	lines := []string{"check: " + check, "apply: " + s.ApplyRequest.doc()}
-	for _, h := range slices.Concat(s.CheckRequest.SecretHeaders, s.ApplyRequest.SecretHeaders) {
-		line := "secret: the " + h.Name + " header from " + h.Ref
+	add := func(line string) {
 		if !slices.Contains(lines, line) {
 			lines = append(lines, line)
+		}
+	}
+	for _, h := range slices.Concat(s.CheckRequest.SecretHeaders, s.ApplyRequest.SecretHeaders) {
+		add("secret: the " + h.Name + " header from " + h.Ref)
+	}
+	if c := s.OAuth2; c != nil {
+		add("secret: an OAuth2 token from " + Request{Method: http.MethodPost, URL: c.TokenURL}.doc() +
+			", with the client ID from " + c.ClientIDRef + " and the secret from " + c.ClientSecretRef)
+	}
+	for _, r := range []Request{s.CheckRequest, s.ApplyRequest} {
+		for _, name := range slices.Sorted(maps.Keys(r.SecretRefs)) {
+			add("secret: " + name + " from " + r.SecretRefs[name])
 		}
 	}
 	for _, o := range s.Outputs {
@@ -227,7 +263,7 @@ func (s *Step) Check(ctx context.Context, env *engine.Env) (bool, error) {
 	if err := s.validate(); err != nil {
 		return false, engine.NoRetry(err)
 	}
-	req, err := prepared(env, s.CheckRequest, "check")
+	req, err := s.prepared(ctx, env, s.CheckRequest, "check")
 	if err != nil || req.URL == "" {
 		return false, err
 	}
@@ -256,7 +292,7 @@ func (s *Step) Apply(ctx context.Context, env *engine.Env) error {
 	if err := s.validate(); err != nil {
 		return engine.NoRetry(err)
 	}
-	req, err := prepared(env, s.ApplyRequest, "apply")
+	req, err := s.prepared(ctx, env, s.ApplyRequest, "apply")
 	if err != nil {
 		return err
 	}
@@ -278,22 +314,31 @@ func (s *Step) Apply(ctx context.Context, env *engine.Env) error {
 		// The change was made: another attempt would make it again, and
 		// would get the same response.
 		req.Prepare = nil
-		return engine.NoRetry(fmt.Errorf("%s succeeded, so it isn't sent again, but %w", req.doc(), err))
+		return engine.NoRetry(fmt.Errorf("%s succeeded, so it isn't sent again, but %w", redact.Text(req.doc(), resp.forms), err))
 	}
 	return nil
 }
 
 // prepared returns r after its Prepare, if it has one, on a copy; which
 // names the request in an error.
-func prepared(env *engine.Env, r Request, which string) (Request, error) {
+func (s *Step) prepared(ctx context.Context, env *engine.Env, r Request, which string) (Request, error) {
 	if r.Prepare == nil {
 		return r, nil
 	}
 	r.Header = maps.Clone(r.Header)
 	r.SecretHeaders = slices.Clone(r.SecretHeaders)
 	r.Body = slices.Clone(r.Body)
+	r.secrets = make(map[string]string, len(r.SecretRefs))
+	for name, ref := range r.SecretRefs {
+		value, err := s.resolver().Resolve(ctx, ref)
+		if err != nil {
+			return Request{}, fmt.Errorf("secret %s of the %s request: %w", name, which, err)
+		}
+		r.secrets[name] = value
+	}
 	if err := r.Prepare(env, &r); err != nil {
-		return Request{}, fmt.Errorf("prepare the %s request: %w", which, err)
+		err = fmt.Errorf("prepare the %s request: %w", which, err)
+		return Request{}, redacted(err, redact.Forms(slices.Collect(maps.Values(r.secrets))))
 	}
 	return r, nil
 }
@@ -311,8 +356,10 @@ type response struct {
 // send sends r and returns the response. The body is read up to maxBody
 // plus the longest form of a secret the request sent, so that a secret
 // starting before maxBody is read whole and can be redacted. A status
-// outside 2xx is a *StatusError unless ok accepts it.
+// outside 2xx is a *StatusError unless ok accepts it. Every error has the
+// request's secrets redacted, in the URL too.
 func (s *Step) send(ctx context.Context, r Request, ok func(status int) bool) (response, error) {
+	secrets := slices.Collect(maps.Values(r.secrets))
 	var bodyReader io.Reader
 	if r.Body != nil {
 		bodyReader = bytes.NewReader(r.Body)
@@ -325,7 +372,6 @@ func (s *Step) send(ctx context.Context, r Request, ok func(status int) bool) (r
 	for name, value := range r.Header {
 		req.Header.Set(name, value)
 	}
-	var secrets []string
 	for _, h := range r.SecretHeaders {
 		value, err := s.resolver().Resolve(ctx, h.Ref)
 		if err != nil {
@@ -334,6 +380,16 @@ func (s *Step) send(ctx context.Context, r Request, ok func(status int) bool) (r
 		req.Header.Set(h.Name, h.Prefix+value)
 		secrets = append(secrets, value)
 	}
+	if s.OAuth2 != nil {
+		token, credentials, err := s.OAuth2.get(ctx, s)
+		if err != nil {
+			return response{}, err
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		secrets = append(append(secrets, token), credentials...)
+	}
+	forms := redact.Forms(secrets)
+	shown := redact.Text(req.URL.Redacted(), forms)
 
 	exec := s.Exec
 	if exec == nil {
@@ -341,27 +397,45 @@ func (s *Step) send(ctx context.Context, r Request, ok func(status int) bool) (r
 	}
 	resp, err := exec.Do(req)
 	if err != nil {
-		return response{}, err // *url.Error, with any password removed from the URL
+		// A *url.Error quotes the URL, with only a password removed.
+		return response{}, redacted(err, forms)
 	}
 	defer resp.Body.Close()
-	forms := redact.Forms(secrets)
 	longest := 0
 	if len(forms) > 0 {
 		longest = len(forms[0])
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, int64(maxBody+longest)))
 	if err != nil {
-		return response{}, fmt.Errorf("%s %s: read response: %w", req.Method, req.URL.Redacted(), err)
+		return response{}, redacted(fmt.Errorf("%s %s: read response: %w", req.Method, shown, err), forms)
 	}
 	if resp.StatusCode/100 != 2 && (ok == nil || !ok(resp.StatusCode)) {
 		return response{}, &StatusError{
-			Method: req.Method, URL: req.URL.Redacted(),
+			Method: req.Method, URL: shown,
 			StatusCode: resp.StatusCode, Status: resp.Status,
 			Body: visible(body, forms, 512),
 		}
 	}
 	return response{status: resp.StatusCode, header: resp.Header, body: body, forms: forms}, nil
 }
+
+// redacted returns err with every secret form in its message replaced by
+// [redacted], still wrapping err for errors.Is and errors.As.
+func redacted(err error, forms []string) error {
+	msg := redact.Text(err.Error(), forms)
+	if msg == err.Error() {
+		return err
+	}
+	return redactedError{msg, err}
+}
+
+type redactedError struct {
+	msg string
+	err error
+}
+
+func (e redactedError) Error() string { return e.msg }
+func (e redactedError) Unwrap() error { return e.err }
 
 func (s *Step) resolver() secret.Resolver {
 	if s.Secrets == nil {
