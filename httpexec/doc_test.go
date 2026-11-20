@@ -34,13 +34,19 @@ func TestDoc(t *testing.T) {
 	// A query keeps only its keys, and a fragment is left out.
 	for url, want := range map[string]string{
 		"https://alice:pw@api.example.com/v1/hook?api_key=s3cret&channel=ops#s3cret-frag": "https://api.example.com/v1/hook?api_key=...&channel=...",
-		"https://h.example/p?X-Amz-Signature=s3cret&&flag":                                "https://h.example/p?X-Amz-Signature=...&flag=...",
-		"https://h.example/p?":       "https://h.example/p",
-		"https://h.example/p#s3cret": "https://h.example/p",
+		"https://h.example/p?X-Amz-Signature=s3cret&&flag":                                "https://h.example/p?X-Amz-Signature=...&...",
+		"https://h.example/p?abc123s3cret":                                                "https://h.example/p?...",
+		"https://h.example/p?=s3cret&k=v":                                                 "https://h.example/p?...&k=...",
+		"https://h.example/p?":                                                            "https://h.example/p",
+		"https://h.example/p#s3cret":                                                      "https://h.example/p",
 	} {
 		s := &Step{StepName: "x", ApplyRequest: Request{Method: "POST", URL: url}}
-		if got := s.Doc(); got != "check: none, so apply always runs\napply: POST "+want {
+		got := s.Doc()
+		if got != "check: none, so apply always runs\napply: POST "+want {
 			t.Errorf("Doc() of %s = %q, want POST %s", url, got, want)
+		}
+		if strings.Contains(got, "s3cret") {
+			t.Errorf("Doc() of %s shows the secret: %q", url, got)
 		}
 	}
 

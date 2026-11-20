@@ -164,7 +164,8 @@ func (s *Step) Doc() string {
 
 // doc is the request's method and URL without what may be a credential:
 // the URL's user information and fragment are left out, and its query keeps
-// only its keys, as in ?api_key=...&channel=...
+// only its keys, as in ?api_key=...&channel=...; a part of the query that
+// isn't key=value, which may be a token, shows as ... alone.
 func (r Request) doc() string {
 	u, err := url.Parse(r.URL)
 	if err != nil || u.Opaque != "" {
@@ -175,8 +176,11 @@ func (r Request) doc() string {
 	u.User, u.Fragment, u.RawFragment = nil, "", ""
 	var keys []string
 	for pair := range strings.SplitSeq(u.RawQuery, "&") {
-		if key, _, _ := strings.Cut(pair, "="); key != "" {
+		switch key, _, ok := strings.Cut(pair, "="); {
+		case ok && key != "":
 			keys = append(keys, key+"=...")
+		case pair != "":
+			keys = append(keys, "...") // not key=value, so it may be a token
 		}
 	}
 	u.RawQuery, u.ForceQuery = strings.Join(keys, "&"), false
