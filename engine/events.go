@@ -26,7 +26,11 @@ const EventVersion = 1
 //	            Text for a dry run's would-ask; Changes for a would-apply
 //	            whose step is a Describer. A step whose Limits allow
 //	            several attempts has Attempt, and a "retrying" result,
-//	            with Error and Wait, for each attempt that failed but one
+//	            with Error and Wait, for each attempt that failed but one.
+//	            A step with Limits.Poll whose Check says not done has a
+//	            "waiting" result, with Wait (how often it checks) and
+//	            Within, then "waited" with Checks and Waited, or "failed"
+//	            with Checks; a dry run's is "would-wait"
 //
 // Errors are the same text a person sees, with the same redaction.
 type Event struct {
@@ -52,8 +56,16 @@ type Event struct {
 	// more than once, from 1.
 	Attempt int `json:"attempt,omitzero"`
 	// Wait is how long the runner waits before the next attempt, such as
-	// "10s", on a retrying step result.
+	// "10s", on a retrying step result; and how often it checks, on a
+	// waiting or would-wait one.
 	Wait string `json:"wait,omitempty"`
+	// Within is how long a waiting or would-wait step waits at most.
+	Within string `json:"within,omitempty"`
+	// Checks is how many times a step with Limits.Poll was checked, and
+	// Waited how long it waited, on its waited result, and Checks on its
+	// failed one.
+	Checks int    `json:"checks,omitzero"`
+	Waited string `json:"waited,omitempty"`
 }
 
 // writeText writes an event as the text a person reads, which is what a
@@ -71,6 +83,12 @@ func writeText(out io.Writer, e Event) {
 	case WouldApply:
 		fmt.Fprintf(out, "%-11s %s\n", e.Result, e.Step)
 		indent(out, e.Changes)
+	case Waiting:
+		fmt.Fprintf(out, "%-11s %s (not done; checking every %s for up to %s)\n", e.Result, e.Step, e.Wait, e.Within)
+	case WouldWait:
+		fmt.Fprintf(out, "%-11s %s (not done; would check every %s for up to %s)\n", e.Result, e.Step, e.Wait, e.Within)
+	case Waited:
+		fmt.Fprintf(out, "%-11s %s (done after %s, %d checks)\n", e.Result, e.Step, e.Waited, e.Checks)
 	case Retrying:
 		fmt.Fprintf(out, "%-11s %s (attempt %d failed: %s; next in %s)\n", e.Result, e.Step, e.Attempt, printable.Line(e.Error), e.Wait)
 	default:

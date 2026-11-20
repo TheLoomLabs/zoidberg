@@ -43,6 +43,10 @@ type auditLine struct {
 	// Attempt numbers the attempts of a step that can be tried more than
 	// once.
 	Attempt int `json:"attempt,omitzero"`
+	// Checks and Waited are a waiting step's checks and how long it
+	// waited.
+	Checks int    `json:"checks,omitzero"`
+	Waited string `json:"waited,omitempty"`
 }
 
 // runInfo is one run, from its lines in the audit log: a first run and
@@ -528,6 +532,12 @@ func runShowCmd(g *globals) *cobra.Command {
 					line := fmt.Sprintf("  %s  %-11s %s", at, l.Result, l.Step)
 					if l.Attempt > 0 {
 						line += fmt.Sprintf(" (attempt %d)", l.Attempt)
+					}
+					switch {
+					case l.Waited != "":
+						line += fmt.Sprintf(" (after %s, %d checks)", printable.Line(l.Waited), l.Checks)
+					case l.Checks > 0:
+						line += fmt.Sprintf(" (%d checks)", l.Checks)
 					}
 					switch {
 					case l.Yes:

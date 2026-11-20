@@ -27,8 +27,19 @@ type Limits struct {
 	// with NoRetry isn't tried again.
 	Attempts int
 	// Wait is the pause before the second attempt. Each later pause is
-	// twice the one before, up to an hour.
+	// twice the one before, up to an hour. An error marked with RetryAfter,
+	// as an HTTP step's 429 Too Many Requests is, sets its own pause, up to
+	// an hour, and no later than Within allows.
 	Wait time.Duration
+
+	// Poll makes the step one that waits for something to finish, such as a
+	// job an API started, instead of changing anything: when its Check says
+	// not done, the runner checks again every Poll until it says done, and
+	// never runs its Apply. Within bounds how long it waits; it is needed
+	// with Poll. When Within has passed, the step fails with a
+	// *NotDoneError, which isn't tried again, and --resume waits again. A
+	// dry run checks once and doesn't wait.
+	Poll, Within time.Duration
 }
 
 // maxWait caps the doubling pauses between attempts.
@@ -41,6 +52,9 @@ func (l Limits) String() string {
 	var parts []string
 	if l.Timeout > 0 {
 		parts = append(parts, "times out after "+short(l.Timeout))
+	}
+	if l.Poll > 0 {
+		parts = append(parts, "waits up to "+short(l.Within)+" for its check to say done, checking every "+short(l.Poll))
 	}
 	if l.Attempts > 1 {
 		s := fmt.Sprintf("tried up to %d times", l.Attempts)
@@ -60,11 +74,15 @@ func (l Limits) String() string {
 // replaces them, and keeps its purpose.
 //
 // It panics if s is a Manual step or a Gate: a person answers those, so
-// they can't time out or be tried again. It panics on negative limits too.
+// they can't time out or be tried again. It panics on negative limits too,
+// and on Poll without Within or Within without Poll.
 func Limit(s Step, l Limits) Step {
 	w := wrap(s, "a timeout or retries")
-	if l.Timeout < 0 || l.Attempts < 0 || l.Wait < 0 {
+	if l.Timeout < 0 || l.Attempts < 0 || l.Wait < 0 || l.Poll < 0 || l.Within < 0 {
 		panic(fmt.Sprintf("engine: step %q: negative limits %+v", s.Name(), l))
+	}
+	if (l.Poll > 0) != (l.Within > 0) {
+		panic(fmt.Sprintf("engine: step %q: Poll and Within go together: %+v", s.Name(), l))
 	}
 	w.limits = l
 	return w
@@ -161,6 +179,43 @@ func (e noRetry) Unwrap() error { return e.error }
 func isNoRetry(err error) bool {
 	_, ok := errors.AsType[noRetry](err)
 	return ok
+}
+
+// RetryAfter returns err marked so that, when a step's Limits try it again,
+// the next attempt comes after d rather than after Limits.Wait: for a
+// server that says how long to wait, as with HTTP's Retry-After. The pause
+// is at most an hour, and no later than the step's Within allows. The
+// message and errors.Is and errors.As are err's own. RetryAfter(nil, d) is
+// nil.
+func RetryAfter(err error, d time.Duration) error {
+	if err == nil {
+		return nil
+	}
+	return retryAfter{err, max(d, 0)}
+}
+
+type retryAfter struct {
+	error
+	after time.Duration
+}
+
+func (e retryAfter) Unwrap() error { return e.error }
+
+// retryWait returns the pause RetryAfter asked for, if it did.
+func retryWait(err error) (time.Duration, bool) {
+	e, ok := errors.AsType[retryAfter](err)
+	return e.after, ok
+}
+
+// NotDoneError is the error of a step with Limits.Poll whose check didn't
+// say done within Limits.Within.
+type NotDoneError struct {
+	After  time.Duration
+	Checks int
+}
+
+func (e *NotDoneError) Error() string {
+	return fmt.Sprintf("not done after %s (%d checks)", short(e.After), e.Checks)
 }
 
 // TimeoutError is the error of a step's Check or Apply that ran out of the

@@ -27,9 +27,11 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -159,11 +161,17 @@ func (e *StatusError) Error() string {
 // a 2xx status means done, 404 means not done, and anything else fails the
 // step. A check must not change anything, so CheckRequest may only use GET
 // or HEAD unless UnsafeCheck is set. An empty CheckRequest.URL means never
-// done.
+// done. A step that waits for a job to finish (engine.Limits' Poll) has
+// only a check: its ApplyRequest is empty, and an Apply fails.
 //
 // Apply sends ApplyRequest, fails unless the status is 2xx, and writes the
 // response body to env.Out with any secret the request sent replaced by
 // [redacted].
+//
+// A 429 Too Many Requests, or a 503 Service Unavailable with Retry-After,
+// fails the check or the apply even with a Done. With Limits' Attempts, the
+// next attempt comes as long after as Retry-After says (engine.RetryAfter),
+// up to an hour.
 type Step struct {
 	StepName     string
 	CheckRequest Request
@@ -211,7 +219,11 @@ func (s *Step) Doc() string {
 	if s.CheckRequest.URL != "" || s.CheckRequest.Prepare != nil {
 		check = s.CheckRequest.doc()
 	}
-	lines := []string{"check: " + check, "apply: " + s.ApplyRequest.doc()}
+	apply := "none"
+	if s.ApplyRequest.URL != "" || s.ApplyRequest.Prepare != nil {
+		apply = s.ApplyRequest.doc()
+	}
+	lines := []string{"check: " + check, "apply: " + apply}
 	add := func(line string) {
 		if !slices.Contains(lines, line) {
 			lines = append(lines, line)
@@ -431,14 +443,40 @@ func (s *Step) send(ctx context.Context, r Request, ok func(status int) bool) (r
 	if err != nil {
 		return response{}, redacted(fmt.Errorf("%s %s: read response: %w", req.Method, shown, err), forms)
 	}
-	if resp.StatusCode/100 != 2 && (ok == nil || !ok(resp.StatusCode)) {
-		return response{}, &StatusError{
+	// A server that is busy says so whatever Done would make of it.
+	busy := resp.StatusCode == http.StatusTooManyRequests ||
+		resp.StatusCode == http.StatusServiceUnavailable && resp.Header.Get("Retry-After") != ""
+	if busy || resp.StatusCode/100 != 2 && (ok == nil || !ok(resp.StatusCode)) {
+		err := &StatusError{
 			Method: req.Method, URL: shown,
 			StatusCode: resp.StatusCode, Status: resp.Status,
 			Body: visible(body, forms, 512),
 		}
+		if d, ok := retryAfter(resp.Header.Get("Retry-After"), time.Now()); busy && ok {
+			return response{}, engine.RetryAfter(err, d)
+		}
+		return response{}, err
 	}
 	return response{status: resp.StatusCode, header: resp.Header, body: body, forms: forms}, nil
+}
+
+// retryAfter parses a Retry-After header: a number of seconds, or an HTTP
+// date, which is how long from now.
+func retryAfter(header string, now time.Time) (time.Duration, bool) {
+	if header == "" {
+		return 0, false
+	}
+	if n, err := strconv.ParseInt(header, 10, 64); err == nil {
+		if n < 0 || n > int64(math.MaxInt64/time.Second) {
+			return 0, false
+		}
+		return time.Duration(n) * time.Second, true
+	}
+	t, err := http.ParseTime(header)
+	if err != nil {
+		return 0, false
+	}
+	return max(t.Sub(now), 0), true
 }
 
 // redacted returns err with every secret form in its message replaced by
