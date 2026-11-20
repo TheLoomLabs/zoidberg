@@ -25,7 +25,10 @@ type Output struct {
 	// JSON is a JSON Pointer (RFC 6901) into the response body, such as
 	// "/id" or "/data/items/0/id". The value there must be a string, a
 	// number or a boolean: a string is saved as it is, a number or a
-	// boolean as its JSON text, such as 12345678901234567890 or true.
+	// boolean as its JSON text, such as 12345678901234567890 or true. The
+	// pointer "", which RFC 6901 gives to the whole body, can't be told from
+	// JSON not being set, so an output takes a part of the body, or a
+	// header, never the whole body.
 	JSON string
 	// Header is a response header, such as Location, saved as it is. A
 	// header that carries credentials, such as Set-Cookie or Authorization,

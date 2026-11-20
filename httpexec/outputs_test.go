@@ -242,6 +242,8 @@ func TestPointer(t *testing.T) {
 			t.Errorf("pointer(%s) = %q, %v; want %q", ptr, got, err, want)
 		}
 	}
+	// pointer follows RFC 6901 for "", the whole body, though an Output
+	// can't ask for it: validate refuses an empty JSON.
 	if got, err := pointer([]byte(`"whole"`), ""); err != nil || got != "whole" {
 		t.Errorf(`pointer("") of a string body = %q, %v`, got, err)
 	}
