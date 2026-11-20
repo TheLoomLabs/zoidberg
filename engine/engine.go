@@ -493,6 +493,8 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 				if err := pause(min(limits.Poll, left), fmt.Sprintf("check %d", checks+1)); err != nil {
 					return err
 				}
+				// The check answered: Attempts bounds failures in a row.
+				try, wait = 1, limits.Wait
 				continue
 			}
 			if err == nil && !done && !env.DryRun && !asks {

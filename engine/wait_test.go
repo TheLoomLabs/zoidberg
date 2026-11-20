@@ -139,14 +139,14 @@ func TestWaitSignal(t *testing.T) {
 }
 
 // A check that fails while waiting is an attempt, retried as Limits say;
-// waiting isn't.
+// waiting isn't. The check that answers after it starts the count again.
 func TestWaitCheckFails(t *testing.T) {
 	f := &flaky{name: "export", checks: []checkAnswer{{}, {}, {err: errBlip}, {}, {done: true}}, applies: []error{nil}}
 	recs, err := runLimited(t, Limit(f, Limits{Poll: 5 * time.Millisecond, Within: time.Minute, Attempts: 2, Wait: 5 * time.Millisecond}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := attempts(recs), []string{"retrying 1", "waited 2"}; !slices.Equal(got, want) || recs[1].Checks != 5 {
+	if got, want := attempts(recs), []string{"retrying 1", "waited 1"}; !slices.Equal(got, want) || recs[1].Checks != 5 {
 		t.Errorf("audit = %v, %+v", got, recs)
 	}
 	// Without Attempts, it fails the step.

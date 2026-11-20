@@ -646,8 +646,9 @@ func exportSteps(name string, exec httpexec.Executor) ([]engine.Step, error) {
 - When `Within` passes, the step fails with `not done after 30m (181 checks)`. `--resume`
   doesn't start the export again, and waits again; so does a new run, whose check finds it.
 - Waiting isn't an attempt. A check that fails, such as on a network blip or a 429, is an
-  attempt: give the step `Attempts` too, as above, or the first failure ends the wait. A
-  `Retry-After` or `Wait` pause never goes past `Within`.
+  attempt: give the step `Attempts` too, as above, or the first failure ends the wait.
+  `Attempts` counts failures in a row: after a check that answers, they start again from one,
+  and so does `Wait`. A `Retry-After` or `Wait` pause never goes past `Within`.
 - A check that sees the job failed should say so with an error, as `Done` above does;
   `engine.NoRetry` ends the wait at once instead of trying again.
 - Ctrl-C or SIGTERM while waiting stops the run at once. `--dry-run` checks once and shows

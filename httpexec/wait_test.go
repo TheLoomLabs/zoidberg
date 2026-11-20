@@ -136,3 +136,47 @@ func TestWaitForJob(t *testing.T) {
 		t.Errorf("Doc() = %q, want %q", got, want)
 	}
 }
+
+// Attempts bounds a waiting step's failed checks in a row, not over the
+// whole wait: a 429 on every third check doesn't end a wait that is
+// getting answers.
+func TestWaitAttemptsInARow(t *testing.T) {
+	var n int
+	fake := &Fake{Func: func(*http.Request) (*http.Response, error) {
+		n++
+		switch {
+		case n >= 20:
+			return Response(200, `{"state":"done"}`), nil
+		case n%3 == 0:
+			resp := Response(429, "")
+			resp.Header.Set("Retry-After", "0")
+			return resp, nil
+		}
+		return Response(200, `{"state":"running"}`), nil
+	}}
+	s := &Step{
+		StepName:     "wait-job",
+		CheckRequest: Request{URL: "https://api.example.com/jobs/7"},
+		Done:         func(_ int, body []byte) (bool, error) { return strings.Contains(string(body), `"done"`), nil },
+		Exec:         fake,
+	}
+	limited := engine.Limit(s, engine.Limits{Poll: 5 * time.Millisecond, Within: 10 * time.Second, Attempts: 5, Wait: 5 * time.Millisecond})
+	if err := (&engine.Runner{Steps: []engine.Step{limited}}).Run(t.Context(), &engine.Env{Out: io.Discard}); err != nil || n != 20 {
+		t.Errorf("err %v after %d requests", err, n)
+	}
+	// Five in a row still end it.
+	n = 0
+	fake.Func = func(*http.Request) (*http.Response, error) {
+		n++
+		if n == 1 {
+			return Response(200, `{"state":"running"}`), nil
+		}
+		resp := Response(429, "")
+		resp.Header.Set("Retry-After", "0")
+		return resp, nil
+	}
+	err := (&engine.Runner{Steps: []engine.Step{limited}}).Run(t.Context(), &engine.Env{Out: io.Discard})
+	if err == nil || !strings.Contains(err.Error(), "429") || n != 6 {
+		t.Errorf("err %v after %d requests, want the 429 after 1 + 5", err, n)
+	}
+}

@@ -36,7 +36,8 @@ type Limits struct {
 	// job an API started, instead of changing anything: when its Check says
 	// not done, the runner checks again every Poll until it says done, and
 	// never runs its Apply. Within bounds how long it waits; it is needed
-	// with Poll. When Within has passed, the step fails with a
+	// with Poll. A check that fails while waiting is an attempt; Attempts
+	// counts those in a row, starting again after a check that answers. When Within has passed, the step fails with a
 	// *NotDoneError, which isn't tried again, and --resume waits again. A
 	// dry run checks once and doesn't wait.
 	Poll, Within time.Duration
