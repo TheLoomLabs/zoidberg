@@ -930,6 +930,99 @@ func dnsStep(name, ip string) (*httpexec.Step, error) {
 - Build bodies with a JSON encoder, as above, not by joining strings, so a value can't change
   the request's structure.
 
+#### Using what an API returns
+
+An API often makes up what a later request needs: a ticket's key, a job's ID. A step saves
+such values from a response as [outputs](#passing-data-between-steps), and a later step
+fills its request in from them when it runs. These steps open a ticket for an incident and
+then assign it, at the key the tracker gave:
+
+```go
+// incidentSteps opens a ticket for an incident and then assigns it. The
+// tracker makes up the ticket's key when it creates it, so the first step
+// saves the key as an output and the second builds its URL from it when it
+// runs.
+func incidentSteps(title, assignee string) ([]engine.Step, error) {
+	create, err := json.Marshal(map[string]string{"title": title})
+	if err != nil {
+		return nil, err
+	}
+	assign, err := json.Marshal(map[string]string{"assignee": assignee})
+	if err != nil {
+		return nil, err
+	}
+	api := "https://tickets.example.com/v1/tickets"
+	auth := []httpexec.SecretHeader{{Name: "Authorization", Prefix: "Bearer ", Ref: "env:TICKETS_TOKEN"}}
+	// ticketURL is the URL of the ticket open-ticket created or found.
+	ticketURL := func(env *engine.Env, r *httpexec.Request) error {
+		key, err := env.Output("open-ticket", "key")
+		if err != nil {
+			return err
+		}
+		r.URL = api + "/" + url.PathEscape(key)
+		return nil
+	}
+	return []engine.Step{
+		&httpexec.Step{
+			StepName: "open-ticket",
+			// Done when a ticket with this title is open already; then its
+			// key comes from the search.
+			CheckRequest: httpexec.Request{URL: api + "?state=open&title=" + url.QueryEscape(title), SecretHeaders: auth},
+			Done: func(_ int, body []byte) (bool, error) {
+				var found struct {
+					Items []any `json:"items"`
+				}
+				err := json.Unmarshal(body, &found)
+				return len(found.Items) > 0, err
+			},
+			CheckOutputs: []httpexec.Output{{Key: "key", JSON: "/items/0/key"}},
+			ApplyRequest: httpexec.Request{Method: http.MethodPost, URL: api, SecretHeaders: auth, Body: create},
+			Outputs:      []httpexec.Output{{Key: "key", JSON: "/key"}},
+		},
+		&httpexec.Step{
+			StepName:     "assign-ticket",
+			CheckRequest: httpexec.Request{SecretHeaders: auth, Prepare: ticketURL},
+			Done: func(_ int, body []byte) (bool, error) {
+				var t struct {
+					Assignee string `json:"assignee"`
+				}
+				err := json.Unmarshal(body, &t)
+				return t.Assignee == assignee, err
+			},
+			ApplyRequest: httpexec.Request{Method: http.MethodPatch, SecretHeaders: auth, Body: assign, Prepare: ticketURL},
+		},
+	}, nil
+}
+```
+
+- **`Outputs`** are saved from the apply response: `JSON` is a JSON Pointer (RFC 6901) into
+  the body, such as `/key` or `/data/items/0/id`, and `Header` a response header, such as
+  `Location`. A string is saved as it is, a number or a boolean as its JSON text, exactly
+  (`12345678901234567890` stays that). A part that isn't there fails the step with a message
+  naming it, such as `output "key": the apply response: no /data/key: the object at /data
+  has no member "key"`, and the step saves none of its outputs.
+- **`CheckOutputs`** are saved from the check response when the check finds the step done.
+  When the ticket is open already, from an earlier run or from one that failed after opening
+  it, `open-ticket` is skipped and `assign-ticket` still needs the key. Give a step that
+  saves outputs a check that saves them too. A resumed run has the outputs from its state.
+- **`Prepare`** fills a request in when the step sends it: it gets a copy of the request and
+  the run's `Env`, so it can read earlier steps' outputs and the parameters. Escape what you
+  put in: `url.PathEscape` for a path, `url.QueryEscape` for a query, a JSON encoder for a
+  body. It runs for the check too, so a dry run, or a gate's plan, before `open-ticket` has
+  applied can't know the key, and shows `assign-ticket` as unknown:
+
+  ```text
+  would-apply open-ticket
+  unknown     assign-ticket (prepare the check request: step "open-ticket" has not set output "key" yet)
+  ```
+
+- **Outputs are never secrets:** they are kept in the run's state as plain text. A value that
+  holds a secret the request sent is refused. The apply's response body is printed with those
+  secrets redacted, as before.
+- `docs` lists each step's outputs, and says which URLs are filled in when the step runs.
+- Member names in JSON match exactly, as `encoding/json/v2` matches them: give a struct
+  field a tag, as `Done` above does, when the API's names are lower case.
+
 ### SSH
 
 `sshexec.Step` runs a check command and an apply command on a remote host. SSH hands a command

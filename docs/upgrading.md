@@ -16,6 +16,16 @@ Runs that a tool started before an upgrade can be continued with `--resume` afte
 release so far reads the state and audit files the earlier ones wrote. The exceptions are
 listed below.
 
+## Unreleased
+
+From v0.5.0.
+
+Nothing breaks.
+
+**New, nothing to change:** an HTTP step saves parts of a response as outputs
+(`httpexec.Output`, `Step.Outputs`, `Step.CheckOutputs`), and a request can be filled in from
+earlier outputs when the step runs (`Request.Prepare`). `docs` lists them.
+
 ## v0.5.0
 
 From v0.4.0.

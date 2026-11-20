@@ -79,7 +79,8 @@ The idea comes from Maximos Nikiforakis's post
 - **HTTP executor.** `httpexec.Step` builds a step from a check request (by default done on
   2xx, not done on 404) and an apply request (fails unless 2xx). Checks may only use GET or
   HEAD unless a step says otherwise. Headers can come from secret references, and neither
-  header values nor secrets appear in errors.
+  header values nor secrets appear in errors. A step can save what the API returns, such as
+  a created ticket's key, as outputs, and a later step can build its requests from them.
 - **SSH executor.** `sshexec.Step` runs a check command and an apply command on a remote host
   over SSH, with host keys checked against `known_hosts`, and ssh-agent or a key file for the
   login. `sshexec.Quote` quotes arguments for the remote shell.
@@ -662,7 +663,12 @@ is in the default client: a step with its own `Exec` follows whatever that execu
 A failed request's error has the status and the start of the body, and an apply prints the
 response body. In both, every secret the request sent is replaced by `[redacted]`, also in its
 common escaped forms (JSON, Go-quoted, URL-escaped), and terminal control characters other than newline and
-tab are removed. There are no retries yet.
+tab are removed. For retries, give the step [limits](docs/writing-processes.md#timeouts-and-retries).
+
+A step can save parts of a response as outputs, by a JSON Pointer into the body or by
+header, and a later step can build its URL, headers and body from them with `Prepare` when it
+runs, so "create a ticket, then assign it" needs no Go step of your own. See
+[Using what an API returns](docs/writing-processes.md#using-what-an-api-returns).
 
 ### SSH steps
 
