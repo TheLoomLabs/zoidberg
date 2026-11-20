@@ -2,6 +2,7 @@ package cli
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +10,13 @@ import (
 	"time"
 
 	"github.com/TheLoomLabs/zoidberg/engine"
+	"github.com/TheLoomLabs/zoidberg/files"
+	"github.com/TheLoomLabs/zoidberg/httpexec"
+	"github.com/TheLoomLabs/zoidberg/script"
+	"github.com/TheLoomLabs/zoidberg/secret"
+	"github.com/TheLoomLabs/zoidberg/shell"
+	"github.com/TheLoomLabs/zoidberg/sqlexec"
+	"github.com/TheLoomLabs/zoidberg/sshexec"
 )
 
 func docsSystems(built *Values) []System {
@@ -76,7 +84,7 @@ const wantDocs = "# tool\n\n" +
 	"   Tell the users.\n\n   Then wait a day.\n\n" +
 	"4. `last-chance`, a confirmation: the run asks before going on, after showing:\n\n" +
 	"   Drops every user.\n\n" +
-	"5. `drop`: times out after 5m; tried up to 3 times, 10s apart, doubling\n\n" +
+	"5. `drop` (times out after 5m; tried up to 3 times, 10s apart, doubling)\n\n" +
 	"#### db users create\n\nCreate a user\n\n```sh\ntool db users create --name <name>\n```\n\n" +
 	"| Flag | Type | Required | Default | Description |\n|---|---|---|---|---|\n" +
 	"| `--name` | string | yes |  | user name |\n" +
@@ -126,15 +134,17 @@ func TestDocsCheck(t *testing.T) {
 		t.Errorf("current file: %v", err)
 	}
 
+	edited := strings.Count(wantDocs[:strings.Index(wantDocs, "Drop all users")], "\n") + 1
+	last := strings.Count(wantDocs, "\n")
 	tests := []struct{ name, content, want string }{
 		{"edited line", strings.Replace(wantDocs, "Drop all users", "Drop users", 1),
-			`line 19: file has "Drop users", code gives "Drop all users"`},
+			fmt.Sprintf(`line %d: file has "Drop users", code gives "Drop all users"`, edited)},
 		{"missing last line", strings.TrimSuffix(wantDocs, "No steps.\n"),
-			`line 77: file has end of file, code gives "No steps."`},
+			fmt.Sprintf(`line %d: file has end of file, code gives "No steps."`, last)},
 		{"extra line", wantDocs + "more\n",
-			`line 78: file has "more", code gives end of file`},
+			fmt.Sprintf(`line %d: file has "more", code gives end of file`, last+1)},
 		{"no final newline", strings.TrimSuffix(wantDocs, "\n"),
-			`line 77: file has no final newline, code gives a final newline`},
+			fmt.Sprintf(`line %d: file has no final newline, code gives a final newline`, last)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -151,5 +161,109 @@ func TestDocsCheck(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// documented is a step of a tool's own with a Doc.
+type documented struct {
+	fakeStep
+	doc string
+}
+
+func (d *documented) Doc() string { return d.doc }
+
+// docsOf returns the docs of one action with steps.
+func docsOf(t *testing.T, steps ...engine.Step) string {
+	t.Helper()
+	sys := []System{{Name: "s", Resources: []Resource{{Name: "r", Actions: []Action{{Name: "a", Steps: steps}}}}}}
+	out, err := run(t, t.TempDir(), sys, "docs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, out, _ = strings.Cut(out, "Steps:\n\n")
+	return out
+}
+
+func TestDocsSteps(t *testing.T) {
+	lim := engine.Limits{Timeout: time.Minute}
+	got := docsOf(t,
+		&fakeStep{name: "plain"},
+		engine.Purpose(&fakeStep{name: "why"}, "so the app can log in"),
+		engine.Limit(engine.Purpose(&documented{fakeStep: fakeStep{name: "both"}, doc: "apply: run it"}, "the reason \x1b[2J"), lim),
+		&documented{fakeStep: fakeStep{name: "fenced"}, doc: "apply: echo ```quoted``` and `x`\nbell \x07\n"},
+		&documented{fakeStep: fakeStep{name: "empty"}},
+	)
+	want := "1. `plain`\n" +
+		"2. `why`: so the app can log in\n" +
+		"3. `both`: the reason \\x1b[2J (times out after 1m)\n\n" +
+		"   ```\n   apply: run it\n   ```\n\n" +
+		"4. `fenced`\n\n" +
+		"   ````\n   apply: echo ```quoted``` and `x`\n   bell \\x07\n   ````\n\n" +
+		"5. `empty`\n"
+	if got != want {
+		t.Errorf("steps:\n%s\nwant:\n%s", got, want)
+	}
+
+	// Items from 10 on are indented by four spaces.
+	var steps []engine.Step
+	for i := range 10 {
+		steps = append(steps, &documented{fakeStep: fakeStep{name: fmt.Sprint("s", i+1)}, doc: "apply: x"})
+	}
+	if got := docsOf(t, steps...); !strings.HasSuffix(got, "10. `s10`\n\n    ```\n    apply: x\n    ```\n") ||
+		!strings.Contains(got, "9. `s9`\n\n   ```\n   apply: x\n   ```\n\n10.") {
+		t.Errorf("ten steps:\n%s", got)
+	}
+}
+
+// What the ready-made steps show in docs: their commands, statements,
+// requests and paths, and secret references, never secret values or a
+// URL's credentials.
+func TestDocsReadyMadeSteps(t *testing.T) {
+	got := docsOf(t,
+		&shell.Step{StepName: "sh", CheckArgv: []string{"test", "-e", "/srv/x"}, ApplyArgv: []string{"touch", "/srv/x"}},
+		&sqlexec.Step{StepName: "sql", CheckQuery: sqlexec.Query{SQL: "SELECT 1 FROM t WHERE k = $1", Args: []any{"s3cret-arg"}}, ApplyQuery: sqlexec.Query{SQL: "INSERT INTO t VALUES ($1)", Args: []any{"s3cret-arg"}}},
+		&httpexec.Step{StepName: "http",
+			ApplyRequest: httpexec.Request{Method: "POST", URL: "https://user:s3cret-pw@api.example.com/v1/x",
+				SecretHeaders: []httpexec.SecretHeader{{Name: "Authorization", Prefix: "Bearer ", Ref: "keychain:api/token"}}},
+			Secrets: secret.Fake{"keychain:api/token": "s3cret-token"}},
+		&script.Step{StepName: "script", Path: "./rotate.sh", Secrets: map[string]string{"TOKEN": "keychain:api/token"}, Resolver: secret.Fake{"keychain:api/token": "s3cret-token"}},
+		&sshexec.Step{StepName: "ssh", ApplyCommand: "uptime", Exec: &sshexec.Client{Addr: "web1", User: "deploy"}},
+		files.File("file", "/etc/app/env", "DB_PASSWORD=s3cret-content").WithMode(0o600),
+	)
+	want := "1. `sh`\n\n   ```\n   check: test -e /srv/x\n   apply: touch /srv/x\n   ```\n\n" +
+		"2. `sql`\n\n   ```\n   check: SELECT 1 FROM t WHERE k = $1\n   apply: INSERT INTO t VALUES ($1)\n   ```\n\n" +
+		"3. `http`\n\n   ```\n   check: none, so apply always runs\n   apply: POST https://api.example.com/v1/x\n   secret: the Authorization header from keychain:api/token\n   ```\n\n" +
+		"4. `script`\n\n   ```\n   check: ./rotate.sh check\n   apply: ./rotate.sh apply\n   secret: TOKEN from keychain:api/token\n   ```\n\n" +
+		"5. `ssh`\n\n   ```\n   on: deploy@web1\n   check: none, so apply always runs\n   apply: uptime\n   ```\n\n" +
+		"6. `file`\n\n   ```\n   file: /etc/app/env, mode 0600\n   ```\n"
+	if got != want {
+		t.Errorf("steps:\n%s\nwant:\n%s", got, want)
+	}
+	if strings.Contains(got, "s3cret") || strings.Contains(got, "user:") {
+		t.Error("docs show a secret")
+	}
+}
+
+// Paths under the temporary and home directories show as $TMPDIR and ~, so
+// docs are the same on every machine and don't name whose home they were
+// made in; a path that only starts the same is kept.
+func TestDocsPortablePaths(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp+"/")
+	t.Setenv("HOME", "/home/ada")
+	got := docsOf(t, &documented{fakeStep: fakeStep{name: "p"}, doc: "file: " + tmp + "/site\n" +
+		"check: test -d /home/ada/.cache and /home/ada\n" +
+		"apply: cp '/home/ada/x y' /home/adam/z " + tmp + "2 " + tmp})
+	want := "1. `p`\n\n   ```\n   file: $TMPDIR/site\n" +
+		"   check: test -d ~/.cache and ~\n" +
+		"   apply: cp '~/x y' /home/adam/z " + tmp + "2 $TMPDIR\n   ```\n"
+	if got != want {
+		t.Errorf("steps:\n%s\nwant:\n%s", got, want)
+	}
+
+	// A home of / is left alone.
+	t.Setenv("HOME", "/")
+	if got := docsOf(t, &documented{fakeStep: fakeStep{name: "p"}, doc: "check: ls / /etc/motd"}); !strings.Contains(got, "check: ls / /etc/motd") {
+		t.Errorf("home /: %s", got)
 	}
 }

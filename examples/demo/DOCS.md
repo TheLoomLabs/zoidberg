@@ -25,8 +25,23 @@ demo notes site publish
 Steps:
 
 1. `create-dir`
+
+   ```
+   directory: $TMPDIR/zoidberg-demo
+   ```
+
 2. `write-page`
+
+   ```
+   file: $TMPDIR/zoidberg-demo/index.html
+   ```
+
 3. `publish`
+
+   ```
+   check: test -f $TMPDIR/zoidberg-demo/PUBLISHED
+   apply: sh -c '[ -n "$DEMO_PUBLISH_OK" ] || { echo "publish target unavailable (set DEMO_PUBLISH_OK=1)" >&2; exit 1; }; touch "$1"' sh $TMPDIR/zoidberg-demo/PUBLISHED
+   ```
 
 #### notes site unpublish
 
@@ -45,7 +60,16 @@ Steps:
    Link to the archive at https://example.com/notes-archive.
 
 3. `unpublish`
+
+   ```
+   removes: $TMPDIR/zoidberg-demo/PUBLISHED
+   ```
+
 4. `delete-dir`
+
+   ```
+   removes: $TMPDIR/zoidberg-demo
+   ```
 
 #### notes site archive
 

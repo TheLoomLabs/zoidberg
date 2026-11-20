@@ -29,4 +29,16 @@ greet files greeting send --name <name>
 Steps, as built for the command above:
 
 1. `write-greeting`
+
+   ```
+   check: examples/script/steps/write-greeting.sh check
+   apply: examples/script/steps/write-greeting.sh apply
+   ```
+
 2. `upload`
+
+   ```
+   check: examples/script/steps/upload.sh check
+   apply: examples/script/steps/upload.sh apply
+   secret: API_TOKEN from env:GREET_TOKEN
+   ```

@@ -58,6 +58,7 @@ import (
 	"github.com/TheLoomLabs/zoidberg/engine"
 	"github.com/TheLoomLabs/zoidberg/internal/limit"
 	"github.com/TheLoomLabs/zoidberg/internal/redact"
+	"github.com/TheLoomLabs/zoidberg/internal/shellquote"
 	"github.com/TheLoomLabs/zoidberg/secret"
 	"github.com/TheLoomLabs/zoidberg/shell"
 )
@@ -82,6 +83,19 @@ type Step struct {
 }
 
 func (s *Step) Name() string { return s.StepName }
+
+// Doc returns the command lines for check and apply and the secrets the
+// script gets, as references, for docs.
+func (s *Step) Doc() string {
+	argv := func(word string) string {
+		return shellquote.Join(slices.Concat([]string{s.Path}, s.Args, []string{word})...)
+	}
+	lines := []string{"check: " + argv("check"), "apply: " + argv("apply")}
+	for _, name := range slices.Sorted(maps.Keys(s.Secrets)) {
+		lines = append(lines, "secret: "+name+" from "+s.Secrets[name])
+	}
+	return strings.Join(lines, "\n")
+}
 
 func (s *Step) Check(ctx context.Context, env *engine.Env) (bool, error) {
 	code, err := s.run(ctx, env, "check")

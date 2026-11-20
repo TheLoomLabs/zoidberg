@@ -25,7 +25,7 @@ func greet(t *testing.T, stateDir string, args ...string) (string, error) {
 // TestSend runs the real scripts: the second gets the first one's output
 // and the token, and the token never reaches the output.
 func TestSend(t *testing.T) {
-	stepsDir = "steps"
+	useSteps(t, "steps")
 	tmp := t.TempDir()
 	t.Setenv("TMPDIR", tmp)
 	t.Setenv("GREET_TOKEN", "tok-123")
@@ -71,7 +71,7 @@ func TestDocs(t *testing.T) {
 // TestJSONRedactsSecrets runs with --output json and an upload script that
 // fails after printing the token: neither the events nor stderr show it.
 func TestJSONRedactsSecrets(t *testing.T) {
-	stepsDir = t.TempDir()
+	useSteps(t, t.TempDir())
 	write, err := os.ReadFile("steps/write-greeting.sh")
 	if err != nil {
 		t.Fatal(err)
@@ -100,4 +100,12 @@ func TestJSONRedactsSecrets(t *testing.T) {
 	if strings.Contains(stdout.String()+stderr.String(), "tok-123") {
 		t.Errorf("the token leaked:\nstdout:\n%s\nstderr:\n%s", stdout.String(), stderr.String())
 	}
+}
+
+// useSteps makes the tool take its scripts from dir for the rest of the
+// test.
+func useSteps(t *testing.T, dir string) {
+	old := stepsDir
+	stepsDir = dir
+	t.Cleanup(func() { stepsDir = old })
 }

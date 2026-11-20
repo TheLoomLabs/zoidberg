@@ -29,7 +29,12 @@ pgops postgres role create --name <name>
 
 Steps, as built for the command above:
 
-1. `create-role`
+1. `create-role`: the role users are granted, which holds the privileges
+
+   ```
+   check: SELECT 1 FROM pg_roles WHERE rolname = $1
+   apply: CREATE ROLE "<name>" NOLOGIN
+   ```
 
 ### postgres user
 
@@ -52,8 +57,29 @@ pgops postgres user create --name <name> --role <role>
 Steps, as built for the command above:
 
 1. `require-role`
+
+   ```
+   check: SELECT 1 FROM pg_roles WHERE rolname = $1, then that it can't log in
+   apply: none, the run fails when the role is missing
+   ```
+
 2. `create-user`
+
+   ```
+   check: SELECT 1 FROM pg_roles WHERE rolname = $1
+   apply: CREATE ROLE "<name>" LOGIN PASSWORD '<a SCRAM verifier of the password>'
+   secret: the password from PGOPS_PASSWORD, or the reference in PGOPS_PASSWORD_REF
+   ```
+
 3. `grant-role`
+
+   ```
+   check: SELECT 1 FROM pg_auth_members m
+     JOIN pg_roles r ON r.oid = m.roleid
+     JOIN pg_roles u ON u.oid = m.member
+     WHERE r.rolname = $1 AND u.rolname = $2
+   apply: GRANT "<role>" TO "<name>"
+   ```
 
 ### postgres extension
 
@@ -75,3 +101,8 @@ pgops postgres extension enable --name <name>
 Steps, as built for the command above:
 
 1. `create-extension`
+
+   ```
+   check: SELECT 1 FROM pg_extension WHERE extname = $1
+   apply: CREATE EXTENSION "<name>"
+   ```

@@ -3,11 +3,14 @@ package cli
 import (
 	"fmt"
 	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/TheLoomLabs/zoidberg/engine"
+	"github.com/TheLoomLabs/zoidberg/internal/printable"
 )
 
 // docsCmd prints the tool's Markdown documentation, or with --check fails
@@ -145,31 +148,42 @@ func action(b *strings.Builder, path string, act Action) {
 	}
 	p("%s\n\n", heading)
 	for i, s := range steps {
+		num := fmt.Sprintf("%d. ", i+1)
+		indent := strings.Repeat(" ", len(num))
 		switch s := s.(type) {
 		case *engine.Manual:
-			p("%d. `%s`, by hand: the run waits for the operator to confirm it is done.\n", i+1, s.Name())
-			item(b, s.Instruction)
+			p("%s`%s`, by hand: the run waits for the operator to confirm it is done.\n", num, s.Name())
+			item(b, indent, s.Instruction)
 		case *engine.Gate:
-			p("%d. `%s`, a confirmation: the run asks before going on", i+1, s.Name())
+			p("%s`%s`, a confirmation: the run asks before going on", num, s.Name())
 			if s.Summary == "" {
 				p(", after showing the plan of the steps up to the next confirmation.\n")
 			} else {
 				p(", after showing:\n")
-				item(b, s.Summary)
+				item(b, indent, s.Summary)
 			}
 		default:
+			p("%s`%s`", num, s.Name())
+			if purpose := engine.PurposeOf(s); purpose != "" {
+				p(": %s", printable.Line(purpose))
+			}
 			if limits := engine.LimitsOf(s).String(); limits != "" {
-				p("%d. `%s`: %s\n", i+1, s.Name(), limits)
-			} else {
-				p("%d. `%s`\n", i+1, s.Name())
+				p(" (%s)", limits)
+			}
+			p("\n")
+			if d, ok := s.(engine.Documented); ok {
+				block(b, indent, d.Doc())
 			}
 		}
 	}
-	p("\n")
+	if !strings.HasSuffix(b.String(), "\n\n") {
+		p("\n")
+	}
 }
 
-// item writes text as paragraphs of the list item above it.
-func item(b *strings.Builder, text string) {
+// item writes text as paragraphs of the list item above it, indented by
+// indent.
+func item(b *strings.Builder, indent, text string) {
 	text = strings.TrimRight(text, "\n")
 	if text == "" {
 		return
@@ -177,11 +191,48 @@ func item(b *strings.Builder, text string) {
 	b.WriteString("\n")
 	for line := range strings.SplitSeq(text, "\n") {
 		if line != "" {
-			b.WriteString("   " + line)
+			b.WriteString(indent + line)
 		}
 		b.WriteString("\n")
 	}
 	b.WriteString("\n")
+}
+
+// block writes text as a code block in the list item above it, indented by
+// indent, so it shows exactly: commands and SQL need no Markdown escaping.
+// Control characters show as escapes.
+func block(b *strings.Builder, indent, text string) {
+	text = printable.Text(portable(strings.Trim(text, "\n")))
+	if text == "" {
+		return
+	}
+	fence := "```"
+	for strings.Contains(text, fence) {
+		fence += "`"
+	}
+	b.WriteString("\n" + indent + fence + "\n")
+	for line := range strings.SplitSeq(text, "\n") {
+		b.WriteString(indent + line + "\n")
+	}
+	b.WriteString(indent + fence + "\n\n")
+}
+
+// portable returns text with the temporary directory shown as $TMPDIR and
+// the home directory as ~, wherever they start a path, so a tool's docs are
+// the same on every machine and don't show whose home they were made in.
+func portable(text string) string {
+	home, _ := os.UserHomeDir()
+	for _, d := range []struct{ dir, as string }{{os.TempDir(), "$TMPDIR"}, {home, "~"}} {
+		dir := filepath.Clean(d.dir)
+		if d.dir == "" || !filepath.IsAbs(dir) || dir == string(filepath.Separator) {
+			continue
+		}
+		// Not where the path only starts the same, as /home/ada in
+		// /home/adam.
+		re := regexp.MustCompile(regexp.QuoteMeta(dir) + `([^A-Za-z0-9._-]|$)`)
+		text = re.ReplaceAllString(text, strings.ReplaceAll(d.as, "$", "$$")+"${1}")
+	}
+	return text
 }
 
 // cell makes s safe inside a Markdown table cell.

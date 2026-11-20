@@ -264,7 +264,7 @@ func TestLimits(t *testing.T) {
 	if got := LimitsOf(s); got != (Limits{Timeout: time.Minute}) {
 		t.Errorf("Limit twice: limits %+v, want the second's", got)
 	}
-	if s.(*limited).Step != Step(f) {
+	if s.(*wrapped).Step != Step(f) {
 		t.Error("Limit twice wrapped the wrapper")
 	}
 	if got := LimitsOf(f); got != (Limits{}) {

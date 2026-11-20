@@ -15,6 +15,21 @@ import (
 	"github.com/TheLoomLabs/zoidberg/engine"
 )
 
+// Doc says which directory the step makes, for docs.
+func (s *dirStep) Doc() string { return "directory: " + s.path }
+
+// Doc says which file the step writes and, when WithMode sets it, its
+// mode, for docs; never its content.
+func (s *FileStep) Doc() string {
+	if s.mode != 0 {
+		return fmt.Sprintf("file: %s, mode %04o", s.path, s.mode)
+	}
+	return "file: " + s.path
+}
+
+// Doc says what the step removes, for docs.
+func (s *absentStep) Doc() string { return "removes: " + s.path }
+
 // Describe says that the directory would be created.
 func (s *dirStep) Describe(context.Context, *engine.Env) (string, error) {
 	return "create directory " + s.path, nil

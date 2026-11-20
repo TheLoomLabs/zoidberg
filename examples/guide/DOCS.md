@@ -30,8 +30,20 @@ guide site release deploy --version <version>
 Steps, as built for the command above:
 
 1. `releases-dir`
+
+   ```
+   directory: $TMPDIR/zoidberg-guide/releases
+   ```
+
 2. `build`
 3. `upload`
+
+   ```
+   check: examples/guide/steps/upload.sh check
+   apply: examples/guide/steps/upload.sh apply
+   secret: UPLOAD_TOKEN from env:GUIDE_UPLOAD_TOKEN
+   ```
+
 4. `go-live`, a confirmation: the run asks before going on, after showing the plan of the steps up to the next confirmation.
 5. `announce`, by hand: the run waits for the operator to confirm it is done.
 

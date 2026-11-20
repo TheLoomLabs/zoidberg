@@ -120,7 +120,9 @@ func newTool(getenv func(string) string, secrets secret.Resolver, connect func(d
 					Build: func(v cli.Values) ([]engine.Step, error) {
 						name := v["name"]
 						exec := db(v["dsn"])
-						return []engine.Step{sqlexec.Role("create-role", exec, name)}, nil
+						return []engine.Step{
+							engine.Purpose(sqlexec.Role("create-role", exec, name), "the role users are granted, which holds the privileges"),
+						}, nil
 					},
 				}},
 			},
@@ -241,6 +243,11 @@ func (r *requireRole) Check(ctx context.Context, _ *engine.Env) (bool, error) {
 	return true, nil
 }
 
+// Doc says what the check looks for, for docs.
+func (r *requireRole) Doc() string {
+	return "check: SELECT 1 FROM pg_roles WHERE rolname = $1, then that it can't log in\napply: none, the run fails when the role is missing"
+}
+
 func (r *requireRole) Apply(context.Context, *engine.Env) error {
 	return errors.New("require-role only checks") // not reached: Check fails instead
 }
@@ -260,6 +267,13 @@ func (c *createUser) Name() string { return "create-user" }
 
 func (c *createUser) Check(ctx context.Context, _ *engine.Env) (bool, error) {
 	return c.exec.Exists(ctx, "SELECT 1 FROM pg_roles WHERE rolname = $1", c.user)
+}
+
+// Doc says what the step runs, for docs, without the password.
+func (c *createUser) Doc() string {
+	return "check: SELECT 1 FROM pg_roles WHERE rolname = $1\n" +
+		"apply: CREATE ROLE " + sqlexec.Ident(c.user) + " LOGIN PASSWORD '<a SCRAM verifier of the password>'\n" +
+		"secret: the password from " + passwordEnv + ", or the reference in " + passwordEnv + refSuffix
 }
 
 // Describe says what a dry run would create. It names the user, never the

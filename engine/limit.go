@@ -55,40 +55,51 @@ func (l Limits) String() string {
 }
 
 // Limit returns s with limits l. Limit on a step that already has limits
-// replaces them.
+// replaces them, and keeps its purpose.
 //
 // It panics if s is a Manual step or a Gate: a person answers those, so
 // they can't time out or be tried again. It panics on negative limits too.
 func Limit(s Step, l Limits) Step {
-	if lim, ok := s.(*limited); ok {
-		s = lim.Step
-	}
-	if _, ok := s.(question); ok {
-		panic(fmt.Sprintf("engine: step %q is answered by a person, so it can't have a timeout or retries", s.Name()))
-	}
+	w := wrap(s, "a timeout or retries")
 	if l.Timeout < 0 || l.Attempts < 0 || l.Wait < 0 {
 		panic(fmt.Sprintf("engine: step %q: negative limits %+v", s.Name(), l))
 	}
-	return &limited{Step: s, limits: l}
+	w.limits = l
+	return w
 }
 
 // LimitsOf returns the limits Limit gave s, or none.
 func LimitsOf(s Step) Limits {
-	if lim, ok := s.(*limited); ok {
-		return lim.limits
+	if w, ok := s.(*wrapped); ok {
+		return w.limits
 	}
 	return Limits{}
 }
 
-// limited is a step with Limits. Its Check and Apply apply the timeout,
-// wherever they are called from (a gate's plan too); the Runner reads the
-// attempts.
-type limited struct {
+// wrapped is a step with Limits, a purpose, or both, which Limit and Purpose
+// give it. Its Check, Apply and Describe apply the timeout, wherever they
+// are called from (a gate's plan too); the Runner reads the attempts.
+type wrapped struct {
 	Step
-	limits Limits
+	limits  Limits
+	purpose string
 }
 
-func (l *limited) Check(ctx context.Context, env *Env) (done bool, err error) {
+// wrap returns a copy of s's wrapper, or a new one, for Limit or Purpose to
+// set what it gives; what. It panics for a Manual step or a Gate: the Runner
+// must see those as they are.
+func wrap(s Step, what string) *wrapped {
+	if w, ok := s.(*wrapped); ok {
+		c := *w
+		return &c
+	}
+	if _, ok := s.(question); ok {
+		panic(fmt.Sprintf("engine: step %q is answered by a person, so it can't have %s", s.Name(), what))
+	}
+	return &wrapped{Step: s}
+}
+
+func (l *wrapped) Check(ctx context.Context, env *Env) (done bool, err error) {
 	err = l.bounded(ctx, func(ctx context.Context) error {
 		done, err = l.Step.Check(ctx, env)
 		return err
@@ -96,13 +107,13 @@ func (l *limited) Check(ctx context.Context, env *Env) (done bool, err error) {
 	return done, err
 }
 
-func (l *limited) Apply(ctx context.Context, env *Env) error {
+func (l *wrapped) Apply(ctx context.Context, env *Env) error {
 	return l.bounded(ctx, func(ctx context.Context) error { return l.Step.Apply(ctx, env) })
 }
 
 // Describe is the step's own description, with the timeout, so a step keeps
 // it when given limits. A step that isn't a Describer describes nothing.
-func (l *limited) Describe(ctx context.Context, env *Env) (text string, err error) {
+func (l *wrapped) Describe(ctx context.Context, env *Env) (text string, err error) {
 	d, ok := l.Step.(Describer)
 	if !ok {
 		return "", nil
@@ -116,7 +127,7 @@ func (l *limited) Describe(ctx context.Context, env *Env) (text string, err erro
 
 // bounded runs call with the timeout, and turns the error of a call that
 // ran out of time into a *TimeoutError.
-func (l *limited) bounded(ctx context.Context, call func(context.Context) error) error {
+func (l *wrapped) bounded(ctx context.Context, call func(context.Context) error) error {
 	if l.limits.Timeout <= 0 {
 		return call(ctx)
 	}

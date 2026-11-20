@@ -189,6 +189,38 @@ type Step struct {
 
 func (s *Step) Name() string { return s.StepName }
 
+// Doc returns the check query and the apply statement, for docs; bind
+// parameters show as $1, $2 and so on, not their values.
+func (s *Step) Doc() string {
+	check := "none, so apply always runs"
+	if s.CheckQuery.SQL != "" {
+		check = sqlText(s.CheckQuery.SQL)
+	}
+	return "check: " + check + "\napply: " + sqlText(s.ApplyQuery.SQL)
+}
+
+// sqlText is SQL as docs show it: trimmed, with the indentation the lines
+// after the first share removed, and those lines indented by two spaces.
+// Blank lines stay empty.
+func sqlText(sql string) string {
+	lines := strings.Split(strings.TrimSpace(sql), "\n")
+	indent, found := "", false
+	for _, l := range lines[1:] {
+		body := strings.TrimLeft(l, " \t")
+		if lead := l[:len(l)-len(body)]; body != "" && (!found || len(lead) < len(indent)) {
+			indent, found = lead, true
+		}
+	}
+	for i := 1; i < len(lines); i++ {
+		if strings.TrimSpace(lines[i]) == "" {
+			lines[i] = ""
+		} else {
+			lines[i] = "  " + strings.TrimPrefix(lines[i], indent)
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
 // Describe returns Change.
 func (s *Step) Describe(context.Context, *engine.Env) (string, error) { return s.Change, nil }
 

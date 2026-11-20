@@ -25,6 +25,9 @@
 //
 // A [Manual] step or a [Gate] asks the operator, reading the answer from
 // Env.In; see their docs.
+//
+// For a tool's generated docs, a step that is [Documented] says what it
+// does, and [Purpose] gives any step a one-line reason to be there.
 package engine
 
 import (

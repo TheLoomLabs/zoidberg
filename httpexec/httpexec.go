@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -142,6 +143,35 @@ type Step struct {
 }
 
 func (s *Step) Name() string { return s.StepName }
+
+// Doc returns the method and URL of the check and apply requests, without
+// any user name or password in the URL, and the secret references their
+// headers use, for docs.
+func (s *Step) Doc() string {
+	check := "none, so apply always runs"
+	if s.CheckRequest.URL != "" {
+		check = s.CheckRequest.doc()
+	}
+	lines := []string{"check: " + check, "apply: " + s.ApplyRequest.doc()}
+	for _, h := range slices.Concat(s.CheckRequest.SecretHeaders, s.ApplyRequest.SecretHeaders) {
+		line := "secret: the " + h.Name + " header from " + h.Ref
+		if !slices.Contains(lines, line) {
+			lines = append(lines, line)
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+// doc is the request's method and URL, with the URL's user information
+// left out.
+func (r Request) doc() string {
+	u, err := url.Parse(r.URL)
+	if err != nil {
+		return r.method() + " (a URL that doesn't parse, not shown)"
+	}
+	u.User = nil
+	return r.method() + " " + u.String()
+}
 
 func (s *Step) Check(ctx context.Context, _ *engine.Env) (bool, error) {
 	req := s.CheckRequest

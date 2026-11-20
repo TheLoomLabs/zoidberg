@@ -166,3 +166,19 @@ func TestDiff(t *testing.T) {
 		t.Errorf("big diff: %q", got)
 	}
 }
+
+func TestDoc(t *testing.T) {
+	for _, c := range []struct {
+		s    engine.Documented
+		want string
+	}{
+		{Dir("d", "/srv/site/releases").(engine.Documented), "directory: /srv/site/releases"},
+		{File("f", "/etc/motd", "s3cret content"), "file: /etc/motd"},
+		{File("f", "/etc/app/env", "DB_PASSWORD=s3cret").WithMode(0o600), "file: /etc/app/env, mode 0600"},
+		{Absent("a", "/var/cache/site").(engine.Documented), "removes: /var/cache/site"},
+	} {
+		if got := c.s.Doc(); got != c.want {
+			t.Errorf("Doc() = %q, want %q", got, c.want)
+		}
+	}
+}

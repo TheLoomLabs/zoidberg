@@ -518,6 +518,27 @@ var errNoExec = errors.New("no Exec: set the Step's Exec, usually to a *Client")
 
 func (s *Step) Name() string { return s.StepName }
 
+// Doc returns the host, when Exec is a *Client, and the check and apply
+// commands, for docs.
+func (s *Step) Doc() string {
+	var lines []string
+	if c, ok := s.Exec.(*Client); ok {
+		host := c.Addr
+		if c.User != "" {
+			host = c.User + "@" + host
+		}
+		lines = append(lines, "on: "+host)
+		if c.PassphraseRef != "" {
+			lines = append(lines, "secret: the key's passphrase from "+c.PassphraseRef)
+		}
+	}
+	check := s.CheckCommand
+	if check == "" {
+		check = "none, so apply always runs"
+	}
+	return strings.Join(append(lines, "check: "+check, "apply: "+s.ApplyCommand), "\n")
+}
+
 func (s *Step) Check(ctx context.Context, _ *engine.Env) (bool, error) {
 	if s.CheckCommand == "" {
 		return false, nil

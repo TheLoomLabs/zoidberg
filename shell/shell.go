@@ -17,6 +17,7 @@ import (
 
 	"github.com/TheLoomLabs/zoidberg/engine"
 	"github.com/TheLoomLabs/zoidberg/internal/limit"
+	"github.com/TheLoomLabs/zoidberg/internal/shellquote"
 )
 
 // Executor runs one command and returns its output.
@@ -174,6 +175,15 @@ type Step struct {
 }
 
 func (s *Step) Name() string { return s.StepName }
+
+// Doc returns the check and apply commands, for docs.
+func (s *Step) Doc() string {
+	check := "none, so apply always runs"
+	if len(s.CheckArgv) > 0 {
+		check = shellquote.Join(s.CheckArgv...)
+	}
+	return "check: " + check + "\napply: " + shellquote.Join(s.ApplyArgv...)
+}
 
 func (s *Step) Check(ctx context.Context, _ *engine.Env) (bool, error) {
 	if len(s.CheckArgv) == 0 {
