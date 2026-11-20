@@ -28,6 +28,7 @@ one-letter secret gets redacted wherever that letter appears.
 - [Targets](#targets)
 - [Ready-made steps](#ready-made-steps)
 - [The executors](#the-executors)
+- [Documenting an action](#documenting-an-action)
 - [Testing a process](#testing-a-process)
 - [Running from CI, cron and bots](#running-from-ci-cron-and-bots)
 - [Run history](#run-history)
@@ -134,6 +135,10 @@ func deployAction(root string) cli.Action {
 			{Name: "version", Usage: "the release, such as 1.4.0", Required: true, Validate: checkVersion},
 			{Name: "notice", Usage: "minutes of notice the announcement gives", Type: cli.Int, Default: "5", SameRun: true},
 		},
+		Examples: []cli.Example{
+			{Args: "--version 1.4.0", Text: "Deploy 1.4.0, announcing it five minutes ahead"},
+			{Args: "--version 1.4.0 --dry-run --exit-code", Text: "Exit 5 if 1.4.0 is no longer deployed as it was"},
+		},
 		// Build only puts the steps together. The cli has checked the values
 		// already, but docs calls Build with placeholders, so Build rejects
 		// nothing.
@@ -144,11 +149,11 @@ func deployAction(root string) cli.Action {
 			return []engine.Step{
 				files.Dir("releases-dir", releases),
 				&buildStep{dir: dir, version: version},
-				&script.Step{
+				engine.Purpose(&script.Step{
 					StepName: "upload",
 					Path:     filepath.Join(stepsDir, "upload.sh"),
 					Secrets:  map[string]string{"UPLOAD_TOKEN": "env:GUIDE_UPLOAD_TOKEN"},
-				},
+				}, "the CDN serves the release from its upload"),
 				&engine.Gate{StepName: "go-live"},
 				&engine.Manual{
 					StepName:    "announce",
@@ -369,6 +374,10 @@ values of `Int` and `Bool` parameters.
   placeholder values to list the steps, and `--help` must work without a server. Open
   connections in the steps; the PostgreSQL example connects on a step's first use (see
   `connectOnUse` in [`examples/postgres/main.go`](../examples/postgres/main.go)).
+- **`Build` reads no secrets.** `docs` shows what `Build` put in each step (see
+  [Documenting an action](#documenting-an-action)), on whatever machine writes `DOCS.md`, so a
+  secret `Build` read there would end up in the file. Give the step a reference, as
+  `script.Step`'s `Secrets` and `httpexec`'s `SecretHeaders` take, and let it resolve it.
 - **Values aren't secret.** They come from the command line, so they show up in shell
   history, the `with notice=5 version=1.4.0` line and every audit line. Pass a secret as a
   [reference](#secrets) instead.
@@ -551,12 +560,15 @@ upload := engine.Limit(&shell.Step{
 answers `check` and `apply`. In the example:
 
 ```go
-&script.Step{
+engine.Purpose(&script.Step{
 	StepName: "upload",
 	Path:     filepath.Join(stepsDir, "upload.sh"),
 	Secrets:  map[string]string{"UPLOAD_TOKEN": "env:GUIDE_UPLOAD_TOKEN"},
-},
+}, "the CDN serves the release from its upload"),
 ```
+
+(`engine.Purpose` gives the step a line on why it is there, for the
+[docs](#documenting-an-action).)
 
 The step runs `Path`, then `Args`, then the word `check` or `apply`. For a script that needs an
 interpreter, set `Path: "python3", Args: []string{"rotate.py"}`. The script is
@@ -953,6 +965,75 @@ func webHost() *sshexec.Client {
 - The client connects on its first command and keeps the connection; a run can share one
   client across its steps for a host.
 
+## Documenting an action
+
+`<tool> docs` writes the tool's documentation as Markdown, from the code alone: for every
+action its command line, its parameters, its examples, and its steps. Each step is listed
+with why it is there, its timeout and retries, and what it does, so a colleague can follow
+`DOCS.md` like the runbook it replaces. These are the deploy action's steps in
+[`examples/guide/DOCS.md`](../examples/guide/DOCS.md), up to the gate:
+
+````markdown
+1. `releases-dir`
+
+   ```
+   directory: $TMPDIR/zoidberg-guide/releases
+   ```
+
+2. `build`
+
+   ```
+   writes: $TMPDIR/zoidberg-guide/releases/<version>/index.html
+   output: dir, the release's directory
+   ```
+
+3. `upload`: the CDN serves the release from its upload
+
+   ```
+   check: examples/guide/steps/upload.sh check
+   apply: examples/guide/steps/upload.sh apply
+   secret: UPLOAD_TOKEN from env:GUIDE_UPLOAD_TOKEN
+   ```
+````
+
+Where each part comes from:
+
+- **What a step does** comes from the step, when it is an `engine.Documented`: a `Doc()
+  string` method. The ready-made steps and the executors' steps are: `shell` and `sshexec`
+  show their check and apply commands, and `sshexec` the host; `sqlexec` its query and
+  statement, with bind parameters as `$1`; `httpexec` the method and URL of each request,
+  without the URL's user, password, query values or fragment; `script` its command lines;
+  `files` the path, and the mode `WithMode` sets, never the content. A step of your own can
+  say what it does too, as `buildStep` does:
+
+  ```go
+  // Doc says what the step does, for docs.
+  func (s *buildStep) Doc() string {
+  	return "writes: " + filepath.Join(s.dir, "index.html") + "\noutput: dir, the release's directory"
+  }
+  ```
+
+  `docs` calls `Doc` on the steps `Build` made from placeholder values, so it must only read
+  the step's own fields. A step without a `Doc` is listed by its name.
+- **Why it is there** is a line you give any step, your own or a ready-made one, with
+  `engine.Purpose(step, "...")`, as the deploy action does for `upload`. It keeps the
+  step's [limits](#timeouts-and-retries), and `Limit` keeps its purpose. A manual step or a
+  gate says what it is for in its `Instruction` or `Summary` instead: `Purpose` panics on
+  one.
+- **Secrets** show only as references: script `Secrets`, `httpexec` secret headers and an
+  SSH key's `PassphraseRef`. A `Doc` must never hold a secret's value, and `Build` must not
+  read one (see [Parameters](#parameters)).
+- **Examples** are the action's `Examples`: each `Args` follows the action's command, and its
+  `Text` says what it does. `--help` shows them too. Each flag an example names must be one
+  the action takes, or the tool panics when it starts, so renaming a parameter can't leave
+  an example that no longer works.
+- **Paths** under the temporary directory show as `$TMPDIR`, and under your home directory
+  as `~`, so `DOCS.md` is the same on every machine and doesn't name whose home it was made
+  in. `/tmp` always shows as `$TMPDIR`.
+
+`DOCS.md` opens with a table of the flags every action takes and one of the exit codes. A
+tool with six actions or more also gets a table of contents.
+
 ## Testing a process
 
 Test a process the way it runs: with `engine.Runner`, and with fakes in place of the
@@ -1011,9 +1092,8 @@ func deploy(t *testing.T, state, answers string, args ...string) (string, error)
 }
 ```
 
-**Keep the docs current.** `guide docs` prints Markdown documentation of every action, its
-parameters and its steps, manual steps and gates with their text, so it reads as the runbook.
-This is why `Build` rejects nothing (see [Parameters](#parameters)): `docs` builds each action
+**Keep the docs current.** `guide docs` prints the Markdown documentation
+[described above](#documenting-an-action). This is why `Build` rejects nothing (see [Parameters](#parameters)): `docs` builds each action
 with placeholder values, and an action whose `Build` fails is documented without its steps.
 Commit the output, and add a test that fails when it no longer matches the code:
 
@@ -1274,5 +1354,7 @@ Before a process goes into use:
       targets, not from flags typed each time.
 - [ ] `Version` changed if steps kept their names but changed what they do.
 - [ ] Tests run each step's check both ways, with fakes or in a temporary directory.
+- [ ] Steps of your own say what they do with a `Doc`, a step whose reason isn't obvious
+      has a `Purpose`, and actions have `Examples`.
 - [ ] `DOCS.md` is regenerated, and its test passes.
 - [ ] `--dry-run` was run against the real target, and the plan is what you expect.

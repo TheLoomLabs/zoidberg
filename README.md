@@ -85,10 +85,14 @@ The idea comes from Maximos Nikiforakis's post
   login. `sshexec.Quote` quotes arguments for the remote shell.
 - **`config show`.** Every system gets a built-in `<system> config show` that prints its
   non-secret configuration and the targets.
-- **Generated docs.** `<tool> docs` prints Markdown documentation for the whole tool: every
-  action's command line, parameters and steps, taken from the code and never from config or
-  the environment. `<tool> docs --check DOCS.md` fails when a committed copy is out of date,
-  so a test can keep it current. See [`examples/postgres/DOCS.md`](examples/postgres/DOCS.md).
+- **Generated docs.** `<tool> docs` prints Markdown documentation for the whole tool that
+  reads like the runbook: every action's command line, parameters and examples, and each
+  step with why it is there, its timeout and retries, and what it does: the commands, the
+  SQL, the request, the path, and the secret references it uses, never their values. It is
+  taken from the code and never from config, so it is the same on every machine.
+  `<tool> docs --check DOCS.md` fails when a committed copy is out of date, so a test can
+  keep it current. See [`examples/postgres/DOCS.md`](examples/postgres/DOCS.md) and
+  [the guide](docs/writing-processes.md#documenting-an-action).
 - **Secret references.** `secret.Local` resolves `env:NAME`, `keychain:service/account`
   (macOS Keychain) and `op://vault/item/field` (1Password CLI) to the secret they name. Resolve
   them in a step's `Check` or `Apply`, so `docs`, `--help` and `config show` never prompt for
@@ -618,7 +622,10 @@ of the run that failed. `Build` gets a copy of the values, so changing them ther
 change which set a run belongs to.
 
 `Build` must not have side effects. `docs` calls it with placeholder values to list an
-action's steps, so connecting, reading files or running commands belongs in the steps.
+action's steps, so connecting, reading files or running commands belongs in the steps. Nor
+should it read a secret: `docs` shows what `Build` put in the steps, so a secret it read on
+the machine that writes `DOCS.md` would end up in the file. Pass a reference to the step, as
+`script.Step`'s `Secrets` and `httpexec`'s `SecretHeaders` take, and resolve it there.
 
 ### HTTP steps
 

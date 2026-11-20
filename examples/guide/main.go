@@ -56,6 +56,10 @@ func deployAction(root string) cli.Action {
 			{Name: "version", Usage: "the release, such as 1.4.0", Required: true, Validate: checkVersion},
 			{Name: "notice", Usage: "minutes of notice the announcement gives", Type: cli.Int, Default: "5", SameRun: true},
 		},
+		Examples: []cli.Example{
+			{Args: "--version 1.4.0", Text: "Deploy 1.4.0, announcing it five minutes ahead"},
+			{Args: "--version 1.4.0 --dry-run --exit-code", Text: "Exit 5 if 1.4.0 is no longer deployed as it was"},
+		},
 		// Build only puts the steps together. The cli has checked the values
 		// already, but docs calls Build with placeholders, so Build rejects
 		// nothing.
@@ -66,11 +70,11 @@ func deployAction(root string) cli.Action {
 			return []engine.Step{
 				files.Dir("releases-dir", releases),
 				&buildStep{dir: dir, version: version},
-				&script.Step{
+				engine.Purpose(&script.Step{
 					StepName: "upload",
 					Path:     filepath.Join(stepsDir, "upload.sh"),
 					Secrets:  map[string]string{"UPLOAD_TOKEN": "env:GUIDE_UPLOAD_TOKEN"},
-				},
+				}, "the CDN serves the release from its upload"),
 				&engine.Gate{StepName: "go-live"},
 				&engine.Manual{
 					StepName:    "announce",

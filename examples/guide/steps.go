@@ -62,6 +62,11 @@ func (s *buildStep) Apply(_ context.Context, env *engine.Env) error {
 	return nil
 }
 
+// Doc says what the step does, for docs.
+func (s *buildStep) Doc() string {
+	return "writes: " + filepath.Join(s.dir, "index.html") + "\noutput: dir, the release's directory"
+}
+
 // currentStep points the link at the directory that step from output as
 // "dir".
 type currentStep struct{ link, from string }

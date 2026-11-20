@@ -54,6 +54,16 @@ guide site release deploy --version <version>
 | `--version` | string | yes |  | the release, such as 1.4.0 |
 | `--notice` | int | no | `5` | minutes of notice the announcement gives |
 
+Examples:
+
+```sh
+# Deploy 1.4.0, announcing it five minutes ahead
+guide site release deploy --version 1.4.0
+
+# Exit 5 if 1.4.0 is no longer deployed as it was
+guide site release deploy --version 1.4.0 --dry-run --exit-code
+```
+
 Steps, as built for the command above:
 
 1. `releases-dir`
@@ -63,7 +73,13 @@ Steps, as built for the command above:
    ```
 
 2. `build`
-3. `upload`
+
+   ```
+   writes: $TMPDIR/zoidberg-guide/releases/<version>/index.html
+   output: dir, the release's directory
+   ```
+
+3. `upload`: the CDN serves the release from its upload
 
    ```
    check: examples/guide/steps/upload.sh check

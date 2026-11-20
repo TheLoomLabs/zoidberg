@@ -16,6 +16,49 @@ Runs that a tool started before an upgrade can be continued with `--resume` afte
 release so far reads the state and audit files the earlier ones wrote. The exceptions are
 listed below.
 
+## Unreleased
+
+From v0.4.0.
+
+**Needs:**
+- **Regenerate `DOCS.md`.** The generated text changed: it opens with a table of the flags
+  and one of the exit codes, lists what each step does under it, and shows a step's limits in
+  parentheses after its name. `docs --check` fails until it is regenerated; nothing else in a
+  tool made by `zoidberg init` v0.4.0 needs changing.
+
+**Breaks or changes:**
+- **Reserved name.** A parameter can't be named `exit-code`: `cli.New` panics on it. It is the
+  new `--exit-code` flag. Rename such a parameter. A parameter named `version` still works:
+  `--version` belongs to the tool's root command only.
+- **Methods that now mean something.** A step type of your own that already has a
+  `Describe(context.Context, *engine.Env) (string, error)` method now has its result shown
+  under the step in dry runs and gate plans, and one with a `Doc() string` method in
+  `DOCS.md`. If such a method returns something else, such as text that may be secret,
+  rename it.
+- **`DOCS.md` shows more of each step**: commands, SQL, request URLs (without their user,
+  password, query values or fragment) and file paths, and secret references, never their
+  values. A `Build` that reads a secret, for example from the environment, and puts it in a
+  step would put that machine's value in `DOCS.md`: give the step a reference instead.
+  Paths under the temporary and home directories show as `$TMPDIR` and `~`.
+- **The state directory is made.** A run whose `Options.StatePath` is in a missing directory
+  now makes it, with mode 0700, instead of failing to open the lock. A run's lock is kept
+  only on the lock file still at its path, so `runs clean` can remove a run directory safely.
+- **Audit logs can be rewritten.** `runs clean` removes old runs' lines by writing a new
+  `audit.jsonl` and renaming it over the old one, under the run's lock, keeping its owner,
+  group and mode. A run still only appends. Something that follows the file by its open
+  handle, such as `tail -f` or a log shipper, must reopen it by name (`tail -F`) to see lines
+  written after a clean.
+- **`runs` order.** `runs` orders the actions' histories by the time of their last line, not
+  the file's modification time, so a copied or touched log no longer jumps ahead.
+
+**New, nothing to change:** `runs clean`; a dry run's description of what each step would
+change (`engine.Describer`; `changes` in the JSON step event); `--dry-run --exit-code`, which
+exits 5 and ends with the result `would-change` when a step would change something;
+`engine.Documented`, `engine.Purpose` and `Action.Examples` for `docs` and `--help`;
+`cli.Version` and `--version` for every tool; `zoidberg release-setup`, which adds the release
+setup `zoidberg init` now writes to a project made before; `engine.LockState`. The JSON event
+schema version stays 1.
+
 ## v0.4.0
 
 From v0.3.0.
