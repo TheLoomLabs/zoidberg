@@ -20,15 +20,22 @@ listed below.
 
 From v0.5.0.
 
-Nothing breaks.
+**Breaks or changes:**
+- **An HTTP step's 429, and 503 with `Retry-After`, are errors even with a `Done`.** `Done`
+  used to get them like any status. With `Attempts`, the next attempt now waits as long as
+  `Retry-After` says, up to an hour.
+- **New step results,** for steps that wait: `waiting`, `waited` and `would-wait` in the text
+  output and JSON events, and `waited` in the audit log and `runs show` too. A reader of
+  `--output json` that lists the results should know them; `v` stays 1.
 
-**New, nothing to change:** an HTTP step saves parts of a response as outputs
-(`httpexec.Output`, `Step.Outputs`, `Step.CheckOutputs`), and a request can be filled in from
-earlier outputs when the step runs (`Request.Prepare`). `docs` lists them.
-`engine.NoRetry` marks an error a step's `Attempts` don't retry. An HTTP step gets an
-OAuth2 token with client credentials (`httpexec.ClientCredentials`, `Step.OAuth2`), and a
-request can put secrets in its URL, query or body (`Request.SecretRefs`, `Request.Secret`),
-redacted wherever the request's secrets are, the URL included.
+**New, nothing to change:** `engine.Limits` has `Poll` and `Within` for a step that waits for a
+job to finish, and `engine.RetryAfter` sets the wait before the next attempt. An HTTP step
+saves parts of a response as outputs (`httpexec.Output`, `Step.Outputs`, `Step.CheckOutputs`),
+and a request can be filled in from earlier outputs when the step runs (`Request.Prepare`).
+`docs` lists them. `engine.NoRetry` marks an error a step's `Attempts` don't retry. An HTTP
+step gets an OAuth2 token with client credentials (`httpexec.ClientCredentials`,
+`Step.OAuth2`), and a request can put secrets in its URL, query or body (`Request.SecretRefs`,
+`Request.Secret`), redacted wherever the request's secrets are, the URL included.
 
 ## v0.5.0
 

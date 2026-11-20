@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"time"
 
 	"github.com/TheLoomLabs/zoidberg/engine"
 	"github.com/TheLoomLabs/zoidberg/httpexec"
@@ -229,6 +230,68 @@ func internalClient(caFile, certFile, keyFile string) (*http.Client, error) {
 	client := httpexec.NewClient()
 	client.Transport = transport
 	return client, nil
+}
+
+// exportSteps start a data export and wait for it to finish. The API
+// answers the POST at once with the export's ID and does the work in the
+// background, so a second step checks the export until it is done. Two
+// steps, so that a rerun, or --resume after the wait ran out, finds the
+// export started and only waits. exec sends the requests: nil for the real
+// API, a fake in tests.
+func exportSteps(name string, exec httpexec.Executor) ([]engine.Step, error) {
+	body, err := json.Marshal(map[string]string{"name": name})
+	if err != nil {
+		return nil, err
+	}
+	api := "https://data.example.com/v1/exports"
+	auth := []httpexec.SecretHeader{{Name: "Authorization", Prefix: "Bearer ", Ref: "env:DATA_TOKEN"}}
+	exportURL := func(env *engine.Env, r *httpexec.Request) error {
+		id, err := env.Output("start-export", "id")
+		if err != nil {
+			return err
+		}
+		r.URL = api + "/" + url.PathEscape(id)
+		return nil
+	}
+	return []engine.Step{
+		&httpexec.Step{
+			StepName:     "start-export",
+			CheckRequest: httpexec.Request{URL: api + "?name=" + url.QueryEscape(name), SecretHeaders: auth},
+			Done: func(_ int, body []byte) (bool, error) {
+				var found struct {
+					Items []any `json:"items"`
+				}
+				err := json.Unmarshal(body, &found)
+				return len(found.Items) > 0, err
+			},
+			CheckOutputs: []httpexec.Output{{Key: "id", JSON: "/items/0/id"}},
+			ApplyRequest: httpexec.Request{Method: http.MethodPost, URL: api, SecretHeaders: auth, Body: body},
+			Outputs:      []httpexec.Output{{Key: "id", JSON: "/id"}},
+			Exec:         exec,
+		},
+		engine.Limit(&httpexec.Step{
+			StepName:     "wait-export",
+			CheckRequest: httpexec.Request{SecretHeaders: auth, Prepare: exportURL},
+			Done: func(_ int, body []byte) (bool, error) {
+				var export struct {
+					State string `json:"state"`
+				}
+				if err := json.Unmarshal(body, &export); err != nil {
+					return false, err
+				}
+				if export.State == "failed" {
+					return false, engine.NoRetry(errors.New("the export failed"))
+				}
+				return export.State == "done", nil
+			},
+			Exec: exec,
+		}, engine.Limits{
+			Poll:     10 * time.Second, // check every 10s
+			Within:   30 * time.Minute, // fail if it isn't done by then
+			Attempts: 5,                // a check that fails is tried again
+			Wait:     10 * time.Second,
+		}),
+	}, nil
 }
 
 // enableStep enables and starts a systemd unit on a host. Quote makes the

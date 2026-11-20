@@ -365,3 +365,66 @@ func TestInternalClient(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+// TestExportSteps runs exportSteps against a fake data API: the export is
+// started once and waited for, a rerun finds it done, and a failed export
+// fails the wait at once.
+func TestExportSteps(t *testing.T) {
+	t.Setenv("DATA_TOKEN", "tok-data")
+	var posts, polls int
+	state := "running"
+	api := &httpexec.Fake{Func: func(req *http.Request) (*http.Response, error) {
+		switch {
+		case req.Header.Get("Authorization") != "Bearer tok-data":
+			return httpexec.Response(401, ""), nil
+		case req.Method == http.MethodGet && req.URL.Path == "/v1/exports":
+			if posts == 0 {
+				return httpexec.Response(200, `{"items":[]}`), nil
+			}
+			return httpexec.Response(200, `{"items":[{"id":"exp-1"}]}`), nil
+		case req.Method == http.MethodPost:
+			posts++
+			return httpexec.Response(202, `{"id":"exp-1"}`), nil
+		case req.URL.Path == "/v1/exports/exp-1":
+			polls++
+			if polls == 3 && state == "running" {
+				state = "done"
+			}
+			return httpexec.Response(200, `{"id":"exp-1","state":"`+state+`"}`), nil
+		}
+		return httpexec.Response(404, ""), nil
+	}}
+	run := func() (string, error) {
+		steps, err := exportSteps("orders-2026", api)
+		if err != nil {
+			t.Fatal(err)
+		}
+		limits := engine.LimitsOf(steps[1])
+		if limits.Poll != 10*time.Second || limits.Within != 30*time.Minute || limits.Attempts != 5 {
+			t.Fatalf("limits %+v", limits)
+		}
+		// The same step, checking every millisecond.
+		limits.Poll, limits.Wait = time.Millisecond, time.Millisecond
+		steps[1] = engine.Limit(steps[1], limits)
+		var out strings.Builder
+		err = (&engine.Runner{Steps: steps}).Run(t.Context(), &engine.Env{Out: &out})
+		return out.String(), err
+	}
+
+	out, err := run()
+	want := `{"id":"exp-1"}` + "\napplied     start-export\n" +
+		"waiting     wait-export (not done; checking every 1ms for up to 30m)\n" +
+		"waited      wait-export (done after 0s, 3 checks)\n"
+	if err != nil || out != want || posts != 1 {
+		t.Errorf("first run: err %v, %d POSTs, output:\n%s\nwant:\n%s", err, posts, out, want)
+	}
+	if out, err := run(); err != nil || out != "skipped     start-export\nskipped     wait-export\n" || posts != 1 {
+		t.Errorf("second run: err %v, %d POSTs, output:\n%s", err, posts, out)
+	}
+
+	state, polls = "failed", 0
+	out, err = run()
+	if err == nil || !strings.Contains(err.Error(), "the export failed") || polls != 1 {
+		t.Errorf("failed export: err %v after %d checks, output:\n%s", err, polls, out)
+	}
+}

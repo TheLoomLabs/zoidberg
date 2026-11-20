@@ -31,9 +31,10 @@ The idea comes from Maximos Nikiforakis's post
   `engine.Gate` shows what is about to happen and asks before going on. `--yes` passes gates,
   never manual steps. Without a terminal to ask on, both fail at once instead of waiting.
 - **Timeouts and retries.** `engine.Limit` gives any step a timeout, which stops what the
-  step was running, and retries with growing waits. Before each retry the step's check runs
-  again, so an apply that failed but made its change isn't repeated. See
-  [the guide](docs/writing-processes.md#timeouts-and-retries).
+  step was running, and retries with growing waits, or as long as a server's `Retry-After`
+  says. Before each retry the step's check runs again, so an apply that failed but made its
+  change isn't repeated. A step can also wait for a job to finish, checking until it says
+  done, up to a deadline. See [the guide](docs/writing-processes.md#timeouts-and-retries).
 - **Automation.** `--output json` writes the run to stdout as JSON events, one per line, and
   the exit code says how it ended: a failed step, a wrong command line, a step that needed a
   person, or another run holding the lock. `--non-interactive` never asks. See
@@ -769,7 +770,7 @@ that work:
   | `start` | `run_id`, `process` (the steps' fingerprint), `dry_run`, `resume`, `params`, `target` | The run began. |
   | `step-start` | `step` | A step is about to be checked. Steps a resumed run skips have none. |
   | `ask` | `step`, `kind` (`manual` or `gate`), `text` | A step needs the operator's answer: before the question, or when the run can't ask. `text` is the instruction or summary; for a gate without a summary, the plan of the steps up to the next gate, when the run can ask. |
-  | `step` | `step`, `result`, `error`, `text`, `changes`, `attempt`, `wait` | A step's result, the same words the text output uses. `error` when it failed; `text` for a dry run's `would-ask`; `changes`, what a dry run's `would-apply` would change, when the step says. A step with [retries](docs/writing-processes.md#timeouts-and-retries) has `attempt`, and a `retrying` result with `error` and `wait` for each attempt that failed but the last. |
+  | `step` | `step`, `result`, `error`, `text`, `changes`, `attempt`, `wait`, `within`, `checks`, `waited` | A step's result, the same words the text output uses. `error` when it failed; `text` for a dry run's `would-ask`; `changes`, what a dry run's `would-apply` would change, when the step says. A step with [retries](docs/writing-processes.md#timeouts-and-retries) has `attempt`, and a `retrying` result with `error` and `wait` for each attempt that failed but the last. A step that [waits](docs/writing-processes.md#waiting-for-a-job-to-finish) has a `waiting` result with `wait` and `within`, then `waited` with `checks` and `waited`, or `failed` with `checks`; a dry run's is `would-wait`. |
   | `end` | `result`, `exit_code`, `error` | Always the last line, unless the command line couldn't be parsed. `result` is `ok`, `failed`, `usage`, `needs-person`, `locked`, `would-change`, `hangup`, `interrupted` or `terminated`, matching the exit code. `would-change` has no `error`. |
 
   Fields with no value are left out. `v` changes only when a change could break a reader: a

@@ -555,6 +555,103 @@ upload := engine.Limit(&shell.Step{
   fix, or one that would repeat a change: the step isn't tried again.
 - A manual step or a gate can't have limits, since a person answers them: `Limit` panics when
   the program builds one.
+- An error can say how long to wait before the next attempt: an HTTP step's 429 Too Many
+  Requests, or 503 with `Retry-After`, waits as long as the server says, in seconds or until
+  a date, instead of `Wait`, at most an hour. A step of your own can return
+  `engine.RetryAfter(err, d)`.
+
+### Waiting for a job to finish
+
+Many APIs answer "202 Accepted" and do the work in the background: a deployment, an export,
+a new database. Give the step that waits `Poll` and `Within`: when its check says not done,
+the run checks again every `Poll` until it says done, and fails if `Within` has passed. Such
+a step never applies anything, so start the job in a step of its own:
+
+```go
+// exportSteps start a data export and wait for it to finish. The API
+// answers the POST at once with the export's ID and does the work in the
+// background, so a second step checks the export until it is done. Two
+// steps, so that a rerun, or --resume after the wait ran out, finds the
+// export started and only waits. exec sends the requests: nil for the real
+// API, a fake in tests.
+func exportSteps(name string, exec httpexec.Executor) ([]engine.Step, error) {
+	body, err := json.Marshal(map[string]string{"name": name})
+	if err != nil {
+		return nil, err
+	}
+	api := "https://data.example.com/v1/exports"
+	auth := []httpexec.SecretHeader{{Name: "Authorization", Prefix: "Bearer ", Ref: "env:DATA_TOKEN"}}
+	exportURL := func(env *engine.Env, r *httpexec.Request) error {
+		id, err := env.Output("start-export", "id")
+		if err != nil {
+			return err
+		}
+		r.URL = api + "/" + url.PathEscape(id)
+		return nil
+	}
+	return []engine.Step{
+		&httpexec.Step{
+			StepName:     "start-export",
+			CheckRequest: httpexec.Request{URL: api + "?name=" + url.QueryEscape(name), SecretHeaders: auth},
+			Done: func(_ int, body []byte) (bool, error) {
+				var found struct {
+					Items []any `json:"items"`
+				}
+				err := json.Unmarshal(body, &found)
+				return len(found.Items) > 0, err
+			},
+			CheckOutputs: []httpexec.Output{{Key: "id", JSON: "/items/0/id"}},
+			ApplyRequest: httpexec.Request{Method: http.MethodPost, URL: api, SecretHeaders: auth, Body: body},
+			Outputs:      []httpexec.Output{{Key: "id", JSON: "/id"}},
+			Exec:         exec,
+		},
+		engine.Limit(&httpexec.Step{
+			StepName:     "wait-export",
+			CheckRequest: httpexec.Request{SecretHeaders: auth, Prepare: exportURL},
+			Done: func(_ int, body []byte) (bool, error) {
+				var export struct {
+					State string `json:"state"`
+				}
+				if err := json.Unmarshal(body, &export); err != nil {
+					return false, err
+				}
+				if export.State == "failed" {
+					return false, engine.NoRetry(errors.New("the export failed"))
+				}
+				return export.State == "done", nil
+			},
+			Exec: exec,
+		}, engine.Limits{
+			Poll:     10 * time.Second, // check every 10s
+			Within:   30 * time.Minute, // fail if it isn't done by then
+			Attempts: 5,                // a check that fails is tried again
+			Wait:     10 * time.Second,
+		}),
+	}, nil
+}
+```
+
+- The run shows that it is waiting, and how it ended; with the limits above, a job done
+  after two minutes reads:
+
+  ```text
+  applied     start-export
+  waiting     wait-export (not done; checking every 10s for up to 30m)
+  waited      wait-export (done after 2m10s, 14 checks)
+  ```
+
+  The audit log and `runs show` record the checks and how long the step waited; with
+  `--output json`, the `waiting` event has `wait` and `within`, and `waited` has `checks` and
+  `waited`.
+- When `Within` passes, the step fails with `not done after 30m (181 checks)`. `--resume`
+  doesn't start the export again, and waits again; so does a new run, whose check finds it.
+- Waiting isn't an attempt. A check that fails, such as on a network blip or a 429, is an
+  attempt: give the step `Attempts` too, as above, or the first failure ends the wait. A
+  `Retry-After` or `Wait` pause never goes past `Within`.
+- A check that sees the job failed should say so with an error, as `Done` above does;
+  `engine.NoRetry` ends the wait at once instead of trying again.
+- Ctrl-C or SIGTERM while waiting stops the run at once. `--dry-run` checks once and shows
+  `would-wait`, without waiting; it doesn't count as a change.
 
 ## Script steps
 
@@ -928,6 +1025,9 @@ func dnsStep(name, ip string) (*httpexec.Step, error) {
   request's secrets replaced by `[redacted]`. For a secret in the URL, the query or the body,
   or an OAuth2 token, see [API tokens and secrets](#api-tokens-and-secrets).
 - The apply fails unless the response is 2xx, and its body goes to the run's output.
+- 429 Too Many Requests, and 503 Service Unavailable with `Retry-After`, fail the check or the
+  apply even with a `Done`; with [retries](#timeouts-and-retries), the next attempt waits as
+  long as `Retry-After` says.
 - By default, redirects are followed only to the same scheme and host, and each request times
   out after 30 seconds. A step with its own `Exec` gets that executor's behaviour instead.
 - Build bodies with a JSON encoder, as above, not by joining strings, so a value can't change
