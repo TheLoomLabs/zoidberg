@@ -239,6 +239,9 @@ func plan(ctx context.Context, env *Env, rest []Step) string {
 			fmt.Fprintf(&out, "%-11s %s\n", WouldSkip, s.Name())
 		case asks:
 			fmt.Fprintf(&out, "%-11s %s\n", WouldAsk, s.Name())
+		case LimitsOf(s).Poll > 0:
+			l := LimitsOf(s)
+			fmt.Fprintf(&out, "%-11s %s (not done; would check every %s for up to %s)\n", WouldWait, s.Name(), short(l.Poll), short(l.Within))
 		default:
 			fmt.Fprintf(&out, "%-11s %s\n", WouldApply, s.Name())
 			if changes := describe(ctx, env, s); changes != "" {

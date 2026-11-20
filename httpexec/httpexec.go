@@ -466,10 +466,11 @@ func retryAfter(header string, now time.Time) (time.Duration, bool) {
 	if header == "" {
 		return 0, false
 	}
-	if n, err := strconv.ParseInt(header, 10, 64); err == nil {
-		if n < 0 || n > int64(math.MaxInt64/time.Second) {
-			return 0, false
-		}
+	n, err := strconv.ParseUint(header, 10, 64)
+	switch {
+	case errors.Is(err, strconv.ErrRange), err == nil && n > uint64(math.MaxInt64/time.Second):
+		return math.MaxInt64, true // longer than any cap
+	case err == nil:
 		return time.Duration(n) * time.Second, true
 	}
 	t, err := http.ParseTime(header)

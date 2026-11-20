@@ -3,6 +3,7 @@ package httpexec
 import (
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"strings"
 	"testing"
@@ -24,7 +25,15 @@ func TestRetryAfterHeader(t *testing.T) {
 			t.Errorf("retryAfter(%q) = %v, %v; want %v", header, got, ok, want)
 		}
 	}
-	for _, header := range []string{"", "-5", "1.5", "soon", "99999999999999999999", "9223372036854775807"} {
+	for _, huge := range []string{"9223372037", "9223372036854775807", "99999999999999999999"} {
+		if got, ok := retryAfter(huge, now); !ok || got != math.MaxInt64 {
+			t.Errorf("retryAfter(%q) = %v, %v; want the longest wait, for the cap", huge, got, ok)
+		}
+	}
+	if got, ok := retryAfter("9223372036", now); !ok || got != 9223372036*time.Second {
+		t.Errorf("the largest that fits = %v, %v", got, ok)
+	}
+	for _, header := range []string{"", "-5", "+5", "1.5", "soon"} {
 		if got, ok := retryAfter(header, now); ok {
 			t.Errorf("retryAfter(%q) = %v, want no value", header, got)
 		}

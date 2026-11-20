@@ -216,3 +216,12 @@ func TestWaitLimits(t *testing.T) {
 		}()
 	}
 }
+
+// A gate's plan shows a waiting step as a dry run does.
+func TestWaitInGatePlan(t *testing.T) {
+	f := &flaky{name: "export", checks: []checkAnswer{{}}, applies: []error{nil}}
+	got := plan(t.Context(), &Env{}, []Step{Limit(f, Limits{Poll: 10 * time.Second, Within: 30 * time.Minute})})
+	if want := "would-wait  export (not done; would check every 10s for up to 30m)"; got != want || f.nChecks != 1 {
+		t.Errorf("plan = %q, want %q", got, want)
+	}
+}
