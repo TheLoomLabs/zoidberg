@@ -285,6 +285,17 @@ func TestAnnounceStep(t *testing.T) {
 	if want := "POST [redacted]: 404 Not Found: no channel at [redacted]"; err == nil || err.Error() != want {
 		t.Errorf("err = %v, want %s", err, want)
 	}
+	// The guide quotes the error for a misspelled name.
+	prepare := step.ApplyRequest.Prepare
+	step.ApplyRequest.Prepare = func(env *engine.Env, r *httpexec.Request) error {
+		err := prepare(env, r)
+		r.URL = r.Secret("hok")
+		return err
+	}
+	if err, want := step.Apply(t.Context(), &engine.Env{}), `prepare the apply request: Secret("hok"): SecretRefs has no such name`; err == nil || err.Error() != want {
+		t.Errorf("err = %v, want %s", err, want)
+	}
+	step.ApplyRequest.Prepare = prepare
 	if want := "check: none, so apply always runs\napply: POST, its URL filled in when the step runs\nsecret: webhook from env:CHAT_WEBHOOK_URL"; step.Doc() != want {
 		t.Errorf("Doc() =\n%s\nwant\n%s", step.Doc(), want)
 	}

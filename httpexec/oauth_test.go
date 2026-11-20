@@ -152,6 +152,8 @@ func TestOAuth2Failures(t *testing.T) {
 	}{
 		{401, `{"error":"invalid_client","error_description":"client deploy-bot:1 has no secret cs-Zx9+/q=w&e"}`,
 			where + "401 Unauthorized: invalid_client: client [redacted] has no secret [redacted]"},
+		{401, `{"error":"invalid_client","error_description":"got Basic ZGVwbG95LWJvdCUzQTE6Y3MtWng5JTJCJTJGcSUzRHclMjZl"}`,
+			where + "401 Unauthorized: invalid_client: got Basic [redacted]"},
 		{400, `{"error":"invalid_scope","error_description":"bad\u001b[31m scope"}`, where + "400 Bad Request: invalid_scope: bad[31m scope"},
 		{500, `<html>down</html>`, where + "500 Internal Server Error"},
 		{200, `<html>login</html>`, where + "the answer is not a JSON token response"},
@@ -477,5 +479,69 @@ func TestOAuth2TokenRefused(t *testing.T) {
 	c.drop("tok-old")
 	if c.token != "tok-new" {
 		t.Errorf("token = %q", c.token)
+	}
+}
+
+// Prepare asking for a secret SecretRefs doesn't name fails the step before
+// it sends anything, in a dry run too, and isn't retried.
+func TestSecretUnknownName(t *testing.T) {
+	fake := &Fake{}
+	s := webhookStep(fake)
+	var prepared int
+	s.CheckRequest = Request{SecretRefs: s.ApplyRequest.SecretRefs, Prepare: func(_ *engine.Env, r *Request) error {
+		prepared++
+		r.URL = r.Secret("hook") + "/status?token=" + url.QueryEscape(r.Secret("tokn"))
+		return nil
+	}}
+	want := `prepare the check request: Secret("tokn"): SecretRefs has no such name`
+	for _, dry := range []bool{true, false} {
+		step := engine.Limit(s, engine.Limits{Attempts: 3, Wait: time.Millisecond})
+		err := (&engine.Runner{Steps: []engine.Step{step}}).Run(t.Context(), &engine.Env{DryRun: dry, Out: io.Discard})
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("dry run %v: err = %v, want %s", dry, err, want)
+		}
+	}
+	if n := len(fake.Requests()); n != 0 || prepared != 2 {
+		t.Errorf("%d requests sent, Prepare called %d times for 2 runs", n, prepared)
+	}
+}
+
+// A token server that echoes the token request's Authorization header, in
+// base64 or decoded, has it redacted in the error, the text output and the
+// JSON events.
+func TestOAuth2BasicEchoRedacted(t *testing.T) {
+	for _, decoded := range []bool{false, true} {
+		fake := &Fake{Func: func(r *http.Request) (*http.Response, error) {
+			echo := r.Header.Get("Authorization")
+			if decoded {
+				id, pw, _ := r.BasicAuth()
+				echo = id + ":" + pw
+			}
+			return Response(401, `{"error":"invalid_client","error_description":"got `+echo+`"}`), nil
+		}}
+		c := &ClientCredentials{TokenURL: tokenURL, ClientIDRef: "env:CLIENT_ID", ClientSecretRef: "env:CLIENT_SECRET"}
+		var text strings.Builder
+		var events []byte
+		run := func(env *engine.Env) error {
+			return (&engine.Runner{Steps: []engine.Step{oauthStep("a", c, fake)}}).Run(t.Context(), env)
+		}
+		err1 := run(&engine.Env{Out: &text})
+		err2 := run(&engine.Env{Events: func(e engine.Event) {
+			line, _ := json.Marshal(e)
+			events = append(append(events, line...), '\n')
+		}})
+		shown := fmt.Sprint(err1, "\n", text.String(), "\n", err2, "\n", string(events))
+		want := "got Basic [redacted]"
+		if decoded {
+			want = "got [redacted]:[redacted]"
+		}
+		if !strings.Contains(shown, want) {
+			t.Errorf("decoded %v: no %q in\n%s", decoded, want, shown)
+		}
+		for _, leak := range []string{"ZGVwbG95", "cs-Zx9", "Zx9%2B", "deploy-bot"} {
+			if strings.Contains(shown, leak) {
+				t.Errorf("decoded %v: shows %q:\n%s", decoded, leak, shown)
+			}
+		}
 	}
 }

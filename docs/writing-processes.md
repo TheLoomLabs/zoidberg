@@ -990,10 +990,12 @@ func flagSteps(flags ...string) []engine.Step {
 - A server that refuses fails the step before the API request, with what it said and nothing
   secret: `get an OAuth2 token from https://auth.example.com/oauth2/token: 401
   Unauthorized: invalid_client`.
-- The token and both credentials are secrets of every request the step sends: `[redacted]`
-  in errors, output, the audit log and JSON events, like `SecretHeaders`.
+- The token and both credentials, also as the token request's Basic header, are secrets of
+  every request the step sends: `[redacted]` in errors, output, the audit log and JSON events,
+  like `SecretHeaders`.
 - The token request goes through the step's `Exec`, with its redirect rule and timeout, so
   tests can fake the token server too.
+- A dry run asks for a token too: the checks need it to read the API. It changes nothing.
 
 Some secrets aren't headers. A chat service's incoming webhook URL is itself the secret, and
 some APIs want a key in the query or the body. Name them in `SecretRefs`, and put them in
@@ -1031,7 +1033,8 @@ func announceStep(text string) (*httpexec.Step, error) {
   `POST [redacted]: 404 Not Found: ...`.
 - `docs` shows the reference, never the value: `secret: webhook from env:CHAT_WEBHOOK_URL`.
 - `SecretRefs` without a `Prepare` to use them fail the step at its check, before it sends
-  anything.
+  anything. So does `r.Secret` with a name `SecretRefs` doesn't have, such as a misspelling:
+  `prepare the apply request: Secret("hok"): SecretRefs has no such name`.
 
 An internal API may use a certificate from the company's own CA, and want a client
 certificate (mutual TLS). That needs no setting on the step: give it a client that has them,

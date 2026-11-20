@@ -102,15 +102,24 @@ type Request struct {
 
 	// secrets are SecretRefs resolved, while Prepare runs.
 	secrets map[string]string
+	// unknown is a name Secret was asked for that SecretRefs doesn't have.
+	unknown string
 }
 
 // Secret returns the value of the secret SecretRefs names name, for
 // Prepare: a webhook URL that is the secret itself is r.URL =
 // r.Secret("webhook"); a token in the query goes through url.Values, and
 // one in a body through a JSON encoder, so it can't change the request's
-// structure. Outside Prepare, and for a name SecretRefs doesn't have, it
-// returns "".
-func (r *Request) Secret(name string) string { return r.secrets[name] }
+// structure. Outside Prepare it returns "". A name SecretRefs doesn't have
+// fails the step before it sends anything, at its check in a dry run too,
+// so a misspelled name never sends an empty secret.
+func (r *Request) Secret(name string) string {
+	value, ok := r.secrets[name]
+	if !ok && r.unknown == "" {
+		r.unknown = name
+	}
+	return value
+}
 
 // SecretHeader sets the header Name to Prefix followed by the secret Ref
 // names, for example {Name: "Authorization", Prefix: "Bearer ", Ref:
@@ -341,6 +350,9 @@ func (s *Step) prepared(ctx context.Context, env *engine.Env, r Request, which s
 	if err := r.Prepare(env, &r); err != nil {
 		err = fmt.Errorf("prepare the %s request: %w", which, err)
 		return Request{}, redacted(err, redact.Forms(slices.Collect(maps.Values(r.secrets))))
+	}
+	if r.unknown != "" {
+		return Request{}, engine.NoRetry(fmt.Errorf("prepare the %s request: Secret(%q): SecretRefs has no such name", which, r.unknown))
 	}
 	return r, nil
 }

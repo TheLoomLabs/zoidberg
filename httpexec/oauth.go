@@ -2,6 +2,7 @@ package httpexec
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -64,7 +65,9 @@ func (c *ClientCredentials) get(ctx context.Context, s *Step) (token string, cre
 	if err != nil {
 		return "", nil, fmt.Errorf("OAuth2 client secret: %w", err)
 	}
-	credentials = []string{id, secret}
+	// The Basic header's value is one too, should a server echo it.
+	basic := base64.StdEncoding.EncodeToString([]byte(url.QueryEscape(id) + ":" + url.QueryEscape(secret)))
+	credentials = []string{id, secret, basic}
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
