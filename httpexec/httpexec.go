@@ -24,6 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -79,6 +80,16 @@ type Request struct {
 	// request is sent.
 	SecretHeaders []SecretHeader
 	Body          []byte
+	// Prepare, if set, fills the request in when the step sends it, from
+	// what is known only then: earlier steps' outputs (env.Output) and the
+	// run's parameters. It gets a copy of the request and changes it, for
+	// example setting the URL to one with the ID an earlier step saved;
+	// escape such values for where they go (url.PathEscape, a JSON
+	// encoder). An output that isn't set yet, as in a dry run before the
+	// step that sets it has applied, is an error wrapping
+	// engine.ErrNoOutput: return it, and a dry run shows the step as
+	// unknown.
+	Prepare func(env *engine.Env, r *Request) error
 }
 
 // SecretHeader sets the header Name to Prefix followed by the secret Ref
@@ -140,16 +151,26 @@ type Step struct {
 	Exec Executor
 	// Secrets resolves SecretHeaders. Nil means &secret.Local{}.
 	Secrets secret.Resolver
+
+	// Outputs saves parts of the apply response as the step's outputs, for
+	// later steps. A part that is missing fails the step, naming it; the
+	// change was made, so give the step CheckOutputs too, and a rerun or a
+	// resume finds the step done and saves them from the check.
+	Outputs []Output
+	// CheckOutputs saves parts of the check response as the step's outputs
+	// when the check finds the step done, so a run that skips the step still
+	// has them for later steps.
+	CheckOutputs []Output
 }
 
 func (s *Step) Name() string { return s.StepName }
 
 // Doc returns the method and URL of the check and apply requests, without
-// the URL's user name, password, query values or fragment, and the secret
-// references their headers use, for docs.
+// the URL's user name, password, query values or fragment, the secret
+// references their headers use, and the outputs the step saves, for docs.
 func (s *Step) Doc() string {
 	check := "none, so apply always runs"
-	if s.CheckRequest.URL != "" {
+	if s.CheckRequest.URL != "" || s.CheckRequest.Prepare != nil {
 		check = s.CheckRequest.doc()
 	}
 	lines := []string{"check: " + check, "apply: " + s.ApplyRequest.doc()}
@@ -159,6 +180,12 @@ func (s *Step) Doc() string {
 			lines = append(lines, line)
 		}
 	}
+	for _, o := range s.Outputs {
+		lines = append(lines, "output: "+o.Key+", from the apply response's "+o.where())
+	}
+	for _, o := range s.CheckOutputs {
+		lines = append(lines, "output: "+o.Key+", from the check response's "+o.where()+" when it finds the step done")
+	}
 	return strings.Join(lines, "\n")
 }
 
@@ -167,6 +194,9 @@ func (s *Step) Doc() string {
 // only its keys, as in ?api_key=...&channel=...; a part of the query that
 // isn't key=value, which may be a token, shows as ... alone.
 func (r Request) doc() string {
+	if r.URL == "" && r.Prepare != nil {
+		return r.method() + ", its URL filled in when the step runs"
+	}
 	u, err := url.Parse(r.URL)
 	if err != nil || u.Opaque != "" {
 		// An opaque URL, such as http:user:pw@host, has no parts to leave
@@ -184,46 +214,91 @@ func (r Request) doc() string {
 		}
 	}
 	u.RawQuery, u.ForceQuery = strings.Join(keys, "&"), false
-	return r.method() + " " + u.String()
+	doc := r.method() + " " + u.String()
+	if r.Prepare != nil {
+		doc += ", filled in when the step runs"
+	}
+	return doc
 }
 
-func (s *Step) Check(ctx context.Context, _ *engine.Env) (bool, error) {
-	req := s.CheckRequest
-	if req.URL == "" {
-		return false, nil
+func (s *Step) Check(ctx context.Context, env *engine.Env) (bool, error) {
+	req, err := prepared(env, s.CheckRequest, "check")
+	if err != nil || req.URL == "" {
+		return false, err
 	}
 	if m := req.method(); !s.UnsafeCheck && m != http.MethodGet && m != http.MethodHead {
 		return false, fmt.Errorf("check uses %s; checks must not change anything: use GET or HEAD, or set UnsafeCheck", m)
 	}
-	status, body, _, err := s.send(ctx, req, func(status int) bool { return s.Done != nil || status == http.StatusNotFound })
+	resp, err := s.send(ctx, req, func(status int) bool { return s.Done != nil || status == http.StatusNotFound })
 	if err != nil {
 		return false, err
 	}
+	done := resp.status != http.StatusNotFound
 	if s.Done != nil {
-		return s.Done(status, body[:min(len(body), maxBody)])
+		if done, err = s.Done(resp.status, resp.body[:min(len(resp.body), maxBody)]); err != nil {
+			return false, err
+		}
 	}
-	return status != http.StatusNotFound, nil
+	if done && len(s.CheckOutputs) > 0 {
+		if err := save(env, s.CheckOutputs, "the check response", resp.header, resp.body, resp.forms); err != nil {
+			return false, err
+		}
+	}
+	return done, nil
 }
 
 func (s *Step) Apply(ctx context.Context, env *engine.Env) error {
-	if s.ApplyRequest.URL == "" {
+	req, err := prepared(env, s.ApplyRequest, "apply")
+	if err != nil {
+		return err
+	}
+	if req.URL == "" {
 		return errors.New("no apply request")
 	}
-	_, body, secrets, err := s.send(ctx, s.ApplyRequest, nil)
-	if err == nil && env != nil && env.Out != nil && len(body) > 0 {
-		// The server may echo a header back, as debug endpoints do.
-		out := strings.TrimRight(visible(body, secrets, maxBody), "\n")
-		_, err = io.WriteString(env.Out, out+"\n")
+	resp, err := s.send(ctx, req, nil)
+	if err != nil {
+		return err
 	}
-	return err
+	if env != nil && env.Out != nil && len(resp.body) > 0 {
+		// The server may echo a header back, as debug endpoints do.
+		out := strings.TrimRight(visible(resp.body, resp.forms, maxBody), "\n")
+		if _, err := io.WriteString(env.Out, out+"\n"); err != nil {
+			return err
+		}
+	}
+	return save(env, s.Outputs, "the apply response", resp.header, resp.body, resp.forms)
 }
 
-// send sends r and returns its status, its body and the forms of the
-// secrets it sent, for visible. The body is read up to maxBody plus the
-// longest form, so that a secret starting before maxBody is read whole and
-// can be redacted. A status outside 2xx is a *StatusError unless ok accepts
-// it.
-func (s *Step) send(ctx context.Context, r Request, ok func(status int) bool) (int, []byte, []string, error) {
+// prepared returns r after its Prepare, if it has one, on a copy; which
+// names the request in an error.
+func prepared(env *engine.Env, r Request, which string) (Request, error) {
+	if r.Prepare == nil {
+		return r, nil
+	}
+	r.Header = maps.Clone(r.Header)
+	r.SecretHeaders = slices.Clone(r.SecretHeaders)
+	r.Body = slices.Clone(r.Body)
+	if err := r.Prepare(env, &r); err != nil {
+		return Request{}, fmt.Errorf("prepare the %s request: %w", which, err)
+	}
+	return r, nil
+}
+
+// response is what send keeps of a response.
+type response struct {
+	status int
+	header http.Header
+	body   []byte
+	// forms are the secrets the request sent, in the forms visible
+	// redacts.
+	forms []string
+}
+
+// send sends r and returns the response. The body is read up to maxBody
+// plus the longest form of a secret the request sent, so that a secret
+// starting before maxBody is read whole and can be redacted. A status
+// outside 2xx is a *StatusError unless ok accepts it.
+func (s *Step) send(ctx context.Context, r Request, ok func(status int) bool) (response, error) {
 	var bodyReader io.Reader
 	if r.Body != nil {
 		bodyReader = bytes.NewReader(r.Body)
@@ -231,7 +306,7 @@ func (s *Step) send(ctx context.Context, r Request, ok func(status int) bool) (i
 	req, err := http.NewRequestWithContext(ctx, r.method(), r.URL, bodyReader)
 	if err != nil {
 		// Its message can quote the URL; keep it short and plain.
-		return 0, nil, nil, fmt.Errorf("%s request: invalid URL or method", r.method())
+		return response{}, fmt.Errorf("%s request: invalid URL or method", r.method())
 	}
 	for name, value := range r.Header {
 		req.Header.Set(name, value)
@@ -240,7 +315,7 @@ func (s *Step) send(ctx context.Context, r Request, ok func(status int) bool) (i
 	for _, h := range r.SecretHeaders {
 		value, err := s.resolver().Resolve(ctx, h.Ref)
 		if err != nil {
-			return 0, nil, nil, fmt.Errorf("header %s: %w", h.Name, err)
+			return response{}, fmt.Errorf("header %s: %w", h.Name, err)
 		}
 		req.Header.Set(h.Name, h.Prefix+value)
 		secrets = append(secrets, value)
@@ -252,7 +327,7 @@ func (s *Step) send(ctx context.Context, r Request, ok func(status int) bool) (i
 	}
 	resp, err := exec.Do(req)
 	if err != nil {
-		return 0, nil, nil, err // *url.Error, with any password removed from the URL
+		return response{}, err // *url.Error, with any password removed from the URL
 	}
 	defer resp.Body.Close()
 	forms := redact.Forms(secrets)
@@ -262,16 +337,16 @@ func (s *Step) send(ctx context.Context, r Request, ok func(status int) bool) (i
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, int64(maxBody+longest)))
 	if err != nil {
-		return 0, nil, nil, fmt.Errorf("%s %s: read response: %w", req.Method, req.URL.Redacted(), err)
+		return response{}, fmt.Errorf("%s %s: read response: %w", req.Method, req.URL.Redacted(), err)
 	}
 	if resp.StatusCode/100 != 2 && (ok == nil || !ok(resp.StatusCode)) {
-		return 0, nil, nil, &StatusError{
+		return response{}, &StatusError{
 			Method: req.Method, URL: req.URL.Redacted(),
 			StatusCode: resp.StatusCode, Status: resp.Status,
 			Body: visible(body, forms, 512),
 		}
 	}
-	return resp.StatusCode, body, forms, nil
+	return response{status: resp.StatusCode, header: resp.Header, body: body, forms: forms}, nil
 }
 
 func (s *Step) resolver() secret.Resolver {

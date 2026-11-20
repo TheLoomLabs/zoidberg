@@ -119,3 +119,76 @@ func TestEnableStepFails(t *testing.T) {
 		t.Errorf("err = %v, want the check to fail the step", err)
 	}
 }
+
+// TestIncidentSteps runs incidentSteps against a fake tracker: the first
+// run opens the ticket and assigns it at the key the tracker gave, a second
+// run finds both done, and a dry run before either can't know the key.
+func TestIncidentSteps(t *testing.T) {
+	var opened, assigned bool
+	tracker := &httpexec.Fake{Func: func(req *http.Request) (*http.Response, error) {
+		switch {
+		case req.Method == http.MethodGet && req.URL.Path == "/v1/tickets":
+			if req.URL.Query().Get("title") != "disk full" || !opened {
+				return httpexec.Response(200, `{"items":[]}`), nil
+			}
+			return httpexec.Response(200, `{"items":[{"key":"INC-42"}]}`), nil
+		case req.Method == http.MethodPost && req.URL.Path == "/v1/tickets":
+			opened = true
+			return httpexec.Response(201, `{"key":"INC-42","state":"open"}`), nil
+		case req.URL.Path == "/v1/tickets/INC-42" && opened:
+			if req.Method == http.MethodPatch {
+				assigned = true
+			}
+			if assigned {
+				return httpexec.Response(200, `{"key":"INC-42","assignee":"ada"}`), nil
+			}
+			return httpexec.Response(200, `{"key":"INC-42","assignee":""}`), nil
+		}
+		return httpexec.Response(404, ""), nil
+	}}
+	steps := func() []engine.Step {
+		steps, err := incidentSteps("disk full", "ada")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range steps {
+			s.(*httpexec.Step).Exec = tracker
+			s.(*httpexec.Step).Secrets = secret.Fake{"env:TICKETS_TOKEN": "tok-tickets"}
+		}
+		return steps
+	}
+	run := func(dryRun bool) string {
+		var out strings.Builder
+		if err := (&engine.Runner{Steps: steps()}).Run(t.Context(), &engine.Env{Out: &out, DryRun: dryRun}); err != nil {
+			t.Fatal(err)
+		}
+		return out.String()
+	}
+
+	if got, want := run(true), "would-apply open-ticket\n"+
+		`unknown     assign-ticket (prepare the check request: step "open-ticket" has not set output "key" yet)`+"\n"; got != want {
+		t.Errorf("dry run:\n%s\nwant:\n%s", got, want)
+	}
+	if got, want := run(false), `{"key":"INC-42","state":"open"}`+"\napplied     open-ticket\n"+
+		`{"key":"INC-42","assignee":"ada"}`+"\napplied     assign-ticket\n"; got != want {
+		t.Errorf("first run:\n%s\nwant:\n%s", got, want)
+	}
+	if got, want := run(false), "skipped     open-ticket\nskipped     assign-ticket\n"; got != want {
+		t.Errorf("second run:\n%s\nwant:\n%s", got, want)
+	}
+	var posts, patches int
+	for _, r := range tracker.Requests() {
+		switch r.Method {
+		case http.MethodPost:
+			posts++
+		case http.MethodPatch:
+			patches++
+			if r.URL.Path != "/v1/tickets/INC-42" || r.Header.Get("Authorization") != "Bearer tok-tickets" {
+				t.Errorf("PATCH %s, Authorization %q", r.URL, r.Header.Get("Authorization"))
+			}
+		}
+	}
+	if posts != 1 || patches != 1 {
+		t.Errorf("%d POSTs and %d PATCHes, want 1 each", posts, patches)
+	}
+}

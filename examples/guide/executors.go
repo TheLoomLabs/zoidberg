@@ -3,7 +3,9 @@ package main
 import (
 	"encoding/json/v2"
 	"net/http"
+	"net/url"
 
+	"github.com/TheLoomLabs/zoidberg/engine"
 	"github.com/TheLoomLabs/zoidberg/httpexec"
 	"github.com/TheLoomLabs/zoidberg/shell"
 	"github.com/TheLoomLabs/zoidberg/sqlexec"
@@ -80,6 +82,62 @@ func dnsStep(name, ip string) (*httpexec.Step, error) {
 				return false, err
 			}
 			return rec.Type == "A" && rec.Value == ip, nil
+		},
+	}, nil
+}
+
+// incidentSteps opens a ticket for an incident and then assigns it. The
+// tracker makes up the ticket's key when it creates it, so the first step
+// saves the key as an output and the second builds its URL from it when it
+// runs.
+func incidentSteps(title, assignee string) ([]engine.Step, error) {
+	create, err := json.Marshal(map[string]string{"title": title})
+	if err != nil {
+		return nil, err
+	}
+	assign, err := json.Marshal(map[string]string{"assignee": assignee})
+	if err != nil {
+		return nil, err
+	}
+	api := "https://tickets.example.com/v1/tickets"
+	auth := []httpexec.SecretHeader{{Name: "Authorization", Prefix: "Bearer ", Ref: "env:TICKETS_TOKEN"}}
+	// ticketURL is the URL of the ticket open-ticket created or found.
+	ticketURL := func(env *engine.Env, r *httpexec.Request) error {
+		key, err := env.Output("open-ticket", "key")
+		if err != nil {
+			return err
+		}
+		r.URL = api + "/" + url.PathEscape(key)
+		return nil
+	}
+	return []engine.Step{
+		&httpexec.Step{
+			StepName: "open-ticket",
+			// Done when a ticket with this title is open already; then its
+			// key comes from the search.
+			CheckRequest: httpexec.Request{URL: api + "?state=open&title=" + url.QueryEscape(title), SecretHeaders: auth},
+			Done: func(_ int, body []byte) (bool, error) {
+				var found struct {
+					Items []any `json:"items"`
+				}
+				err := json.Unmarshal(body, &found)
+				return len(found.Items) > 0, err
+			},
+			CheckOutputs: []httpexec.Output{{Key: "key", JSON: "/items/0/key"}},
+			ApplyRequest: httpexec.Request{Method: http.MethodPost, URL: api, SecretHeaders: auth, Body: create},
+			Outputs:      []httpexec.Output{{Key: "key", JSON: "/key"}},
+		},
+		&httpexec.Step{
+			StepName:     "assign-ticket",
+			CheckRequest: httpexec.Request{SecretHeaders: auth, Prepare: ticketURL},
+			Done: func(_ int, body []byte) (bool, error) {
+				var t struct {
+					Assignee string `json:"assignee"`
+				}
+				err := json.Unmarshal(body, &t)
+				return t.Assignee == assignee, err
+			},
+			ApplyRequest: httpexec.Request{Method: http.MethodPatch, SecretHeaders: auth, Body: assign, Prepare: ticketURL},
 		},
 	}, nil
 }
