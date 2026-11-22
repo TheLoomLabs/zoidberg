@@ -93,6 +93,14 @@ jobs:
           grep -E '^ok|^\?' test.log
           if grep -q 'could not be downloaded' test.log; then grep 'could not be downloaded' test.log; exit 1; fi
           if grep -q 'no SQL Server to test against' test.log; then echo "the SQL Server tests were skipped"; exit 1; fi
+      # The whole log, passing tests' messages included, for reading later:
+      # gh run download <run> -n integration-test-log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: integration-test-log
+          path: test.log
+          retention-days: 14
 
   # A broken release config fails here, on a normal push, rather than on a
   # tag. Same action and GoReleaser version as the release workflow.
