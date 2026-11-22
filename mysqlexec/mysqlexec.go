@@ -23,6 +23,12 @@
 // Identifiers such as database, table and role names can't be parameters;
 // quote them with Ident.
 //
+// Since parameters are in the statement text, MySQL can quote them in an
+// error: a syntax error quotes the statement from where it went wrong, a
+// password included. So when a statement has parameters, a server error's
+// message is cut at its first quote; the error number stays. The server's
+// own statement logs, such as the general log, still show the values.
+//
 // Check queries run in a read-only transaction on a read-only session, so
 // MySQL refuses a check that tries to change data, schema or accounts,
 // including during a dry run. Statements that change the server rather than
@@ -36,7 +42,6 @@
 package mysqlexec
 
 import (
-	"cmp"
 	"context"
 	"database/sql"
 	"database/sql/driver"
@@ -99,26 +104,19 @@ const cancelGrace = 5 * time.Second
 func (d *DB) Close() error { return d.DB.Close() }
 
 // Exists runs query in a read-only transaction and reports whether it
-// returns at least one row. The session is read-only too, for the query
-// alone: MySQL commits a transaction before a statement such as CREATE TABLE
-// or CREATE USER and runs it outside, so a read-only transaction by itself
-// doesn't stop those.
+// returns at least one row. The session is read-only too: MySQL commits a
+// transaction before a statement such as CREATE TABLE or CREATE USER and
+// runs it outside, so a read-only transaction by itself doesn't stop those.
+// The connection is closed afterwards, never reused, so nothing a check sets
+// on its session (autocommit, sql_mode, a GET_LOCK lock) reaches a later
+// statement.
 func (d *DB) Exists(ctx context.Context, query string, args ...any) (bool, error) {
 	var found bool
-	err := d.run(ctx, func(conn *sql.Conn) (err error) {
+	err := d.run(ctx, func(conn *sql.Conn) error {
+		defer conn.Raw(func(any) error { return driver.ErrBadConn })
 		if _, err := conn.ExecContext(ctx, "SET SESSION TRANSACTION READ ONLY"); err != nil {
 			return err
 		}
-		defer func() {
-			rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cancelGrace)
-			defer cancel()
-			if _, rerr := conn.ExecContext(rctx, "SET SESSION TRANSACTION READ WRITE"); rerr != nil {
-				// A read-only connection must not go back to the pool, where
-				// Exec would get it.
-				conn.Raw(func(any) error { return driver.ErrBadConn })
-				err = cmp.Or(err, rerr)
-			}
-		}()
 		tx, err := conn.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 		if err != nil {
 			return err
@@ -126,14 +124,14 @@ func (d *DB) Exists(ctx context.Context, query string, args ...any) (bool, error
 		defer tx.Rollback() // nothing to commit
 		rows, err := tx.QueryContext(ctx, query, args...)
 		if err != nil {
-			return err
+			return hideValues(err, args)
 		}
 		defer rows.Close()
 		found = rows.Next()
 		if err := rows.Err(); err != nil {
-			return err
+			return hideValues(err, args)
 		}
-		return rows.Close()
+		return hideValues(rows.Close(), args)
 	})
 	return found, err
 }
@@ -142,8 +140,30 @@ func (d *DB) Exists(ctx context.Context, query string, args ...any) (bool, error
 func (d *DB) Exec(ctx context.Context, stmt string, args ...any) error {
 	return d.run(ctx, func(conn *sql.Conn) error {
 		_, err := conn.ExecContext(ctx, stmt, args...)
-		return err
+		return hideValues(err, args)
 	})
+}
+
+// hideValues cuts a server error's message at its first quote when the
+// statement had parameters. The driver puts parameters into the statement
+// text, and MySQL quotes from it in errors: a syntax error quotes the
+// statement from where it went wrong (a password in CREATE USER included),
+// and others quote the value they refused (Duplicate entry '...'), cut short
+// when long. Everything after the first quote goes, so no part of a value
+// can show; the error number stays.
+func hideValues(err error, args []any) error {
+	if err == nil || len(args) == 0 {
+		return err
+	}
+	me, ok := errors.AsType[*mysql.MySQLError](err)
+	if !ok {
+		return err // the driver's own errors don't quote statements
+	}
+	msg := me.Message
+	if i := strings.IndexAny(msg, "'\"`"); i >= 0 {
+		msg = strings.TrimRight(msg[:i], " ") + " ... (the rest is cut: it can hold a value passed as ?)"
+	}
+	return &mysql.MySQLError{Number: me.Number, SQLState: me.SQLState, Message: msg}
 }
 
 // run calls f with a connection of its own. If ctx ends before f returns,

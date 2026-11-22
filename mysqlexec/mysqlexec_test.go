@@ -1,8 +1,12 @@
 package mysqlexec
 
 import (
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/go-sql-driver/mysql"
 
 	"github.com/TheLoomLabs/zoidberg/sqlexec"
 )
@@ -66,4 +70,29 @@ func TestOpenForcesSafeSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	db.Close()
+}
+
+func TestHideValues(t *testing.T) {
+	syntax := &mysql.MySQLError{Number: 1064, SQLState: [5]byte{'4', '2', '0', '0', '0'},
+		Message: "You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'USERR 'zz'@'%' IDENTIFIED BY 'S3CRETpw'' at line 1"}
+	for _, err := range []error{syntax, fmt.Errorf("apply: %w", syntax)} {
+		got := hideValues(err, []any{"zz", "%", "S3CRETpw"})
+		if strings.Contains(got.Error(), "S3CRET") || strings.Contains(got.Error(), "USERR") {
+			t.Errorf("hideValues kept the statement: %v", got)
+		}
+		me, ok := errors.AsType[*mysql.MySQLError](got)
+		if !ok || me.Number != 1064 || !strings.HasPrefix(me.Message, "You have an error in your SQL syntax; ") {
+			t.Errorf("hideValues = %#v", got)
+		}
+	}
+	// Without parameters there is no value to hide; other errors stay too.
+	if got := hideValues(syntax, nil); got != error(syntax) {
+		t.Errorf("no parameters: %v", got)
+	}
+	if other := errors.New("invalid connection"); hideValues(other, []any{"x"}) != other {
+		t.Error("a driver error was changed")
+	}
+	if hideValues(nil, []any{"x"}) != nil {
+		t.Error("nil error changed")
+	}
 }

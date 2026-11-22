@@ -8,11 +8,14 @@ package mysqlexec
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/go-sql-driver/mysql"
 
 	"github.com/TheLoomLabs/zoidberg/engine"
 	"github.com/TheLoomLabs/zoidberg/internal/mytest"
@@ -165,7 +168,7 @@ func TestHostileNames(t *testing.T) {
 // A check that tries to change something fails, and nothing changes: data,
 // schema (whose statements commit on their own in MySQL) and accounts.
 func TestCheckCannotWrite(t *testing.T) {
-	_, db := startMySQL(t)
+	port, db := startMySQL(t)
 	if err := db.Exec(t.Context(), "CREATE TABLE kept (id int)"); err != nil {
 		t.Fatal(err)
 	}
@@ -207,9 +210,36 @@ func TestCheckCannotWrite(t *testing.T) {
 		t.Errorf("table kept is gone: %v, %v", found, err)
 	}
 
-	// The connection a check used is read-write again for the next
-	// statement: with one connection in the pool, every call shares it.
+	// Nothing a check sets on its session reaches the next statement, even
+	// with one connection in the pool for every call to share: not read-only
+	// mode, not autocommit (or the INSERT below would never be committed),
+	// sql_mode or a named lock.
 	db.DB.SetMaxOpenConns(1)
+	for _, q := range []string{"SET SESSION autocommit = 0", "SET SESSION sql_mode = 'ANSI_QUOTES'", "SELECT GET_LOCK('held', 0)"} {
+		if _, err := db.Exists(t.Context(), q); err != nil {
+			t.Errorf("check %q: %v", q, err)
+		}
+	}
+	if err := db.Exec(t.Context(), "INSERT INTO kept VALUES (8)"); err != nil {
+		t.Fatal(err)
+	}
+	other := openDSN(t, mytest.DSN(port, mytest.Admin, mytest.Admin))
+	for _, c := range []struct {
+		db      *DB
+		q, want string
+	}{
+		{other, "SELECT COUNT(*) FROM kept", "1"},
+		{other, "SELECT IS_FREE_LOCK('held')", "1"},
+		{db, "SELECT @@SESSION.sql_mode = 'ANSI_QUOTES'", "0"},
+	} {
+		var got string
+		if err := c.db.DB.QueryRowContext(t.Context(), c.q).Scan(&got); err != nil || got != c.want {
+			t.Errorf("after the checks, %s = %q, %v; want %s", c.q, got, err, c.want)
+		}
+	}
+	if err := db.Exec(t.Context(), "DELETE FROM kept"); err != nil {
+		t.Fatal(err)
+	}
 	for i := range 3 {
 		if _, err := db.Exists(t.Context(), "SELECT 1"); err != nil {
 			t.Fatal(err)
@@ -320,6 +350,77 @@ func TestErrorsFromMySQL(t *testing.T) {
 		}
 		if strings.Contains(err.Error(), secret+"@") || strings.Contains(err.Error(), ":"+secret) || strings.Contains(err.Error(), "@tcp(") {
 			t.Errorf("error shows the DSN: %v", err)
+		}
+	}
+}
+
+// No value passed as ? shows in an error, not even part of one: here a
+// password around a syntax error, a duplicate value and a duplicate user,
+// in a step's apply and in a check.
+func TestValuesNeverInErrors(t *testing.T) {
+	_, db := startMySQL(t)
+	const secret = "E2E-Secret-PW-9q7"
+	long := strings.Repeat(secret, 10) // MySQL cuts long values short in errors
+	if err := db.Exec(t.Context(), "CREATE TABLE u (v varchar(200) PRIMARY KEY)"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(t.Context(), "INSERT INTO u VALUES (?), (?)", secret, long); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(t.Context(), "CREATE USER ?@? IDENTIFIED BY ?", "zz", "%", secret); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name string
+		run  func() error
+		num  uint16
+	}{
+		{"syntax error in CREATE USER", func() error {
+			return db.Exec(t.Context(), "CREATE USERR ?@? IDENTIFIED BY ?", "zz", "%", secret)
+		}, 1064},
+		{"syntax error after the password", func() error {
+			return db.Exec(t.Context(), "CREATE USER ?@? IDENTIFIED BY ? PASWORD EXPIRE", "zz2", "%", secret)
+		}, 1064},
+		{"duplicate entry", func() error { return db.Exec(t.Context(), "INSERT INTO u VALUES (?)", secret) }, 1062},
+		{"long duplicate entry", func() error { return db.Exec(t.Context(), "INSERT INTO u VALUES (?)", long) }, 1062},
+		{"duplicate user", func() error {
+			return db.Exec(t.Context(), "CREATE USER ?@? IDENTIFIED BY ?", "zz", "%", secret)
+		}, 1396},
+		{"syntax error in a check", func() error {
+			_, err := db.Exists(t.Context(), "SELEC 1 FROM u WHERE v = ?", secret)
+			return err
+		}, 1064},
+	}
+	for _, tt := range tests {
+		err := tt.run()
+		if err == nil {
+			t.Errorf("%s: no error", tt.name)
+			continue
+		}
+		t.Logf("%s: %v", tt.name, err)
+		if strings.Contains(err.Error(), secret[:4]) {
+			t.Errorf("%s: the error shows the value: %v", tt.name, err)
+		}
+		if me, ok := errors.AsType[*mysql.MySQLError](err); !ok || me.Number != tt.num {
+			t.Errorf("%s: error %v, want number %d", tt.name, err, tt.num)
+		}
+	}
+}
+
+// A connection made read-only on purpose stays read-only after a check.
+func TestReadOnlyConnectionStaysReadOnly(t *testing.T) {
+	port, admin := startMySQL(t)
+	if err := admin.Exec(t.Context(), "CREATE TABLE kept (id int)"); err != nil {
+		t.Fatal(err)
+	}
+	db := openDSN(t, withParam(mytest.DSN(port, mytest.Admin, mytest.Admin), "transaction_read_only", "1"))
+	db.DB.SetMaxOpenConns(1)
+	for i := range 2 {
+		if err := db.Exec(t.Context(), "INSERT INTO kept VALUES (1)"); err == nil {
+			t.Fatalf("Exec %d on a read-only connection succeeded", i)
+		}
+		if _, err := db.Exists(t.Context(), "SELECT 1"); err != nil {
+			t.Fatal(err)
 		}
 	}
 }
