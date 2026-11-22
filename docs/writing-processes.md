@@ -918,8 +918,9 @@ The webhook got these two messages (your login appears where these show `you`):
 - **It never fails the run.** The reference is resolved first, which can wait for a password
   manager to be unlocked; then each message is a POST of at most 5 seconds, and redirects are
   followed only to the same host. One that fails, takes longer or can't be sent leaves a
-  warning on stderr that says why, never with the URL, and the run goes on. A dry run sends
-  none, and nor does a run that finds another one in progress (exit code 4): it never started.
+  warning on stderr that says why, never with the URL, and the run goes on. A run that
+  doesn't start sends none: a dry run, one that finds another run in progress (exit code 4),
+  or a `--resume` that is refused.
 - It is one generic message, not an integration with a chat service: Slack's and Teams'
   webhooks each want a format of their own, so point the webhook at something that reshapes
   it, such as a small relay or a workflow that reads JSON.

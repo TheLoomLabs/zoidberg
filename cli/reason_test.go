@@ -365,4 +365,9 @@ func TestWebhookLocked(t *testing.T) {
 	if ExitCode(err) != ExitLocked || len(hook.got()) != 2 {
 		t.Errorf("locked: exit %d, %d messages; want 4 and none more", ExitCode(err), len(hook.got()))
 	}
+	// Nor does a --resume that is refused: there is nothing to resume.
+	_, _, err = execute(t.Context(), t.TempDir(), newReasonTool().systems(), strings.NewReader(""), append(args, "--resume")...)
+	if ExitCode(err) != ExitUsage || len(hook.got()) != 2 {
+		t.Errorf("refused resume: exit %d, %d messages; want 2 and none more", ExitCode(err), len(hook.got()))
+	}
 }

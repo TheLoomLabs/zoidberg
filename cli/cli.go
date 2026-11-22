@@ -102,16 +102,17 @@
 //
 // A run against a target keeps its state, lock and audit log in its own
 // directory, records the target in every audit line and the start event,
-// and, for a target with "confirm", asks first, as a gate does, showing
-// the target's values and the plan. A target with "require_reason": true
-// refuses a run without --reason, but a dry run, with exit code 2 before
-// any check. A target's "webhook", a secret reference to a URL, gets a JSON
-// message when each run against it starts and when it ends (a dry run, and
-// a run that finds another one holding the lock, send none): the tool, action, target, values, reason, user, and at the end the
-// result and the step that failed, never a secret or the run's error. A
-// message that can't be sent within 5 seconds of resolving the reference
-// is a warning, without the URL, never a failed run. --reason must be one
-// line of at most 500 bytes, without control or format characters.
+// and, for a target with "confirm", asks first, as a gate does, showing the
+// target's values and the plan. A target with "require_reason": true refuses
+// a run without --reason, but a dry run, with exit code 2 before any check.
+// A target's "webhook", a secret reference to a URL, gets a JSON message
+// when each run against it starts and when it ends (a run that doesn't start
+// sends none: a dry run, one that finds another run holding the lock, or a
+// refused --resume): the tool, action, target, values, reason, user, and at
+// the end the result and the step that failed, never a secret or the run's
+// error. A message that can't be sent within 5 seconds of resolving the
+// reference is a warning, without the URL, never a failed run. --reason must
+// be one line of at most 500 bytes, without control or format characters.
 //
 // Every system also gets a built-in `config show` that prints its Config
 // and the targets.
