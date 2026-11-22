@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json/v2"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/TheLoomLabs/zoidberg/engine"
 	"github.com/TheLoomLabs/zoidberg/httpexec"
+	"github.com/TheLoomLabs/zoidberg/mssqlexec"
 	"github.com/TheLoomLabs/zoidberg/mysqlexec"
 	"github.com/TheLoomLabs/zoidberg/shell"
 	"github.com/TheLoomLabs/zoidberg/sqlexec"
@@ -59,6 +61,37 @@ func databaseStep(db sqlexec.Executor, name string) *sqlexec.Step {
 		ApplyQuery: sqlexec.Query{SQL: "CREATE DATABASE " + mysqlexec.Ident(name)},
 		Exec:       db,
 	}
+}
+
+// loginStep creates a SQL Server login. CREATE LOGIN takes no parameters,
+// so the password goes in as a literal, quoted with mssqlexec.Literal, and
+// the name with mssqlexec.Ident; the check binds the name as @p1.
+func loginStep(db sqlexec.Executor, name, password string) (*sqlexec.Step, error) {
+	pw, err := mssqlexec.Literal(password)
+	if err != nil {
+		return nil, err
+	}
+	return &sqlexec.Step{
+		StepName:   "login-" + name,
+		CheckQuery: sqlexec.Query{SQL: "SELECT 1 FROM sys.server_principals WHERE name = @p1", Args: []any{name}},
+		ApplyQuery: sqlexec.Query{SQL: "CREATE LOGIN " + mssqlexec.Ident(name) + " WITH PASSWORD = " + pw},
+		Exec:       db,
+	}, nil
+}
+
+// splitExecutor runs checks on one connection and statements on another.
+// Open checks with a login that can only read, and no check can write,
+// whatever the database.
+type splitExecutor struct {
+	checks, apply sqlexec.Executor
+}
+
+func (s splitExecutor) Exists(ctx context.Context, query string, args ...any) (bool, error) {
+	return s.checks.Exists(ctx, query, args...)
+}
+
+func (s splitExecutor) Exec(ctx context.Context, stmt string, args ...any) error {
+	return s.apply.Exec(ctx, stmt, args...)
 }
 
 // dnsRecord is a DNS provider's record, as its API sends and takes it.

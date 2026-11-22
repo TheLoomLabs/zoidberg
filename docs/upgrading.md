@@ -53,6 +53,8 @@ the URL included.
 `mysqlexec` runs SQL steps on MySQL and MariaDB (see [MySQL and
 MariaDB](writing-processes.md#mysql-and-mariadb)). Its driver,
 `github.com/go-sql-driver/mysql`, is downloaded only by a process that imports `mysqlexec`.
+`mssqlexec` runs them on SQL Server (see [SQL Server](writing-processes.md#sql-server)); its
+driver, `github.com/microsoft/go-mssqldb`, is downloaded only by a process that imports it.
 
 ## v0.5.0
 

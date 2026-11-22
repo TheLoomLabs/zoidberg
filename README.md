@@ -79,8 +79,9 @@ The idea comes from Maximos Nikiforakis's post
   `CREATE ROLE ... PASSWORD`, so quote those values with `sqlexec.Literal`; quote
   identifiers such as role names with `sqlexec.Ident`. Checks run in a read-only
   transaction, so they can't write data or schema. `mysqlexec` runs the same steps on MySQL
-  and MariaDB, with `?` values in every statement and `mysqlexec.Ident` for names; its driver
-  is downloaded only by processes that import it.
+  and MariaDB, with `?` values in every statement and `mysqlexec.Ident` for names, and
+  `mssqlexec` on SQL Server, where a check runs in a transaction that is always rolled back.
+  Each driver is downloaded only by processes that import its package.
 - **HTTP executor.** `httpexec.Step` builds a step from a check request (by default done on
   2xx, not done on 404) and an apply request (fails unless 2xx). Checks may only use GET or
   HEAD unless a step says otherwise. Headers can come from secret references, and neither

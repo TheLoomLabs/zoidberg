@@ -73,6 +73,35 @@ func TestDatabaseStep(t *testing.T) {
 	}
 }
 
+func TestLoginStep(t *testing.T) {
+	db := &sqlexec.Fake{}
+	step, err := loginStep(db, "app]; DROP LOGIN sa; --", "it's ]secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := (&engine.Runner{Steps: []engine.Step{step}}).Run(t.Context(), &engine.Env{}); err != nil {
+		t.Fatal(err)
+	}
+	calls := db.Calls()
+	if len(calls) != 2 || !slices.Equal(calls[0].Args, []any{"app]; DROP LOGIN sa; --"}) {
+		t.Fatalf("calls: %+v", calls)
+	}
+	if want := "CREATE LOGIN [app]]; DROP LOGIN sa; --] WITH PASSWORD = N'it''s ]secret'"; calls[1].SQL != want {
+		t.Errorf("apply ran %q, want %q", calls[1].SQL, want)
+	}
+}
+
+func TestSplitExecutor(t *testing.T) {
+	checks, apply := &sqlexec.Fake{}, &sqlexec.Fake{}
+	db := splitExecutor{checks: checks, apply: apply}
+	if err := (&engine.Runner{Steps: []engine.Step{databaseStep(db, "app")}}).Run(t.Context(), &engine.Env{}); err != nil {
+		t.Fatal(err)
+	}
+	if c, a := checks.Calls(), apply.Calls(); len(c) != 1 || !c[0].Exists || len(a) != 1 || a[0].Exists {
+		t.Errorf("checks got %+v, apply got %+v", c, a)
+	}
+}
+
 func TestDNSStep(t *testing.T) {
 	step, err := dnsStep("www", "192.0.2.10")
 	if err != nil {

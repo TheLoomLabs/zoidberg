@@ -1004,8 +1004,8 @@ func archiveStep(dir, file string) *shell.Step {
 ### SQL
 
 `sqlexec.Step` runs a check query, done when it returns a row, and an apply statement, on
-PostgreSQL, or on MySQL and MariaDB with [`mysqlexec`](#mysql-and-mariadb). Never write a
-value into SQL text as it is:
+PostgreSQL, on MySQL and MariaDB with [`mysqlexec`](#mysql-and-mariadb), or on SQL Server with
+[`mssqlexec`](#sql-server). Never write a value into SQL text as it is:
 
 ```go
 func grantStep(db sqlexec.Executor, role, user string) *sqlexec.Step {
@@ -1083,6 +1083,65 @@ func databaseStep(db sqlexec.Executor, name string) *sqlexec.Step {
   `character_set_client`, or `SET NAMES` in an earlier statement. Use `utf8mb4`.
 - The tests run against MySQL 8.4, from the official tarball, which they download once.
   MariaDB has the same statements but isn't tested.
+
+#### SQL Server
+
+`mssqlexec.Open(dsn)` opens a Microsoft SQL Server, with a DSN that is a URL
+(`sqlserver://user:password@host:1433?database=app`) or an ADO connection string. Its `DB` is a
+`sqlexec.Executor` too, and the driver is in `mssqlexec` alone.
+
+```go
+func loginStep(db sqlexec.Executor, name, password string) (*sqlexec.Step, error) {
+	pw, err := mssqlexec.Literal(password)
+	if err != nil {
+		return nil, err
+	}
+	return &sqlexec.Step{
+		StepName:   "login-" + name,
+		CheckQuery: sqlexec.Query{SQL: "SELECT 1 FROM sys.server_principals WHERE name = @p1", Args: []any{name}},
+		ApplyQuery: sqlexec.Query{SQL: "CREATE LOGIN " + mssqlexec.Ident(name) + " WITH PASSWORD = " + pw},
+		Exec:       db,
+	}, nil
+}
+```
+
+- Pass values as bind parameters, `@p1`, `@p2` and `Args`; the server gets them apart from the
+  statement. Where SQL Server takes no parameters, as in `CREATE LOGIN ... WITH PASSWORD`, quote
+  the value with `mssqlexec.Literal`. Quote names with `mssqlexec.Ident`, which uses brackets.
+- SQL Server has no read-only transaction. A check runs in a transaction that is always rolled
+  back, on a connection that is closed afterwards. That undoes what a check changes in data,
+  schema, users and logins, and SQL Server refuses statements that can't run in a transaction,
+  such as `CREATE DATABASE`, `BACKUP` and `RECONFIGURE`. It doesn't undo what isn't
+  transactional: sequence and identity values a check uses up, or procedures with effects
+  outside the database, such as `xp_cmdshell` and `sp_send_dbmail`. A check can also end the
+  transaction itself with `COMMIT`, since SQL Server runs a batch of statements; `Exists` then
+  fails, but what the check did after the `COMMIT` is kept.
+- For a guarantee, run checks with a login that can only read, such as a member of
+  `db_datareader`: open a second `DB` with it, and give the steps an executor that sends checks
+  to that one, as `splitExecutor` does:
+
+```go
+type splitExecutor struct {
+	checks, apply sqlexec.Executor
+}
+
+func (s splitExecutor) Exists(ctx context.Context, query string, args ...any) (bool, error) {
+	return s.checks.Exists(ctx, query, args...)
+}
+
+func (s splitExecutor) Exec(ctx context.Context, stmt string, args ...any) error {
+	return s.apply.Exec(ctx, stmt, args...)
+}
+```
+
+- SQL Server quotes values in some errors, bound or not (`The duplicate key value is (...)`).
+  When a statement has parameters or a string literal, a server error's message is cut at its
+  first quote or parenthesis, keeping its number.
+- When a step's timeout or Ctrl-C ends a statement, the driver asks the server to stop it and
+  waits for the server to confirm, so a statement waiting for a lock doesn't run once it gets
+  it.
+- SQL Server doesn't run on macOS, so its tests run in CI, against SQL Server 2022 in a
+  container; elsewhere they skip unless `ZOIDBERG_TEST_MSSQL_DSN` names a server.
 
 ### HTTP
 
