@@ -109,8 +109,9 @@
 // message when each run against it starts and when it ends (a dry run sends
 // none): the tool, action, target, values, reason, user, and at the end the
 // result and the step that failed, never a secret or the run's error. A
-// message that can't be sent within 5 seconds is a warning, never a failed
-// run.
+// message that can't be sent within 5 seconds of resolving the reference
+// is a warning, without the URL, never a failed run. --reason must be one
+// line of at most 500 bytes, without control or format characters.
 //
 // Every system also gets a built-in `config show` that prints its Config
 // and the targets.
@@ -142,11 +143,12 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 
 	"github.com/TheLoomLabs/zoidberg/engine"
-	"github.com/TheLoomLabs/zoidberg/internal/printable"
 )
 
 // System groups the resources of one system, such as a database cluster.
@@ -364,7 +366,7 @@ func actionCmd(g *globals, path []string, act Action) *cobra.Command {
 				return withCode(ExitUsage, errors.New("--exit-code only applies with --dry-run"))
 			}
 			reason = strings.TrimSpace(reason)
-			if printable.Line(reason) != reason || len(reason) > maxReason {
+			if !oneLine(reason) || len(reason) > maxReason {
 				return withCode(ExitUsage, fmt.Errorf("--reason must be one line of text, at most %d bytes", maxReason))
 			}
 			cfg, err := loadConfig(g)
@@ -576,6 +578,23 @@ var sharedFlags = []string{"dry-run", "explain", "resume", "yes", "allow-changed
 
 // maxReason bounds --reason: a line, such as a ticket and a few words.
 const maxReason = 500
+
+// oneLine reports whether s is valid UTF-8 with no control or format
+// characters and no line or paragraph separators. A reason goes to the
+// audit log, terminals and chat services: a format character such as
+// U+202E would show the rest of the line reversed, and U+2028 breaks the
+// line where it is shown.
+func oneLine(s string) bool {
+	if !utf8.ValidString(s) {
+		return false
+	}
+	for _, r := range s {
+		if unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp) {
+			return false
+		}
+	}
+	return true
+}
 
 // String formats the values as sorted name=value pairs, quoting values that
 // are empty or contain spaces, quotes or '='.

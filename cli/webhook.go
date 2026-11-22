@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -70,14 +71,16 @@ func (w *webhook) start(ctx context.Context) {
 	if w == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, webhookTimeout)
-	defer cancel()
-	url, err := (&secret.Local{}).Resolve(ctx, w.ref)
+	// Resolving can wait for a person, as when a password manager asks
+	// to be unlocked: the timeout is for sending only.
+	resolved, err := (&secret.Local{}).Resolve(ctx, w.ref)
 	if err != nil {
 		w.warnf("resolve %s: %v", w.ref, err)
 		return
 	}
-	w.url = url
+	w.url = resolved
+	ctx, cancel := context.WithTimeout(ctx, webhookTimeout)
+	defer cancel()
 	verb := "started"
 	if w.msg.Resume {
 		verb = "resumed"
@@ -118,12 +121,16 @@ func (w *webhook) send(ctx context.Context, event, what string) {
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, w.url, bytes.NewReader(body))
 	if err != nil {
-		w.warnf("POST: the webhook's URL is not valid")
+		w.warnf("the webhook's URL is not valid")
 		return
 	}
 	req.Header.Set("Content-Type", "application/json")
 	// The context bounds it; NewClient keeps redirects to the same host.
 	resp, err := httpexec.NewClient().Do(req)
+	if ue, ok := errors.AsType[*url.Error](err); ok {
+		// It quotes the URL, in Go's form of it: say only what went wrong.
+		err = ue.Err
+	}
 	if err != nil {
 		w.warnf("%v", err)
 		return
@@ -131,16 +138,21 @@ func (w *webhook) send(ctx context.Context, event, what string) {
 	defer resp.Body.Close()
 	io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 	if resp.StatusCode/100 != 2 {
-		w.warnf("POST %s: %s", w.url, resp.Status)
+		w.warnf("%s", resp.Status)
 	}
 }
 
-// warnf warns that a message wasn't delivered, with the URL redacted
-// wherever the error quotes it.
+// warnf warns that a message wasn't delivered. The warnings never quote
+// the URL; should an error do it anyway, it is redacted as written and as
+// Go writes it.
 func (w *webhook) warnf(format string, args ...any) {
 	msg := fmt.Sprintf(format, args...)
 	if w.url != "" {
-		msg = redact.Text(msg, redact.Forms([]string{w.url}))
+		secrets := []string{w.url}
+		if u, err := url.Parse(w.url); err == nil {
+			secrets = append(secrets, u.String(), u.Redacted())
+		}
+		msg = redact.Text(msg, redact.Forms(secrets))
 	}
 	fmt.Fprintf(w.warn, "warning: target %s's webhook didn't get the %s message: %s; the run goes on\n",
 		w.msg.Target, cmp.Or(w.msg.Event, "start"), strings.TrimSpace(msg))

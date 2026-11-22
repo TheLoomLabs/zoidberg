@@ -860,9 +860,11 @@ proof: the rule is that a secret goes in `secrets`, as a reference.
 
 ### Reasons and webhooks
 
-Every action takes `--reason`: why you run it, such as a change ticket, in one line. The
-audit log records it on the start line of each run and each resume, and so do the JSON start
-event, `runs`, `runs show` and the target's webhook. Two keys in a target build on it:
+Every action takes `--reason`: why you run it, such as a change ticket, in one line of at most
+500 bytes, without control or format characters (a reason with a newline, or with U+202E,
+which shows the rest of a line reversed, is refused with exit code 2). The audit log records
+it on the start line of each run and each resume, and so do the JSON start event, `runs`,
+`runs show` and the target's webhook. Two keys in a target build on it:
 
 ```json
 {
@@ -913,9 +915,11 @@ The webhook got these two messages (your login appears where these show `you`):
 - **No secrets:** `values` are the action's parameters, with a target's secrets as their
   references. The run's error is left out, since it can quote what a step printed;
   `failed_step` says where to look, and `runs show` has the rest.
-- **It never fails the run.** Each message is a POST of at most 5 seconds; redirects are
+- **It never fails the run.** The reference is resolved first, which can wait for a password
+  manager to be unlocked; then each message is a POST of at most 5 seconds, and redirects are
   followed only to the same host. One that fails, takes longer or can't be sent leaves a
-  warning on stderr, with the URL as `[redacted]`, and the run goes on. A dry run sends none.
+  warning on stderr that says why, never with the URL, and the run goes on. A dry run sends
+  none.
 - It is one generic message, not an integration with a chat service: Slack's and Teams'
   webhooks each want a format of their own, so point the webhook at something that reshapes
   it, such as a small relay or a workflow that reads JSON.

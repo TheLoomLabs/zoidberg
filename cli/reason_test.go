@@ -149,7 +149,8 @@ func TestReasonRecorded(t *testing.T) {
 // --reason must be one line of text, of at most 500 bytes.
 func TestReasonChecked(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	for _, reason := range []string{"two\nlines", "esc \x1b[2J", strings.Repeat("x", 501)} {
+	for _, reason := range []string{"two\nlines", "esc \x1b[2J", strings.Repeat("x", 501),
+		"CHG-1 \u202eko", "line\u2028break", "para\u2029break", "zero\u200bwidth", "bad \xff utf-8", "c1 \u0085 x"} {
 		rt := newReasonTool()
 		_, errOut, err := execute(t.Context(), t.TempDir(), rt.systems(), strings.NewReader(""), "s", "r", "deploy", "--reason", reason)
 		if ExitCode(err) != ExitUsage || !strings.Contains(errOut+err.Error(), "--reason must be one line of text, at most 500 bytes") || rt.first.checks != 0 {
@@ -271,10 +272,12 @@ func TestWebhookFailures(t *testing.T) {
 		url  string // "" unsets the variable
 		want string
 	}{
-		"500":         {broken.URL + "/hooks/s3cr3t-path", "warning: target prod's webhook didn't get the start message: POST [redacted]: 500 Internal Server Error; the run goes on"},
-		"slow":        {slow.URL + "/hooks/s3cr3t-path", "warning: target prod's webhook didn't get the start message: Post \"[redacted]\": "},
-		"unreachable": {closed.URL + "/hooks/s3cr3t-path", "warning: target prod's webhook didn't get the start message: Post \"[redacted]\": "},
-		"bad url":     {"::not a url s3cr3t-path", "warning: target prod's webhook didn't get the start message: POST: the webhook's URL is not valid; the run goes on"},
+		"500":         {broken.URL + "/hooks/s3cr3t-path", "warning: target prod's webhook didn't get the start message: 500 Internal Server Error; the run goes on"},
+		"slow":        {slow.URL + "/hooks/s3cr3t-path", "warning: target prod's webhook didn't get the start message: context deadline exceeded"},
+		"slow, é":     {slow.URL + "/hooks/s3cr3t-pä th", "warning: target prod's webhook didn't get the start message: context deadline exceeded"},
+		"slow, HTTP":  {"HTTP" + strings.TrimPrefix(slow.URL, "http") + "/hooks/s3cr3t-path", "warning: target prod's webhook didn't get the start message: context deadline exceeded"},
+		"unreachable": {closed.URL + "/hooks/s3cr3t-path", "warning: target prod's webhook didn't get the start message: dial tcp "},
+		"bad url":     {"::not a url s3cr3t-path", "warning: target prod's webhook didn't get the start message: the webhook's URL is not valid; the run goes on"},
 		"unresolved":  {"", "warning: target prod's webhook didn't get the start message: resolve env:TEST_RUN_WEBHOOK: "},
 	} {
 		if c.url == "" {
@@ -288,13 +291,13 @@ func TestWebhookFailures(t *testing.T) {
 		if err != nil || rt.second.applies != 1 {
 			t.Errorf("%s: the run failed: %v", name, err)
 		}
-		if !strings.Contains(errOut, c.want) || strings.Contains(errOut, "s3cr3t") {
+		if !strings.Contains(errOut, c.want) || strings.Contains(errOut, "s3cr3t") || strings.Contains(errOut, "/hooks") {
 			t.Errorf("%s: stderr:\n%s\nwant %q, and no URL", name, errOut, c.want)
 		}
 		if name == "unresolved" && strings.Count(errOut, "warning") != 1 {
 			t.Errorf("unresolved: one warning wanted, for the start:\n%s", errOut)
 		}
-		if name == "500" && !strings.Contains(errOut, "didn't get the end message: POST [redacted]: 500") {
+		if name == "500" && !strings.Contains(errOut, "didn't get the end message: 500 Internal Server Error") {
 			t.Errorf("500: no warning for the end message:\n%s", errOut)
 		}
 		if elapsed := time.Since(start); elapsed > 3*time.Second {
