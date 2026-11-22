@@ -31,6 +31,18 @@ jobs:
           path: ~/.embedded-postgres-go
           key: embedded-postgres-${{ runner.os }}-${{ hashFiles('go.sum') }}
           restore-keys: embedded-postgres-${{ runner.os }}-
+      # The MySQL tarball the integration tests download (internal/mytest).
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/zoidberg/mysql
+          key: mysql-${{ runner.os }}-${{ hashFiles('internal/mytest/mytest.go') }}
+      # MySQL needs libaio.so.1; Ubuntu 24.04 ships it as libaio.so.1t64.
+      - name: libaio for MySQL
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends libaio1t64 libnuma1
+          lib=/usr/lib/x86_64-linux-gnu
+          [ -e $lib/libaio.so.1 ] || sudo ln -s $lib/libaio.so.1t64 $lib/libaio.so.1
       - name: gofmt
         run: |
           unformatted=$(gofmt -l .)
@@ -52,7 +64,8 @@ jobs:
           version: v2.20.2
           install-only: true
       # Without -race: it makes the PostgreSQL tests about five times slower.
-      # They skip when the binaries can't be downloaded; here that's a failure.
+      # The PostgreSQL and MySQL tests skip when the binaries can't be
+      # downloaded; here that's a failure.
       # ZOIDBERG_TEST_GORELEASER makes the GoReleaser test fail, not skip,
       # without goreleaser.
       - name: integration tests
@@ -62,7 +75,7 @@ jobs:
         run: |
           go test -count=1 -tags integration -v ./... > test.log 2>&1 || { grep -E '^(--- FAIL|FAIL|panic)' -A20 test.log; tail -50 test.log; exit 1; }
           grep -E '^ok|^\?' test.log
-          if grep -q 'could not be downloaded' test.log; then echo "PostgreSQL binaries could not be downloaded"; exit 1; fi
+          if grep -q 'could not be downloaded' test.log; then grep 'could not be downloaded' test.log; exit 1; fi
 
   # A broken release config fails here, on a normal push, rather than on a
   # tag. Same action and GoReleaser version as the release workflow.
