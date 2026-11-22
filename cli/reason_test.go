@@ -339,3 +339,30 @@ func TestReasonReserved(t *testing.T) {
 		Name: "a", Params: []Param{{Name: "reason"}}, Build: func(Values) ([]engine.Step, error) { return nil, nil },
 	}}}}})
 }
+
+// A run that finds another one holding the lock never started: its webhook
+// gets nothing.
+func TestWebhookLocked(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	hook := newHookServer(t)
+	t.Setenv("TEST_RUN_WEBHOOK", hook.URL)
+	cfg := writeConfig(t, reasonTargets)
+	dir := t.TempDir()
+	args := []string{"--config", cfg, "--target", "prod", "s", "r", "deploy", "--yes", "--reason", "r"}
+	if _, _, err := execute(t.Context(), dir, newReasonTool().systems(), strings.NewReader(""), args...); err != nil || len(hook.got()) != 2 {
+		t.Fatalf("first run: %v, %d messages", err, len(hook.got()))
+	}
+	states, _ := filepath.Glob(filepath.Join(dir, "s", "r", "deploy", "target-prod", "*", "state.json"))
+	if len(states) != 1 {
+		t.Fatalf("state files: %v", states)
+	}
+	lock, err := engine.LockState(states[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	_, _, err = execute(t.Context(), dir, newReasonTool().systems(), strings.NewReader(""), args...)
+	if ExitCode(err) != ExitLocked || len(hook.got()) != 2 {
+		t.Errorf("locked: exit %d, %d messages; want 4 and none more", ExitCode(err), len(hook.got()))
+	}
+}

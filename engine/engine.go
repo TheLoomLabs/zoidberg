@@ -183,6 +183,11 @@ type Options struct {
 	// a change ticket. The start event and the audit log's start line for
 	// this invocation record it.
 	Reason string
+	// Started, if set, is called once the run has started: it holds its
+	// lock and has loaded its state, just before the start event. A run
+	// that stops before, such as one that finds another run holding the
+	// lock, never calls it.
+	Started func()
 }
 
 // Runner executes steps in order.
@@ -404,6 +409,9 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 		}
 	}
 
+	if r.Started != nil {
+		r.Started()
+	}
 	emit(Event{Event: "start", RunID: st.RunID, Process: process, DryRun: env.DryRun, Resume: r.Resume, Params: r.Params, Target: r.Target, Reason: r.Reason})
 	if audit != nil {
 		// The start and end lines let a reader of the log tell who ran

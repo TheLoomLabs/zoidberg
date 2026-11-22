@@ -910,7 +910,7 @@ The webhook got these two messages (your login appears where these show `you`):
 - **The fields:** `v` (1), `event` (`start` or `end`), `text` (all of it in one line, for a
   person), `tool`, `action`, `target`, `values`, `reason`, `user`, `resume` on a resume's
   messages, and on `end` the `result`, as the [JSON output's](#running-from-ci-cron-and-bots)
-  end event says it (`ok`, `failed`, `needs-person`, `locked`, `interrupted`, ...), with
+  end event says it (`ok`, `failed`, `needs-person`, `interrupted`, ...), with
   `failed_step` when a step stopped the run. `time` is UTC.
 - **No secrets:** `values` are the action's parameters, with a target's secrets as their
   references. The run's error is left out, since it can quote what a step printed;
@@ -919,7 +919,7 @@ The webhook got these two messages (your login appears where these show `you`):
   manager to be unlocked; then each message is a POST of at most 5 seconds, and redirects are
   followed only to the same host. One that fails, takes longer or can't be sent leaves a
   warning on stderr that says why, never with the URL, and the run goes on. A dry run sends
-  none.
+  none, and nor does a run that finds another one in progress (exit code 4): it never started.
 - It is one generic message, not an integration with a chat service: Slack's and Teams'
   webhooks each want a format of their own, so point the webhook at something that reshapes
   it, such as a small relay or a workflow that reads JSON.

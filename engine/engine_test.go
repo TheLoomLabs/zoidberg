@@ -471,3 +471,22 @@ func TestAuditStartAndEnd(t *testing.T) {
 		t.Errorf("start line user %q, want %q", recs[0].User, Operator())
 	}
 }
+
+// Started is called once a run holds its lock, and not by a run that
+// finds the lock held.
+func TestStarted(t *testing.T) {
+	state := filepath.Join(t.TempDir(), "state.json")
+	var started int
+	r := &Runner{Steps: []Step{&fakeStep{name: "x"}}, Options: Options{StatePath: state, Started: func() { started++ }}}
+	if err := r.Run(t.Context(), &Env{}); err != nil || started != 1 {
+		t.Fatalf("err %v, started %d times", err, started)
+	}
+	lock, err := LockState(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := r.Run(t.Context(), &Env{}); !errors.Is(err, ErrLocked) || started != 1 {
+		t.Errorf("locked: err %v, started %d times", err, started)
+	}
+}

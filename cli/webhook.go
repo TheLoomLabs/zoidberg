@@ -41,7 +41,7 @@ type runMessage struct {
 	User   string            `json:"user"`
 	Resume bool              `json:"resume,omitzero"`
 	// Result is on an end message, as the JSON output's end event says it:
-	// ok, failed, needs-person, locked, interrupted, ...
+	// ok, failed, needs-person, interrupted, ...
 	Result     string `json:"result,omitempty"`
 	FailedStep string `json:"failed_step,omitempty"`
 	Time       string `json:"time"`
@@ -88,7 +88,8 @@ func (w *webhook) start(ctx context.Context) {
 	w.send(ctx, "start", verb+" by "+w.msg.User)
 }
 
-// end sends the end message, for a run that ended with err.
+// end sends the end message, for a run that ended with err, if start
+// resolved the URL: a run that never started sends nothing.
 func (w *webhook) end(ctx context.Context, err error) {
 	if w == nil || w.url == "" {
 		return

@@ -106,8 +106,8 @@
 // the target's values and the plan. A target with "require_reason": true
 // refuses a run without --reason, but a dry run, with exit code 2 before
 // any check. A target's "webhook", a secret reference to a URL, gets a JSON
-// message when each run against it starts and when it ends (a dry run sends
-// none): the tool, action, target, values, reason, user, and at the end the
+// message when each run against it starts and when it ends (a dry run, and
+// a run that finds another one holding the lock, send none): the tool, action, target, values, reason, user, and at the end the
 // result and the step that failed, never a secret or the run's error. A
 // message that can't be sent within 5 seconds of resolving the reference
 // is a warning, without the URL, never a failed run. --reason must be one
@@ -473,11 +473,10 @@ func actionCmd(g *globals, path []string, act Action) *cobra.Command {
 				AllowChanged: allowChanged,
 				Reason:       reason,
 			}}
-			if !dryRun {
-				// After the checks above, which stop a run before it
-				// starts: the webhook hears of every run that does.
-				wh := newWebhook(g.tool, strings.Join(path, " "), tgt, values, reason, resume, env.Prompt)
-				wh.start(cmd.Context())
+			if wh := newWebhook(g.tool, strings.Join(path, " "), tgt, values, reason, resume, env.Prompt); wh != nil && !dryRun {
+				// Only a run that starts, holding its lock, is told of: a
+				// run that finds another one running sends nothing.
+				r.Started = func() { wh.start(cmd.Context()) }
 				defer func() { wh.end(cmd.Context(), err) }()
 			}
 			ctx, stop := cancelOnSignal(cmd.Context())

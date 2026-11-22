@@ -40,12 +40,13 @@ From v0.5.0.
 **New, nothing to change:** `--reason` on every action, and two keys for a target in the
 targets file: `require_reason` and `webhook` (see [Reasons and
 webhooks](writing-processes.md#reasons-and-webhooks)). `engine.Options.Reason` records a
-reason, and `engine.Operator` names the user the audit log records. `engine.Limits` has `Poll`
-and `Within` for a step that waits for a job to finish, and `engine.RetryAfter` sets the wait
-before the next attempt. An HTTP step saves parts of a response as outputs (`httpexec.Output`,
-`Step.Outputs`, `Step.CheckOutputs`), and a request can be filled in from earlier outputs when
-the step runs (`Request.Prepare`). `docs` lists them. `engine.NoRetry` marks an error a step's
-`Attempts` don't retry. An HTTP step gets an OAuth2 token with client credentials
+reason, `engine.Options.Started` is called once a run holds its lock, and `engine.Operator`
+names the user the audit log records. `engine.Limits` has `Poll` and `Within` for a step that
+waits for a job to finish, and `engine.RetryAfter` sets the wait before the next attempt. An
+HTTP step saves parts of a response as outputs (`httpexec.Output`, `Step.Outputs`,
+`Step.CheckOutputs`), and a request can be filled in from earlier outputs when the step runs
+(`Request.Prepare`). `docs` lists them. `engine.NoRetry` marks an error a step's `Attempts`
+don't retry. An HTTP step gets an OAuth2 token with client credentials
 (`httpexec.ClientCredentials`, `Step.OAuth2`), and a request can put secrets in its URL, query
 or body (`Request.SecretRefs`, `Request.Secret`), redacted wherever the request's secrets are,
 the URL included.
