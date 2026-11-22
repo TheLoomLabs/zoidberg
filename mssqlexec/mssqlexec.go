@@ -32,7 +32,7 @@
 //
 // SQL Server can quote a value in an error, bound or not (The duplicate key
 // value is (...), Conversion failed when converting the nvarchar value
-// '...'). So when a statement has parameters or a string literal, a server
+// '...'). So when a statement has parameters or a quote (' or "), a server
 // error's messages are cut at their first quote or parenthesis; the error
 // number stays.
 //
@@ -134,10 +134,10 @@ func (d *DB) Exec(ctx context.Context, stmt string, args ...any) error {
 }
 
 // hideValues cuts a server error's messages at their first quote or
-// parenthesis when stmt has parameters or a string literal, where SQL
-// Server quotes values.
+// parenthesis when stmt has parameters or may hold a string literal: a ' or,
+// with QUOTED_IDENTIFIER OFF, a ". SQL Server quotes values there.
 func hideValues(err error, stmt string, args []any) error {
-	if err == nil || (len(args) == 0 && !strings.Contains(stmt, "'")) {
+	if err == nil || (len(args) == 0 && !strings.ContainsAny(stmt, `'"`)) {
 		return err
 	}
 	me, ok := errors.AsType[mssql.Error](err)

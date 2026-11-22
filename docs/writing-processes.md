@@ -1135,11 +1135,12 @@ func (s splitExecutor) Exec(ctx context.Context, stmt string, args ...any) error
 ```
 
 - SQL Server quotes values in some errors, bound or not (`The duplicate key value is (...)`).
-  When a statement has parameters or a string literal, a server error's message is cut at its
-  first quote or parenthesis, keeping its number.
+  When a statement has parameters or a quote (`'`, or `"` for a string with
+  `QUOTED_IDENTIFIER OFF`), a server error's message is cut at its first quote or parenthesis,
+  keeping its number.
 - When a step's timeout or Ctrl-C ends a statement, the driver asks the server to stop it and
-  waits for the server to confirm, so a statement waiting for a lock doesn't run once it gets
-  it.
+  waits up to 5 seconds for the server to confirm, so a statement waiting for a lock doesn't
+  run once it gets it.
 - SQL Server doesn't run on macOS, so its tests run in CI, against SQL Server 2022 in a
   container; elsewhere they skip unless `ZOIDBERG_TEST_MSSQL_DSN` names a server.
 

@@ -92,6 +92,7 @@ func TestHideValues(t *testing.T) {
 		{"parameters", dup, "INSERT INTO u VALUES (@p1)", []any{"S3CRET"}, true},
 		{"literal", conv, "CREATE LOGIN [x] WITH PASSWORD = N'S3CRET'", nil, true},
 		{"wrapped, all messages", fmt.Errorf("apply: %w", both), "INSERT INTO u VALUES (@p1)", []any{"S3CRET"}, true},
+		{"double-quoted literal", conv, `SET QUOTED_IDENTIFIER OFF; SELECT CAST("S3CRET" AS int)`, nil, true},
 		{"no values", dup, "INSERT INTO u SELECT v FROM w", nil, false},
 	} {
 		got := hideValues(tt.err, tt.stmt, tt.args)
