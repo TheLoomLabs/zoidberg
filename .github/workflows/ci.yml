@@ -89,7 +89,7 @@ jobs:
           ZOIDBERG_TEST_GORELEASER: "1"
           ZOIDBERG_TEST_MSSQL_DSN: sqlserver://sa:Ci-only-Passw0rd@127.0.0.1:1433?TrustServerCertificate=true
         run: |
-          go test -count=1 -tags integration -v ./... > test.log 2>&1 || { grep -E '^(--- FAIL|FAIL|panic)' -A20 test.log; tail -50 test.log; exit 1; }
+          go test -count=1 -tags integration -v ./... > test.log 2>&1 || { grep -v -E '^(=== (RUN|PAUSE|CONT)|--- PASS)' test.log; exit 1; }
           grep -E '^ok|^\?' test.log
           if grep -q 'could not be downloaded' test.log; then grep 'could not be downloaded' test.log; exit 1; fi
           if grep -q 'no SQL Server to test against' test.log; then echo "the SQL Server tests were skipped"; exit 1; fi
