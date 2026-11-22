@@ -3,6 +3,7 @@ package mssqlexec
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -72,6 +73,31 @@ func TestOpenErrorsHideTheDSN(t *testing.T) {
 			t.Errorf("Open(%q) error shows the DSN: %v", dsn, err)
 		}
 	}
+}
+
+func TestOpenRefusesCharactersTheDriverCantSend(t *testing.T) {
+	dsn := func(user, password, database string) string {
+		u := url.URL{Scheme: "sqlserver", User: url.UserPassword(user, password), Host: "db", RawQuery: url.Values{"database": {database}}.Encode()}
+		return u.String()
+	}
+	for field, dsn := range map[string]string{
+		"user name":     dsn("app😀", "pw", "app"),
+		"password":      dsn("app", "pw😀x", "app"),
+		"database name": "server=db;user id=app;password=pw;database=app😀",
+	} {
+		_, err := Open(dsn)
+		if err == nil || !strings.Contains(err.Error(), "connection string's "+field+" has a character outside") {
+			t.Errorf("%s: Open = %v; want a refusal naming the field", field, err)
+		} else if strings.Contains(err.Error(), "😀") || strings.Contains(err.Error(), "pw") {
+			t.Errorf("%s: the error shows the value: %v", field, err)
+		}
+	}
+	// Other Unicode is fine.
+	db, err := Open(dsn("žluť", "日本 ]pw", "ž"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
 }
 
 func TestHideValues(t *testing.T) {

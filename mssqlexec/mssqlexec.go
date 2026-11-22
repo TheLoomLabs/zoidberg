@@ -53,6 +53,7 @@ import (
 	"time"
 
 	mssql "github.com/microsoft/go-mssqldb"
+	"github.com/microsoft/go-mssqldb/msdsn"
 )
 
 // DB runs queries for sqlexec steps. It implements sqlexec.Executor.
@@ -64,14 +65,28 @@ type DB struct {
 // (sqlserver://user:password@host:1433?database=app) or an ADO connection
 // string (server=host;user id=app;password=...;database=app). The DSN may
 // hold a password, so it never appears in errors.
+//
+// Open refuses a user name, password or database name with a character
+// outside the Basic Multilingual Plane, such as an emoji: the driver
+// (go-mssqldb v1.12.0) sends their length in characters where SQL Server
+// counts UTF-16 units, so the server would read them cut short and refuse
+// the login. CREATE LOGIN sets such a password correctly; it just can't be
+// used to log in through this driver.
 func Open(dsn string) (*DB, error) {
 	// The driver's parse errors can quote parts of the DSN, so they are not
 	// passed on.
-	c, err := mssql.NewConnector(dsn)
+	cfg, err := msdsn.Parse(dsn)
 	if err != nil {
 		return nil, errors.New("mssqlexec: invalid connection string")
 	}
-	return &DB{DB: sql.OpenDB(c)}, nil
+	for _, f := range []struct{ name, value string }{
+		{"user name", cfg.User}, {"password", cfg.Password}, {"database name", cfg.Database},
+	} {
+		if strings.ContainsFunc(f.value, func(r rune) bool { return r > 0xFFFF }) {
+			return nil, fmt.Errorf("mssqlexec: the connection string's %s has a character outside the Basic Multilingual Plane, such as an emoji, which the SQL Server driver can't send when logging in", f.name)
+		}
+	}
+	return &DB{DB: sql.OpenDB(mssql.NewConnectorConfig(cfg))}, nil
 }
 
 // Close closes the underlying handle.

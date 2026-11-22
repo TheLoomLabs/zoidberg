@@ -177,18 +177,19 @@ func TestLoginStep(t *testing.T) {
 		// side from how the driver sends the password when logging in.
 		var stored int
 		err = db.DB.QueryRowContext(t.Context(), "SELECT PWDCOMPARE(@p1, password_hash) FROM sys.sql_logins WHERE name = @p2", pw, login).Scan(&stored)
-		if strings.Contains(pw, "😀") {
-			t.Logf("emoji password: PWDCOMPARE = %d, %v", stored, err)
-		} else if err != nil || stored != 1 {
+		if err != nil || stored != 1 {
 			t.Errorf("login %q: PWDCOMPARE(%q) = %d, %v; want 1", login, pw, stored, err)
+		}
+		if strings.Contains(pw, "😀") {
+			// Outside the Basic Multilingual Plane: CREATE LOGIN stored it,
+			// but the driver can't log in with it, so Open refuses it.
+			if _, err := Open(as(u, login, pw).String()); err == nil || !strings.Contains(err.Error(), "password has a character outside") {
+				t.Errorf("Open with an emoji password: %v; want it refused", err)
+			}
+			continue
 		}
 		var who string
 		err = openURL(t, as(u, login, pw)).DB.QueryRowContext(t.Context(), "SELECT SUSER_SNAME()").Scan(&who)
-		if strings.Contains(pw, "😀") {
-			// Probe: a character outside the Basic Multilingual Plane.
-			t.Logf("log in with a password holding an emoji: %q, %v", who, err)
-			continue
-		}
 		if err != nil || who != login {
 			t.Errorf("log in as %q with %q: %q, %v", login, pw, who, err)
 		}

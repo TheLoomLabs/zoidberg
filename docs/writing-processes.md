@@ -1108,6 +1108,11 @@ func loginStep(db sqlexec.Executor, name, password string) (*sqlexec.Step, error
 - Pass values as bind parameters, `@p1`, `@p2` and `Args`; the server gets them apart from the
   statement. Where SQL Server takes no parameters, as in `CREATE LOGIN ... WITH PASSWORD`, quote
   the value with `mssqlexec.Literal`. Quote names with `mssqlexec.Ident`, which uses brackets.
+- A password with characters outside the Basic Multilingual Plane, such as emoji, can be set
+  with `CREATE LOGIN`, but can't be used to log in through this driver: it sends the user name,
+  password and database name with their length counted in characters, where SQL Server counts
+  UTF-16 units. So `Open` refuses a connection string with such a character in one of those,
+  naming the field. Other Unicode, such as `ž` or `日本`, works.
 - SQL Server has no read-only transaction. A check runs in a transaction that is always rolled
   back, on a connection that is closed afterwards. That undoes what a check changes in data,
   schema, users and logins, and SQL Server refuses statements that can't run in a transaction,
