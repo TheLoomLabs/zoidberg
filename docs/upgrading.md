@@ -50,6 +50,9 @@ don't retry. An HTTP step gets an OAuth2 token with client credentials
 (`httpexec.ClientCredentials`, `Step.OAuth2`), and a request can put secrets in its URL, query
 or body (`Request.SecretRefs`, `Request.Secret`), redacted wherever the request's secrets are,
 the URL included.
+`mysqlexec` runs SQL steps on MySQL and MariaDB (see [MySQL and
+MariaDB](writing-processes.md#mysql-and-mariadb)). Its driver,
+`github.com/go-sql-driver/mysql`, is downloaded only by a process that imports `mysqlexec`.
 
 ## v0.5.0
 

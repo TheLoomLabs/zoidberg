@@ -57,6 +57,22 @@ func TestGrantStep(t *testing.T) {
 	}
 }
 
+func TestDatabaseStep(t *testing.T) {
+	db := &sqlexec.Fake{}
+	const name = "app`; DROP DATABASE x; --"
+	r := &engine.Runner{Steps: []engine.Step{databaseStep(db, name)}}
+	if err := r.Run(t.Context(), &engine.Env{}); err != nil {
+		t.Fatal(err)
+	}
+	calls := db.Calls()
+	if len(calls) != 2 || !slices.Equal(calls[0].Args, []any{name}) {
+		t.Fatalf("calls: %+v", calls)
+	}
+	if want := "CREATE DATABASE `app``; DROP DATABASE x; --`"; calls[1].SQL != want {
+		t.Errorf("apply ran %q, want %q", calls[1].SQL, want)
+	}
+}
+
 func TestDNSStep(t *testing.T) {
 	step, err := dnsStep("www", "192.0.2.10")
 	if err != nil {

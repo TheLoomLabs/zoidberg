@@ -1004,7 +1004,8 @@ func archiveStep(dir, file string) *shell.Step {
 ### SQL
 
 `sqlexec.Step` runs a check query, done when it returns a row, and an apply statement, on
-PostgreSQL. Never write a value into SQL text as it is:
+PostgreSQL, or on MySQL and MariaDB with [`mysqlexec`](#mysql-and-mariadb). Never write a
+value into SQL text as it is:
 
 ```go
 func grantStep(db sqlexec.Executor, role, user string) *sqlexec.Step {
@@ -1041,6 +1042,46 @@ func grantStep(db sqlexec.Executor, role, user string) *sqlexec.Step {
 
 [`examples/postgres`](../examples/postgres) is a complete tool for roles, users and extensions,
 with tests against a real server.
+
+#### MySQL and MariaDB
+
+`mysqlexec.Open(dsn)` opens a MySQL or MariaDB server, with a DSN in the driver's form
+(`user:password@tcp(host:3306)/dbname`). Its `DB` is a `sqlexec.Executor`, so the steps are
+`sqlexec.Step` values as above. The driver is in `mysqlexec` alone: a process that imports only
+`sqlexec` doesn't download it.
+
+```go
+func databaseStep(db sqlexec.Executor, name string) *sqlexec.Step {
+	return &sqlexec.Step{
+		StepName:   "database-" + name,
+		CheckQuery: sqlexec.Query{SQL: "SELECT 1 FROM information_schema.schemata WHERE schema_name = ?", Args: []any{name}},
+		ApplyQuery: sqlexec.Query{SQL: "CREATE DATABASE " + mysqlexec.Ident(name)},
+		Exec:       db,
+	}
+}
+```
+
+- Pass values as `?` and `Args`, in every statement: `CREATE USER ?@? IDENTIFIED BY ?` works.
+  The driver puts each value into the statement, quoted for the connection's `sql_mode`
+  (`NO_BACKSLASH_ESCAPES` and `ANSI_QUOTES` included), so there is no `Literal` to call.
+  Because the values are in the statement, MySQL can quote them in an error, such as a syntax
+  error near a password; so when a statement has values, a server error's message is cut at
+  its first quote, keeping its number. The server's own statement logs, such as the general
+  log, still hold the values.
+- Quote names with `mysqlexec.Ident`, which uses backticks.
+- Checks run in a read-only transaction on a read-only session. A read-only transaction alone
+  isn't enough in MySQL: it commits before `CREATE TABLE` or `CREATE USER` and runs them outside.
+  `SET GLOBAL`, `FLUSH` and stored procedures still run, so keep checks to plain queries. Each
+  check has a connection of its own, closed afterwards, so nothing it sets on its session, such
+  as `autocommit`, reaches a later statement. An apply statement that sets something on its
+  session (`SET SESSION ...`) leaves it on a connection later statements may get.
+- When a step's timeout or Ctrl-C ends a statement, it is stopped on the server with
+  `KILL QUERY`, so a statement waiting for a lock doesn't run once it gets it.
+- `Open` turns the driver's `interpolateParams` on and `multiStatements` off, whatever the DSN
+  says, and refuses character sets such as `gbk` and `sjis`, in which quoting values isn't
+  safe; use `utf8mb4`.
+- The tests run against MySQL 8.4, from the official tarball, which they download once.
+  MariaDB has the same statements but isn't tested.
 
 ### HTTP
 

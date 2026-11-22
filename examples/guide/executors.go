@@ -12,6 +12,7 @@ import (
 
 	"github.com/TheLoomLabs/zoidberg/engine"
 	"github.com/TheLoomLabs/zoidberg/httpexec"
+	"github.com/TheLoomLabs/zoidberg/mysqlexec"
 	"github.com/TheLoomLabs/zoidberg/shell"
 	"github.com/TheLoomLabs/zoidberg/sqlexec"
 	"github.com/TheLoomLabs/zoidberg/sshexec"
@@ -44,6 +45,18 @@ func grantStep(db sqlexec.Executor, role, user string) *sqlexec.Step {
 			Args: []any{role, user},
 		},
 		ApplyQuery: sqlexec.Query{SQL: "GRANT " + sqlexec.Ident(role) + " TO " + sqlexec.Ident(user)},
+		Exec:       db,
+	}
+}
+
+// databaseStep creates a MySQL database. MySQL takes ? parameters
+// everywhere, so the check passes the name as one; the CREATE DATABASE
+// quotes it with mysqlexec.Ident, since no database can bind a name.
+func databaseStep(db sqlexec.Executor, name string) *sqlexec.Step {
+	return &sqlexec.Step{
+		StepName:   "database-" + name,
+		CheckQuery: sqlexec.Query{SQL: "SELECT 1 FROM information_schema.schemata WHERE schema_name = ?", Args: []any{name}},
+		ApplyQuery: sqlexec.Query{SQL: "CREATE DATABASE " + mysqlexec.Ident(name)},
 		Exec:       db,
 	}
 }
