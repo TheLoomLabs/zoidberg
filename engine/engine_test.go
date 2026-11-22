@@ -467,7 +467,7 @@ func TestAuditStartAndEnd(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("audit:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
-	if recs[0].User == "" || recs[0].User != operator() {
-		t.Errorf("start line user %q, want %q", recs[0].User, operator())
+	if recs[0].User == "" || recs[0].User != Operator() {
+		t.Errorf("start line user %q, want %q", recs[0].User, Operator())
 	}
 }

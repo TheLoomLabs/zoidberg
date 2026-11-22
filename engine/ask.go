@@ -170,7 +170,7 @@ func ask(ctx context.Context, env *Env, prompt io.Writer, in *answers, q questio
 	text, gate := q.question()
 	rec := auditRecord{Step: q.Name(), Result: Failed}
 	if gate && env.Yes {
-		rec.Result, rec.User, rec.Yes = Confirmed, operator(), true
+		rec.Result, rec.User, rec.Yes = Confirmed, Operator(), true
 		return rec, nil
 	}
 	kind := "manual"
@@ -208,7 +208,7 @@ func ask(ctx context.Context, env *Env, prompt io.Writer, in *answers, q questio
 		fmt.Fprintln(prompt)
 		return rec, err
 	}
-	rec.User = operator()
+	rec.User = Operator()
 	if !confirmed(line) {
 		rec.Result = Refused
 		return rec, ErrRefused
@@ -252,8 +252,9 @@ func plan(ctx context.Context, env *Env, rest []Step) string {
 	return strings.TrimSuffix(out.String(), "\n")
 }
 
-// operator names who answered, for the audit log.
-func operator() string {
+// Operator names the OS user running the program, as the audit log
+// records who started a run and who answered a question.
+func Operator() string {
 	if u, err := user.Current(); err == nil && u.Username != "" {
 		return u.Username
 	}

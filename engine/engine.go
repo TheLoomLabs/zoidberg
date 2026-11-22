@@ -179,6 +179,10 @@ type Options struct {
 	// AllowChanged resumes a run even though the process fingerprint
 	// changed since it started. Without it, Resume fails with ErrChanged.
 	AllowChanged bool
+	// Reason says why this run, or this resume of one, was started, such as
+	// a change ticket. The start event and the audit log's start line for
+	// this invocation record it.
+	Reason string
 }
 
 // Runner executes steps in order.
@@ -235,6 +239,8 @@ type auditRecord struct {
 	Run string `json:"run,omitempty"`
 	// Resume is set on the start line of a resumed run.
 	Resume bool `json:"resume,omitzero"`
+	// Reason is on a start line: why this invocation was started.
+	Reason string `json:"reason,omitempty"`
 	// User is the OS user who answered a manual step or gate, or, on a
 	// start line, who started the run.
 	User string `json:"user,omitempty"`
@@ -398,11 +404,11 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 		}
 	}
 
-	emit(Event{Event: "start", RunID: st.RunID, Process: process, DryRun: env.DryRun, Resume: r.Resume, Params: r.Params, Target: r.Target})
+	emit(Event{Event: "start", RunID: st.RunID, Process: process, DryRun: env.DryRun, Resume: r.Resume, Params: r.Params, Target: r.Target, Reason: r.Reason})
 	if audit != nil {
 		// The start and end lines let a reader of the log tell who ran
 		// it and how each invocation ended.
-		if err := appendAudit(auditRecord{Run: "start", User: operator(), Resume: r.Resume}); err != nil {
+		if err := appendAudit(auditRecord{Run: "start", User: Operator(), Resume: r.Resume, Reason: r.Reason}); err != nil {
 			return err
 		}
 		defer func() {

@@ -16,7 +16,8 @@ const EventVersion = 1
 // Event is one thing that happened in a run. Env.Events receives them; the
 // cli writes them as JSON lines with --output json. Event says which kind:
 //
-//	start       the run began: RunID, Process, DryRun, Resume, Params, Target
+//	start       the run began: RunID, Process, DryRun, Resume, Params, Target,
+//	            Reason
 //	step-start  a step is about to be checked: Step
 //	ask         a manual step or gate needs the operator's answer: Step,
 //	            Kind, Text. It comes before the question, and also when the
@@ -42,8 +43,10 @@ type Event struct {
 	Resume  bool              `json:"resume,omitzero"`
 	Params  map[string]string `json:"params,omitempty"`
 	Target  string            `json:"target,omitempty"`
-	Step    string            `json:"step,omitempty"`
-	Result  Result            `json:"result,omitempty"`
+	// Reason is why the run was started, on a start event.
+	Reason string `json:"reason,omitempty"`
+	Step   string `json:"step,omitempty"`
+	Result Result `json:"result,omitempty"`
 	// Kind is "manual" or "gate", for an ask.
 	Kind string `json:"kind,omitempty"`
 	// Text is a manual step's instruction or a gate's summary.

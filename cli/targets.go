@@ -46,6 +46,13 @@ type target struct {
 	Confirm  bool              `json:"confirm"`
 	Settings map[string]string `json:"settings"`
 	Secrets  map[string]string `json:"secrets"`
+	// RequireReason makes every run against the target, but a dry run,
+	// need --reason.
+	RequireReason bool `json:"require_reason"`
+	// Webhook is a secret reference to a URL that gets a JSON message when
+	// a run against the target starts and when it ends. The URL is a secret:
+	// for most chat services, whoever has it can post.
+	Webhook string `json:"webhook"`
 }
 
 // targetName is what a target may be called. It names a state directory,
@@ -140,6 +147,10 @@ func (c *config) check(params map[string]bool) error {
 			return fmt.Errorf("target %s is null", name)
 		}
 		t.name = name
+		if t.Webhook != "" && !secret.IsRef(t.Webhook) {
+			// Don't show it: the URL is the secret.
+			return fmt.Errorf("target %s: webhook is not a reference such as env:NAME, keychain:item or op://vault/item/field; the URL is a secret, so put it there, not in this file", name)
+		}
 		for _, key := range slices.Sorted(maps.Keys(t.Settings)) {
 			if !params[key] {
 				return unknownKey(name, key, params)

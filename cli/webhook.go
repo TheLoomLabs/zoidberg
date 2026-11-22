@@ -1,0 +1,147 @@
+package cli
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"encoding/json/v2"
+
+	"github.com/TheLoomLabs/zoidberg/engine"
+	"github.com/TheLoomLabs/zoidberg/httpexec"
+	"github.com/TheLoomLabs/zoidberg/internal/redact"
+	"github.com/TheLoomLabs/zoidberg/secret"
+)
+
+// webhookTimeout bounds sending one webhook message, so a slow receiver
+// delays a run by at most this much at its start and at its end.
+var webhookTimeout = 5 * time.Second
+
+// runMessage is what a target's webhook gets when a run starts and when it
+// ends. It holds no secrets: values are the action's parameters, with a
+// target's secrets as their references, and the error of a failed run is
+// left out, since it can quote what a step printed.
+type runMessage struct {
+	V     int    `json:"v"`
+	Event string `json:"event"` // start or end
+	// Text says it in one line, for a person.
+	Text   string            `json:"text"`
+	Tool   string            `json:"tool"`
+	Action string            `json:"action"`
+	Target string            `json:"target"`
+	Values map[string]string `json:"values,omitempty"`
+	Reason string            `json:"reason,omitempty"`
+	User   string            `json:"user"`
+	Resume bool              `json:"resume,omitzero"`
+	// Result is on an end message, as the JSON output's end event says it:
+	// ok, failed, needs-person, locked, interrupted, ...
+	Result     string `json:"result,omitempty"`
+	FailedStep string `json:"failed_step,omitempty"`
+	Time       string `json:"time"`
+}
+
+// webhook posts a run's start and end to a target's webhook. Nothing it
+// does fails the run: a problem is a warning.
+type webhook struct {
+	ref  string
+	warn io.Writer
+	msg  runMessage
+	url  string // resolved at the start; empty when it couldn't be
+}
+
+func newWebhook(tool, action string, tgt *target, values Values, reason string, resume bool, warn io.Writer) *webhook {
+	if tgt == nil || tgt.Webhook == "" {
+		return nil
+	}
+	return &webhook{ref: tgt.Webhook, warn: warn, msg: runMessage{
+		V: 1, Tool: tool, Action: action, Target: tgt.name, Values: values,
+		Reason: reason, User: engine.Operator(), Resume: resume,
+	}}
+}
+
+// start sends the start message.
+func (w *webhook) start(ctx context.Context) {
+	if w == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, webhookTimeout)
+	defer cancel()
+	url, err := (&secret.Local{}).Resolve(ctx, w.ref)
+	if err != nil {
+		w.warnf("resolve %s: %v", w.ref, err)
+		return
+	}
+	w.url = url
+	verb := "started"
+	if w.msg.Resume {
+		verb = "resumed"
+	}
+	w.send(ctx, "start", verb+" by "+w.msg.User)
+}
+
+// end sends the end message, for a run that ended with err.
+func (w *webhook) end(ctx context.Context, err error) {
+	if w == nil || w.url == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), webhookTimeout)
+	defer cancel()
+	w.msg.Result = endResults[ExitCode(err)]
+	text := w.msg.Result
+	if stepErr, ok := errors.AsType[*engine.StepError](err); ok {
+		w.msg.FailedStep = stepErr.Step
+		text += " at " + stepErr.Step
+	}
+	w.send(ctx, "end", text)
+}
+
+func (w *webhook) send(ctx context.Context, event, what string) {
+	w.msg.Event, w.msg.Time = event, time.Now().UTC().Format(time.RFC3339)
+	w.msg.Text = w.msg.Tool + ": " + w.msg.Action + " on " + w.msg.Target
+	if len(w.msg.Values) > 0 {
+		w.msg.Text += " (" + Values(w.msg.Values).String() + ")"
+	}
+	w.msg.Text += ": " + what
+	if w.msg.Reason != "" {
+		w.msg.Text += ": " + w.msg.Reason
+	}
+	body, err := json.Marshal(w.msg, json.Deterministic(true))
+	if err != nil {
+		w.warnf("%v", err)
+		return
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, w.url, bytes.NewReader(body))
+	if err != nil {
+		w.warnf("POST: the webhook's URL is not valid")
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	// The context bounds it; NewClient keeps redirects to the same host.
+	resp, err := httpexec.NewClient().Do(req)
+	if err != nil {
+		w.warnf("%v", err)
+		return
+	}
+	defer resp.Body.Close()
+	io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+	if resp.StatusCode/100 != 2 {
+		w.warnf("POST %s: %s", w.url, resp.Status)
+	}
+}
+
+// warnf warns that a message wasn't delivered, with the URL redacted
+// wherever the error quotes it.
+func (w *webhook) warnf(format string, args ...any) {
+	msg := fmt.Sprintf(format, args...)
+	if w.url != "" {
+		msg = redact.Text(msg, redact.Forms([]string{w.url}))
+	}
+	fmt.Fprintf(w.warn, "warning: target %s's webhook didn't get the %s message: %s; the run goes on\n",
+		w.msg.Target, cmp.Or(w.msg.Event, "start"), strings.TrimSpace(msg))
+}

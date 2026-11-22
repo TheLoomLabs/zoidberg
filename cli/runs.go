@@ -38,6 +38,7 @@ type auditLine struct {
 	Target string            `json:"target,omitempty"`
 	Run    string            `json:"run,omitempty"`
 	Resume bool              `json:"resume,omitzero"`
+	Reason string            `json:"reason,omitempty"`
 	User   string            `json:"user,omitempty"`
 	Yes    bool              `json:"yes,omitzero"`
 	// Attempt numbers the attempts of a step that can be tried more than
@@ -52,16 +53,19 @@ type auditLine struct {
 // runInfo is one run, from its lines in the audit log: a first run and
 // the resumes that continued it, which keep its ID.
 type runInfo struct {
-	ID         string            `json:"run_id"`
-	Action     string            `json:"action"`
-	Target     string            `json:"target,omitempty"`
-	Params     map[string]string `json:"params,omitempty"`
-	Started    time.Time         `json:"started"`
-	Ended      time.Time         `json:"ended"`
-	User       string            `json:"user,omitempty"`
-	Result     string            `json:"result,omitempty"`
-	FailedStep string            `json:"failed_step,omitempty"`
-	Error      string            `json:"error,omitempty"`
+	ID      string            `json:"run_id"`
+	Action  string            `json:"action"`
+	Target  string            `json:"target,omitempty"`
+	Params  map[string]string `json:"params,omitempty"`
+	Started time.Time         `json:"started"`
+	Ended   time.Time         `json:"ended"`
+	User    string            `json:"user,omitempty"`
+	// Reason is why the run was started, as its first --reason said; each
+	// resume's is on its start line.
+	Reason     string `json:"reason,omitempty"`
+	Result     string `json:"result,omitempty"`
+	FailedStep string `json:"failed_step,omitempty"`
+	Error      string `json:"error,omitempty"`
 	// Resumable is set when the run is the one its state file holds and it
 	// didn't finish, so --resume continues it.
 	Resumable bool        `json:"resumable,omitzero"`
@@ -392,7 +396,7 @@ func (r *runInfo) finish() {
 		switch {
 		case l.Run == "start":
 			if !r.hasStart {
-				r.User = l.User
+				r.User, r.Reason = l.User, l.Reason
 			}
 			r.hasStart, ended = true, false
 		case l.Run == "end":
@@ -453,13 +457,13 @@ func runsCmd(g *globals) *cobra.Command {
 				return nil
 			}
 			w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-			fmt.Fprintln(w, "STARTED\tACTION\tTARGET\tRESULT\tUSER\tRUN\tVALUES")
+			fmt.Fprintln(w, "STARTED\tACTION\tTARGET\tRESULT\tUSER\tRUN\tVALUES\tREASON")
 			for _, r := range shown {
 				// Everything here comes from the audit log, whose values
 				// and errors can hold escape sequences.
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", r.Started.Local().Format(time.DateTime), printable.Line(r.Action),
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", r.Started.Local().Format(time.DateTime), printable.Line(r.Action),
 					printable.Line(dash(r.Target)), printable.Line(r.resultText()), printable.Line(dash(r.User)),
-					printable.Line(r.ID[:min(8, len(r.ID))]), printable.Line(Values(r.Params).String()))
+					printable.Line(r.ID[:min(8, len(r.ID))]), printable.Line(Values(r.Params).String()), printable.Line(r.Reason))
 			}
 			return w.Flush()
 		},
@@ -516,16 +520,25 @@ func runShowCmd(g *globals) *cobra.Command {
 				started += " by " + r.User
 			}
 			fmt.Fprintf(w, "started\t%s\n", printable.Line(started))
+			if r.Reason != "" {
+				fmt.Fprintf(w, "reason\t%s\n", printable.Line(r.Reason))
+			}
 			fmt.Fprintf(w, "result\t%s\n", printable.Line(r.resultText()))
 			w.Flush()
 			fmt.Fprintln(out, "steps:")
 			for _, l := range r.Lines {
 				at := l.Time.Local().Format(time.TimeOnly)
 				switch {
-				case l.Run == "start" && l.Resume:
-					fmt.Fprintf(out, "  %s  %-11s by %s\n", at, "resumed", printable.Line(dash(l.User)))
 				case l.Run == "start":
-					fmt.Fprintf(out, "  %s  %-11s by %s\n", at, "started", printable.Line(dash(l.User)))
+					verb := "started"
+					if l.Resume {
+						verb = "resumed"
+					}
+					line := fmt.Sprintf("  %s  %-11s by %s", at, verb, dash(l.User))
+					if l.Reason != "" {
+						line += ": " + l.Reason
+					}
+					fmt.Fprintln(out, printable.Line(line))
 				case l.Run == "end":
 					fmt.Fprintf(out, "  %s  %-11s %s\n", at, "ended", printable.Line(l.Result))
 				default:

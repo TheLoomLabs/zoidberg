@@ -15,6 +15,7 @@ Every action checks each step before changing anything, and takes these flags:
 | `--output json` | Write the run to stdout as JSON events, one per line. |
 | `--target NAME` | Run against a target from `$XDG_CONFIG_HOME/greet/targets.json`: its settings and secret references give the parameters of the same name their values. Runs against different targets keep separate state. |
 | `--config FILE` | The targets file to use instead. |
+| `--reason TEXT` | Why you run it, such as a change ticket. The audit log, `runs` and the target's webhook record it; a target with `require_reason` needs it. |
 | `--state-dir DIR` | Where run state and audit logs go (default `$XDG_STATE_HOME/greet`, or `~/.local/state/greet` when that is unset). |
 
 | Exit code | Meaning |

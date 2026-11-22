@@ -61,8 +61,8 @@ func TestManualAndGateConfirmed(t *testing.T) {
 	}
 	recs := wantResults(t, r, Confirmed, Confirmed, Applied)
 	for _, rec := range recs[:2] {
-		if rec.User != operator() || rec.User == "" || rec.Yes {
-			t.Errorf("%s: user %q, yes %v; want user %q, no yes", rec.Step, rec.User, rec.Yes, operator())
+		if rec.User != Operator() || rec.User == "" || rec.Yes {
+			t.Errorf("%s: user %q, yes %v; want user %q, no yes", rec.Step, rec.User, rec.Yes, Operator())
 		}
 	}
 	if recs[2].User != "" {
@@ -83,7 +83,7 @@ func TestRefuseThenResume(t *testing.T) {
 		t.Error("the run went on after a refusal")
 	}
 	recs := wantResults(t, r, Applied, Refused)
-	if recs[1].User != operator() || recs[1].Error == "" {
+	if recs[1].User != Operator() || recs[1].Error == "" {
 		t.Errorf("refusal record: %+v", recs[1])
 	}
 	if strings.Contains(recs[1].Error, "not yet") {
@@ -130,7 +130,7 @@ func TestYesPassesGatesNotManualSteps(t *testing.T) {
 		t.Fatalf("err = %v, want by-hand to fail for lack of input", err)
 	}
 	recs := wantResults(t, r, Confirmed, Failed)
-	if !recs[0].Yes || recs[0].User != operator() {
+	if !recs[0].Yes || recs[0].User != Operator() {
 		t.Errorf("gate record: %+v, want yes and the user", recs[0])
 	}
 	if strings.Contains(out.String(), "asking") {

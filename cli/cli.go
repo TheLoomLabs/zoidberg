@@ -20,6 +20,8 @@
 //	--non-interactive  never ask; a step that needs an answer fails
 //	--output json      write the run as JSON events on stdout
 //	--exit-code        with --dry-run: exit 5 when a step would change something
+//	--reason TEXT      why the run is made, such as a change ticket: one line,
+//	                   recorded in the audit log, runs and the start event
 //
 // Manual steps and gates ([engine.Manual], [engine.Gate]) read the
 // operator's answer from stdin. When stdin is not a terminal, or with
@@ -101,7 +103,14 @@
 // A run against a target keeps its state, lock and audit log in its own
 // directory, records the target in every audit line and the start event,
 // and, for a target with "confirm", asks first, as a gate does, showing
-// the target's values and the plan.
+// the target's values and the plan. A target with "require_reason": true
+// refuses a run without --reason, but a dry run, with exit code 2 before
+// any check. A target's "webhook", a secret reference to a URL, gets a JSON
+// message when each run against it starts and when it ends (a dry run sends
+// none): the tool, action, target, values, reason, user, and at the end the
+// result and the step that failed, never a secret or the run's error. A
+// message that can't be sent within 5 seconds is a warning, never a failed
+// run.
 //
 // Every system also gets a built-in `config show` that prints its Config
 // and the targets.
@@ -137,6 +146,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/TheLoomLabs/zoidberg/engine"
+	"github.com/TheLoomLabs/zoidberg/internal/printable"
 )
 
 // System groups the resources of one system, such as a database cluster.
@@ -319,7 +329,7 @@ type globals struct {
 
 func actionCmd(g *globals, path []string, act Action) *cobra.Command {
 	var dryRun, resume, yes, allowChanged, nonInteractive, exitCode bool
-	var output string
+	var output, reason string
 	flagValues := make(map[string]*paramValue, len(act.Params))
 	cmd := &cobra.Command{
 		Use:     act.Name,
@@ -353,6 +363,10 @@ func actionCmd(g *globals, path []string, act Action) *cobra.Command {
 			if exitCode && !dryRun {
 				return withCode(ExitUsage, errors.New("--exit-code only applies with --dry-run"))
 			}
+			reason = strings.TrimSpace(reason)
+			if printable.Line(reason) != reason || len(reason) > maxReason {
+				return withCode(ExitUsage, fmt.Errorf("--reason must be one line of text, at most %d bytes", maxReason))
+			}
 			cfg, err := loadConfig(g)
 			if err != nil {
 				return withCode(ExitUsage, err)
@@ -360,6 +374,9 @@ func actionCmd(g *globals, path []string, act Action) *cobra.Command {
 			tgt, err := cfg.selectTarget(*g.target)
 			if err != nil {
 				return withCode(ExitUsage, err)
+			}
+			if tgt != nil && tgt.RequireReason && reason == "" && !dryRun {
+				return withCode(ExitUsage, fmt.Errorf("target %s needs --reason, saying why this run is made, such as --reason \"CHG-1234 rotate the keys\"", tgt.name))
 			}
 			values := make(Values, len(act.Params))
 			run := Values{} // the values that decide which run this is
@@ -452,7 +469,15 @@ func actionCmd(g *globals, path []string, act Action) *cobra.Command {
 				Target:       targetName,
 				Version:      act.Version,
 				AllowChanged: allowChanged,
+				Reason:       reason,
 			}}
+			if !dryRun {
+				// After the checks above, which stop a run before it
+				// starts: the webhook hears of every run that does.
+				wh := newWebhook(g.tool, strings.Join(path, " "), tgt, values, reason, resume, env.Prompt)
+				wh.start(cmd.Context())
+				defer func() { wh.end(cmd.Context(), err) }()
+			}
 			ctx, stop := cancelOnSignal(cmd.Context())
 			defer stop()
 			err = r.Run(ctx, env)
@@ -485,6 +510,7 @@ func actionCmd(g *globals, path []string, act Action) *cobra.Command {
 	f.BoolVar(&nonInteractive, "non-interactive", false, "never ask: a manual step or gate that needs an answer fails (exit code 3); the default when stdin is not a terminal")
 	f.StringVar(&output, "output", "text", "text, or json for one JSON event per line on stdout")
 	f.BoolVar(&exitCode, "exit-code", false, "with --dry-run: exit with code 5 when a step would change something, 0 when none would")
+	f.StringVar(&reason, "reason", "", `why you run it, such as "CHG-1234 rotate the keys"; the audit log, runs and the target's webhook record it`)
 	for _, p := range act.Params {
 		usage := p.Usage
 		if len(p.Choices) > 0 {
@@ -546,7 +572,10 @@ func examples(command string, exs []Example, indent string) string {
 
 // sharedFlags are the flags every action takes, which a parameter can't be
 // named.
-var sharedFlags = []string{"dry-run", "explain", "resume", "yes", "allow-changed", "non-interactive", "output", "exit-code", "state-dir", "config", "target", "help"}
+var sharedFlags = []string{"dry-run", "explain", "resume", "yes", "allow-changed", "non-interactive", "output", "exit-code", "reason", "state-dir", "config", "target", "help"}
+
+// maxReason bounds --reason: a line, such as a ticket and a few words.
+const maxReason = 500
 
 // String formats the values as sorted name=value pairs, quoting values that
 // are empty or contain spaces, quotes or '='.
@@ -604,6 +633,12 @@ func configCmd(g *globals, sys System) *cobra.Command {
 				}
 				if t.Confirm {
 					notes = append(notes, "asks before each run")
+				}
+				if t.RequireReason {
+					notes = append(notes, "needs --reason")
+				}
+				if t.Webhook != "" {
+					notes = append(notes, "webhook from "+t.Webhook)
 				}
 				label := name
 				if len(notes) > 0 {
