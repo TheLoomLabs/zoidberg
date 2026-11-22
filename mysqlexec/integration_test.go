@@ -424,3 +424,50 @@ func TestReadOnlyConnectionStaysReadOnly(t *testing.T) {
 		}
 	}
 }
+
+// A session character set in which a multibyte character can hide a
+// backslash is refused before any statement, however it was set: in gbk,
+// the value below would end its quotes and match every row.
+func TestUnsafeCharsetRefused(t *testing.T) {
+	port, _ := startMySQL(t)
+	dsn := mytest.DSN(port, mytest.Admin, mytest.Admin)
+	const breakout = "\xbf' OR 1=1 -- "
+	for _, d := range []string{
+		withParam(dsn, "character_set_client", "gbk"),
+		withParam(dsn, "character_set_connection", "big5"),
+		withParam(dsn, "collation_connection", "sjis_japanese_ci"),
+		withParam(dsn, "@@session.character_set_client", "cp932"),
+		withParam(withParam(dsn, "character_set_client", "gb18030"), "character_set_connection", "gb18030"),
+	} {
+		db := openDSN(t, d)
+		found, err := db.Exists(t.Context(), "SELECT 1 FROM DUAL WHERE ? = 'x'", breakout)
+		if err == nil || !strings.Contains(err.Error(), "use utf8mb4") {
+			t.Errorf("%s: Exists = %v, %v; want the charset refused", d, found, err)
+		}
+		if err := db.Exec(t.Context(), "DO ?", breakout); err == nil {
+			t.Errorf("%s: Exec ran", d)
+		}
+	}
+
+	// Set by an earlier statement on the same connection.
+	db := openDSN(t, dsn)
+	db.DB.SetMaxOpenConns(1)
+	if err := db.Exec(t.Context(), "SET NAMES gbk"); err != nil {
+		t.Fatal(err)
+	}
+	if found, err := db.Exists(t.Context(), "SELECT 1 FROM DUAL WHERE ? = 'x'", breakout); err == nil || found {
+		t.Errorf("after SET NAMES gbk: Exists = %v, %v; want the charset refused", found, err)
+	}
+	// The refused connection is dropped; the next one is utf8mb4 again.
+	if found, err := db.Exists(t.Context(), "SELECT 1 FROM DUAL WHERE ? = 'x'", breakout); err != nil || found {
+		t.Errorf("on a new connection: Exists = %v, %v; want false, nil", found, err)
+	}
+
+	// Character sets that can't hide a backslash are fine.
+	for _, cs := range []string{"latin1", "gb2312", "utf8mb4"} {
+		db := openDSN(t, withParam(dsn, "character_set_client", cs))
+		if found, err := db.Exists(t.Context(), "SELECT 1 FROM DUAL WHERE ? = 'x'", breakout); err != nil || found {
+			t.Errorf("%s: Exists = %v, %v; want false, nil", cs, found, err)
+		}
+	}
+}

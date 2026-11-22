@@ -69,9 +69,12 @@ type DB struct {
 // DSN may hold a password, so it never appears in errors.
 //
 // Open turns the driver's interpolateParams on and multiStatements off,
-// whatever the DSN says. With interpolation the driver refuses character sets
-// in which a multibyte character can hide a quote (big5, cp932, gb2312, gbk,
-// sjis); use utf8mb4.
+// whatever the DSN says. Character sets in which a multibyte character can
+// hide a backslash, and so let a value out of its quotes (big5, cp932,
+// gb18030, gbk, sjis), are refused: here when the DSN's charset or collation
+// names one, and before every statement when the session uses one, however
+// it was set (a DSN parameter such as character_set_client, or SET NAMES in
+// an earlier statement). Use utf8mb4.
 func Open(dsn string) (*DB, error) {
 	cfg, err := config(dsn)
 	if err != nil {
@@ -175,8 +178,15 @@ func (d *DB) run(ctx context.Context, f func(*sql.Conn) error) error {
 	}
 	defer conn.Close()
 	var id uint64
-	if err := conn.QueryRowContext(ctx, "SELECT CONNECTION_ID()").Scan(&id); err != nil {
+	var client, connection string
+	if err := conn.QueryRowContext(ctx, "SELECT CONNECTION_ID(), @@SESSION.character_set_client, @@SESSION.character_set_connection").Scan(&id, &client, &connection); err != nil {
 		return err
+	}
+	for _, cs := range []string{client, connection} {
+		if unsafeCharsets[strings.ToLower(cs)] {
+			conn.Raw(func(any) error { return driver.ErrBadConn })
+			return fmt.Errorf("mysqlexec: the connection's character set is %s, in which quoting values isn't safe; use utf8mb4", cs)
+		}
 	}
 	var killErr error
 	killed := make(chan struct{})
@@ -214,6 +224,10 @@ func (d *DB) kill(ctx context.Context, id uint64) error {
 	}
 	return err
 }
+
+// unsafeCharsets are the character sets in which the second byte of a
+// multibyte character can be a backslash, as the driver lists them.
+var unsafeCharsets = map[string]bool{"big5": true, "cp932": true, "gb18030": true, "gbk": true, "sjis": true}
 
 // errUnknownThread is ER_NO_SUCH_THREAD, the answer to KILL for a
 // connection that is gone.

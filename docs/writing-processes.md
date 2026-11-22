@@ -1078,8 +1078,9 @@ func databaseStep(db sqlexec.Executor, name string) *sqlexec.Step {
 - When a step's timeout or Ctrl-C ends a statement, it is stopped on the server with
   `KILL QUERY`, so a statement waiting for a lock doesn't run once it gets it.
 - `Open` turns the driver's `interpolateParams` on and `multiStatements` off, whatever the DSN
-  says, and refuses character sets such as `gbk` and `sjis`, in which quoting values isn't
-  safe; use `utf8mb4`.
+  says. Character sets in which quoting values isn't safe (`big5`, `cp932`, `gb18030`, `gbk`,
+  `sjis`) are refused, however the session gets one: the DSN's `charset`, a parameter such as
+  `character_set_client`, or `SET NAMES` in an earlier statement. Use `utf8mb4`.
 - The tests run against MySQL 8.4, from the official tarball, which they download once.
   MariaDB has the same statements but isn't tested.
 
