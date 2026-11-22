@@ -1113,9 +1113,11 @@ func loginStep(db sqlexec.Executor, name, password string) (*sqlexec.Step, error
   schema, users and logins, and SQL Server refuses statements that can't run in a transaction,
   such as `CREATE DATABASE`, `BACKUP` and `RECONFIGURE`. It doesn't undo what isn't
   transactional: sequence and identity values a check uses up, or procedures with effects
-  outside the database, such as `xp_cmdshell` and `sp_send_dbmail`. A check can also end the
-  transaction itself with `COMMIT`, since SQL Server runs a batch of statements; `Exists` then
-  fails, but what the check did after the `COMMIT` is kept.
+  outside the database, such as `xp_cmdshell` and `sp_send_dbmail`.
+- So on SQL Server a check that commits can write: SQL Server runs a batch of statements, so a
+  check can `COMMIT` the transaction itself, and what it changed is then kept. zoidberg can't
+  prevent that; it detects it, and the step fails with an error saying the check's changes may
+  be kept, even when the check failed for another reason too.
 - For a guarantee, run checks with a login that can only read, such as a member of
   `db_datareader`: open a second `DB` with it, and give the steps an executor that sends checks
   to that one, as `splitExecutor` does:

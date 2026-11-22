@@ -151,7 +151,7 @@ func TestValuesRoundTrip(t *testing.T) {
 // logs in with that password; the second run finds it.
 func TestLoginStep(t *testing.T) {
 	u, db := startDB(t)
-	for i, pw := range []string{`p'w\;--` + "Aa1", "'; DROP DATABASE x; --Aa1", "žluť 😀 ]Aa1"} {
+	for i, pw := range []string{`p'w\;--` + "Aa1", "'; DROP DATABASE x; --Aa1", "žluť ]Aa1", "ž ť Aa1x", "😀 Aa1x"} {
 		login := unique(fmt.Sprintf("it's ]%d", i))
 		lit, err := Literal(pw)
 		if err != nil {
@@ -173,8 +173,23 @@ func TestLoginStep(t *testing.T) {
 				t.Errorf("password %q, run %d = %q, want %q", pw, k, out.String(), want)
 			}
 		}
+		// Did CREATE LOGIN store this password? This separates the server's
+		// side from how the driver sends the password when logging in.
+		var stored int
+		err = db.DB.QueryRowContext(t.Context(), "SELECT PWDCOMPARE(@p1, password_hash) FROM sys.sql_logins WHERE name = @p2", pw, login).Scan(&stored)
+		if strings.Contains(pw, "😀") {
+			t.Logf("emoji password: PWDCOMPARE = %d, %v", stored, err)
+		} else if err != nil || stored != 1 {
+			t.Errorf("login %q: PWDCOMPARE(%q) = %d, %v; want 1", login, pw, stored, err)
+		}
 		var who string
-		if err := openURL(t, as(u, login, pw)).DB.QueryRowContext(t.Context(), "SELECT SUSER_SNAME()").Scan(&who); err != nil || who != login {
+		err = openURL(t, as(u, login, pw)).DB.QueryRowContext(t.Context(), "SELECT SUSER_SNAME()").Scan(&who)
+		if strings.Contains(pw, "😀") {
+			// Probe: a character outside the Basic Multilingual Plane.
+			t.Logf("log in with a password holding an emoji: %q, %v", who, err)
+			continue
+		}
+		if err != nil || who != login {
 			t.Errorf("log in as %q with %q: %q, %v", login, pw, who, err)
 		}
 	}

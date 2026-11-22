@@ -24,11 +24,13 @@
 // what it changes in data, schema or logins is undone, and SQL Server
 // refuses statements that can't run in a transaction (CREATE DATABASE,
 // ALTER DATABASE, BACKUP, RECONFIGURE). That doesn't undo what isn't
-// transactional: sequence and identity values a check uses up, procedures
-// with effects outside the database (xp_cmdshell, sp_send_dbmail), or a
-// check that commits the transaction itself, which DB reports as an error
-// after the fact. For a guarantee, open the DB that runs checks with a login
-// that can only read.
+// transactional: sequence and identity values a check uses up, or
+// procedures with effects outside the database (xp_cmdshell,
+// sp_send_dbmail). And SQL Server runs a batch of statements, so a check can
+// COMMIT the transaction itself: what it changed is then kept. DB can't
+// prevent that; it detects it, and the check fails with an error saying so,
+// even when the check failed for another reason too. For a guarantee, open
+// the DB that runs checks with a login that can only read.
 //
 // SQL Server can quote a value in an error, bound or not (The duplicate key
 // value is (...), Conversion failed when converting the nvarchar value
@@ -48,6 +50,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	mssql "github.com/microsoft/go-mssqldb"
 )
@@ -86,24 +89,35 @@ func (d *DB) Exists(ctx context.Context, query string, args ...any) (bool, error
 	// Closing the connection also rolls back anything still open on it, and
 	// drops whatever the check set on its session.
 	defer conn.Raw(func(any) error { return driver.ErrBadConn })
-	tx, err := conn.BeginTx(ctx, nil)
-	if err != nil {
+	// The transaction is begun and rolled back in SQL, not with BeginTx: the
+	// driver tracks a transaction it began, and a check that ends it makes
+	// the driver refuse the count below.
+	if _, err := conn.ExecContext(ctx, "BEGIN TRANSACTION"); err != nil {
 		return false, err
 	}
-	defer tx.Rollback() // never commit what a check did
-	found, err := exists(ctx, tx, query, args)
+	found, err := exists(ctx, conn, query, args)
 	err = hideValues(err, query, args)
 	// The transaction must still be open. A check that committed it has run
 	// outside it since, and what it did then is kept; SQL Server also ends a
 	// transaction itself on some errors (a deadlock). Say so even when the
 	// check failed later on.
 	var open int
-	if cerr := tx.QueryRowContext(ctx, "SELECT @@TRANCOUNT").Scan(&open); cerr != nil {
-		if err == nil {
-			return false, cerr
+	if cerr := conn.QueryRowContext(ctx, "SELECT @@TRANCOUNT").Scan(&open); cerr != nil {
+		// Unknown whether the transaction is open: say what may be kept,
+		// unless the check's context ended, which closes the connection
+		// and rolls back an open transaction.
+		if ctx.Err() == nil {
+			err = errors.Join(err, fmt.Errorf("%w (its transaction count couldn't be read: %w)", errEnded, cerr))
 		}
 	} else if open != 1 {
 		err = errors.Join(err, errEnded)
+	}
+	// Never commit what a check did. Closing the connection would roll back
+	// too; this doesn't wait for that.
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), rollbackWait)
+	defer cancel()
+	if _, rerr := conn.ExecContext(rctx, "IF @@TRANCOUNT > 0 ROLLBACK"); rerr != nil && err == nil {
+		err = rerr
 	}
 	if err != nil {
 		return false, err
@@ -111,10 +125,14 @@ func (d *DB) Exists(ctx context.Context, query string, args ...any) (bool, error
 	return found, nil
 }
 
-var errEnded = errors.New("mssqlexec: the check's transaction ended before it finished (a COMMIT or ROLLBACK in the check, or an error that ends transactions, such as a deadlock); what it did after a COMMIT is kept")
+// rollbackWait is how long a check waits for its rollback after its context
+// ended; closing the connection rolls back too.
+const rollbackWait = 5 * time.Second
 
-func exists(ctx context.Context, tx *sql.Tx, query string, args []any) (bool, error) {
-	rows, err := tx.QueryContext(ctx, query, args...)
+var errEnded = errors.New("mssqlexec: the check's transaction ended before the check finished (a COMMIT or ROLLBACK in it, or an error that ends transactions), so what the check changed may be kept")
+
+func exists(ctx context.Context, conn *sql.Conn, query string, args []any) (bool, error) {
+	rows, err := conn.QueryContext(ctx, query, args...)
 	if err != nil {
 		return false, err
 	}
