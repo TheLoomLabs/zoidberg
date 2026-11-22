@@ -86,6 +86,11 @@ func (w *webhook) start(ctx context.Context) {
 		verb = "resumed"
 	}
 	w.send(ctx, "start", verb+" by "+w.msg.User)
+	if context.Cause(ctx) != nil && !errors.Is(context.Cause(ctx), context.DeadlineExceeded) {
+		// A signal stopped it: the receiver may be hung, and the person
+		// asked to stop now, so don't wait for it again at the end.
+		w.url = ""
+	}
 }
 
 // end sends the end message, for a run that ended with err, if start

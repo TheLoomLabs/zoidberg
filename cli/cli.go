@@ -474,14 +474,16 @@ func actionCmd(g *globals, path []string, act Action) *cobra.Command {
 				AllowChanged: allowChanged,
 				Reason:       reason,
 			}}
-			if wh := newWebhook(g.tool, strings.Join(path, " "), tgt, values, reason, resume, env.Prompt); wh != nil && !dryRun {
-				// Only a run that starts, holding its lock, is told of: a
-				// run that finds another one running sends nothing.
-				r.Started = func() { wh.start(cmd.Context()) }
-				defer func() { wh.end(cmd.Context(), err) }()
-			}
 			ctx, stop := cancelOnSignal(cmd.Context())
 			defer stop()
+			if wh := newWebhook(g.tool, strings.Join(path, " "), tgt, values, reason, resume, env.Prompt); wh != nil && !dryRun {
+				// Only a run that starts, holding its lock, is told of: a
+				// run that finds another one running sends nothing. A
+				// signal stops the start message at once, as it stops the
+				// run.
+				r.Started = func() { wh.start(ctx) }
+				defer func() { wh.end(cmd.Context(), err) }()
+			}
 			err = r.Run(ctx, env)
 			if err == nil && exitCode && env.WouldChange > 0 {
 				// Not an error: the plan above says what would change.

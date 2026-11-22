@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"strings"
@@ -196,5 +198,62 @@ func TestIgnoredSignalStaysIgnored(t *testing.T) {
 				t.Fatalf("%v did not stop the tool", tc.then)
 			}
 		})
+	}
+}
+
+// TestSignalDuringWebhook re-runs this test binary as a tool whose target's
+// webhook hangs. One SIGINT while the start message is being sent stops the
+// tool at once, with exit code 130, without waiting for the webhook again.
+func TestSignalDuringWebhook(t *testing.T) {
+	if os.Getenv("ZOIDBERG_SIGNAL_CHILD") == "webhook" {
+		root := New("tool", System{Name: "s", Resources: []Resource{{Name: "r", Actions: []Action{
+			{Name: "a", Steps: []engine.Step{&fakeStep{name: "x"}}},
+		}}}})
+		root.SetArgs([]string{"--state-dir", os.Getenv("ZOIDBERG_STATE_DIR"), "--config", os.Getenv("ZOIDBERG_CONFIG"),
+			"--target", "prod", "s", "r", "a", "--reason", "r"})
+		os.Exit(ExitCode(root.Execute()))
+	}
+
+	arrived, stop := make(chan struct{}, 2), make(chan struct{})
+	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		arrived <- struct{}{}
+		select { // hang until the client gives up, or the test ends
+		case <-r.Context().Done():
+		case <-stop:
+		}
+	}))
+	defer hook.Close()
+	defer close(stop)
+	cfg := writeConfig(t, `{"targets": {"prod": {"webhook": "env:TEST_RUN_WEBHOOK"}}}`)
+	cmd := exec.Command(os.Args[0], "-test.run=^TestSignalDuringWebhook$")
+	cmd.Env = append(os.Environ(), "ZOIDBERG_SIGNAL_CHILD=webhook", "ZOIDBERG_STATE_DIR="+t.TempDir(),
+		"ZOIDBERG_CONFIG="+cfg, "TEST_RUN_WEBHOOK="+hook.URL)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cmd.Process.Kill() })
+	select {
+	case <-arrived:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the start message never arrived")
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	start := time.Now()
+	cmd.Process.Signal(syscall.SIGINT)
+	select {
+	case err := <-done:
+		ee, ok := errors.AsType[*exec.ExitError](err)
+		if !ok || ee.ExitCode() != 130 {
+			t.Errorf("tool ended with %v, want exit code 130", err)
+		}
+		if elapsed := time.Since(start); elapsed > 2*time.Second {
+			t.Errorf("the tool took %v to stop", elapsed)
+		}
+	case <-time.After(4 * time.Second):
+		t.Fatal("one signal did not stop the tool while the webhook hung")
+	}
+	if len(arrived) != 0 {
+		t.Error("the end message was sent to the hung webhook too")
 	}
 }
