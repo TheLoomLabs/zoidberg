@@ -17,6 +17,20 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # The SQL Server the mssqlexec integration tests use. The password is for
+    # this throwaway container only.
+    services:
+      mssql:
+        image: mcr.microsoft.com/mssql/server:2022-CU28-ubuntu-22.04@sha256:e10cd49443c94dbdcb7a050987db22ff4d8c87052ac53768abe1ed848d3fcef6
+        env:
+          ACCEPT_EULA: "Y"
+          MSSQL_PID: Developer
+          MSSQL_SA_PASSWORD: Ci-only-Passw0rd
+        ports:
+          - 1433:1433
+        options: >-
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P Ci-only-Passw0rd -Q 'SELECT 1'"
+          --health-interval 5s --health-timeout 5s --health-retries 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -65,17 +79,20 @@ jobs:
           install-only: true
       # Without -race: it makes the PostgreSQL tests about five times slower.
       # The PostgreSQL and MySQL tests skip when the binaries can't be
-      # downloaded; here that's a failure.
+      # downloaded, and the SQL Server tests without a server; here those are
+      # failures.
       # ZOIDBERG_TEST_GORELEASER makes the GoReleaser test fail, not skip,
       # without goreleaser.
       - name: integration tests
         shell: bash
         env:
           ZOIDBERG_TEST_GORELEASER: "1"
+          ZOIDBERG_TEST_MSSQL_DSN: sqlserver://sa:Ci-only-Passw0rd@127.0.0.1:1433?TrustServerCertificate=true
         run: |
           go test -count=1 -tags integration -v ./... > test.log 2>&1 || { grep -E '^(--- FAIL|FAIL|panic)' -A20 test.log; tail -50 test.log; exit 1; }
           grep -E '^ok|^\?' test.log
           if grep -q 'could not be downloaded' test.log; then grep 'could not be downloaded' test.log; exit 1; fi
+          if grep -q 'no SQL Server to test against' test.log; then echo "the SQL Server tests were skipped"; exit 1; fi
 
   # A broken release config fails here, on a normal push, rather than on a
   # tag. Same action and GoReleaser version as the release workflow.
