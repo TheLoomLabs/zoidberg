@@ -287,9 +287,9 @@ skipped     make-current
 Every run appends each step's outcome to an audit log, `audit.jsonl`, next to the run's state
 file. Both live under `$XDG_STATE_HOME/guide/site/release/deploy/` (or
 `~/.local/state/guide/...`; the root flag `--state-dir` moves them), in a subdirectory for each
-set of parameter values. Each run writes a `start` line, with who started it, a line for each
-step, and an `end` line with how it ended (`ok` or `failed`); a run that was killed has no end
-line. This is the line for the failed run's first step:
+set of parameter values. Each run writes a `start` line, with who started it (and `--reason`,
+when given), a line for each step, and an `end` line with how it ended (`ok` or `failed`); a
+run that was killed has no end line. This is the line for the failed run's first step:
 
 ```json
 {"time":"2026-11-16T20:43:53.41582+01:00","run_id":"800ac577-1038-4191-adf9-2f241b0f3e46","step":"releases-dir","result":"applied","params":{"notice":"5","version":"1.4.0"},"process":"c257c95194b011f0"}
@@ -857,6 +857,68 @@ exit status 2
 The checks on settings also refuse one that looks like it holds a password, such as a URL
 with `user:password@` or a connection string with `password=`. That check is a guard, not a
 proof: the rule is that a secret goes in `secrets`, as a reference.
+
+### Reasons and webhooks
+
+Every action takes `--reason`: why you run it, such as a change ticket, in one line. The
+audit log records it on the start line of each run and each resume, and so do the JSON start
+event, `runs`, `runs show` and the target's webhook. Two keys in a target build on it:
+
+```json
+{
+  "targets": {
+    "prod": {"require_reason": true, "webhook": "env:GUIDE_RUN_WEBHOOK", "settings": {"notice": "30"}}
+  }
+}
+```
+
+- **`"require_reason": true`** refuses a run against the target without `--reason`, with exit
+  code 2, before anything is checked. A dry run doesn't need one, since it changes nothing; a
+  `--resume` does, and records its own.
+- **`"webhook"`** is a [reference](#secrets) to a URL that gets a JSON message when a run
+  against the target starts and when it ends. The URL is a secret, since whoever has a chat
+  service's webhook URL can post to it, so it must be a reference.
+
+With that target:
+
+```console
+$ go run ./examples/guide --target prod site release deploy --version 1.4.0
+Error: target prod needs --reason, saying why this run is made, such as --reason "CHG-1234 rotate the keys"
+exit status 2
+$ go run ./examples/guide --target prod site release deploy --version 1.4.0 --yes --reason "CHG-1234 release 1.4.0"
+with notice=30 version=1.4.0
+on target prod
+applied     releases-dir
+applied     build
+uploaded 1.4.0
+applied     upload
+confirmed   go-live
+failed      announce
+Error: step "announce": ask: a manual step needs a person to confirm it, but this run can't ask (input is not a terminal, or --non-interactive)
+exit status 3
+```
+
+The webhook got these two messages (your login appears where these show `you`):
+
+```json
+{"v":1,"event":"start","text":"guide: site release deploy on prod (notice=30 version=1.4.0): started by you: CHG-1234 release 1.4.0","tool":"guide","action":"site release deploy","target":"prod","values":{"notice":"30","version":"1.4.0"},"reason":"CHG-1234 release 1.4.0","user":"you","time":"2026-11-22T18:39:51Z"}
+{"v":1,"event":"end","text":"guide: site release deploy on prod (notice=30 version=1.4.0): needs-person at announce: CHG-1234 release 1.4.0","tool":"guide","action":"site release deploy","target":"prod","values":{"notice":"30","version":"1.4.0"},"reason":"CHG-1234 release 1.4.0","user":"you","result":"needs-person","failed_step":"announce","time":"2026-11-22T18:39:51Z"}
+```
+
+- **The fields:** `v` (1), `event` (`start` or `end`), `text` (all of it in one line, for a
+  person), `tool`, `action`, `target`, `values`, `reason`, `user`, `resume` on a resume's
+  messages, and on `end` the `result`, as the [JSON output's](#running-from-ci-cron-and-bots)
+  end event says it (`ok`, `failed`, `needs-person`, `locked`, `interrupted`, ...), with
+  `failed_step` when a step stopped the run. `time` is UTC.
+- **No secrets:** `values` are the action's parameters, with a target's secrets as their
+  references. The run's error is left out, since it can quote what a step printed;
+  `failed_step` says where to look, and `runs show` has the rest.
+- **It never fails the run.** Each message is a POST of at most 5 seconds; redirects are
+  followed only to the same host. One that fails, takes longer or can't be sent leaves a
+  warning on stderr, with the URL as `[redacted]`, and the run goes on. A dry run sends none.
+- It is one generic message, not an integration with a chat service: Slack's and Teams'
+  webhooks each want a format of their own, so point the webhook at something that reshapes
+  it, such as a small relay or a workflow that reads JSON.
 
 ## Ready-made steps
 
@@ -1582,43 +1644,45 @@ each `would-apply` step event carries `changes`.
 ## Run history
 
 Every run of every action is in its audit log, and `runs` lists them, newest first. Here are
-two failed deploys, from a run that failed at `upload` and was resumed with the token and
-`--yes`, and a deploy of 1.3.9 (your login appears where these show `you`):
+two failed deploys, each started with a `--reason`: a run that failed at `upload` and was
+resumed with the token and `--yes`, and a deploy of 1.3.9 (your login appears where these show
+`you`):
 
 ```console
 $ go run ./examples/guide runs
-STARTED              ACTION               TARGET  RESULT              USER  RUN       VALUES
-2026-11-16 21:58:54  site release deploy  -       failed at announce  you   b55ec622  notice=5 version=1.3.9
-2026-11-16 21:58:52  site release deploy  -       failed at announce  you   4120ee88  notice=5 version=1.4.0
-$ go run ./examples/guide runs show 4120ee88
-run      4120ee88-7d15-4674-89d9-81c5dda6551c
+STARTED              ACTION               TARGET  RESULT              USER  RUN       VALUES                  REASON
+2026-11-22 19:39:22  site release deploy  -       failed at announce  you   fc2b0a17  notice=5 version=1.3.9  CHG-1230 roll back
+2026-11-22 19:39:20  site release deploy  -       failed at announce  you   d2e68430  notice=5 version=1.4.0  CHG-1234 release 1.4.0
+$ go run ./examples/guide runs show d2e68430
+run      d2e68430-b18a-4eb1-938d-ed6d7c50db72
 action   site release deploy
 values   notice=5 version=1.4.0
-started  2026-11-16 21:58:52 by you
+started  2026-11-22 19:39:20 by you
+reason   CHG-1234 release 1.4.0
 result   failed at announce
 steps:
-  21:58:52  started     by you
-  21:58:52  applied     releases-dir
-  21:58:52  applied     build
-  21:58:52  failed      upload: env:GUIDE_UPLOAD_TOKEN: the variable is not set
-  21:58:52  ended       failed
-  21:58:53  resumed     by you
-  21:58:53  resumed     releases-dir
-  21:58:53  resumed     build
-  21:58:53  applied     upload
-  21:58:53  confirmed   go-live (--yes, you)
-  21:58:53  failed      announce: a manual step needs a person to confirm it, but this run can't ask (input is not a terminal, or --non-interactive)
-  21:58:53  ended       failed
+  19:39:20  started     by you: CHG-1234 release 1.4.0
+  19:39:20  applied     releases-dir
+  19:39:20  applied     build
+  19:39:20  failed      upload: env:GUIDE_UPLOAD_TOKEN: the variable is not set
+  19:39:20  ended       failed
+  19:39:21  resumed     by you: CHG-1234 with the token
+  19:39:21  resumed     releases-dir
+  19:39:21  resumed     build
+  19:39:21  applied     upload
+  19:39:21  confirmed   go-live (--yes, you)
+  19:39:21  failed      announce: a manual step needs a person to confirm it, but this run can't ask (input is not a terminal, or --non-interactive)
+  19:39:21  ended       failed
 continue it with: guide site release deploy --notice=5 --version=1.4.0 --resume
 ```
 
 - **`runs`** shows when each run started, the action, the target, the result and the step it
-  failed at, who started it, the start of its ID and its values. `--action` keeps the runs of
-  one action, or of all actions under a system or resource (`--action "site release"`);
-  `--target` and `--result` (`ok`, `failed` or `unfinished`) filter too, and `--limit` (20 by
-  default, 0 for all) caps the list.
+  failed at, who started it, the start of its ID, its values and its first `--reason`.
+  `--action` keeps the runs of one action, or of all actions under a system or resource
+  (`--action "site release"`); `--target` and `--result` (`ok`, `failed` or `unfinished`)
+  filter too, and `--limit` (20 by default, 0 for all) caps the list.
 - **`runs show RUN`** takes an ID, or enough of its start to name one run. It shows each
-  invocation's start (and who started it), every step's result with its error and who
+  invocation's start (who started it, and why), every step's result with its error and who
   answered, and how each invocation ended. When the run's state still holds it, it ends with
   the command that continues it: the run's values as flags, except those its target sets,
   and the `--state-dir` and `--config` that `runs` was given.
@@ -1642,7 +1706,7 @@ their state: `--older-than 90d` (or a duration such as `12h`) removes the runs t
 ago than that, and `--keep 50` keeps the newest 50 and removes the rest. Given both, a run goes
 only when it is old and not among the newest. `--action` and `--target` pick the runs it looks
 at, as for `runs`, and `--keep` counts only those. `--dry-run` lists what would go and changes
-nothing. Here, with two failed deploys like those above, keeping the newer one:
+nothing. Here, with the two failed deploys above, keeping the newer one:
 
 ```console
 $ go run ./examples/guide runs clean --keep 1 --dry-run
@@ -1650,11 +1714,11 @@ would remove 0 runs
 kept 1 run that --resume can continue; --include-resumable removes them too
 $ go run ./examples/guide runs clean --keep 1 --include-resumable
 STARTED              ACTION               TARGET  RESULT              RUN
-2026-11-18 20:30:36  site release deploy  -       failed at announce  fc81ce5e
+2026-11-22 19:39:20  site release deploy  -       failed at announce  d2e68430
 removed 1 run
 $ go run ./examples/guide runs
-STARTED              ACTION               TARGET  RESULT              USER  RUN       VALUES
-2026-11-18 20:30:36  site release deploy  -       failed at announce  you   0c8937da  notice=5 version=1.3.9
+STARTED              ACTION               TARGET  RESULT              USER  RUN       VALUES                  REASON
+2026-11-22 19:39:22  site release deploy  -       failed at announce  you   fc2b0a17  notice=5 version=1.3.9  CHG-1230 roll back
 ```
 
 - **A run `--resume` can continue stays**, and so does its state, unless `--include-resumable`

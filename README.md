@@ -40,12 +40,12 @@ The idea comes from Maximos Nikiforakis's post
   person, or another run holding the lock. `--non-interactive` never asks. See
   [Automation](#automation).
 - **Run history.** `<tool> runs` lists recent runs, newest first: when each started, the
-  action, target, result and failed step, who started it, its ID and its values, with
-  filters for the action, target and result. `<tool> runs show RUN` shows one run's steps
-  and, when it can be continued, the command that resumes it. Both read the audit logs, and
-  both take `--output json`. `<tool> runs clean` removes old runs, by age (`--older-than 90d`)
-  or by keeping the newest (`--keep 50`), with a dry run; it keeps the runs `--resume` can
-  continue and leaves an action that is running alone.
+  action, target, result and failed step, who started it and why (`--reason`), its ID and its
+  values, with filters for the action, target and result. `<tool> runs show RUN` shows one
+  run's steps and, when it can be continued, the command that resumes it. Both read the audit
+  logs, and both take `--output json`. `<tool> runs clean` removes old runs, by age
+  (`--older-than 90d`) or by keeping the newest (`--keep 50`), with a dry run; it keeps the
+  runs `--resume` can continue and leaves an action that is running alone.
 - **Run locking.** A second run of the same action while one is in progress fails at once
   with a clear message instead of interleaving with the first.
 - **Audit log.** Every step outcome is appended to a JSON Lines file with the time, run ID,
@@ -66,8 +66,10 @@ The idea comes from Maximos Nikiforakis's post
 - **Targets.** `--target prod` runs an action against a named environment from the tool's
   targets file, `~/.config/<tool>/targets.json`. A target's settings and secret references
   give the action's parameters their values, so one file says what "prod" means. A target
-  can ask before every run, and each target keeps its own state and lock. See the
-  [PostgreSQL example](#example-postgresql).
+  can ask before every run, need a `--reason` such as a change ticket, and tell a webhook
+  when each run starts and ends; each target keeps its own state and lock. See the
+  [PostgreSQL example](#example-postgresql) and [the
+  guide](docs/writing-processes.md#reasons-and-webhooks).
 - **Script steps.** `script.Step` turns any executable that answers `check` and `apply` into a
   step, so existing Bash, Python or PowerShell scripts keep working. Parameters, earlier steps'
   outputs and secrets reach the script as environment variables, and its output is redacted.
@@ -767,7 +769,7 @@ that work:
 
   | Event | Fields | When |
   |---|---|---|
-  | `start` | `run_id`, `process` (the steps' fingerprint), `dry_run`, `resume`, `params`, `target` | The run began. |
+  | `start` | `run_id`, `process` (the steps' fingerprint), `dry_run`, `resume`, `params`, `target`, `reason` | The run began. `reason` is `--reason`'s. |
   | `step-start` | `step` | A step is about to be checked. Steps a resumed run skips have none. |
   | `ask` | `step`, `kind` (`manual` or `gate`), `text` | A step needs the operator's answer: before the question, or when the run can't ask. `text` is the instruction or summary; for a gate without a summary, the plan of the steps up to the next gate, when the run can ask. |
   | `step` | `step`, `result`, `error`, `text`, `changes`, `attempt`, `wait`, `within`, `checks`, `waited` | A step's result, the same words the text output uses. `error` when it failed; `text` for a dry run's `would-ask`; `changes`, what a dry run's `would-apply` would change, when the step says. A step with [retries](docs/writing-processes.md#timeouts-and-retries) has `attempt`, and a `retrying` result with `error` and `wait` for each attempt that failed but the last. A step that [waits](docs/writing-processes.md#waiting-for-a-job-to-finish) has a `waiting` result with `wait` and `within`, then `waited` with `checks` and `waited`, or `failed` with `checks`; a dry run's is `would-wait`. |
