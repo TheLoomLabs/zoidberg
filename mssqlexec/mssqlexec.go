@@ -92,20 +92,25 @@ func (d *DB) Exists(ctx context.Context, query string, args ...any) (bool, error
 	}
 	defer tx.Rollback() // never commit what a check did
 	found, err := exists(ctx, tx, query, args)
-	if err != nil {
-		return false, hideValues(err, query, args)
-	}
+	err = hideValues(err, query, args)
 	// A check that committed or rolled back the transaction itself has run
-	// outside it since; what it changed then is kept.
+	// outside it since; what it changed then is kept. Say so even when the
+	// check failed later on.
 	var open int
-	if err := tx.QueryRowContext(ctx, "SELECT @@TRANCOUNT").Scan(&open); err != nil {
-		return false, err
+	if cerr := tx.QueryRowContext(ctx, "SELECT @@TRANCOUNT").Scan(&open); cerr != nil {
+		if err == nil {
+			return false, cerr
+		}
+	} else if open != 1 {
+		err = errors.Join(err, errEnded)
 	}
-	if open != 1 {
-		return false, errors.New("mssqlexec: the check ended its transaction, so what it changed may be kept; a check must not COMMIT or ROLLBACK")
+	if err != nil {
+		return false, err
 	}
 	return found, nil
 }
+
+var errEnded = errors.New("mssqlexec: the check ended its transaction, so what it changed may be kept; a check must not COMMIT or ROLLBACK")
 
 func exists(ctx context.Context, tx *sql.Tx, query string, args []any) (bool, error) {
 	rows, err := tx.QueryContext(ctx, query, args...)

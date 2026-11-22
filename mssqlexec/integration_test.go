@@ -276,10 +276,14 @@ func TestCheckCannotWrite(t *testing.T) {
 
 	// A check that commits is reported; what it ran after the commit stays.
 	_, err := db.Exists(t.Context(), "SELECT 1; COMMIT; CREATE TABLE committed (id int)")
-	if err == nil {
-		t.Error("a check that commits: want an error")
+	if !errors.Is(err, errEnded) {
+		t.Errorf("a check that commits: %v; want errEnded", err)
 	}
 	t.Logf("check that commits: %v", err)
+	// Also when the check fails after it committed.
+	if _, err := db.Exists(t.Context(), "COMMIT; DELETE FROM kept; SELECT 1/0"); !errors.Is(err, errEnded) {
+		t.Errorf("a check that commits, then fails: %v; want errEnded too", err)
+	}
 
 	// Nothing a check sets on its session reaches a later statement, even
 	// with one connection in the pool for every call to share.
