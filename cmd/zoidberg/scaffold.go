@@ -47,6 +47,9 @@ func checkName(kind, name string, reserved ...string) error {
 type action struct {
 	System, Resource, Name string
 	File                   string
+	// Runbook, when set, gives the new action one manual step per runbook
+	// step instead of the failing stub.
+	Runbook *runbook
 }
 
 func (a action) path() string { return a.System + " " + a.Resource + " " + a.Name }
@@ -207,7 +210,11 @@ func newAction(dir string, a action) (string, bool, error) {
 
 	// Write the stub only if no file has its name.
 	var src bytes.Buffer
-	if err := stubTmpl.Execute(&src, a); err != nil {
+	tmpl := stubTmpl
+	if a.Runbook != nil {
+		tmpl = runbookTmpl
+	}
+	if err := tmpl.Execute(&src, a); err != nil {
 		return "", false, err
 	}
 	out, err := format.Source(src.Bytes())
@@ -254,6 +261,7 @@ func scan(dir string) ([]action, error) {
 			return nil, err
 		}
 		sc := bufio.NewScanner(f)
+		sc.Buffer(nil, 2*maxRunbookBytes) // an imported step can be one long line
 		for sc.Scan() {
 			rest, ok := strings.CutPrefix(sc.Text(), marker)
 			if !ok {

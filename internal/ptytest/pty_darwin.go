@@ -1,4 +1,4 @@
-package cli
+package ptytest
 
 import (
 	"bytes"
@@ -9,9 +9,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// openPTY opens a pseudo-terminal: the controller end, which types, and the
+// Open opens a pseudo-terminal: the controller end, which types, and the
 // terminal end, which a program reads as its terminal.
-func openPTY(t *testing.T) (controller, tty *os.File) {
+func Open(t testing.TB) (controller, tty *os.File) {
 	t.Helper()
 	fd, err := unix.Open("/dev/ptmx", unix.O_RDWR|unix.O_NOCTTY|unix.O_CLOEXEC, 0)
 	if err != nil {

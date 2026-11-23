@@ -54,24 +54,57 @@ func command() *cobra.Command {
 	initCmd.Flags().StringVar(&module, "module", "", "Go module path (default <tool>)")
 	initCmd.Flags().StringVar(&replace, "replace", "", "build against the zoidberg checkout in this directory, not a published version")
 
+	var from string
 	newCmd := &cobra.Command{
-		Use:   "new <system> <resource> <action>",
-		Short: "Add a stub action to the tool in the current directory",
-		Args:  cobra.ExactArgs(3),
+		Use:   "new <system> <resource> <action> [--from runbook.md]",
+		Short: "Add an action to the tool in the current directory: a stub, or one made from a runbook",
+		Long: `Add an action to the tool in the current directory. Without --from it is a
+stub whose one step fails until you write the steps.
+
+With --from, the action is made from a Markdown runbook: one manual step for
+each step of the runbook, each showing the runbook's text, so the tool walks
+an operator through the runbook, records who confirmed each step and resumes
+after an interruption. Replace the manual steps with automated ones one at a
+time. The steps are the runbook's numbered list, every numbered item that is
+not nested under another, with the text after it up to the next item or
+heading, code blocks included. A runbook with no numbered list is split at
+its top-level headings: the shallowest level, or the next one down when one
+title stands above all the others. Nothing in the runbook is run. Check the
+instructions for secrets before committing them.`,
+		Args: cobra.ExactArgs(3),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			file, existing, err := newAction(".", action{System: args[0], Resource: args[1], Name: args[2]})
+			a := action{System: args[0], Resource: args[1], Name: args[2]}
+			if cmd.Flags().Changed("from") {
+				if err := checkAction(a); err != nil {
+					return err
+				}
+				rb, err := readRunbook(from)
+				if err != nil {
+					return err
+				}
+				a.Runbook = rb
+			}
+			file, existing, err := newAction(".", a)
 			if err != nil {
 				return err
 			}
-			if existing {
+			switch {
+			case existing:
 				fmt.Fprintf(cmd.OutOrStdout(), "registered existing %s in %s\n", file, registry)
-			} else {
+			case a.Runbook != nil:
+				fmt.Fprintf(cmd.OutOrStdout(), "created %s with %d manual steps from %s and updated %s\n", file, len(a.Runbook.Steps), from, registry)
+			default:
 				fmt.Fprintf(cmd.OutOrStdout(), "created %s and updated %s\n", file, registry)
 			}
-			fmt.Fprintln(cmd.OutOrStdout(), "next: write its steps, then update the docs: go run . docs > DOCS.md")
+			if a.Runbook != nil && !existing {
+				fmt.Fprintln(cmd.OutOrStdout(), "next: check the instructions for anything that must not be committed, then update the docs: go run . docs > DOCS.md")
+			} else {
+				fmt.Fprintln(cmd.OutOrStdout(), "next: write its steps, then update the docs: go run . docs > DOCS.md")
+			}
 			return nil
 		},
 	}
+	newCmd.Flags().StringVar(&from, "from", "", "make the action's manual steps from this Markdown runbook")
 
 	releaseCmd := &cobra.Command{
 		Use:   "release-setup",

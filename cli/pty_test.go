@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/TheLoomLabs/zoidberg/engine"
+	"github.com/TheLoomLabs/zoidberg/internal/ptytest"
 )
 
 // On a real terminal, a "yes" typed before the question is shown is
@@ -16,7 +17,7 @@ import (
 // however fast it comes.
 func TestTypeAheadDiscarded(t *testing.T) {
 	for i := range 30 {
-		controller, tty := openPTY(t)
+		controller, tty := ptytest.Open(t)
 		go bufio.NewReader(controller).WriteTo(discardWriter{}) // drain the echo
 
 		in := terminal(tty)

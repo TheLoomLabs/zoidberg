@@ -469,7 +469,9 @@ continues it anyway.
 ## Manual steps and gates
 
 Not every step can be automated today. A runbook can still become a process: write the steps
-nobody has automated yet as `engine.Manual`, and replace them one at a time. Ask before
+nobody has automated yet as `engine.Manual`, and replace them one at a time. If the runbook is
+already written down in Markdown, [`zoidberg new ... --from`](../README.md#start-from-a-runbook)
+makes the action with one manual step per runbook step. Ask before
 anything important with `engine.Gate`. From the example:
 
 ```go

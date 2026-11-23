@@ -16,6 +16,15 @@ Runs that a tool started before an upgrade can be continued with `--resume` afte
 release so far reads the state and audit files the earlier ones wrote. The exceptions are
 listed below.
 
+## Unreleased
+
+**Needs:** nothing.
+
+**New:** `zoidberg new <system> <resource> <action> --from runbook.md` makes the action from a
+Markdown runbook, with one manual step for each step of it. See
+[Start from a runbook](../README.md#start-from-a-runbook). Check the instructions it copies
+for secrets before you commit them.
+
 ## v0.6.0
 
 From v0.5.0.
