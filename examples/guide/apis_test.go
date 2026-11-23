@@ -1,7 +1,10 @@
 package main
 
 import (
+	"errors"
+	"io"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -85,6 +88,43 @@ func TestMemberStepNamesThePageThatFailed(t *testing.T) {
 	api = groupAPI(map[string]string{firstPage: `{"items":[],"next":"/v1/groups/ops/members?access_token=SECRET9"}`})
 	if _, err := runMember(t, api); err == nil || strings.Contains(err.Error(), "SECRET9") {
 		t.Errorf("err = %v; want an error without the query", err)
+	}
+}
+
+// A token in a next link's query reaches no error, also from httpexec or
+// the HTTP client, and a 429's wait still reaches the run.
+func TestMemberStepKeepsTheQueryOutOfEveryError(t *testing.T) {
+	next := "https://groups.example.com/v1/groups/ops/members?page=2&access_token=SECRET9"
+	for name, answer := range map[string]func() (*http.Response, error){
+		"429": func() (*http.Response, error) {
+			r := httpexec.Response(http.StatusTooManyRequests, "{}")
+			r.Header.Set("Retry-After", "7")
+			return r, nil
+		},
+		"dropped connection": func() (*http.Response, error) {
+			return nil, &url.Error{Op: "Get", URL: next, Err: io.EOF}
+		},
+	} {
+		api := &httpexec.Fake{Func: func(req *http.Request) (*http.Response, error) {
+			if req.URL.String() == firstPage {
+				return httpexec.Response(http.StatusOK, `{"items":[],"next":"`+next+`"}`), nil
+			}
+			return answer()
+		}}
+		step, err := memberStep("ops", "ada")
+		if err != nil {
+			t.Fatal(err)
+		}
+		step.(*pagedStep).Exec = api
+		step.(*pagedStep).Secrets = secret.Fake{"env:GROUPS_TOKEN": "tok-groups"}
+		_, err = step.Check(t.Context(), &engine.Env{})
+		if err == nil || strings.Contains(err.Error(), "SECRET9") || !strings.HasPrefix(err.Error(), "page 2: ") {
+			t.Errorf("%s: err = %v; want page 2 named, without the query", name, err)
+		}
+		// The error still unwraps to httpexec's own, which carries the wait.
+		if se, ok := errors.AsType[*httpexec.StatusError](err); name == "429" && (!ok || se.StatusCode != http.StatusTooManyRequests) {
+			t.Errorf("429: the error no longer unwraps to httpexec's: %#v", err)
+		}
 	}
 }
 

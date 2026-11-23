@@ -1504,7 +1504,10 @@ func (s *pagedStep) Check(ctx context.Context, env *engine.Env) (bool, error) {
 			return false, nil
 		}
 		if done, err := page.Check(ctx, env); err != nil {
-			return false, fmt.Errorf("page %d: %w", n, err)
+			// Errors httpexec and the HTTP client make, such as a 429 or a
+			// dropped connection, quote the URL as sent.
+			text := strings.ReplaceAll(err.Error(), here.String(), shown.String())
+			return false, &pageError{n: n, text: text, err: err}
 		} else if done {
 			return true, nil
 		}
@@ -1524,6 +1527,18 @@ func (s *pagedStep) Check(ctx context.Context, env *engine.Env) (bool, error) {
 	}
 	return false, errors.New("the list has more than 1000 pages")
 }
+
+// pageError names the page that failed, with text that leaves out the
+// page URL's query. It unwraps to the error itself, so the run still sees
+// what kind of error it was, such as a 429's wait.
+type pageError struct {
+	n    int
+	text string
+	err  error
+}
+
+func (e *pageError) Error() string { return fmt.Sprintf("page %d: %s", e.n, e.text) }
+func (e *pageError) Unwrap() error { return e.err }
 ```
 
 ```go
@@ -1547,7 +1562,8 @@ return &pagedStep{
   every request, and the next page's URL comes from the response. A relative URL, such as
   `/v1/groups/ops/members?page=2`, is resolved against the page that sent it. An error names
   the page by number and its URL without the query, which an API's next links may use for a
-  token.
+  token, whether the example made the error or httpexec and the HTTP client did, as for a 429
+  or a dropped connection.
 - **Stop after a limit,** as `maxPages` does, so an API that keeps answering with a next page
   can't keep the check going.
 - Adjust the page's shape to the API, such as a cursor in the body to add to the next

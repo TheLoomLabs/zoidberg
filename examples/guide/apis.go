@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
 
 	"github.com/TheLoomLabs/zoidberg/engine"
 	"github.com/TheLoomLabs/zoidberg/httpexec"
@@ -66,7 +67,10 @@ func (s *pagedStep) Check(ctx context.Context, env *engine.Env) (bool, error) {
 			return false, nil
 		}
 		if done, err := page.Check(ctx, env); err != nil {
-			return false, fmt.Errorf("page %d: %w", n, err)
+			// Errors httpexec and the HTTP client make, such as a 429 or a
+			// dropped connection, quote the URL as sent.
+			text := strings.ReplaceAll(err.Error(), here.String(), shown.String())
+			return false, &pageError{n: n, text: text, err: err}
 		} else if done {
 			return true, nil
 		}
@@ -86,6 +90,18 @@ func (s *pagedStep) Check(ctx context.Context, env *engine.Env) (bool, error) {
 	}
 	return false, errors.New("the list has more than 1000 pages")
 }
+
+// pageError names the page that failed, with text that leaves out the
+// page URL's query. It unwraps to the error itself, so the run still sees
+// what kind of error it was, such as a 429's wait.
+type pageError struct {
+	n    int
+	text string
+	err  error
+}
+
+func (e *pageError) Error() string { return fmt.Sprintf("page %d: %s", e.n, e.text) }
+func (e *pageError) Unwrap() error { return e.err }
 
 // memberStep adds user to group through an API that lists a group's members
 // in pages.
