@@ -25,7 +25,7 @@ listed below.
   status error, the HTTP client's error for a dropped connection, a refused redirect or a
   timeout, and an `Executor`'s own message used to quote the request's URL, with only a password
   hidden. They now show `https://api.example.com/items?page=...&limit=...`: the query's keys,
-  never its values. Code or alerts that match on error text containing a query value need to
+  never its values, and what a server echoes of the URL in an error body, as in `Cannot GET /items?access_token=...`, loses the query's values, the password and the fragment too (four characters or longer). Code or alerts that match on error text containing a query value need to
   match on something else. `StatusError.URL` holds the same form; `errors.As` and `errors.Is`
   still reach `StatusError` and the underlying error. A check that cut a query out of an error
   by hand, as the guide's paging example did, no longer needs to.

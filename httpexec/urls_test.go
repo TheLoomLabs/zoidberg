@@ -249,3 +249,82 @@ func TestPlainURL(t *testing.T) {
 		}
 	}
 }
+
+// A server that echoes the request's URL in its error, as "Cannot GET
+// /items?access_token=..." does, doesn't put a query value, the password or
+// the fragment into the error; the short page=2 is left alone, since hiding
+// every short value would mangle text.
+func TestEchoedURLHidden(t *testing.T) {
+	const escaped = "tok SECRET+/=1" // a value that is percent-encoded in the URL
+	echo := func(w http.ResponseWriter, r *http.Request, status int) {
+		// Raw as sent, and decoded: servers print either.
+		w.WriteHeader(status)
+		io.WriteString(w, `Cannot `+r.Method+` `+r.RequestURI+` {"token":"`+r.URL.Query().Get("access_token")+`","other":"`+r.URL.Query().Get("other")+`"}`)
+	}
+	notFound := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { echo(w, r, http.StatusNotFound) }))
+	defer notFound.Close()
+	broken := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { echo(w, r, http.StatusInternalServerError) }))
+	defer broken.Close()
+	badLocation := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Location", "http://[::1/?access_token="+queryToken)
+		w.WriteHeader(http.StatusFound)
+	}))
+	defer badLocation.Close()
+	u := func(base string) string {
+		w, _ := url.Parse(withCredentials(base + "/items"))
+		w.RawQuery += "&other=" + url.QueryEscape(escaped)
+		return w.String()
+	}
+
+	for _, c := range []struct {
+		name string
+		do   func() error
+	}{
+		{"check 500", func() error {
+			_, err := (&Step{CheckRequest: Request{URL: u(broken.URL)}}).Check(t.Context(), &engine.Env{})
+			return err
+		}},
+		{"apply 404", func() error {
+			return (&Step{ApplyRequest: Request{Method: http.MethodPost, URL: u(notFound.URL)}}).Apply(t.Context(), &engine.Env{})
+		}},
+		{"apply 500", func() error {
+			return (&Step{ApplyRequest: Request{Method: http.MethodPut, URL: u(broken.URL)}}).Apply(t.Context(), &engine.Env{})
+		}},
+		{"a Location header that doesn't parse", func() error {
+			_, err := (&Step{CheckRequest: Request{URL: u(badLocation.URL)}}).Check(t.Context(), &engine.Env{})
+			return err
+		}},
+		{"OAuth token URL", func() error {
+			tokens := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusInternalServerError)
+				io.WriteString(w, `{"error":"no_route","error_description":"cannot `+r.Method+` `+r.RequestURI+` for `+r.URL.Query().Get("client_ref")+`"}`)
+			}))
+			defer tokens.Close()
+			tu, _ := url.Parse(withCredentials(tokens.URL + "/token"))
+			tu.RawQuery += "&client_ref=" + queryToken + "x"
+			c := &ClientCredentials{TokenURL: tu.String(), ClientIDRef: "env:CLIENT_ID", ClientSecretRef: "env:CLIENT_SECRET"}
+			s := &Step{ApplyRequest: Request{Method: http.MethodPost, URL: "https://api.example/x"}, OAuth2: c,
+				Secrets: creds()}
+			return s.Apply(t.Context(), &engine.Env{})
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			err := c.do()
+			if err == nil {
+				t.Fatal("no error")
+			}
+			noLeaks(t, "Error()", err.Error())
+			for _, leak := range []string{escaped, url.QueryEscape(escaped), "tok%20SECRET", clientSecret} {
+				if strings.Contains(err.Error(), leak) {
+					t.Errorf("Error() shows %q:\n%s", leak, err)
+				}
+			}
+			if strings.Contains(c.name, "apply") || strings.Contains(c.name, "check 500") {
+				// What the server said is still there, with the value gone.
+				if !strings.Contains(err.Error(), "Cannot ") || !strings.Contains(err.Error(), "page=2") || !strings.Contains(err.Error(), "[redacted]") {
+					t.Errorf("Error() = %s\nwant the echoed body, page=2 kept and the token [redacted]", err)
+				}
+			}
+		})
+	}
+}

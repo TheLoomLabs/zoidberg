@@ -1315,12 +1315,17 @@ func announceStep(text string) (*httpexec.Step, error) {
   `POST [redacted]: 404 Not Found: ...`.
 - Every error httpexec returns shows the request's URL without its user name and password,
   its query values and its fragment, whatever the error is: a status, the HTTP client's own
-  error for a dropped connection, a refused redirect or a timeout, or one an `Executor` makes.
-  The query keeps its keys, as `Doc` shows it: `https://api.example.com/items?page=...&limit=...`.
+  error for a dropped connection, a refused redirect or a timeout, or an `Executor`'s error that
+  quotes the URL. The query keeps its keys, as `Doc` shows it:
+  `https://api.example.com/items?page=...&limit=...`. What a server echoes of the URL, as in
+  `Cannot GET /items?access_token=...`, loses the password, the fragment and the query's values
+  too, raw and percent-decoded, when they are four characters or longer, so `page=2` stays.
   So a token httpexec doesn't know, such as one in a next link a server sent or an API key
   typed into a URL setting, doesn't reach stderr, the audit log or the run's state. A
   `StatusError`'s `URL` holds the URL in that form; `errors.As` and `errors.Is` still reach
-  it and the underlying error. The request itself is sent with the whole URL.
+  it and the underlying error. An error that wraps the client's deeper than its top keeps the
+  original under `Unwrap`, so code that walks the chain and prints a `*url.Error`'s `URL` gets
+  the whole URL. The request itself is sent with the whole URL.
 - `docs` shows the reference, never the value: `secret: webhook from env:CHAT_WEBHOOK_URL`.
 - `SecretRefs` without a `Prepare` to use them fail the step at its check, before it sends
   anything. So does `r.Secret` with a name `SecretRefs` doesn't have, such as a misspelling:

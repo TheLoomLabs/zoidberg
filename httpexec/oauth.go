@@ -127,9 +127,12 @@ func (c *ClientCredentials) fetch(ctx context.Context, s *Step, id, secret strin
 		exec = defaultClient()
 	}
 	where := "get an OAuth2 token from " + shownURL(req.URL.String())
+	// What a server echoes of the URL, such as a query value in an error
+	// message, is as hidden as the URL itself.
+	urlForms := redact.Forms(urlSecrets(c.TokenURL, req.URL.String()))
 	resp, err := exec.Do(req)
 	if err != nil {
-		return "", 0, hideURLs(err, c.TokenURL, req.URL.String(), req.URL.Redacted())
+		return "", 0, redacted(hideURLs(err, c.TokenURL, req.URL.String(), req.URL.Redacted()), urlForms)
 	}
 	defer resp.Body.Close()
 	var answer struct {
@@ -143,7 +146,7 @@ func (c *ClientCredentials) fetch(ctx context.Context, s *Step, id, secret strin
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))
 	if err != nil {
-		return "", 0, fmt.Errorf("%s: read response: %w", where, err)
+		return "", 0, redacted(fmt.Errorf("%s: read response: %w", where, err), urlForms)
 	}
 	jsonErr := json.Unmarshal(body, &answer)
 	switch {
@@ -152,21 +155,21 @@ func (c *ClientCredentials) fetch(ctx context.Context, s *Step, id, secret strin
 		if answer.ErrorDescription != "" {
 			msg += ": " + answer.ErrorDescription
 		}
-		return "", 0, errors.New(msg)
+		return "", 0, redacted(errors.New(msg), urlForms)
 	case resp.StatusCode/100 != 2:
-		return "", 0, fmt.Errorf("%s: %s", where, resp.Status)
+		return "", 0, redacted(fmt.Errorf("%s: %s", where, resp.Status), urlForms)
 	case jsonErr != nil:
-		return "", 0, fmt.Errorf("%s: the answer is not a JSON token response", where)
+		return "", 0, redacted(fmt.Errorf("%s: the answer is not a JSON token response", where), urlForms)
 	case answer.AccessToken == "":
-		return "", 0, fmt.Errorf("%s: the answer has no access_token", where)
+		return "", 0, redacted(fmt.Errorf("%s: the answer has no access_token", where), urlForms)
 	case answer.TokenType != "" && !strings.EqualFold(answer.TokenType, "bearer"):
-		return "", 0, fmt.Errorf("%s: the token type is %q, not bearer", where, answer.TokenType)
+		return "", 0, redacted(fmt.Errorf("%s: the token type is %q, not bearer", where, answer.TokenType), urlForms)
 	}
 	var expiresIn int64
 	if len(answer.ExpiresIn) > 0 && answer.ExpiresIn.Kind() != 'n' {
 		n, err := strconv.ParseInt(strings.Trim(string(answer.ExpiresIn), `"`), 10, 64)
 		if err != nil || n < 0 {
-			return "", 0, fmt.Errorf("%s: expires_in is not a number of seconds", where)
+			return "", 0, redacted(fmt.Errorf("%s: expires_in is not a number of seconds", where), urlForms)
 		}
 		expiresIn = n
 	}

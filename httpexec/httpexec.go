@@ -7,7 +7,7 @@
 // body (Request.SecretRefs). Neither header values nor resolved secrets ever
 // appear in errors. Neither does a URL's user information, query values or
 // fragment: errors show a request's URL as Doc does, with the query's keys
-// only, whatever the error is.
+// only, whatever the error is, and a server's echo of them is removed too.
 //
 // Redirects are followed only within the same scheme and host, at most 9
 // times as in Go's default client; a redirect anywhere else is an error.
@@ -304,6 +304,45 @@ func plainURL(raw string) (string, bool) {
 	return u.String(), true
 }
 
+// minURLSecret is the shortest part of a URL, such as a query value, that
+// urlSecrets treats as one: shorter ones, like page=2, would mangle text.
+const minURLSecret = 4
+
+// urlSecrets are the parts of the URLs in raws that errors don't show: the
+// password, the fragment, and the query's values, raw and percent-decoded,
+// when they are at least minURLSecret long. A server may echo them in an error
+// body, or the HTTP client quote them in a message about a header.
+func urlSecrets(raws ...string) []string {
+	var out []string
+	add := func(v string) {
+		if len(v) >= minURLSecret {
+			out = append(out, v)
+		}
+	}
+	for _, raw := range raws {
+		u, err := url.Parse(raw)
+		if err != nil {
+			continue
+		}
+		if pw, ok := u.User.Password(); ok {
+			add(pw)
+		}
+		add(u.Fragment)
+		add(u.RawFragment)
+		for pair := range strings.SplitSeq(u.RawQuery, "&") {
+			_, v, ok := strings.Cut(pair, "=")
+			if !ok {
+				v = pair // not key=value, so the whole part may be a token
+			}
+			add(v)
+			if d, err := url.QueryUnescape(v); err == nil {
+				add(d)
+			}
+		}
+	}
+	return out
+}
+
 const unshownURL = "(a URL that doesn't parse, not shown)"
 
 // shownURL is raw as an error shows it: plainURL, or a note when it can't.
@@ -496,6 +535,9 @@ func (s *Step) send(ctx context.Context, r Request, ok func(status int) bool) (r
 		secrets = append(append(secrets, token), credentials...)
 	}
 	forms := redact.Forms(secrets)
+	// Errors also lose what the URL holds that they don't show, in case a
+	// server echoes it, as in "Cannot GET /items?access_token=...".
+	errForms := redact.Forms(append(slices.Clone(secrets), urlSecrets(r.URL, req.URL.String())...))
 	// Errors show the URL as shownURL does, whatever builds their text.
 	shown := redact.Text(shownURL(req.URL.String()), forms)
 	urls := []string{r.URL, req.URL.String(), req.URL.Redacted()}
@@ -507,7 +549,7 @@ func (s *Step) send(ctx context.Context, r Request, ok func(status int) bool) (r
 	resp, err := exec.Do(req)
 	if err != nil {
 		// A *url.Error quotes the URL, with only a password removed.
-		return response{}, redacted(hideURLs(err, urls...), forms)
+		return response{}, redacted(hideURLs(err, urls...), errForms)
 	}
 	defer resp.Body.Close()
 	if token != "" && resp.StatusCode == http.StatusUnauthorized {
@@ -521,7 +563,7 @@ func (s *Step) send(ctx context.Context, r Request, ok func(status int) bool) (r
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, int64(maxBody+longest)))
 	if err != nil {
-		return response{}, redacted(fmt.Errorf("%s %s: read response: %w", req.Method, shown, err), forms)
+		return response{}, redacted(fmt.Errorf("%s %s: read response: %w", req.Method, shown, err), errForms)
 	}
 	// A server that is busy says so whatever Done would make of it.
 	busy := resp.StatusCode == http.StatusTooManyRequests ||
@@ -530,7 +572,7 @@ func (s *Step) send(ctx context.Context, r Request, ok func(status int) bool) (r
 		err := &StatusError{
 			Method: req.Method, URL: shown,
 			StatusCode: resp.StatusCode, Status: resp.Status,
-			Body: visible(body, forms, 512),
+			Body: visible(body, errForms, 512),
 		}
 		if d, ok := retryAfter(resp.Header.Get("Retry-After"), time.Now()); busy && ok {
 			return response{}, engine.RetryAfter(err, d)
