@@ -476,3 +476,27 @@ func TestStdCheckOnlyForDotless(t *testing.T) {
 		t.Errorf("err = %v, asked %d", err, asked)
 	}
 }
+
+// A module path typed where the tool's name goes is refused with what to
+// type instead.
+func TestInitModulePathAsToolName(t *testing.T) {
+	for _, c := range []struct{ tool, want string }{
+		{"example.com/ops", "zoidberg init ops --module example.com/ops"},
+		{"github.com/acme/ops/", "zoidberg init ops --module github.com/acme/ops"},
+		{"example.com/Ops", "zoidberg init ops --module example.com/Ops"},
+		{"example.com/o_ps", "zoidberg init ops --module example.com/o_ps"},
+	} {
+		dir := filepath.Join(t.TempDir(), "x")
+		err := initProject(dir, project{Tool: c.tool, Module: c.tool})
+		if err == nil || !strings.Contains(err.Error(), "tool name") || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("init %s: err = %v, want a hint %q", c.tool, err, c.want)
+		}
+		if _, statErr := os.Stat(dir); statErr == nil {
+			t.Errorf("init %s created %s", c.tool, dir)
+		}
+	}
+	// A name that is bad for another reason has no module path hint.
+	if err := initProject(filepath.Join(t.TempDir(), "x"), project{Tool: "Ops", Module: "Ops"}); err == nil || strings.Contains(err.Error(), "--module") {
+		t.Errorf("init Ops: err = %v", err)
+	}
+}

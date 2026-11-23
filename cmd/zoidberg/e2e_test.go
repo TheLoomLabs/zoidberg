@@ -73,6 +73,11 @@ func TestEndToEnd(t *testing.T) {
 		t.Errorf("run:\n%s", out)
 	}
 
+	// A plain go build, with no tag and no release setup, still has --version.
+	if out := goCmd(false, "run", ".", "--version"); !strings.Contains(out, "ops version (development build") {
+		t.Errorf("--version of a plain build: %q", out)
+	}
+
 	docs := goCmd(false, "run", ".", "docs")
 	for _, want := range []string{"#### app backup run", "#### app logs rotate", "#### db dump create", "1. `todo`"} {
 		if !strings.Contains(docs, want) {

@@ -1,0 +1,100 @@
+package cli
+
+import (
+	"encoding/json/v2"
+	"strings"
+	"testing"
+
+	"github.com/TheLoomLabs/zoidberg/engine"
+)
+
+// hidden holds characters that print as nothing or reorder text: a zero-width
+// space, a right-to-left override and a word joiner.
+const hidden = "a\u200bb\u202ec\u2060d"
+
+// shown is hidden as printable text writes it.
+const shown = `a\u200bb\u202ec\u2060d`
+
+func noHidden(t *testing.T, what, out string) {
+	t.Helper()
+	for _, r := range "\u200b\u202e\u2060" {
+		if strings.ContainsRune(out, r) {
+			t.Errorf("%s prints %U as it is", what, r)
+		}
+	}
+	if !strings.Contains(out, shown) {
+		t.Errorf("%s lacks the escaped text %s:\n%.600s", what, shown, out)
+	}
+}
+
+// Text from a runbook, a file or a server reaches the terminal with its
+// invisible characters escaped, in every output that shows it; JSON keeps
+// the exact text.
+func TestInvisibleCharactersInOutputs(t *testing.T) {
+	systems := []System{{Name: "s", Resources: []Resource{{Name: "r", Actions: []Action{{
+		Name: "ship",
+		Steps: []engine.Step{
+			&engine.Manual{StepName: "tell-" + hidden, Instruction: "Tell " + hidden + " now."},
+			&engine.Gate{StepName: "go", Summary: "Going " + hidden},
+		},
+	}}}}}}
+	dir := t.TempDir()
+	check := func(what string, out string) { t.Helper(); noHidden(t, what, out) }
+
+	// docs: the instruction and the step's name.
+	out, _, err := execute(t.Context(), dir, systems, strings.NewReader(""), "docs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("docs", out)
+	for _, line := range strings.Split(out, "\n") {
+		if strings.Contains(line, "tell-") && !strings.Contains(line, "tell-"+shown) {
+			t.Errorf("docs shows the step name unescaped: %q", line)
+		}
+	}
+	// A dry run's plan, and the prompt of a run that asks.
+	out, errOut, err := execute(t.Context(), dir, systems, strings.NewReader(""), "s", "r", "ship", "--dry-run")
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("--dry-run", out+errOut)
+	out, errOut, _ = execute(t.Context(), dir, systems, strings.NewReader("yes\nno\n"), "s", "r", "ship")
+	check("the prompt", out+errOut)
+
+	// Audit files: the action's name is a directory's, so the text is in the
+	// step, the user and the reason.
+	line := func(rest string) string {
+		return `{"time":"2026-03-01T10:00:00Z","run_id":"abcdef12-0000","` + rest + `}`
+	}
+	esc := strings.ReplaceAll(hidden, "\u200b", `\u200b`)
+	esc = strings.ReplaceAll(esc, "\u202e", `\u202e`)
+	esc = strings.ReplaceAll(esc, "\u2060", `\u2060`)
+	audit := t.TempDir()
+	writeLog(t, audit, "s/r/ship", reportT,
+		line(`run":"start","user":"`+esc+`","reason":"`+esc+`"`),
+		line(`step":"step-`+esc+`","result":"confirmed","user":"`+esc+`","kind":"manual"`),
+		line(`run":"end","result":"ok"`))
+	for _, args := range [][]string{
+		{"runs"}, {"runs", "show", "abcdef12"}, {"runs", "report", "--since", "all"},
+	} {
+		out, _, err := execute(t.Context(), audit, systems, strings.NewReader(""), args...)
+		if err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+		check(strings.Join(args, " "), out)
+	}
+	// JSON keeps the exact text.
+	out, _, err = execute(t.Context(), audit, systems, strings.NewReader(""), "runs", "show", "abcdef12", "--output", "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var r runInfo
+	if err := json.Unmarshal([]byte(out), &r); err != nil || r.User != hidden || r.Reason != hidden {
+		t.Errorf("runs show --output json: user %q reason %q, %v", r.User, r.Reason, err)
+	}
+	out, _, _ = execute(t.Context(), audit, systems, strings.NewReader(""), "runs", "report", "--since", "all", "--output", "json")
+	var row ReportRow
+	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &row); err != nil || row.Step != "step-"+hidden || row.Users[0].User != hidden {
+		t.Errorf("runs report --output json: %+v, %v", row, err)
+	}
+}

@@ -13,6 +13,14 @@ func TestLine(t *testing.T) {
 		{"c1 \u009b31m", `c1 \u009b31m`, `c1 \u009b31m`},
 		{"bad \xff byte", `bad \xff byte`, `bad \xff byte`},
 		{"kept �", "kept �", "kept �"},
+		{"zero\u200bwidth", `zero\u200bwidth`, `zero\u200bwidth`},
+		{"gnp\u202etxt.exe", `gnp\u202etxt.exe`, `gnp\u202etxt.exe`},
+		{"isolate \u2066x\u2069", `isolate \u2066x\u2069`, `isolate \u2066x\u2069`},
+		{"\ufeffbom, soft\u00adhyphen, join\u2060er", `\ufeffbom, soft\u00adhyphen, join\u2060er`, `\ufeffbom, soft\u00adhyphen, join\u2060er`},
+		{"sep\u2028and\u2029", `sep\u2028and\u2029`, `sep\u2028and\u2029`},
+		{"tag \U000e0041", `tag \U000e0041`, `tag \U000e0041`},
+		{"👨\u200d👩 and a\u200cb", `👨\u200d👩 and a\u200cb`, `👨\u200d👩 and a\u200cb`},
+		{"letters, é, 中文, ✓ and ’ stay", "letters, é, 中文, ✓ and ’ stay", "letters, é, 中文, ✓ and ’ stay"},
 	}
 	for _, tt := range tests {
 		if got := Line(tt.in); got != tt.line {

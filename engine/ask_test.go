@@ -186,14 +186,27 @@ func TestNoInputFailsFast(t *testing.T) {
 	wantResults(t, r, Failed)
 }
 
+// cancelOnQuestion cancels when the run has written its question, so the
+// cancel always comes while the run waits for the answer: a timer can fire
+// before a loaded machine has started the run, and a run cancelled before
+// its first step writes no step line.
+type cancelOnQuestion struct{ cancel func() }
+
+func (c cancelOnQuestion) Write(p []byte) (int, error) {
+	if strings.Contains(string(p), "stops the run: ") {
+		c.cancel()
+	}
+	return len(p), nil
+}
+
 func TestCancelWhileAsking(t *testing.T) {
 	pr, pw := io.Pipe() // never written: the answer never comes
 	defer pw.Close()
 	ctx, cancel := context.WithCancel(t.Context())
-	time.AfterFunc(50*time.Millisecond, cancel)
+	defer cancel()
 	r := runner(t, &Manual{StepName: "by-hand"})
 	done := make(chan error)
-	go func() { done <- r.Run(ctx, &Env{In: pr}) }()
+	go func() { done <- r.Run(ctx, &Env{In: pr, Prompt: cancelOnQuestion{cancel}}) }()
 	select {
 	case err := <-done:
 		if !errors.Is(err, context.Canceled) {

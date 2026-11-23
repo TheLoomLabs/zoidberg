@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -110,6 +111,13 @@ type project struct {
 // empty.
 func initProject(dir string, p project) error {
 	if err := checkName("tool", p.Tool); err != nil {
+		if strings.Contains(p.Tool, "/") {
+			// A module path where the tool's name goes.
+			if last := path.Base(strings.TrimRight(p.Tool, "/")); nameRE.MatchString(last) {
+				return fmt.Errorf("%w; the tool's name is one word, and a module path goes after --module: zoidberg init %s --module %s", err, last, strings.TrimRight(p.Tool, "/"))
+			}
+			return fmt.Errorf("%w; the tool's name is one word, such as ops, and a module path goes after --module: zoidberg init ops --module %s", err, strings.TrimRight(p.Tool, "/"))
+		}
 		return err
 	}
 	if p.Module == "" || strings.ContainsAny(p.Module, " \t\n\"'`") {

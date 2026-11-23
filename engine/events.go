@@ -77,28 +77,30 @@ func writeText(out io.Writer, e Event) {
 	if e.Event != "step" {
 		return
 	}
+	// A step's name can be made from data, such as a list a server sent.
+	step := printable.Line(e.Step)
 	switch e.Result {
 	case Unknown:
-		fmt.Fprintf(out, "%-11s %s (%s)\n", e.Result, e.Step, printable.Line(e.Error))
+		fmt.Fprintf(out, "%-11s %s (%s)\n", e.Result, step, printable.Line(e.Error))
 	case WouldAsk:
-		fmt.Fprintf(out, "%-11s %s\n", e.Result, e.Step)
+		fmt.Fprintf(out, "%-11s %s\n", e.Result, step)
 		indent(out, e.Text)
 	case WouldApply:
-		fmt.Fprintf(out, "%-11s %s\n", e.Result, e.Step)
+		fmt.Fprintf(out, "%-11s %s\n", e.Result, step)
 		indent(out, e.Changes)
 	case Waiting:
-		fmt.Fprintf(out, "%-11s %s (not done; checking every %s for up to %s)\n", e.Result, e.Step, e.Wait, e.Within)
+		fmt.Fprintf(out, "%-11s %s (not done; checking every %s for up to %s)\n", e.Result, step, e.Wait, e.Within)
 	case WouldWait:
-		fmt.Fprintf(out, "%-11s %s (not done; would check every %s for up to %s)\n", e.Result, e.Step, e.Wait, e.Within)
+		fmt.Fprintf(out, "%-11s %s (not done; would check every %s for up to %s)\n", e.Result, step, e.Wait, e.Within)
 	case Waited:
-		fmt.Fprintf(out, "%-11s %s (done after %s, %d checks)\n", e.Result, e.Step, e.Waited, e.Checks)
+		fmt.Fprintf(out, "%-11s %s (done after %s, %d checks)\n", e.Result, step, e.Waited, e.Checks)
 	case Retrying:
-		fmt.Fprintf(out, "%-11s %s (attempt %d failed: %s; next in %s)\n", e.Result, e.Step, e.Attempt, printable.Line(e.Error), e.Wait)
+		fmt.Fprintf(out, "%-11s %s (attempt %d failed: %s; next in %s)\n", e.Result, step, e.Attempt, printable.Line(e.Error), e.Wait)
 	default:
 		if e.Attempt > 1 {
-			fmt.Fprintf(out, "%-11s %s (attempt %d)\n", e.Result, e.Step, e.Attempt)
+			fmt.Fprintf(out, "%-11s %s (attempt %d)\n", e.Result, step, e.Attempt)
 		} else {
-			fmt.Fprintf(out, "%-11s %s\n", e.Result, e.Step)
+			fmt.Fprintf(out, "%-11s %s\n", e.Result, step)
 		}
 	}
 }

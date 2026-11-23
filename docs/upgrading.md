@@ -30,6 +30,19 @@ listed below.
   still reach `StatusError` and the underlying error. A check that cut a query out of an error
   by hand, as the guide's paging example did, no longer needs to.
 
+- **`--version` works in every tool.** A tool built with a plain `go build`, with no tag and
+  no release setup, said `unknown flag: --version`. It now prints `(development build)`, with
+  the commit when Go recorded one. A tool that already had a version prints it as before.
+- **Invisible characters are escaped where text from a file or a server is printed.** The
+  zero-width and bidirectional controls (`\u200b`, `\u202e`), the other Unicode format
+  characters and the line and paragraph separators show as `\u200b` and so on in a manual
+  step's instruction, a gate's plan, `docs`, `runs`, `runs show` and `runs report`, as control
+  characters already did. That includes the joiners in an emoji sequence and in some scripts.
+  `--output json` keeps the text exact. A `DOCS.md` whose instructions held such characters
+  needs regenerating: `go run . docs > DOCS.md`.
+- **`zoidberg init example.com/ops`** is still refused as a tool name, and now says to type
+  `zoidberg init ops --module example.com/ops`.
+
 ## v0.7.0
 
 From v0.6.0.

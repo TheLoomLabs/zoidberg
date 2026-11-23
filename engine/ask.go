@@ -193,7 +193,7 @@ func ask(ctx context.Context, env *Env, prompt io.Writer, in *answers, q questio
 		return rec, errNoInput{gate}
 	}
 
-	fmt.Fprintf(prompt, "%-11s %s\n", "asking", q.Name())
+	fmt.Fprintf(prompt, "%-11s %s\n", "asking", printable.Line(q.Name()))
 	indent(prompt, text)
 	question := "Type yes when this is done; anything else stops the run: "
 	if gate {

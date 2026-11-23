@@ -123,7 +123,8 @@
 // resumes it. Both take --output json. `<tool> runs clean` removes old runs
 // by age or by count, keeping the ones --resume can continue.
 //
-// `<tool> --version` prints [Version], which a release build sets.
+// `<tool> --version` prints [Version], which a release build sets, or what
+// the build recorded, or says it is a development build.
 //
 // `<tool> docs` prints Markdown documentation for the whole tool: every
 // action's command line, parameters and steps. `<tool> docs --check FILE`
@@ -137,6 +138,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/TheLoomLabs/zoidberg/internal/printable"
 	"maps"
 	"os"
 	"path/filepath"
@@ -257,19 +259,47 @@ type Values map[string]string
 //	-ldflags "-X github.com/TheLoomLabs/zoidberg/cli.Version=v1.2.0"
 //
 // Left empty, --version prints the version Go recorded in the build: the
-// one go install was given, or one made up from the commit. A tool built
-// with neither has no --version.
+// one go install was given, or one made up from the commit. A build with
+// neither says it is a development build, with the commit when Go recorded
+// one, so --version always works.
 var Version string
 
-// toolVersion is the version --version prints, or "" for none.
+// toolVersion is the version --version prints.
 func toolVersion() string {
-	if Version != "" {
-		return Version
+	info, _ := debug.ReadBuildInfo()
+	return versionOf(Version, info)
+}
+
+// versionOf is the version to print: version when a release build set it,
+// else the one Go recorded in info (nil when there is none), else a note
+// that this is a development build.
+func versionOf(version string, info *debug.BuildInfo) string {
+	if version != "" {
+		return version
 	}
-	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "(devel)" {
-		return info.Main.Version
+	if info == nil {
+		return "(development build)"
 	}
-	return ""
+	if v := info.Main.Version; v != "" && v != "(devel)" {
+		return v
+	}
+	var commit string
+	var modified bool
+	for _, s := range info.Settings {
+		switch s.Key {
+		case "vcs.revision":
+			commit = s.Value[:min(len(s.Value), 12)]
+		case "vcs.modified":
+			modified = s.Value == "true"
+		}
+	}
+	switch {
+	case commit != "" && modified:
+		return "(development build, commit " + commit + ", with changes)"
+	case commit != "":
+		return "(development build, commit " + commit + ")"
+	}
+	return "(development build)"
 }
 
 // New returns the root command for tool. It panics on an empty, duplicate
@@ -421,7 +451,7 @@ func actionCmd(g *globals, path []string, act Action) *cobra.Command {
 				name += " (" + run.String() + ")"
 			}
 			if len(values) > 0 {
-				fmt.Fprintf(env.Out, "with %s\n", values)
+				fmt.Fprintf(env.Out, "with %s\n", printable.Line(values.String()))
 			} else {
 				values = nil // a fixed action: no params in the audit
 			}
@@ -435,7 +465,7 @@ func actionCmd(g *globals, path []string, act Action) *cobra.Command {
 			if tgt != nil {
 				targetName = tgt.name
 				name += " on target " + tgt.name
-				fmt.Fprintf(env.Out, "on target %s\n", tgt.name)
+				fmt.Fprintf(env.Out, "on target %s\n", printable.Line(tgt.name))
 				// Runs against different targets never share state or a
 				// lock. "target-" can't clash with a run's hash or a file.
 				dir = filepath.Join(dir, "target-"+tgt.name)
@@ -635,7 +665,7 @@ func configCmd(g *globals, sys System) *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			out := cmd.OutOrStdout()
 			for _, k := range slices.Sorted(maps.Keys(sys.Config)) {
-				fmt.Fprintf(out, "%s=%s\n", k, sys.Config[k])
+				fmt.Fprintf(out, "%s=%s\n", printable.Line(k), printable.Line(sys.Config[k]))
 			}
 			c, err := loadConfig(g)
 			if err != nil {
@@ -645,7 +675,7 @@ func configCmd(g *globals, sys System) *cobra.Command {
 				return nil
 			}
 			// Secrets are references, so the whole target can be shown.
-			fmt.Fprintf(out, "targets from %s:\n", homeRelative(c.path))
+			fmt.Fprintf(out, "targets from %s:\n", printable.Line(homeRelative(c.path)))
 			for _, name := range slices.Sorted(maps.Keys(c.Targets)) {
 				t := c.Targets[name]
 				var notes []string
@@ -668,7 +698,7 @@ func configCmd(g *globals, sys System) *cobra.Command {
 				if values := t.String(); values != "" {
 					label += ": " + values
 				}
-				fmt.Fprintf(out, "  %s\n", label)
+				fmt.Fprintf(out, "  %s\n", printable.Line(label))
 			}
 			return nil
 		},

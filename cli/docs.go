@@ -218,10 +218,10 @@ func action(b *strings.Builder, path string, act Action) {
 		indent := strings.Repeat(" ", len(num))
 		switch s := s.(type) {
 		case *engine.Manual:
-			p("%s`%s`, by hand: the run waits for the operator to confirm it is done.\n", num, s.Name())
+			p("%s`%s`, by hand: the run waits for the operator to confirm it is done.\n", num, printable.Line(s.Name()))
 			item(b, indent, s.Instruction)
 		case *engine.Gate:
-			p("%s`%s`, a confirmation: the run asks before going on", num, s.Name())
+			p("%s`%s`, a confirmation: the run asks before going on", num, printable.Line(s.Name()))
 			if s.Summary == "" {
 				p(", after showing the plan of the steps up to the next confirmation.\n")
 			} else {
@@ -229,7 +229,7 @@ func action(b *strings.Builder, path string, act Action) {
 				item(b, indent, s.Summary)
 			}
 		default:
-			p("%s`%s`", num, s.Name())
+			p("%s`%s`", num, printable.Line(s.Name()))
 			if purpose := engine.PurposeOf(s); purpose != "" {
 				p(": %s", printable.Line(purpose))
 			}
@@ -250,7 +250,9 @@ func action(b *strings.Builder, path string, act Action) {
 // item writes text as paragraphs of the list item above it, indented by
 // indent.
 func item(b *strings.Builder, indent, text string) {
-	text = strings.TrimRight(text, "\n")
+	// The text may come from a runbook: its control and invisible
+	// characters show as escapes.
+	text = printable.Text(strings.TrimRight(text, "\n"))
 	if text == "" {
 		return
 	}

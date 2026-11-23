@@ -266,7 +266,15 @@ $ go mod tidy
 The module path defaults to the tool's name. Some names can't be one: those that mean
 something else to the go command (`all`, `cmd`, `main`, `std`, `tool` and `work`), and those
 of standard library packages, such as `log` or `time`, which `init` asks the go command for.
-`init` refuses them; give a path with `--module` instead:
+`init` refuses them; give a path with `--module` instead. A module path typed where the tool's
+name goes is refused with that command:
+
+```console
+$ zoidberg init example.com/ops
+Error: tool name "example.com/ops": use lower-case letters, digits and single hyphens, starting with a letter; the tool's name is one word, and a module path goes after --module: zoidberg init ops --module example.com/ops
+```
+
+For the reserved names:
 
 ```console
 $ zoidberg init tool --replace ./zoidberg
@@ -304,6 +312,8 @@ The project has:
   `registry.go`. If an action's file exists but the registry lacks it, running the same
   `zoidberg new` again registers it;
 - `todo.go`, the failing stand-in step;
+- `--version`, which every tool has: the tag of a release build, the version `go install` was
+  given, or `(development build)` with the commit when Go recorded one, for a plain `go build`;
 - `DOCS.md` and a test that fails when it no longer matches the code. After adding or
   changing actions, regenerate it with `go run . docs > DOCS.md`.
 - GitHub Actions workflows and a release setup like zoidberg's own.
