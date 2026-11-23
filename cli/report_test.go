@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"fmt"
+	"os"
 	"runtime"
 	"slices"
 	"strings"
@@ -328,5 +329,66 @@ func TestReportLargeHistory(t *testing.T) {
 	}
 	if allocated > 32<<20 {
 		t.Errorf("report allocated %d MiB", allocated>>20)
+	}
+}
+
+// readmeHistory writes the log behind the table in the README: nine runs of
+// db orders restore, each confirming four steps after the waits below.
+func readmeHistory(t *testing.T) string {
+	t.Helper()
+	base := t.TempDir()
+	steps := []struct {
+		name  string
+		waits [9]int // seconds, by run
+	}{
+		{"page-the-on-call", [9]int{60, 70, 80, 90, 100, 110, 120, 130, 140}},
+		{"stop-the-writers", [9]int{150, 180, 200, 210, 220, 240, 260, 280, 300}},
+		{"restore-the-latest-snapshot", [9]int{900, 1200, 1500, 1500, 1800, 1800, 2100, 2400, 2400}},
+		{"confirm-the-row-count", [9]int{60, 90, 100, 110, 120, 130, 140, 150, 180}},
+	}
+	users := []string{"ana", "ben", "ana", "carl"}
+	var lines []string
+	for i := range 9 {
+		id, user, at := fmt.Sprintf("run-%d", i), users[i%4], i*3*86400
+		lines = append(lines, rl(at, id, `"run":"start","user":"`+user+`"`))
+		for _, s := range steps {
+			at += s.waits[i]
+			who := user
+			if s.name == "confirm-the-row-count" {
+				who = "carl"
+			}
+			lines = append(lines, rl(at, id, `"step":"`+s.name+`","result":"confirmed","user":"`+who+`","kind":"manual"`))
+		}
+		lines = append(lines, rl(at+1, id, `"run":"end","result":"ok"`))
+	}
+	writeLog(t, base, "db/orders/restore", reportT.Add(30*86400*time.Second), lines...)
+	return base
+}
+
+// The table in the README is what the report prints for that log.
+func TestReadmeReportExample(t *testing.T) {
+	b, err := os.ReadFile("../README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rest, ok := strings.Cut(string(b), "$ ops runs report\n")
+	if !ok {
+		t.Fatal("the README has no runs report example")
+	}
+	table, _, _ := strings.Cut(rest, "```")
+	no := false
+	out, _, err := history(t, readmeHistory(t), &no, "runs", "report", "--since", "all")
+	if err != nil {
+		t.Fatal(err)
+	}
+	norm := func(s string) []string {
+		var lines []string
+		for l := range strings.SplitSeq(strings.TrimSpace(s), "\n") {
+			lines = append(lines, strings.Join(strings.Fields(l), " "))
+		}
+		return lines
+	}
+	if got, want := norm(out), norm(table); !slices.Equal(got, want) {
+		t.Errorf("the report prints\n%s\nbut the README shows\n%s", out, table)
 	}
 }

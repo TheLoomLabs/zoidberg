@@ -712,11 +712,11 @@ automate the one that costs the most first:
 
 ```console
 $ ops runs report
-ACTION             STEP                         RUNS  TOTAL     TYPICAL  LONGEST  CONFIRMED BY
-db orders restore  restore-the-latest-snapshot  9     3h42m54s  23m53s   39m58s   ana (5), ben (2), carl (2)
-db orders restore  stop-the-writers             9     29m51s    3m17s    4m44s    ana (5), ben (2), carl (2)
-db orders restore  confirm-the-row-count        9     19m15s    2m10s    2m49s    carl (9)
-db orders restore  page-the-on-call             9     13m49s    1m34s    2m8s     ana (5), ben (2), carl (2)
+ACTION             STEP                         RUNS  TOTAL    TYPICAL  LONGEST  CONFIRMED BY
+db orders restore  restore-the-latest-snapshot  9     4h20m0s  30m0s    40m0s    ana (5), ben (2), carl (2)
+db orders restore  stop-the-writers             9     34m0s    3m40s    5m0s     ana (5), ben (2), carl (2)
+db orders restore  confirm-the-row-count        9     18m0s    2m0s     3m0s     carl (9)
+db orders restore  page-the-on-call             9     15m0s    1m40s    2m20s    ana (5), ben (2), carl (2)
 ```
 
 - A step's time is how long after the audit line before it, the previous step's result or the
@@ -741,6 +741,8 @@ db orders restore  page-the-on-call             9     13m49s    1m34s    2m8s   
   so a gate you answered at the prompt can be among them. The report says so on stderr, and
   marks those rows `assumed_manual` in JSON. A run from before audit logs had start lines has no
   line to time its first step from, so that step counts as taking no time.
+- The window rests on the clock, as `runs` does: lines written after the clock was set back
+  are placed by their time, so a window can miss runs written then; `--since all` finds them.
 - It reads the audit logs as `runs` does, from the end of each log, and stops at the first run
   from before the window, so a long history costs only the window.
 
