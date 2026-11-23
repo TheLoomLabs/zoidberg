@@ -297,7 +297,7 @@ func trimBlank(lines []string) string {
 var (
 	linkRE  = regexp.MustCompile(`!?\[([^\]]*)\]\([^)]*\)`)
 	boxRE   = regexp.MustCompile(`^\[[ xX]\]\s+`)
-	wordsRE = regexp.MustCompile(`[a-z0-9]+`)
+	wordsRE = regexp.MustCompile(`[\p{L}\p{M}\p{N}]+`)
 )
 
 // cleanInline is a line of Markdown as plain words: links, code spans,
@@ -333,7 +333,10 @@ func stepName(text string, n int) string {
 		}
 		name += w
 	}
-	name = strings.TrimRight(name[:min(len(name), 32)], "-")
+	if r := []rune(name); len(r) > 32 {
+		name = string(r[:32])
+	}
+	name = strings.TrimRight(name, "-")
 	if name == "" {
 		return "step-" + strconv.Itoa(n)
 	}
@@ -354,6 +357,12 @@ func uniqueName(name string, seen map[string]bool) string {
 // else one quoted line per line of text.
 func goString(s string) string {
 	raw := !strings.Contains(s, "`")
+	// A line that starts with the marker would be read as an action's.
+	for l := range strings.SplitSeq(s, "\n") {
+		if strings.HasPrefix(l, marker) {
+			raw = false
+		}
+	}
 	for _, r := range s {
 		if r != '\n' && r != '\t' && !unicode.IsPrint(r) {
 			raw = false

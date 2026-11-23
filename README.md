@@ -435,10 +435,18 @@ The steps come from these rules:
 
 Step names are short and unique, and follow the text, not the number: the first four words
 of the step in lower case with hyphens (`stop-the-writers`), then `-2`, `-3` for a name that
-repeats. A step with no words to name it, such as one that is only a code block, is called
-`step-3` for its position. Adding a step above doesn't rename the others, so a state file
-from an interrupted run still matches; changing a step's words does rename it. The
+repeats. Words are letters and digits of any alphabet, so `Déployer la base` is
+`déployer-la-base`. A step with no words, such as one that is only a code block, is called
+`step-3` for its position. Adding a step above doesn't
+rename the others, except the steps named by position, which renumber; changing a step's
+words does rename it. Give those steps words of your own in the action's file. The
 action's `--help` text is the runbook's first heading.
+
+Some shapes don't split the way you'd expect. A front matter block (`---`) goes into the first
+step. Setext headings (`Title` over `====`), tables, HTML and an item written `1.` then a tab
+aren't read as steps, so a runbook made only of them is refused: turn its steps into a numbered
+list or `##` headings first. A runbook whose steps are level 1 headings, with a level 2 heading
+under one of them, is split at the level 2 headings: use one heading level for the steps.
 
 A runbook with nothing to split into steps, an empty one, one that isn't UTF-8 text or has a
 NUL byte, one over 1 MiB or with more than 500 steps, is refused with a message, and nothing

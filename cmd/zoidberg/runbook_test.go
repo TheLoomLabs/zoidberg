@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func names(rb *runbook) []string {
@@ -154,9 +155,28 @@ func TestRunbookNames(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"deploy", "deploy-2", "step-3", "step-4", "d-ployer-maintenant", "tick-the-box", "a-very-long-first", "deploy-3", "step-3-2"}
+	want := []string{"deploy", "deploy-2", "step-3", "step-4", "déployer-maintenant", "tick-the-box", "a-very-long-first", "deploy-3", "step-3-2"}
 	if got := names(rb); !slices.Equal(got, want) {
 		t.Errorf("names = %q, want %q", got, want)
+	}
+}
+
+func TestRunbookNamesKeepLetters(t *testing.T) {
+	rb, err := parseRunbook("r.md", []byte("1. Déployer la base ÜBER\n2. 重启 服务\n3. Перезапустить сервис сейчас же\n4. 🎉\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"déployer-la-base-über", "重启-服务", "перезапустить-сервис-сейчас-же", "step-4"}
+	if got := names(rb); !slices.Equal(got, want) {
+		t.Errorf("names = %q, want %q", got, want)
+	}
+	for _, s := range rb.Steps {
+		if !utf8.ValidString(s.Name) || utf8.RuneCountInString(s.Name) > 32 {
+			t.Errorf("name %q", s.Name)
+		}
+	}
+	if _, err := generate(t, rb); err != nil {
+		t.Error(err)
 	}
 }
 
@@ -333,5 +353,63 @@ func TestNewFromRunbook(t *testing.T) {
 	}
 	if _, err := os.Stat("app_backup_run_action.go"); err == nil {
 		t.Error("an action file was written")
+	}
+}
+
+func TestPlural(t *testing.T) {
+	if plural(1, "manual step") != "1 manual step" || plural(4, "manual step") != "4 manual steps" {
+		t.Error(plural(1, "manual step"), plural(4, "manual step"))
+	}
+}
+
+// A line of a runbook that looks like an action marker must not become one.
+func TestRunbookMarkerLine(t *testing.T) {
+	rb, err := parseRunbook("r.md", []byte("1. Look at:\n// zoidberg:action evil x y\n2. Go on\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, err := generate(t, rb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for l := range strings.SplitSeq(src, "\n") {
+		if strings.HasPrefix(l, marker) {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("%d marker lines, want 1:\n%s", n, src)
+	}
+}
+
+// The README's runbook and run must stay true: the console block names every
+// step of the runbook shown above it, with its text.
+func TestReadmeRunbookExample(t *testing.T) {
+	b, err := os.ReadFile("../../README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	readme := string(b)
+	_, rest, _ := strings.Cut(readme, "````markdown\n")
+	md, rest, _ := strings.Cut(rest, "\n````")
+	_, console, _ := strings.Cut(rest, "$ zoidberg new db orders restore --from restore-orders.md")
+	console, _, _ = strings.Cut(console, "\n```")
+	rb, err := parseRunbook("restore-orders.md", []byte(md))
+	if err != nil || len(rb.Steps) == 0 {
+		t.Fatalf("README runbook: %v", err)
+	}
+	if !strings.Contains(console, "with "+plural(len(rb.Steps), "manual step")+" from restore-orders.md") {
+		t.Errorf("README says another number of steps than %d", len(rb.Steps))
+	}
+	for _, s := range rb.Steps {
+		if !strings.Contains(console, "asking      "+s.Name+"\n") {
+			t.Errorf("README run doesn't ask %s", s.Name)
+		}
+		for l := range strings.SplitSeq(s.Text, "\n") {
+			if l != "" && !strings.Contains(console, "\n    "+l+"\n") {
+				t.Errorf("README run doesn't show %q", l)
+			}
+		}
 	}
 }

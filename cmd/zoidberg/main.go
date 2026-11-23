@@ -13,6 +13,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"runtime/debug"
@@ -78,6 +79,9 @@ instructions for secrets before committing them.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			a := action{System: args[0], Resource: args[1], Name: args[2]}
 			if cmd.Flags().Changed("from") {
+				if from == "" {
+					return errors.New("--from needs the runbook's file name")
+				}
 				if err := checkAction(a); err != nil {
 					return err
 				}
@@ -95,7 +99,7 @@ instructions for secrets before committing them.`,
 			case existing:
 				fmt.Fprintf(cmd.OutOrStdout(), "registered existing %s in %s\n", file, registry)
 			case a.Runbook != nil:
-				fmt.Fprintf(cmd.OutOrStdout(), "created %s with %d manual steps from %s and updated %s\n", file, len(a.Runbook.Steps), from, registry)
+				fmt.Fprintf(cmd.OutOrStdout(), "created %s with %s from %s and updated %s\n", file, plural(len(a.Runbook.Steps), "manual step"), from, registry)
 			default:
 				fmt.Fprintf(cmd.OutOrStdout(), "created %s and updated %s\n", file, registry)
 			}
@@ -167,4 +171,11 @@ func displayVersion() string {
 		return info.Main.Version
 	}
 	return "unknown"
+}
+
+func plural(n int, noun string) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+	return fmt.Sprintf("%d %ss", n, noun)
 }
