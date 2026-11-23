@@ -259,9 +259,9 @@ type Values map[string]string
 //	-ldflags "-X github.com/TheLoomLabs/zoidberg/cli.Version=v1.2.0"
 //
 // Left empty, --version prints the version Go recorded in the build: the
-// one go install was given, or one made up from the commit. A build with
-// neither says it is a development build, with the commit when Go recorded
-// one, so --version always works.
+// one go install was given, or one made up from the commit of the checkout
+// it was built in. A build with neither says it is a development build, so
+// --version always works.
 var Version string
 
 // toolVersion is the version --version prints.
@@ -323,14 +323,14 @@ func New(tool string, systems ...System) *cobra.Command {
 	root.AddCommand(runsCmd(g))
 	for _, sys := range systems {
 		sysNames.add(sys.Name)
-		sysCmd := group(sys.Name, sys.Short)
+		sysCmd := group(sys.Name, printable.Line(sys.Short))
 		root.AddCommand(sysCmd)
 
 		resNames := names(sys.Name, "config")
 		sysCmd.AddCommand(configCmd(g, sys))
 		for _, res := range sys.Resources {
 			resNames.add(res.Name)
-			resCmd := group(res.Name, res.Short)
+			resCmd := group(res.Name, printable.Line(res.Short))
 			sysCmd.AddCommand(resCmd)
 
 			actNames := names(sys.Name + " " + res.Name)
@@ -366,7 +366,7 @@ func actionCmd(g *globals, path []string, act Action) *cobra.Command {
 	flagValues := make(map[string]*paramValue, len(act.Params))
 	cmd := &cobra.Command{
 		Use:     act.Name,
-		Short:   act.Short,
+		Short:   printable.Line(act.Short),
 		Example: examples(g.tool+" "+strings.Join(path, " "), act.Examples, "  "),
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) (err error) {

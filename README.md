@@ -313,7 +313,8 @@ The project has:
   `zoidberg new` again registers it;
 - `todo.go`, the failing stand-in step;
 - `--version`, which every tool has: the tag of a release build, the version `go install` was
-  given, or `(development build)` with the commit when Go recorded one, for a plain `go build`;
+  given, the version Go made from the commit when it was built in a git checkout, or
+  `(development build)` for a plain `go build` with none of those;
 - `DOCS.md` and a test that fails when it no longer matches the code. After adding or
   changing actions, regenerate it with `go run . docs > DOCS.md`.
 - GitHub Actions workflows and a release setup like zoidberg's own.

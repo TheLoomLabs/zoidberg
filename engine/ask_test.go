@@ -186,15 +186,17 @@ func TestNoInputFailsFast(t *testing.T) {
 	wantResults(t, r, Failed)
 }
 
-// cancelOnQuestion cancels when the run has written its question, so the
-// cancel always comes while the run waits for the answer: a timer can fire
-// before a loaded machine has started the run, and a run cancelled before
-// its first step writes no step line.
+// cancelOnQuestion cancels shortly after the run has written its question,
+// so the cancel comes while the run waits for the answer. A timer started
+// with the test can fire before a loaded machine has started the run, and a
+// run cancelled before its first step writes no step line; and a cancel from
+// inside Write would come before the run starts to read, never testing that
+// a read in progress stops.
 type cancelOnQuestion struct{ cancel func() }
 
 func (c cancelOnQuestion) Write(p []byte) (int, error) {
 	if strings.Contains(string(p), "stops the run: ") {
-		c.cancel()
+		time.AfterFunc(20*time.Millisecond, c.cancel)
 	}
 	return len(p), nil
 }

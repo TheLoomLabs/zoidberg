@@ -98,3 +98,64 @@ func TestInvisibleCharactersInOutputs(t *testing.T) {
 		t.Errorf("runs report --output json: %+v, %v", row, err)
 	}
 }
+
+// A description from a runbook (an action's Short is its title) is escaped in
+// --help at every level, and in docs.
+func TestInvisibleCharactersInDescriptions(t *testing.T) {
+	systems := []System{{Name: "s", Short: "System " + hidden, Resources: []Resource{{Name: "r", Short: "Resource " + hidden, Actions: []Action{{
+		Name: "x", Short: "Action " + hidden,
+		Steps: []engine.Step{&engine.Manual{StepName: "m", Instruction: "Do it."}},
+	}}}}}}
+	dir := t.TempDir()
+	for _, args := range [][]string{{"--help"}, {"s", "--help"}, {"s", "r", "--help"}, {"s", "r", "x", "--help"}, {"docs"}} {
+		out, errOut, err := execute(t.Context(), dir, systems, strings.NewReader(""), args...)
+		if err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+		for _, r := range "​‮⁠" {
+			if strings.ContainsRune(out+errOut, r) {
+				t.Errorf("%v prints %U as it is", args, r)
+			}
+		}
+		if !strings.Contains(out+errOut, shown) {
+			t.Errorf("%v lacks the escaped text:\n%.400s", args, out+errOut)
+		}
+	}
+}
+
+// The values and the target in the line that starts a run, and the settings
+// and targets config show prints, are escaped, as text from a targets file or
+// the command line can hold anything.
+func TestInvisibleCharactersInRunHeaderAndConfig(t *testing.T) {
+	systems := []System{{Name: "s", Config: map[string]string{"k" + hidden: "v" + hidden}, Resources: []Resource{{Name: "r", Actions: []Action{{
+		Name:   "x",
+		Params: []Param{{Name: "host"}},
+		Build:  func(Values) ([]engine.Step, error) { return []engine.Step{&fakeStep{name: "one"}}, nil },
+	}}}}}}
+	// Target names can't hold such characters, but a setting's value can.
+	cfg := writeConfig(t, `{"targets": {"prod": {"settings": {"host": "h`+"\\u202e"+`c"}}}}`)
+	dir := t.TempDir()
+	for _, args := range [][]string{
+		{"s", "r", "x", "--host", "v" + hidden},
+		{"--config", cfg, "--target", "prod", "s", "r", "x"},
+		{"--config", cfg, "s", "config", "show"},
+	} {
+		out, errOut, err := execute(t.Context(), dir, systems, strings.NewReader(""), args...)
+		if err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, errOut)
+		}
+		for _, r := range "\u200b\u202e\u2060" {
+			if strings.ContainsRune(out+errOut, r) {
+				t.Errorf("%v prints %U as it is:\n%q", args, r, out)
+			}
+		}
+		if !strings.Contains(out, "\\u") {
+			t.Errorf("%v shows no escaped character:\n%s", args, out)
+		}
+	}
+	// A target name that is refused is shown escaped in the error.
+	_, _, err := execute(t.Context(), dir, systems, strings.NewReader(""), "--config", cfg, "--target", "t"+hidden, "s", "r", "x")
+	if err == nil || strings.ContainsAny(err.Error(), "\u200b\u202e\u2060") || !strings.Contains(err.Error(), "\\u200b") {
+		t.Errorf("--target with hidden characters: err = %v", err)
+	}
+}

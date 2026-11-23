@@ -98,14 +98,14 @@ func markdown(tool string, systems []System) string {
 
 	for _, sys := range systems {
 		p("## %s\n\n", sys.Name)
-		para(sys.Short)
+		para(printable.Line(sys.Short))
 		p("`%s %s config show` prints its non-secret configuration and the targets.\n\n", tool, sys.Name)
 		for _, res := range sys.Resources {
 			p("### %s %s\n\n", sys.Name, res.Name)
-			para(res.Short)
+			para(printable.Line(res.Short))
 			for _, act := range res.Actions {
 				p("#### %s %s %s\n\n", sys.Name, res.Name, act.Name)
-				para(act.Short)
+				para(printable.Line(act.Short))
 				action(&b, tool+" "+sys.Name+" "+res.Name+" "+act.Name, act)
 			}
 		}
@@ -127,7 +127,7 @@ func toc(b *strings.Builder, systems []System) {
 				title := sys.Name + " " + res.Name + " " + act.Name
 				line := fmt.Sprintf("- [%s](#%s)", title, anchor(title))
 				if act.Short != "" {
-					line += ": " + act.Short
+					line += ": " + printable.Line(act.Short)
 				}
 				lines = append(lines, line)
 			}
