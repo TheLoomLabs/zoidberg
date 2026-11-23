@@ -72,6 +72,17 @@ func TestMemberStepFollowsARelativeNext(t *testing.T) {
 	}
 }
 
+func TestMemberStepNamesThePageThatFailed(t *testing.T) {
+	api := groupAPI(map[string]string{ // page 2 is missing: 404
+		firstPage: `{"items":[],"next":"/v1/groups/ops/members?page=2"}`,
+	})
+	_, err := runMember(t, api)
+	want := "GET https://groups.example.com/v1/groups/ops/members?page=2: 404 Not Found"
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("err = %v, want %q in it", err, want)
+	}
+}
+
 func TestMemberStepAddsAMemberOnNoPage(t *testing.T) {
 	api := groupAPI(map[string]string{
 		firstPage: `{"items":[{"user":"bob"}],"next":"https://groups.example.com/v1/groups/ops/members?page=2"}`,

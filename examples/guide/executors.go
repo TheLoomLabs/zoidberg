@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"os"
@@ -126,7 +127,7 @@ func dnsStep(name, ip string) (*httpexec.Step, error) {
 				return false, nil
 			}
 			if status != http.StatusOK {
-				return false, &httpexec.StatusError{Method: http.MethodGet, URL: url, StatusCode: status}
+				return false, &httpexec.StatusError{Method: http.MethodGet, URL: url, StatusCode: status, Status: fmt.Sprint(status, " ", http.StatusText(status))}
 			}
 			var rec dnsRecord
 			if err := json.Unmarshal(body, &rec); err != nil {
@@ -211,7 +212,7 @@ func flagSteps(flags ...string) []engine.Step {
 			CheckRequest: httpexec.Request{URL: u},
 			Done: func(status int, body []byte) (bool, error) {
 				if status != http.StatusOK {
-					return false, &httpexec.StatusError{Method: http.MethodGet, URL: u, StatusCode: status}
+					return false, &httpexec.StatusError{Method: http.MethodGet, URL: u, StatusCode: status, Status: fmt.Sprint(status, " ", http.StatusText(status))}
 				}
 				var f struct {
 					Enabled bool `json:"enabled"`

@@ -1184,7 +1184,7 @@ func dnsStep(name, ip string) (*httpexec.Step, error) {
 				return false, nil
 			}
 			if status != http.StatusOK {
-				return false, &httpexec.StatusError{Method: http.MethodGet, URL: url, StatusCode: status}
+				return false, &httpexec.StatusError{Method: http.MethodGet, URL: url, StatusCode: status, Status: fmt.Sprint(status, " ", http.StatusText(status))}
 			}
 			var rec dnsRecord
 			if err := json.Unmarshal(body, &rec); err != nil {
@@ -1236,7 +1236,7 @@ func flagSteps(flags ...string) []engine.Step {
 			CheckRequest: httpexec.Request{URL: u},
 			Done: func(status int, body []byte) (bool, error) {
 				if status != http.StatusOK {
-					return false, &httpexec.StatusError{Method: http.MethodGet, URL: u, StatusCode: status}
+					return false, &httpexec.StatusError{Method: http.MethodGet, URL: u, StatusCode: status, Status: fmt.Sprint(status, " ", http.StatusText(status))}
 				}
 				var f struct {
 					Enabled bool `json:"enabled"`
@@ -1475,20 +1475,21 @@ func (s *pagedStep) Check(ctx context.Context, env *engine.Env) (bool, error) {
 		return false, err
 	}
 	page := *s.Step // each page's request goes through a copy of the step
-	next := s.CheckRequest.URL
+	here := first
 	for range maxPages {
-		page.CheckRequest.URL = next
-		next = ""
+		page.CheckRequest.URL = here.String()
+		var next string
 		page.Done = func(status int, body []byte) (bool, error) {
 			if status != http.StatusOK {
-				return false, &httpexec.StatusError{Method: http.MethodGet, URL: first.Redacted(), StatusCode: status}
+				return false, &httpexec.StatusError{Method: http.MethodGet, URL: here.Redacted(),
+					StatusCode: status, Status: fmt.Sprint(status, " ", http.StatusText(status))}
 			}
 			var p struct {
 				Items []jsontext.Value `json:"items"`
 				Next  string           `json:"next"`
 			}
 			if err := json.Unmarshal(body, &p); err != nil {
-				return false, err
+				return false, fmt.Errorf("GET %s: %w", here.Redacted(), err)
 			}
 			next = p.Next
 			for _, item := range p.Items {
@@ -1505,17 +1506,15 @@ func (s *pagedStep) Check(ctx context.Context, env *engine.Env) (bool, error) {
 			return false, nil
 		}
 		// Every request carries the step's token: follow a next page only
-		// on the server the first one came from. A relative next is relative
-		// to the page that named it.
+		// on the server the first one came from. A relative next, such as
+		// /members?page=2, is relative to the page that named it.
 		u, err := url.Parse(next)
 		if err != nil {
 			return false, err
 		}
-		here, _ := url.Parse(page.CheckRequest.URL)
-		if u = here.ResolveReference(u); u.Scheme != first.Scheme || u.Host != first.Host {
+		if here = here.ResolveReference(u); here.Scheme != first.Scheme || here.Host != first.Host {
 			return false, errors.New("the next page is on another server than the first")
 		}
-		next = u.String()
 	}
 	return false, errors.New("the list has more than 1000 pages")
 }
@@ -1927,8 +1926,13 @@ drift this way:
 # Checks each release named on the command line for drift: one run of the
 # tool per release. The runs' JSON events go to drift.json, each run's
 # start event naming its release, and what the tool says to a person to
-# drift.log. Exits 1 if any release would change or its check failed.
+# drift.log. Exits 1 if any release would change or its check failed,
+# and 2 when no release is named.
 set -u
+if [ $# -eq 0 ]; then
+	echo "usage: $0 release..." >&2
+	exit 2
+fi
 : >drift.json
 : >drift.log
 status=0
@@ -1937,9 +1941,9 @@ for release in "$@"; do
 		>>drift.json 2>>drift.log </dev/null
 	code=$?
 	case $code in
-	0) echo "$release: as deployed" ;;
-	5) echo "$release: would change"; status=1 ;;
-	*) echo "$release: failed with exit code $code, see drift.log"; status=1 ;;
+	0) printf '%s: as deployed\n' "$release" ;;
+	5) printf '%s: would change\n' "$release"; status=1 ;;
+	*) printf '%s: failed with exit code %s, see drift.log\n' "$release" "$code"; status=1 ;;
 	esac
 done
 exit $status
@@ -1960,7 +1964,10 @@ exit 1
   `../1.4` here.
 - Name output files after the run, not the item: an item such as `../1.4` isn't a safe file
   name. Each run's `start` event has its `params`, so one file of JSON lines says which run is
-  which.
+  which. An item the tool refuses, as `../1.4` here, starts no run and leaves no events: its
+  line, and its error in `drift.log`, name it.
+- Print items with `printf '%s'`, not `echo`, which some shells let turn a backslash in an item
+  into a line break.
 - Runs with different parameters don't share a lock, so a script may run them side by side.
   Two runs that apply with the same parameters do, and the second exits 4; a dry run takes no
   lock.

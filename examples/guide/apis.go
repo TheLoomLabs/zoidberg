@@ -5,6 +5,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 
@@ -36,20 +37,21 @@ func (s *pagedStep) Check(ctx context.Context, env *engine.Env) (bool, error) {
 		return false, err
 	}
 	page := *s.Step // each page's request goes through a copy of the step
-	next := s.CheckRequest.URL
+	here := first
 	for range maxPages {
-		page.CheckRequest.URL = next
-		next = ""
+		page.CheckRequest.URL = here.String()
+		var next string
 		page.Done = func(status int, body []byte) (bool, error) {
 			if status != http.StatusOK {
-				return false, &httpexec.StatusError{Method: http.MethodGet, URL: first.Redacted(), StatusCode: status}
+				return false, &httpexec.StatusError{Method: http.MethodGet, URL: here.Redacted(),
+					StatusCode: status, Status: fmt.Sprint(status, " ", http.StatusText(status))}
 			}
 			var p struct {
 				Items []jsontext.Value `json:"items"`
 				Next  string           `json:"next"`
 			}
 			if err := json.Unmarshal(body, &p); err != nil {
-				return false, err
+				return false, fmt.Errorf("GET %s: %w", here.Redacted(), err)
 			}
 			next = p.Next
 			for _, item := range p.Items {
@@ -66,17 +68,15 @@ func (s *pagedStep) Check(ctx context.Context, env *engine.Env) (bool, error) {
 			return false, nil
 		}
 		// Every request carries the step's token: follow a next page only
-		// on the server the first one came from. A relative next is relative
-		// to the page that named it.
+		// on the server the first one came from. A relative next, such as
+		// /members?page=2, is relative to the page that named it.
 		u, err := url.Parse(next)
 		if err != nil {
 			return false, err
 		}
-		here, _ := url.Parse(page.CheckRequest.URL)
-		if u = here.ResolveReference(u); u.Scheme != first.Scheme || u.Host != first.Host {
+		if here = here.ResolveReference(u); here.Scheme != first.Scheme || here.Host != first.Host {
 			return false, errors.New("the next page is on another server than the first")
 		}
-		next = u.String()
 	}
 	return false, errors.New("the list has more than 1000 pages")
 }
