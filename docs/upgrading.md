@@ -25,6 +25,14 @@ Markdown runbook, with one manual step for each step of it. See
 [Start from a runbook](../README.md#start-from-a-runbook). Check the instructions it copies
 for secrets before you commit them.
 
+**New:** `<tool> runs report` ranks the manual steps by the time people spent on them. See
+[Which manual step to automate next](../README.md#which-manual-step-to-automate-next).
+
+**Changes:** the audit line of a manual step or gate that asked has a `kind` field, `manual` or
+`gate`. Anything that reads `audit.jsonl` and rejects unknown fields needs to allow it. Lines
+written before have none, and every release reads them: `runs report` reads such a confirmed
+step as manual unless it has `"yes":true`, and says so.
+
 ## v0.6.0
 
 From v0.5.0.

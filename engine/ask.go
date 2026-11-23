@@ -168,12 +168,15 @@ func (a *answers) close() { close(a.want) }
 // An error means the step failed: rec.Result is Refused or Failed.
 func ask(ctx context.Context, env *Env, prompt io.Writer, in *answers, q question, rest []Step, emit func(Event)) (auditRecord, error) {
 	text, gate := q.question()
-	rec := auditRecord{Step: q.Name(), Result: Failed}
+	kind := "manual"
+	if gate {
+		kind = "gate"
+	}
+	rec := auditRecord{Step: q.Name(), Result: Failed, Kind: kind}
 	if gate && env.Yes {
 		rec.Result, rec.User, rec.Yes = Confirmed, Operator(), true
 		return rec, nil
 	}
-	kind := "manual"
 	// The plan runs the following steps' checks, which may resolve secrets
 	// and connect: only for a question someone can answer.
 	if gate && in != nil {
@@ -182,9 +185,6 @@ func ask(ctx context.Context, env *Env, prompt io.Writer, in *answers, q questio
 		} else if text == "" {
 			text = plan(ctx, env, rest)
 		}
-	}
-	if gate {
-		kind = "gate"
 	}
 	// Before the check for input, so a script that runs without one still
 	// learns what the step needed.

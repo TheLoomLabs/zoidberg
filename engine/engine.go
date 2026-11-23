@@ -251,6 +251,9 @@ type auditRecord struct {
 	User string `json:"user,omitempty"`
 	// Yes means Env.Yes passed a gate without asking.
 	Yes bool `json:"yes,omitzero"`
+	// Kind is "manual" or "gate" on the line of a manual step or gate that
+	// asked or would have. Audit logs from before it was written lack it.
+	Kind string `json:"kind,omitempty"`
 	// Process is the fingerprint of the process that ran the step.
 	Process string `json:"process,omitempty"`
 	// Attempt numbers the attempts of a step that Limits let be tried more

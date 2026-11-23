@@ -46,6 +46,8 @@ The idea comes from Maximos Nikiforakis's post
   logs, and both take `--output json`. `<tool> runs clean` removes old runs, by age
   (`--older-than 90d`) or by keeping the newest (`--keep 50`), with a dry run; it keeps the
   runs `--resume` can continue and leaves an action that is running alone.
+  `<tool> runs report` ranks the manual steps by the time people spent on them, to show which
+  one to [automate next](#which-manual-step-to-automate-next).
 - **Run locking.** A second run of the same action while one is in progress fails at once
   with a clear message instead of interleaving with the first.
 - **Audit log.** Every step outcome is appended to a JSON Lines file with the time, run ID,
@@ -696,9 +698,50 @@ current:
 - When stdin isn't a terminal (a pipe, a file, a cron job), or with `--non-interactive`, a gate
   without `--yes` and a manual step without a passing `Done` fail at once with a message saying
   so, and the tool exits with code 3; the run never waits.
-- The audit log records each answer with the OS user who gave it, and `"yes":true` when
-  `--yes` passed a gate. It doesn't record what was typed.
+- The audit log records each answer with the OS user who gave it, `"kind"` as `manual` or
+  `gate`, and `"yes":true` when `--yes` passed a gate. It doesn't record what was typed.
+  [`runs report`](#which-manual-step-to-automate-next) ranks the manual steps by the time spent.
 - `docs` lists manual steps and gates with their text, so `DOCS.md` reads as the runbook.
+
+### Which manual step to automate next
+
+Once a runbook is a process, the audit log knows which steps still wait for a person, how
+often they run and how long people take. `<tool> runs report` ranks the manual steps of all
+actions by the time spent on them, over the last 30 days unless you say otherwise, so you
+automate the one that costs the most first:
+
+```console
+$ ops runs report
+ACTION             STEP                         RUNS  TOTAL     TYPICAL  LONGEST  CONFIRMED BY
+db orders restore  restore-the-latest-snapshot  9     3h42m54s  23m53s   39m58s   ana (5), ben (2), carl (2)
+db orders restore  stop-the-writers             9     29m51s    3m17s    4m44s    ana (5), ben (2), carl (2)
+db orders restore  confirm-the-row-count        9     19m15s    2m10s    2m49s    carl (9)
+db orders restore  page-the-on-call             9     13m49s    1m34s    2m8s     ana (5), ben (2), carl (2)
+```
+
+- A step's time is how long after the audit line before it, the previous step's result or the
+  run's start, the operator confirmed it. A resumed run starts with a line of its own, so the
+  pause between an interruption and the resume isn't counted. A person who leaves the prompt
+  open is: the total includes such a wait, and the typical time, the median, doesn't. Rows are
+  ranked by total time, then by how often the step was confirmed.
+- A row is a step of an action: its runs, how many times it was confirmed, the total, typical
+  and longest time, and who confirmed it and how often. A step is in the window when its
+  confirmation is: `--since` and `--until` take a date (`2026-10-01`), an RFC 3339 time, or how
+  long ago (`30d`, `2w`, `36h`); `--since all` reads the whole history. `--action`, `--target`
+  and `--limit` work as in `runs`.
+- Only steps that asked a person count: a manual step confirmed, not one whose `Done` said it
+  was done, one that was refused, or a gate. Steps you have automated since stop appearing
+  once the window has passed them.
+- `--output json` writes one object per step: `action`, `step`, `runs`, `confirmed`,
+  `total_seconds`, `typical_seconds`, `longest_seconds`, `users` (each with `user` and `count`),
+  `first` and `last`.
+- Audit lines record whether a step was a manual step or a gate (`"kind"`) from this release on.
+  In older lines a gate is told apart only by `"yes":true`; the others are read as manual steps,
+  so a gate you answered at the prompt can be among them. The report says so on stderr, and
+  marks those rows `assumed_manual` in JSON. A run from before audit logs had start lines has no
+  line to time its first step from, so that step counts as taking no time.
+- It reads the audit logs as `runs` does, from the end of each log, and stops at the first run
+  from before the window, so a long history costs only the window.
 
 ### Parameters
 

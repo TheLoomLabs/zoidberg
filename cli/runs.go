@@ -41,6 +41,9 @@ type auditLine struct {
 	Reason string            `json:"reason,omitempty"`
 	User   string            `json:"user,omitempty"`
 	Yes    bool              `json:"yes,omitzero"`
+	// Kind is "manual" or "gate" on the line of a step that asked. Logs
+	// from before it was written lack it.
+	Kind string `json:"kind,omitempty"`
 	// Attempt numbers the attempts of a step that can be tried more than
 	// once.
 	Attempt int `json:"attempt,omitzero"`
@@ -81,6 +84,11 @@ type runQuery struct {
 	// of the actions under it) and against that target. A run's directory
 	// says both, so other audit logs aren't read.
 	action, target string
+	// since, when set, leaves out the runs that ended before it: a log is
+	// read from its end only as far as the first run that started before it,
+	// which is still returned whole, and logs whose last record is before it
+	// aren't read at all.
+	since time.Time
 	// keep, when set, keeps only the runs it accepts.
 	keep func(*runInfo) bool
 	// limit, when above 0, returns only the newest runs, at most that many.
@@ -106,6 +114,13 @@ func readRuns(base string, q runQuery, warn io.Writer) ([]*runInfo, error) {
 		return nil, err
 	}
 	slices.SortFunc(logs, func(a, b auditLog) int { return b.last.Compare(a.last) })
+	if !q.since.IsZero() {
+		// Sorted newest first: from the first log that ends before since on,
+		// no log holds a record in the window.
+		if i := slices.IndexFunc(logs, func(l auditLog) bool { return l.last.Before(q.since) }); i >= 0 {
+			logs = logs[:i]
+		}
+	}
 	var runs []*runInfo
 	newest := func() {
 		slices.SortStableFunc(runs, func(a, b *runInfo) int { return b.Started.Compare(a.Started) })
@@ -141,12 +156,13 @@ type auditLog struct {
 // auditLogs finds the audit logs under base that can hold runs q wants.
 func auditLogs(base string, q runQuery, warn io.Writer) ([]auditLog, error) {
 	var found []*auditLog
-	// With a limit, each log's last time is read as it is found: one small
+	// With a limit or a start time, each log's last time is read as it is found: one small
 	// read a log, which for many logs is many system calls, done side by
 	// side and beside the walk's own.
 	var wg sync.WaitGroup
 	read := make(chan *auditLog, 1024)
-	if q.limit > 0 {
+	needLast := q.limit > 0 || !q.since.IsZero()
+	if needLast {
 		for range runtime.GOMAXPROCS(0) {
 			wg.Go(func() {
 				for l := range read {
@@ -201,7 +217,7 @@ func auditLogs(base string, q runQuery, warn io.Writer) ([]auditLog, error) {
 		}
 		l := &auditLog{path: path, action: parts[:3]}
 		found = append(found, l)
-		if q.limit > 0 {
+		if needLast {
 			read <- l
 		}
 		return nil
@@ -273,6 +289,7 @@ func readAudit(l auditLog, q runQuery, current string, warn io.Writer) ([]*runIn
 		byID     = map[string]*runInfo{}
 		finished = map[*runInfo]bool{}
 		cur      *runInfo // the run whose lines are being read
+		old      bool     // a line from before q.since has been read
 	)
 	// done finishes cur, whose first line has been read, and reports
 	// whether more runs are wanted.
@@ -309,6 +326,9 @@ func readAudit(l auditLog, q runQuery, current string, warn io.Writer) ([]*runIn
 			if !done() {
 				return false
 			}
+			if old {
+				return false // the run that started before since is done
+			}
 			if finished[run] {
 				// A run seen again further up the file, which a log
 				// written as runs say isn't: it stays as first found.
@@ -316,6 +336,7 @@ func readAudit(l auditLog, q runQuery, current string, warn io.Writer) ([]*runIn
 			}
 			cur = run
 		}
+		old = old || line.Time.Before(q.since)
 		run.Lines = append(run.Lines, line)
 		return true
 	})
@@ -474,7 +495,7 @@ func runsCmd(g *globals) *cobra.Command {
 	f.StringVar(&result, "result", "", "only runs with this result: ok, failed or unfinished")
 	f.IntVar(&limit, "limit", 20, "show at most this many runs; 0 shows all")
 	f.StringVar(&output, "output", "text", "text, or json for one JSON object per run")
-	cmd.AddCommand(runShowCmd(g), runsCleanCmd(g))
+	cmd.AddCommand(runShowCmd(g), runsReportCmd(g), runsCleanCmd(g))
 	return cmd
 }
 

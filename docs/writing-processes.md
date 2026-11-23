@@ -505,8 +505,10 @@ anything important with `engine.Gate`. From the example:
   given `--non-interactive`, a gate without `--yes` and a manual step without a passing `Done`
   fail at once, and the tool exits with code 3. The run never waits for an answer that can't
   come.
-- The audit log records who answered (the OS user) and, for gates passed by `--yes`,
-  `"yes":true`. It doesn't record what was typed.
+- The audit log records who answered (the OS user), whether the step was a `manual` step or a
+  `gate`, and, for gates passed by `--yes`, `"yes":true`. It doesn't record what was typed.
+  `<tool> runs report` ranks the manual steps by the time people spent on them, so you know
+  which to [replace](../README.md#which-manual-step-to-automate-next) first.
 
 ## Timeouts and retries
 

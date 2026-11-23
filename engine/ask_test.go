@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -433,5 +434,37 @@ func TestPlanEscapesControlCharacters(t *testing.T) {
 	}
 	if len(events) < 3 || !strings.Contains(events[2].Text, "bad \x1b]0;pwned\x07") {
 		t.Errorf("ask event: %+v", events)
+	}
+}
+
+// A manual step and a gate say which they are in the audit log, so a report
+// can tell the steps worth automating from the gates; a step whose Done says
+// it is done never asked and says nothing.
+func TestAuditKind(t *testing.T) {
+	r := runner(t,
+		&Manual{StepName: "by-hand"},
+		&Gate{StepName: "go"},
+		&Gate{StepName: "go-yes"},
+		&Manual{StepName: "already", Done: func(context.Context, *Env) (bool, error) { return true, nil }},
+	)
+	// The first gate is answered; --yes passes only gates, so the same
+	// run is run twice: once to the first gate, then resumed with --yes.
+	if err := r.Run(t.Context(), &Env{In: strings.NewReader("yes\nyes\nno\n")}); err == nil {
+		t.Fatal("the third answer should refuse")
+	}
+	r.Resume = true
+	if err := r.Run(t.Context(), &Env{Yes: true}); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, rec := range readAudit(t, r.AuditPath) {
+		got[rec.Step+" "+string(rec.Result)] = rec.Kind
+	}
+	want := map[string]string{
+		"by-hand confirmed": "manual", "go confirmed": "gate", "go-yes refused": "gate", "go-yes confirmed": "gate",
+		"already skipped": "", "by-hand resumed": "", "go resumed": "",
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("kinds = %v, want %v", got, want)
 	}
 }
