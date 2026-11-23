@@ -92,38 +92,44 @@ func TestMemberStepNamesThePageThatFailed(t *testing.T) {
 }
 
 // A token in a next link's query reaches no error, also from httpexec or
-// the HTTP client, and a 429's wait still reaches the run.
+// the HTTP client, which hide a password in the URL they quote, and a
+// 429's wait still reaches the run.
 func TestMemberStepKeepsTheQueryOutOfEveryError(t *testing.T) {
-	next := "https://groups.example.com/v1/groups/ops/members?page=2&access_token=SECRET9"
-	for name, answer := range map[string]func() (*http.Response, error){
-		"429": func() (*http.Response, error) {
+	answers := map[string]func(req *http.Request) (*http.Response, error){
+		"429": func(*http.Request) (*http.Response, error) {
 			r := httpexec.Response(http.StatusTooManyRequests, "{}")
 			r.Header.Set("Retry-After", "7")
 			return r, nil
 		},
-		"dropped connection": func() (*http.Response, error) {
-			return nil, &url.Error{Op: "Get", URL: next, Err: io.EOF}
+		"dropped connection": func(req *http.Request) (*http.Response, error) {
+			// As the HTTP client reports it: the URL with the password hidden.
+			return nil, &url.Error{Op: "Get", URL: req.URL.Redacted(), Err: io.EOF}
 		},
-	} {
-		api := &httpexec.Fake{Func: func(req *http.Request) (*http.Response, error) {
-			if req.URL.String() == firstPage {
-				return httpexec.Response(http.StatusOK, `{"items":[],"next":"`+next+`"}`), nil
+	}
+	for _, base := range []string{firstPage, "https://svc:PASS7@groups.example.com/v1/groups/ops/members?per_page=100"} {
+		for name, answer := range answers {
+			api := &httpexec.Fake{Func: func(req *http.Request) (*http.Response, error) {
+				if req.URL.Query().Has("per_page") {
+					return httpexec.Response(http.StatusOK, `{"items":[],"next":"/v1/groups/ops/members?page=2&access_token=SECRET9"}`), nil
+				}
+				return answer(req)
+			}}
+			step, err := memberStep("ops", "ada")
+			if err != nil {
+				t.Fatal(err)
 			}
-			return answer()
-		}}
-		step, err := memberStep("ops", "ada")
-		if err != nil {
-			t.Fatal(err)
-		}
-		step.(*pagedStep).Exec = api
-		step.(*pagedStep).Secrets = secret.Fake{"env:GROUPS_TOKEN": "tok-groups"}
-		_, err = step.Check(t.Context(), &engine.Env{})
-		if err == nil || strings.Contains(err.Error(), "SECRET9") || !strings.HasPrefix(err.Error(), "page 2: ") {
-			t.Errorf("%s: err = %v; want page 2 named, without the query", name, err)
-		}
-		// The error still unwraps to httpexec's own, which carries the wait.
-		if se, ok := errors.AsType[*httpexec.StatusError](err); name == "429" && (!ok || se.StatusCode != http.StatusTooManyRequests) {
-			t.Errorf("429: the error no longer unwraps to httpexec's: %#v", err)
+			step.(*pagedStep).CheckRequest.URL = base
+			step.(*pagedStep).Exec = api
+			step.(*pagedStep).Secrets = secret.Fake{"env:GROUPS_TOKEN": "tok-groups"}
+			_, err = step.Check(t.Context(), &engine.Env{})
+			if err == nil || strings.Contains(err.Error(), "SECRET9") || strings.Contains(err.Error(), "PASS7") ||
+				!strings.HasPrefix(err.Error(), "page 2: ") {
+				t.Errorf("%s, %s: err = %v; want page 2 named, without the query", base, name, err)
+			}
+			// The error still unwraps to httpexec's own, which carries the wait.
+			if se, ok := errors.AsType[*httpexec.StatusError](err); name == "429" && (!ok || se.StatusCode != http.StatusTooManyRequests) {
+				t.Errorf("429: the error no longer unwraps to httpexec's: %#v", err)
+			}
 		}
 	}
 }

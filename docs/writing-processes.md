@@ -1505,8 +1505,13 @@ func (s *pagedStep) Check(ctx context.Context, env *engine.Env) (bool, error) {
 		}
 		if done, err := page.Check(ctx, env); err != nil {
 			// Errors httpexec and the HTTP client make, such as a 429 or a
-			// dropped connection, quote the URL as sent.
-			text := strings.ReplaceAll(err.Error(), here.String(), shown.String())
+			// dropped connection, quote the URL, with a password hidden:
+			// cut its query wherever it appears.
+			text := err.Error()
+			if here.RawQuery != "" {
+				text = strings.ReplaceAll(text, "?"+here.RawQuery, "")
+				text = strings.ReplaceAll(text, here.RawQuery, "")
+			}
 			return false, &pageError{n: n, text: text, err: err}
 		} else if done {
 			return true, nil
