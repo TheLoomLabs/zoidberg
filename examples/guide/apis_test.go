@@ -77,9 +77,14 @@ func TestMemberStepNamesThePageThatFailed(t *testing.T) {
 		firstPage: `{"items":[],"next":"/v1/groups/ops/members?page=2"}`,
 	})
 	_, err := runMember(t, api)
-	want := "GET https://groups.example.com/v1/groups/ops/members?page=2: 404 Not Found"
+	want := "page 2: GET https://groups.example.com/v1/groups/ops/members: 404 Not Found"
 	if err == nil || !strings.Contains(err.Error(), want) {
 		t.Fatalf("err = %v, want %q in it", err, want)
+	}
+	// The query, where an API's next link may carry a token, isn't shown.
+	api = groupAPI(map[string]string{firstPage: `{"items":[],"next":"/v1/groups/ops/members?access_token=SECRET9"}`})
+	if _, err := runMember(t, api); err == nil || strings.Contains(err.Error(), "SECRET9") {
+		t.Errorf("err = %v; want an error without the query", err)
 	}
 }
 

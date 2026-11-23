@@ -1476,12 +1476,16 @@ func (s *pagedStep) Check(ctx context.Context, env *engine.Env) (bool, error) {
 	}
 	page := *s.Step // each page's request goes through a copy of the step
 	here := first
-	for range maxPages {
+	for n := 1; n <= maxPages; n++ {
 		page.CheckRequest.URL = here.String()
+		// Errors name the page by number and its URL without the query,
+		// where an API's next links may carry a token.
+		shown := *here
+		shown.RawQuery = ""
 		var next string
 		page.Done = func(status int, body []byte) (bool, error) {
 			if status != http.StatusOK {
-				return false, &httpexec.StatusError{Method: http.MethodGet, URL: here.Redacted(),
+				return false, &httpexec.StatusError{Method: http.MethodGet, URL: shown.Redacted(),
 					StatusCode: status, Status: fmt.Sprint(status, " ", http.StatusText(status))}
 			}
 			var p struct {
@@ -1489,7 +1493,7 @@ func (s *pagedStep) Check(ctx context.Context, env *engine.Env) (bool, error) {
 				Next  string           `json:"next"`
 			}
 			if err := json.Unmarshal(body, &p); err != nil {
-				return false, fmt.Errorf("GET %s: %w", here.Redacted(), err)
+				return false, fmt.Errorf("GET %s: %w", shown.Redacted(), err)
 			}
 			next = p.Next
 			for _, item := range p.Items {
@@ -1499,8 +1503,10 @@ func (s *pagedStep) Check(ctx context.Context, env *engine.Env) (bool, error) {
 			}
 			return false, nil
 		}
-		if done, err := page.Check(ctx, env); err != nil || done {
-			return done, err
+		if done, err := page.Check(ctx, env); err != nil {
+			return false, fmt.Errorf("page %d: %w", n, err)
+		} else if done {
+			return true, nil
 		}
 		if next == "" {
 			return false, nil
@@ -1539,7 +1545,9 @@ return &pagedStep{
 
 - **Follow a next page only on the first page's server.** The step sends its token with
   every request, and the next page's URL comes from the response. A relative URL, such as
-  `/v1/groups/ops/members?page=2`, is resolved against the page that sent it.
+  `/v1/groups/ops/members?page=2`, is resolved against the page that sent it. An error names
+  the page by number and its URL without the query, which an API's next links may use for a
+  token.
 - **Stop after a limit,** as `maxPages` does, so an API that keeps answering with a next page
   can't keep the check going.
 - Adjust the page's shape to the API, such as a cursor in the body to add to the next
