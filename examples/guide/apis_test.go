@@ -91,6 +91,18 @@ func TestMemberStepNamesThePageThatFailed(t *testing.T) {
 	}
 }
 
+// A next link that doesn't parse is reported without its text, which Go's
+// parse error would quote with the token.
+func TestMemberStepBadNextLinkShowsNoToken(t *testing.T) {
+	api := groupAPI(map[string]string{
+		firstPage: `{"items":[],"next":"https://groups.example.com:x/v1/groups/ops/members?access_token=SECRET9"}`,
+	})
+	_, err := runMember(t, api)
+	if err == nil || strings.Contains(err.Error(), "SECRET9") || !strings.Contains(err.Error(), "page 1: the next link doesn't parse") {
+		t.Errorf("err = %v, want the page and that the next link doesn't parse, without the token", err)
+	}
+}
+
 // A token in a next link's query reaches no error, also from httpexec or
 // the HTTP client, which hide a password in the URL they quote, and a
 // 429's wait still reaches the run.

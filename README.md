@@ -848,7 +848,8 @@ key in the query or a token in the body, comes from `SecretRefs` and goes in pla
 and JSON events. Every error shows a request's URL without its user information, query values
 and fragment, and what a server echoes of them, so a token the step doesn't know, such as one
 in a next link, isn't shown either. That holds for httpexec's own errors, the HTTP client's and
-an `Executor`'s error that quotes the URL; `Unwrap` keeps the original error. A custom CA or a client certificate needs no setting: give the step a client
+an `Executor`'s error that quotes the URL; `Unwrap` keeps the original error. A word in an error that equals a query value of four characters or more shows as
+`[redacted]` too. A custom CA or a client certificate needs no setting: give the step a client
 that has them. See [API tokens and
 secrets](docs/writing-processes.md#api-tokens-and-secrets).
 

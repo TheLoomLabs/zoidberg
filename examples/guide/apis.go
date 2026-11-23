@@ -32,9 +32,11 @@ type pagedStep struct {
 const maxPages = 1000
 
 func (s *pagedStep) Check(ctx context.Context, env *engine.Env) (bool, error) {
+	// Go's parse error quotes the whole URL, token and all: say only that
+	// it doesn't parse.
 	first, err := url.Parse(s.CheckRequest.URL)
 	if err != nil {
-		return false, err
+		return false, errors.New("the check URL doesn't parse")
 	}
 	page := *s.Step // each page's request goes through a copy of the step
 	here := first
@@ -76,7 +78,7 @@ func (s *pagedStep) Check(ctx context.Context, env *engine.Env) (bool, error) {
 		// /members?page=2, is relative to the page that named it.
 		u, err := url.Parse(next)
 		if err != nil {
-			return false, err
+			return false, fmt.Errorf("page %d: the next link doesn't parse", n)
 		}
 		if here = here.ResolveReference(u); here.Scheme != first.Scheme || here.Host != first.Host {
 			return false, errors.New("the next page is on another server than the first")

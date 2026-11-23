@@ -1319,7 +1319,8 @@ func announceStep(text string) (*httpexec.Step, error) {
   quotes the URL. The query keeps its keys, as `Doc` shows it:
   `https://api.example.com/items?page=...&limit=...`. What a server echoes of the URL, as in
   `Cannot GET /items?access_token=...`, loses the password, the fragment and the query's values
-  too, raw and percent-decoded, when they are four characters or longer, so `page=2` stays.
+  too, raw and percent-decoded, when they are four characters or longer, so `page=2` stays. A word in an
+  error that equals such a value, such as `open` for `?state=open`, shows as `[redacted]` too.
   So a token httpexec doesn't know, such as one in a next link a server sent or an API key
   typed into a URL setting, doesn't reach stderr, the audit log or the run's state. A
   `StatusError`'s `URL` holds the URL in that form; `errors.As` and `errors.Is` still reach
@@ -1487,9 +1488,11 @@ type pagedStep struct {
 const maxPages = 1000
 
 func (s *pagedStep) Check(ctx context.Context, env *engine.Env) (bool, error) {
+	// Go's parse error quotes the whole URL, token and all: say only that
+	// it doesn't parse.
 	first, err := url.Parse(s.CheckRequest.URL)
 	if err != nil {
-		return false, err
+		return false, errors.New("the check URL doesn't parse")
 	}
 	page := *s.Step // each page's request goes through a copy of the step
 	here := first
@@ -1531,7 +1534,7 @@ func (s *pagedStep) Check(ctx context.Context, env *engine.Env) (bool, error) {
 		// /members?page=2, is relative to the page that named it.
 		u, err := url.Parse(next)
 		if err != nil {
-			return false, err
+			return false, fmt.Errorf("page %d: the next link doesn't parse", n)
 		}
 		if here = here.ResolveReference(u); here.Scheme != first.Scheme || here.Host != first.Host {
 			return false, errors.New("the next page is on another server than the first")
@@ -1563,7 +1566,8 @@ return &pagedStep{
   `/v1/groups/ops/members?page=2`, is resolved against the page that sent it. An error names
   the page by number. httpexec's errors show the URL without its query values, which an API's
   next links may use for a token, so the example adds nothing to hide one: `%w` keeps the
-  error's kind, such as a 429's wait.
+  error's kind, such as a 429's wait. A URL that doesn't parse is the exception: Go's parse error
+  quotes the whole URL, so the example says only that it doesn't.
 - **Stop after a limit,** as `maxPages` does, so an API that keeps answering with a next page
   can't keep the check going.
 - Adjust the page's shape to the API, such as a cursor in the body to add to the next
