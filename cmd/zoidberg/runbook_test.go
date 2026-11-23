@@ -356,6 +356,17 @@ func TestNewFromRunbook(t *testing.T) {
 	}
 }
 
+// The runbook's file name can't start a line that looks like a marker.
+func TestRunbookFileNameLikeMarker(t *testing.T) {
+	rb, err := parseRunbook("zoidberg:action a b c.md", []byte("1. Do it\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := generate(t, rb); err != nil {
+		t.Error(err)
+	}
+}
+
 func TestPlural(t *testing.T) {
 	if plural(1, "manual step") != "1 manual step" || plural(4, "manual step") != "4 manual steps" {
 		t.Error(plural(1, "manual step"), plural(4, "manual step"))

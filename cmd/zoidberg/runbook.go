@@ -403,7 +403,7 @@ import (
 ` + marker + `{{.System}} {{.Resource}} {{.Name}}
 
 // {{.Func}} is the {{.System}} {{.Resource}} {{.Name}} action, imported from
-// {{comment .Runbook.Source}}: one manual step for each step of the runbook,
+// the runbook {{comment .Runbook.Source}}: one manual step for each step of it,
 // each showing the runbook's text. The run shows an instruction and waits for
 // the operator to say it's done. Replace a manual step with a real one when
 // you can automate it.
