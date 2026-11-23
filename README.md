@@ -421,7 +421,9 @@ The steps come from these rules:
   item's text up to the next numbered item or heading: nested lists, paragraphs and code
   blocks are part of it, as written. This is the rule that fits how runbooks are written: each step is one thing to do.
 - **Headings, when there is no numbered list.** The steps are the top-level headings: the
-  shallowest level the runbook uses, or the next one down when a single title stands above all
+  shallowest level the runbook uses, except that level 1 is for titles and sections such as an
+  appendix when there are level 2 headings (the steps are then the level 2 ones), and the next
+  level down when a single title stands above all
   the others. A step is the heading's text and what is under it, down to the next heading of
   that level.
 - Lines inside fenced code blocks are never read as items or headings.

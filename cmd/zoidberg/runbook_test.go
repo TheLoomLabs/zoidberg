@@ -103,6 +103,7 @@ func TestRunbookHeadings(t *testing.T) {
 	}{
 		{"one title above the steps", "# Rotate keys\n\nintro\n\n## Create the key\nRun it.\n\n### Detail\nmore\n\n## Retire the old key\n", []string{"create-the-key", "retire-the-old-key"}, "intro\n\nCreate the key\nRun it.\n\n### Detail\nmore"},
 		{"no title", "## First thing\na\n## Second thing\nb\n", []string{"first-thing", "second-thing"}, "First thing\na"},
+		{"title and a trailing appendix", "# Title\nPreamble\n## Prepare\na\n## Do it\nb\n# Appendix\nc\n", []string{"prepare", "do-it"}, "Preamble\n\nPrepare\na"},
 		{"two titles", "# One\na\n# Two\nb\n", []string{"one", "two"}, "One\na"},
 		{"a heading alone", "# Only\nbody\n", []string{"only"}, "Only\nbody"},
 		{"closing hashes and no body", "## Do it ##\n## Then this\n", []string{"do-it", "then-this"}, "Do it"},
@@ -120,6 +121,16 @@ func TestRunbookHeadings(t *testing.T) {
 				t.Errorf("text = %q, want %q", rb.Steps[0].Text, tc.text0)
 			}
 		})
+	}
+}
+
+func TestRunbookAppendixIsKept(t *testing.T) {
+	rb, err := parseRunbook("r.md", []byte("# Title\n## Prepare\na\n## Do it\nb\n# Appendix\nc\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := rb.Steps[1].Text; got != "Do it\nb\n\n# Appendix\nc" {
+		t.Errorf("last step = %q", got)
 	}
 }
 

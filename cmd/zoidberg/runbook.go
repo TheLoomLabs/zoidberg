@@ -177,7 +177,9 @@ func parseRunbook(source string, data []byte) (*runbook, error) {
 		for _, h := range hs {
 			level = min(level, levels[h])
 		}
-		if countLevel(hs, levels, level) == 1 && len(hs) > 1 && levels[hs[0]] == level {
+		if level == 1 && countLevel(hs, levels, 2) > 0 {
+			level = 2 // level 1 holds titles and sections, such as an appendix
+		} else if countLevel(hs, levels, level) == 1 && len(hs) > 1 && levels[hs[0]] == level {
 			level = nextLevel(hs, levels, level) // a single title above the steps
 		}
 		for n, h := range hs {
