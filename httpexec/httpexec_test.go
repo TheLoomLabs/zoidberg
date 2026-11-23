@@ -154,12 +154,12 @@ func TestApplyFailure(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 	msg := err.Error()
-	for _, leak := range []string{token, "pw123"} {
+	for _, leak := range []string{token, "pw123", "admin", "xxxxx@"} {
 		if strings.Contains(msg, leak) {
 			t.Errorf("error shows %q: %s", leak, msg)
 		}
 	}
-	if !strings.HasPrefix(msg, "POST https://admin:xxxxx@api.example/items: 500 Internal Server Error: token [redacted] rejected x") ||
+	if !strings.HasPrefix(msg, "POST https://api.example/items: 500 Internal Server Error: token [redacted] rejected x") ||
 		!strings.HasSuffix(msg, "...") || len(msg) > 700 {
 		t.Errorf("err = %s", msg)
 	}

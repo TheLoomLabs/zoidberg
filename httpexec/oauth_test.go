@@ -318,13 +318,13 @@ func TestSecretRefsRedacted(t *testing.T) {
 	}{
 		"status": {
 			answer: func(r *http.Request) (*http.Response, error) { return Response(500, echo(r)), nil },
-			want:   "POST [redacted]?token=[redacted]: 500 Internal Server Error: [redacted]?token=[redacted] {",
+			want:   "POST [redacted]?token=...: 500 Internal Server Error: [redacted]?token=[redacted] {",
 		},
 		"network": {
 			answer: func(r *http.Request) (*http.Response, error) {
 				return nil, &url.Error{Op: "Post", URL: r.URL.String(), Err: errors.New("connection refused")}
 			},
-			want: `Post "[redacted]?token=[redacted]": connection refused`,
+			want: `Post "[redacted]?token=...": connection refused`,
 		},
 		"output": {
 			answer: func(r *http.Request) (*http.Response, error) { return Response(200, `{}`), nil },

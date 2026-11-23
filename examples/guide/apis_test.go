@@ -80,7 +80,7 @@ func TestMemberStepNamesThePageThatFailed(t *testing.T) {
 		firstPage: `{"items":[],"next":"/v1/groups/ops/members?page=2"}`,
 	})
 	_, err := runMember(t, api)
-	want := "page 2: GET https://groups.example.com/v1/groups/ops/members: 404 Not Found"
+	want := "page 2: 404 Not Found"
 	if err == nil || !strings.Contains(err.Error(), want) {
 		t.Fatalf("err = %v, want %q in it", err, want)
 	}

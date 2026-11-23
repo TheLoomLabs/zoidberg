@@ -1313,6 +1313,14 @@ func announceStep(text string) (*httpexec.Step, error) {
 - Every value `SecretRefs` resolves is a secret of the request: in errors, the URL included,
   in output, the audit log and JSON events it shows as `[redacted]`. `announce` failing reads
   `POST [redacted]: 404 Not Found: ...`.
+- Every error httpexec returns shows the request's URL without its user name and password,
+  its query values and its fragment, whatever the error is: a status, the HTTP client's own
+  error for a dropped connection, a refused redirect or a timeout, or one an `Executor` makes.
+  The query keeps its keys, as `Doc` shows it: `https://api.example.com/items?page=...&limit=...`.
+  So a token httpexec doesn't know, such as one in a next link a server sent or an API key
+  typed into a URL setting, doesn't reach stderr, the audit log or the run's state. A
+  `StatusError`'s `URL` holds the URL in that form; `errors.As` and `errors.Is` still reach
+  it and the underlying error. The request itself is sent with the whole URL.
 - `docs` shows the reference, never the value: `secret: webhook from env:CHAT_WEBHOOK_URL`.
 - `SecretRefs` without a `Prepare` to use them fail the step at its check, before it sends
   anything. So does `r.Secret` with a name `SecretRefs` doesn't have, such as a misspelling:
@@ -1482,22 +1490,17 @@ func (s *pagedStep) Check(ctx context.Context, env *engine.Env) (bool, error) {
 	here := first
 	for n := 1; n <= maxPages; n++ {
 		page.CheckRequest.URL = here.String()
-		// Errors name the page by number and its URL without the query,
-		// where an API's next links may carry a token.
-		shown := *here
-		shown.RawQuery = ""
 		var next string
 		page.Done = func(status int, body []byte) (bool, error) {
 			if status != http.StatusOK {
-				return false, &httpexec.StatusError{Method: http.MethodGet, URL: shown.Redacted(),
-					StatusCode: status, Status: fmt.Sprint(status, " ", http.StatusText(status))}
+				return false, fmt.Errorf("%d %s", status, http.StatusText(status))
 			}
 			var p struct {
 				Items []jsontext.Value `json:"items"`
 				Next  string           `json:"next"`
 			}
 			if err := json.Unmarshal(body, &p); err != nil {
-				return false, fmt.Errorf("GET %s: %w", shown.Redacted(), err)
+				return false, fmt.Errorf("read the page: %w", err)
 			}
 			next = p.Next
 			for _, item := range p.Items {
@@ -1508,15 +1511,10 @@ func (s *pagedStep) Check(ctx context.Context, env *engine.Env) (bool, error) {
 			return false, nil
 		}
 		if done, err := page.Check(ctx, env); err != nil {
-			// Errors httpexec and the HTTP client make, such as a 429 or a
-			// dropped connection, quote the URL, with a password hidden:
-			// cut its query wherever it appears.
-			text := err.Error()
-			if here.RawQuery != "" {
-				text = strings.ReplaceAll(text, "?"+here.RawQuery, "")
-				text = strings.ReplaceAll(text, here.RawQuery, "")
-			}
-			return false, &pageError{n: n, text: text, err: err}
+			// httpexec's errors show a URL without its query values, so
+			// a next link's token isn't in them. %w keeps the error's kind,
+			// such as a 429's wait, for the run.
+			return false, fmt.Errorf("page %d: %w", n, err)
 		} else if done {
 			return true, nil
 		}
@@ -1536,18 +1534,6 @@ func (s *pagedStep) Check(ctx context.Context, env *engine.Env) (bool, error) {
 	}
 	return false, errors.New("the list has more than 1000 pages")
 }
-
-// pageError names the page that failed, with text that leaves out the
-// page URL's query. It unwraps to the error itself, so the run still sees
-// what kind of error it was, such as a 429's wait.
-type pageError struct {
-	n    int
-	text string
-	err  error
-}
-
-func (e *pageError) Error() string { return fmt.Sprintf("page %d: %s", e.n, e.text) }
-func (e *pageError) Unwrap() error { return e.err }
 ```
 
 ```go
@@ -1570,9 +1556,9 @@ return &pagedStep{
 - **Follow a next page only on the first page's server.** The step sends its token with
   every request, and the next page's URL comes from the response. A relative URL, such as
   `/v1/groups/ops/members?page=2`, is resolved against the page that sent it. An error names
-  the page by number and its URL without the query, which an API's next links may use for a
-  token, whether the example made the error or httpexec and the HTTP client did, as for a 429
-  or a dropped connection.
+  the page by number. httpexec's errors show the URL without its query values, which an API's
+  next links may use for a token, so the example adds nothing to hide one: `%w` keeps the
+  error's kind, such as a 429's wait.
 - **Stop after a limit,** as `maxPages` does, so an API that keeps answering with a next page
   can't keep the check going.
 - Adjust the page's shape to the API, such as a cursor in the body to add to the next

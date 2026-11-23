@@ -126,10 +126,10 @@ func (c *ClientCredentials) fetch(ctx context.Context, s *Step, id, secret strin
 	if exec == nil {
 		exec = defaultClient()
 	}
-	where := "get an OAuth2 token from " + req.URL.Redacted()
+	where := "get an OAuth2 token from " + shownURL(req.URL.String())
 	resp, err := exec.Do(req)
 	if err != nil {
-		return "", 0, err
+		return "", 0, hideURLs(err, c.TokenURL, req.URL.String(), req.URL.Redacted())
 	}
 	defer resp.Body.Close()
 	var answer struct {

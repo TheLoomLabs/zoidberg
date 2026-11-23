@@ -16,6 +16,20 @@ Runs that a tool started before an upgrade can be continued with `--resume` afte
 release so far reads the state and audit files the earlier ones wrote. The exceptions are
 listed below.
 
+## Unreleased
+
+**Needs:** nothing.
+
+**Breaks or changes:**
+- **`httpexec` errors show the URL without user information, query values or fragment.** A
+  status error, the HTTP client's error for a dropped connection, a refused redirect or a
+  timeout, and an `Executor`'s own message used to quote the request's URL, with only a password
+  hidden. They now show `https://api.example.com/items?page=...&limit=...`: the query's keys,
+  never its values. Code or alerts that match on error text containing a query value need to
+  match on something else. `StatusError.URL` holds the same form; `errors.As` and `errors.Is`
+  still reach `StatusError` and the underlying error. A check that cut a query out of an error
+  by hand, as the guide's paging example did, no longer needs to.
+
 ## v0.7.0
 
 From v0.6.0.

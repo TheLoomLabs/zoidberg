@@ -845,7 +845,8 @@ with a client ID and secret from secret references, keeps it for the run, and ge
 when it expires or the API refuses it. A secret that isn't a header, such as a webhook URL, a
 key in the query or a token in the body, comes from `SecretRefs` and goes in place in
 `Prepare`. Every such secret is `[redacted]` in errors, the URL included, output, the audit log
-and JSON events. A custom CA or a client certificate needs no setting: give the step a client
+and JSON events. Every error shows a request's URL without its user information, query values
+and fragment, so a token the step doesn't know, such as one in a next link, isn't shown either. A custom CA or a client certificate needs no setting: give the step a client
 that has them. See [API tokens and
 secrets](docs/writing-processes.md#api-tokens-and-secrets).
 

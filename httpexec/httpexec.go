@@ -5,7 +5,9 @@
 // from secret references, resolved when the request is sent; so can an
 // OAuth2 token (ClientCredentials), and secrets for the URL, the query or the
 // body (Request.SecretRefs). Neither header values nor resolved secrets ever
-// appear in errors.
+// appear in errors. Neither does a URL's user information, query values or
+// fragment: errors show a request's URL as Doc does, with the query's keys
+// only, whatever the error is.
 //
 // Redirects are followed only within the same scheme and host, at most 9
 // times as in Go's default client; a redirect anywhere else is an error.
@@ -76,8 +78,9 @@ var defaultClient = sync.OnceValue(NewClient)
 type Request struct {
 	// Method defaults to GET.
 	Method string
-	// URL is shown in errors with any password, and every secret the
-	// request sends, removed. A URL that holds a secret, such as a webhook
+	// URL is shown in errors without its user information, query values or
+	// fragment (as Doc shows it), and without every secret the request
+	// sends. A URL that holds a secret, such as a webhook
 	// URL, comes from SecretRefs through Prepare.
 	URL    string
 	Header map[string]string
@@ -139,9 +142,14 @@ func (r Request) method() string {
 
 // StatusError reports a response with an unexpected status.
 type StatusError struct {
-	Method, URL string
-	StatusCode  int
-	Status      string
+	Method string
+	// URL is the request's URL as every error shows it: without user
+	// information, query values or fragment, and with the query's keys, as in
+	// https://api.example.com/items?page=...&limit=... A StatusError made
+	// elsewhere holds what its maker put.
+	URL        string
+	StatusCode int
+	Status     string
 	// Body is the start of the response body, with any secret the request
 	// sent replaced by [redacted].
 	Body string
@@ -258,11 +266,29 @@ func (r Request) doc() string {
 	if r.URL == "" && r.Prepare != nil {
 		return r.method() + ", its URL filled in when the step runs"
 	}
-	u, err := url.Parse(r.URL)
-	if err != nil || u.Opaque != "" {
+	shown, ok := plainURL(r.URL)
+	if !ok {
 		// An opaque URL, such as http:user:pw@host, has no parts to leave
 		// out.
 		return r.method() + " (a URL that doesn't parse, not shown)"
+	}
+	doc := r.method() + " " + shown
+	if r.Prepare != nil {
+		doc += ", filled in when the step runs"
+	}
+	return doc
+}
+
+// plainURL is the URL in raw without what may be a credential: its user
+// information and fragment are left out, and its query keeps only its keys,
+// as in ?api_key=...&channel=...; a part of the query that isn't key=value,
+// which may be a token, shows as ... alone. A raw URL may be relative, as a
+// next link can be. It reports false for one that doesn't parse or is
+// opaque, which has no parts to leave out.
+func plainURL(raw string) (string, bool) {
+	u, err := url.Parse(raw)
+	if err != nil || u.Opaque != "" {
+		return "", false
 	}
 	u.User, u.Fragment, u.RawFragment = nil, "", ""
 	var keys []string
@@ -275,12 +301,64 @@ func (r Request) doc() string {
 		}
 	}
 	u.RawQuery, u.ForceQuery = strings.Join(keys, "&"), false
-	doc := r.method() + " " + u.String()
-	if r.Prepare != nil {
-		doc += ", filled in when the step runs"
-	}
-	return doc
+	return u.String(), true
 }
+
+const unshownURL = "(a URL that doesn't parse, not shown)"
+
+// shownURL is raw as an error shows it: plainURL, or a note when it can't.
+func shownURL(raw string) string {
+	if s, ok := plainURL(raw); ok {
+		return s
+	}
+	return unshownURL
+}
+
+// hideURLs returns err with every URL in its message, urls and the ones in
+// a *url.Error it holds, shown by shownURL, so no query value, password or
+// fragment reaches an error's text, whatever its form: the HTTP client's
+// *url.Error, an error that wraps one, or a custom Executor's own message.
+// It still wraps err, for errors.Is and errors.As; a *url.Error err is, or
+// wraps through its Err, one with the same fields and the URL shown.
+func hideURLs(err error, urls ...string) error {
+	if err == nil {
+		return nil
+	}
+	var ue *url.Error
+	var wrapped error = err
+	if errors.As(err, &ue) {
+		urls = append(urls, ue.URL)
+		if ue == err {
+			wrapped = &url.Error{Op: ue.Op, URL: shownURL(ue.URL), Err: ue.Err}
+		}
+	}
+	msg := err.Error()
+	// Longest first, so a URL that holds another is replaced whole.
+	slices.SortFunc(urls, func(a, b string) int { return len(b) - len(a) })
+	for _, u := range urls {
+		if u == "" {
+			continue
+		}
+		shown := shownURL(u)
+		msg = strings.ReplaceAll(msg, u, shown)
+		// A *url.Error quotes its URL, which escapes some characters.
+		if q := strconv.Quote(u); q != `"`+u+`"` {
+			msg = strings.ReplaceAll(msg, q[1:len(q)-1], strings.Trim(strconv.Quote(shown), `"`))
+		}
+	}
+	if msg == err.Error() && wrapped == err {
+		return err
+	}
+	return urlHiddenError{msg, wrapped}
+}
+
+type urlHiddenError struct {
+	msg string
+	err error
+}
+
+func (e urlHiddenError) Error() string { return e.msg }
+func (e urlHiddenError) Unwrap() error { return e.err }
 
 func (s *Step) Check(ctx context.Context, env *engine.Env) (bool, error) {
 	if err := s.validate(); err != nil {
@@ -418,7 +496,9 @@ func (s *Step) send(ctx context.Context, r Request, ok func(status int) bool) (r
 		secrets = append(append(secrets, token), credentials...)
 	}
 	forms := redact.Forms(secrets)
-	shown := redact.Text(req.URL.Redacted(), forms)
+	// Errors show the URL as shownURL does, whatever builds their text.
+	shown := redact.Text(shownURL(req.URL.String()), forms)
+	urls := []string{r.URL, req.URL.String(), req.URL.Redacted()}
 
 	exec := s.Exec
 	if exec == nil {
@@ -427,7 +507,7 @@ func (s *Step) send(ctx context.Context, r Request, ok func(status int) bool) (r
 	resp, err := exec.Do(req)
 	if err != nil {
 		// A *url.Error quotes the URL, with only a password removed.
-		return response{}, redacted(err, forms)
+		return response{}, redacted(hideURLs(err, urls...), forms)
 	}
 	defer resp.Body.Close()
 	if token != "" && resp.StatusCode == http.StatusUnauthorized {

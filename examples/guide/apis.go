@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"strings"
 
 	"github.com/TheLoomLabs/zoidberg/engine"
 	"github.com/TheLoomLabs/zoidberg/httpexec"
@@ -41,22 +40,17 @@ func (s *pagedStep) Check(ctx context.Context, env *engine.Env) (bool, error) {
 	here := first
 	for n := 1; n <= maxPages; n++ {
 		page.CheckRequest.URL = here.String()
-		// Errors name the page by number and its URL without the query,
-		// where an API's next links may carry a token.
-		shown := *here
-		shown.RawQuery = ""
 		var next string
 		page.Done = func(status int, body []byte) (bool, error) {
 			if status != http.StatusOK {
-				return false, &httpexec.StatusError{Method: http.MethodGet, URL: shown.Redacted(),
-					StatusCode: status, Status: fmt.Sprint(status, " ", http.StatusText(status))}
+				return false, fmt.Errorf("%d %s", status, http.StatusText(status))
 			}
 			var p struct {
 				Items []jsontext.Value `json:"items"`
 				Next  string           `json:"next"`
 			}
 			if err := json.Unmarshal(body, &p); err != nil {
-				return false, fmt.Errorf("GET %s: %w", shown.Redacted(), err)
+				return false, fmt.Errorf("read the page: %w", err)
 			}
 			next = p.Next
 			for _, item := range p.Items {
@@ -67,15 +61,10 @@ func (s *pagedStep) Check(ctx context.Context, env *engine.Env) (bool, error) {
 			return false, nil
 		}
 		if done, err := page.Check(ctx, env); err != nil {
-			// Errors httpexec and the HTTP client make, such as a 429 or a
-			// dropped connection, quote the URL, with a password hidden:
-			// cut its query wherever it appears.
-			text := err.Error()
-			if here.RawQuery != "" {
-				text = strings.ReplaceAll(text, "?"+here.RawQuery, "")
-				text = strings.ReplaceAll(text, here.RawQuery, "")
-			}
-			return false, &pageError{n: n, text: text, err: err}
+			// httpexec's errors show a URL without its query values, so
+			// a next link's token isn't in them. %w keeps the error's kind,
+			// such as a 429's wait, for the run.
+			return false, fmt.Errorf("page %d: %w", n, err)
 		} else if done {
 			return true, nil
 		}
@@ -95,18 +84,6 @@ func (s *pagedStep) Check(ctx context.Context, env *engine.Env) (bool, error) {
 	}
 	return false, errors.New("the list has more than 1000 pages")
 }
-
-// pageError names the page that failed, with text that leaves out the
-// page URL's query. It unwraps to the error itself, so the run still sees
-// what kind of error it was, such as a 429's wait.
-type pageError struct {
-	n    int
-	text string
-	err  error
-}
-
-func (e *pageError) Error() string { return fmt.Sprintf("page %d: %s", e.n, e.text) }
-func (e *pageError) Unwrap() error { return e.err }
 
 // memberStep adds user to group through an API that lists a group's members
 // in pages.
