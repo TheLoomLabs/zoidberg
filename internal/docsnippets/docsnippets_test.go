@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -21,10 +22,11 @@ var docs = map[string]int{
 
 // TestSnippets checks that the documents' code is real: every Go snippet
 // must be lines of a .go file in this repository, give or take the same
-// leading tabs on every line; and a shell script shown whole must be the
-// guide example's steps/upload.sh.
+// leading tabs on every line; and a shell script shown whole (from its #!
+// line) must be a .sh file of this repository.
 func TestSnippets(t *testing.T) {
 	var sources [][]string
+	var scripts []string
 	err := filepath.WalkDir("../..", func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -39,12 +41,15 @@ func TestSnippets(t *testing.T) {
 			}
 			sources = append(sources, strings.Split(string(b), "\n"))
 		}
+		if strings.HasSuffix(path, ".sh") {
+			b, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			scripts = append(scripts, string(b))
+		}
 		return nil
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	script, err := os.ReadFile("../../examples/guide/steps/upload.sh")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,8 +68,8 @@ func TestSnippets(t *testing.T) {
 					t.Errorf("%s:%d: this Go snippet is not code from the repository:\n%s", doc, b.line, strings.Join(b.lines, "\n"))
 				}
 			case b.lang == "sh" && len(b.lines) > 0 && strings.HasPrefix(b.lines[0], "#!"):
-				if got := strings.Join(b.lines, "\n") + "\n"; got != string(script) {
-					t.Errorf("%s:%d: the script differs from examples/guide/steps/upload.sh", doc, b.line)
+				if !slices.Contains(scripts, strings.Join(b.lines, "\n")+"\n") {
+					t.Errorf("%s:%d: this script is not a .sh file of the repository", doc, b.line)
 				}
 			}
 		}
