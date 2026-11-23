@@ -727,7 +727,8 @@ db orders restore  page-the-on-call             9     13m49s    1m34s    2m8s   
 - A row is a step of an action: its runs, how many times it was confirmed, the total, typical
   and longest time, and who confirmed it and how often. A step is in the window when its
   confirmation is: `--since` and `--until` take a date (`2026-10-01`), an RFC 3339 time, or how
-  long ago (`30d`, `2w`, `36h`); `--since all` reads the whole history. `--action`, `--target`
+  long ago (`30d`, `2w`, `36h`); `--since all` reads the whole history. A start given as how long ago counts back from
+  `--until`, so `--until 2026-10-01` alone reports the 30 days before it. `--action`, `--target`
   and `--limit` work as in `runs`.
 - Only steps that asked a person count: a manual step confirmed, not one whose `Done` said it
   was done, one that was refused, or a gate. Steps you have automated since stop appearing

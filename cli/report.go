@@ -215,13 +215,15 @@ a --yes passed the step, and the report says so.`,
 				return withCode(ExitUsage, fmt.Errorf("--output must be text or json, not %q", output))
 			}
 			now := time.Now()
-			from, err := parseWhen(since, now)
-			if err != nil {
-				return withCode(ExitUsage, fmt.Errorf("--since: %w", err))
-			}
 			to, err := parseWhen(until, now)
 			if err != nil {
 				return withCode(ExitUsage, fmt.Errorf("--until: %w", err))
+			}
+			// A start given as how long ago counts back from --until, so
+			// --until 2026-10-01 alone reports the month before it.
+			from, err := parseWhen(since, to)
+			if err != nil {
+				return withCode(ExitUsage, fmt.Errorf("--since: %w", err))
 			}
 			if !from.IsZero() && !from.Before(to) {
 				return withCode(ExitUsage, fmt.Errorf("--since %s is not before --until %s", since, until))
@@ -285,8 +287,8 @@ a --yes passed the step, and the report says so.`,
 	f := cmd.Flags()
 	f.StringVar(&action, "action", "", `only steps of this action, such as "site release deploy", or of all actions under "site release"`)
 	f.StringVar(&target, "target", "", "only runs against this target")
-	f.StringVar(&since, "since", "30d", "from this time: a date, an RFC 3339 time, how long ago (30d, 2w, 36h), or all")
-	f.StringVar(&until, "until", "now", "up to this time, in the same forms")
+	f.StringVar(&since, "since", "30d", "from this time: a date, an RFC 3339 time, how long before --until (30d, 2w, 36h), or all")
+	f.StringVar(&until, "until", "now", "up to this time: a date, an RFC 3339 time, how long ago, or now")
 	f.IntVar(&limit, "limit", 20, "show at most this many steps; 0 shows all")
 	f.StringVar(&output, "output", "text", "text, or json for one JSON object per step")
 	return cmd

@@ -150,6 +150,11 @@ func TestReportWindowsAndFilters(t *testing.T) {
 			t.Errorf("%s: rows:\n%s\nwant:\n%s", c.name, strings.Join(got, "\n"), strings.Join(c.want, "\n"))
 		}
 	}
+	// A start given as how long ago counts back from --until.
+	rows, _ := report(t, base, "--until", at(90000))
+	if got := brief(rows); len(got) != 2 || !strings.HasPrefix(got[0], "s r deploy/announce runs=2") {
+		t.Errorf("--until alone: %v", got)
+	}
 	// The default window is the last 30 days: these runs are older.
 	if rows, _ := report(t, base); len(rows) != 0 {
 		t.Errorf("default window: %v", brief(rows))
