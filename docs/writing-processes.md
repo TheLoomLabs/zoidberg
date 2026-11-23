@@ -1972,8 +1972,9 @@ exit 1
   `../1.4` here.
 - Name output files after the run, not the item: an item such as `../1.4` isn't a safe file
   name. Each run's `start` event has its `params`, so one file of JSON lines says which run is
-  which. An item the tool refuses, as `../1.4` here, starts no run and leaves no events: its
-  line, and its error in `drift.log`, name it.
+  which. An item the tool refuses, as `../1.4` here, starts no run: `drift.json` gets only an
+  `end` event with `result` `usage` and the error, which doesn't name the item; its line, and
+  its error in `drift.log`, do.
 - Print items with `printf '%s'`, not `echo`, which some shells let turn a backslash in an item
   into a line break.
 - Runs with different parameters don't share a lock, so a script may run them side by side.
