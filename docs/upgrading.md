@@ -37,7 +37,8 @@ listed below.
   zero-width and bidirectional controls (`\u200b`, `\u202e`), the other Unicode format
   characters and the line and paragraph separators show as `\u200b` and so on in a manual
   step's instruction, a gate's plan, `docs`, `runs`, `runs show` and `runs report`, as control
-  characters already did. That includes the joiners in an emoji sequence and in some scripts.
+  characters already did. The zero-width joiner and non-joiner stay as they are: emoji and
+  several scripts need them.
   `--output json` keeps the text exact. A `DOCS.md` whose instructions held such characters
   needs regenerating: `go run . docs > DOCS.md`.
 - **`zoidberg init example.com/ops`** is still refused as a tool name, and now says to type

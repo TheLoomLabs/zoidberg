@@ -2063,8 +2063,8 @@ change colours or retitle the terminal. So are the characters that print as noth
 how the text around them reads: the zero-width and bidirectional controls such as `\u200b` and
 `\u202e`, the other Unicode format characters, and the line and paragraph separators. A manual
 step's instruction, a gate's plan and the text of `docs` are printed the same way, so text
-copied from a runbook can't hide anything; the joiners inside an emoji sequence or a Persian
-word show as escapes too. `--output json` keeps the text exact.
+copied from a runbook can't hide anything. The zero-width joiner and non-joiner (`\u200d`,
+`\u200c`) stay, since emoji sequences and Persian and Indic scripts need them. `--output json` keeps the text exact.
 
 ### Removing old runs
 

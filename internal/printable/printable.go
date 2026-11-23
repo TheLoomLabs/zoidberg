@@ -15,7 +15,8 @@ import (
 // \x1b for ESC and \n for a newline, so it prints as one line. So is every
 // character that prints as nothing or changes how the text around it reads:
 // the zero-width and bidirectional controls, such as \u200b and \u202e, the
-// other Unicode format characters, and the line and paragraph separators.
+// other Unicode format characters, and the line and paragraph separators. The
+// zero-width joiner and non-joiner stay: emoji and several scripts need them.
 func Line(s string) string { return clean(s, false) }
 
 // Text is Line, but keeps newlines and tabs, for text of several lines.
@@ -55,8 +56,13 @@ func clean(s string, multiline bool) string {
 
 // invisible reports whether r is a format character (Unicode category Cf,
 // which holds the zero-width and bidirectional controls and the byte order
-// mark), or a line or paragraph separator.
+// mark), or a line or paragraph separator, other than the two joiners.
 func invisible(r rune) bool {
+	// The joiners, U+200C and U+200D, are ordinary text in Persian, Indic
+	// scripts and emoji sequences, and can't reorder what is around them.
+	if r == '\u200c' || r == '\u200d' {
+		return false
+	}
 	return r >= 0xad && (unicode.Is(unicode.Cf, r) || r == '\u2028' || r == '\u2029')
 }
 

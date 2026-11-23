@@ -19,7 +19,7 @@ func TestLine(t *testing.T) {
 		{"\ufeffbom, soft\u00adhyphen, join\u2060er", `\ufeffbom, soft\u00adhyphen, join\u2060er`, `\ufeffbom, soft\u00adhyphen, join\u2060er`},
 		{"sep\u2028and\u2029", `sep\u2028and\u2029`, `sep\u2028and\u2029`},
 		{"tag \U000e0041", `tag \U000e0041`, `tag \U000e0041`},
-		{"👨\u200d👩 and a\u200cb", `👨\u200d👩 and a\u200cb`, `👨\u200d👩 and a\u200cb`},
+		{"👨\u200d👩 and a\u200cb, a Persian می\u200cخواهم", "👨\u200d👩 and a\u200cb, a Persian می\u200cخواهم", "👨\u200d👩 and a\u200cb, a Persian می\u200cخواهم"},
 		{"letters, é, 中文, ✓ and ’ stay", "letters, é, 中文, ✓ and ’ stay", "letters, é, 中文, ✓ and ’ stay"},
 	}
 	for _, tt := range tests {
