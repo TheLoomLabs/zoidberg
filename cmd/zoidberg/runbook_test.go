@@ -54,15 +54,44 @@ func TestRunbookNumberedList(t *testing.T) {
 		t.Fatalf("names = %q, want %q", got, want)
 	}
 	want := []runbookStep{
-		{Line: 5, Text: "**Page the on-call DBA** in [#db-oncall](https://chat.example.com/db)."},
+		{Line: 5, Text: "Use this when the primary is lost.\n\n**Page the on-call DBA** in [#db-oncall](https://chat.example.com/db)."},
 		{Line: 6, Text: "Stop the writers:\n\n```sh\n# 3. not a step\nsystemctl stop orders-api\n```\n\nWait for the queue to drain."},
 		{Line: 14, Text: "Restore the snapshot with `pg_restore`.\n1. a nested item stays inside step 3"},
-		{Line: 19, Text: "Check the row count\n\nClosing words."},
+		{Line: 19, Text: "## Afterwards\n\nCheck the row count\n\nClosing words."},
 	}
 	for i, w := range want {
 		if rb.Steps[i].Line != w.Line || rb.Steps[i].Text != w.Text {
 			t.Errorf("step %d = line %d %q, want line %d %q", i+1, rb.Steps[i].Line, rb.Steps[i].Text, w.Line, w.Text)
 		}
+	}
+}
+
+// Text between numbered sections, and after the last one, is in the steps.
+func TestRunbookKeepsAllText(t *testing.T) {
+	rb, err := parseRunbook("r.md", []byte(strings.Join([]string{
+		"# Rotate keys", "Intro words.", "1. Announce in #ops.", "2. Stop the app.",
+		"## Phase 2", "WARNING: the next step deletes the old keys. Take a backup first.",
+		"3. Delete old keys.", "4. Start the app.", "## Rollback", "If anything fails, restore the backup.", "",
+	}, "\n")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"Intro words.\n\nAnnounce in #ops.",
+		"Stop the app.",
+		"## Phase 2\nWARNING: the next step deletes the old keys. Take a backup first.\n\nDelete old keys.",
+		"Start the app.\n\n## Rollback\nIf anything fails, restore the backup.",
+	}
+	if got := names(rb); !slices.Equal(got, []string{"announce-in-ops", "stop-the-app", "delete-old-keys", "start-the-app"}) {
+		t.Errorf("names = %q", got)
+	}
+	for i, w := range want {
+		if rb.Steps[i].Text != w {
+			t.Errorf("step %d = %q, want %q", i+1, rb.Steps[i].Text, w)
+		}
+	}
+	if rb.Title != "Rotate keys" {
+		t.Errorf("title = %q", rb.Title)
 	}
 }
 
@@ -72,7 +101,7 @@ func TestRunbookHeadings(t *testing.T) {
 		want     []string
 		text0    string
 	}{
-		{"one title above the steps", "# Rotate keys\n\nintro\n\n## Create the key\nRun it.\n\n### Detail\nmore\n\n## Retire the old key\n", []string{"create-the-key", "retire-the-old-key"}, "Create the key\nRun it.\n\n### Detail\nmore"},
+		{"one title above the steps", "# Rotate keys\n\nintro\n\n## Create the key\nRun it.\n\n### Detail\nmore\n\n## Retire the old key\n", []string{"create-the-key", "retire-the-old-key"}, "intro\n\nCreate the key\nRun it.\n\n### Detail\nmore"},
 		{"no title", "## First thing\na\n## Second thing\nb\n", []string{"first-thing", "second-thing"}, "First thing\na"},
 		{"two titles", "# One\na\n# Two\nb\n", []string{"one", "two"}, "One\na"},
 		{"a heading alone", "# Only\nbody\n", []string{"only"}, "Only\nbody"},

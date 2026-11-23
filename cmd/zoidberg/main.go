@@ -69,7 +69,9 @@ time. The steps are the runbook's numbered list, every numbered item that is
 not nested under another, with the text after it up to the next item or
 heading, code blocks included. A runbook with no numbered list is split at
 its top-level headings: the shallowest level, or the next one down when one
-title stands above all the others. Nothing in the runbook is run. Check the
+title stands above all the others. Text that is in no step, such as an
+introduction or a rollback section, goes in front of the next step's
+instruction, or at the end of the last. Nothing in the runbook is run. Check the
 instructions for secrets before committing them.`,
 		Args: cobra.ExactArgs(3),
 		RunE: func(cmd *cobra.Command, args []string) error {

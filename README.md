@@ -375,6 +375,8 @@ created db_orders_restore_action.go with 4 manual steps from restore-orders.md a
 next: check the instructions for anything that must not be committed, then update the docs: go run . docs > DOCS.md
 $ go run . db orders restore
 asking      page-the-on-call
+    Use this when the primary is lost.
+
     **Page the on-call DBA** in [#db-oncall](https://chat.example.com/db).
 Type yes when this is done; anything else stops the run: yes
 confirmed   page-the-on-call
@@ -417,13 +419,17 @@ The steps come from these rules:
 - **A numbered list.** Every numbered item (`1.` or `1)`) that isn't indented under another
   item is a step, in order, even when the list is split by headings. Its instruction is the
   item's text up to the next numbered item or heading: nested lists, paragraphs and code
-  blocks are part of it, as written. Text before the first item, such as an introduction, is
-  left out. This is the rule that fits how runbooks are written: each step is one thing to do.
+  blocks are part of it, as written. This is the rule that fits how runbooks are written: each step is one thing to do.
 - **Headings, when there is no numbered list.** The steps are the top-level headings: the
   shallowest level the runbook uses, or the next one down when a single title stands above all
   the others. A step is the heading's text and what is under it, down to the next heading of
   that level.
 - Lines inside fenced code blocks are never read as items or headings.
+- **Nothing is left out.** Text that no step holds goes into a step: an introduction, or a
+  heading with the warning under it, in front of the next step's instruction, and text after
+  the last step, such as a `## Rollback` section, at the end of the last step's. The operator
+  sees it when they reach that step. Only the first heading isn't repeated, since it is the
+  action's description.
 
 Step names are short and unique, and follow the text, not the number: the first four words
 of the step in lower case with hyphens (`stop-the-writers`), then `-2`, `-3` for a name that

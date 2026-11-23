@@ -80,8 +80,12 @@ func readRunbook(file string) (*runbook, error) {
 // the shallowest level used, or the next one when the document has a single
 // title above all the others. A step is then the heading's text and
 // everything under it, down to the next heading of that level.
-// Text before the first step is not a step and is left out. Fenced code
-// blocks are never read for items or headings.
+// Nothing else is left out: the text before a step that no step holds, such
+// as an introduction or a heading and the warning under it, is put in front
+// of the next step's instruction, and the text after the last step, such as a
+// rollback section, at the end of the last step's. Only the first heading is
+// not repeated in a step: it is the action's title. Fenced code blocks are
+// never read for items or headings.
 func parseRunbook(source string, data []byte) (*runbook, error) {
 	if len(data) > maxRunbookBytes {
 		return nil, fmt.Errorf("the runbook is larger than %d KiB; split it into one per process", maxRunbookBytes>>10)
@@ -129,8 +133,10 @@ func parseRunbook(source string, data []byte) (*runbook, error) {
 	}
 
 	rb := &runbook{Source: source}
+	titleLine := -1 // the first heading, which names the action
 	for i, k := range kinds {
 		if k == heading {
+			titleLine = i
 			rb.Title = cleanInline(headingRE.FindStringSubmatch(lines[i])[2])
 			break
 		}
@@ -193,17 +199,38 @@ func parseRunbook(source string, data []byte) (*runbook, error) {
 		return nil, fmt.Errorf("the runbook has %d steps; at most %d are imported, so split it into one runbook per process", len(starts), maxRunbookSteps)
 	}
 
+	// Nothing is left out: the lines before a step that no step holds (an
+	// introduction, a heading, a warning) go in front of its instruction, and
+	// those after the last step (a rollback section) go at the end of it.
+	around := func(from, to int) string {
+		var out []string
+		for i := from; i < to; i++ {
+			if i != titleLine {
+				out = append(out, lines[i])
+			}
+		}
+		return trimBlank(out)
+	}
 	seen := map[string]bool{}
+	prevEnd := 0
 	for n, s := range starts {
 		var step runbookStep
 		step.Line = s + 1
+		var own string
 		if kinds[s] == item {
-			step.Text = itemText(lines[s:ends[n]])
+			own = itemText(lines[s:ends[n]])
 		} else {
 			title := headingRE.FindStringSubmatch(lines[s])[2]
-			step.Text = trimBlank(append([]string{title}, lines[s+1:ends[n]]...))
+			own = trimBlank(append([]string{title}, lines[s+1:ends[n]]...))
 		}
-		step.Name = uniqueName(stepName(step.Text, n+1), seen)
+		step.Name = uniqueName(stepName(own, n+1), seen)
+		parts := []string{around(prevEnd, s), own}
+		if n == len(starts)-1 {
+			parts = append(parts, around(ends[n], len(lines)))
+		}
+		parts = slices.DeleteFunc(parts, func(p string) bool { return p == "" })
+		step.Text = strings.Join(parts, "\n\n")
+		prevEnd = ends[n]
 		rb.Steps = append(rb.Steps, step)
 	}
 	return rb, nil
