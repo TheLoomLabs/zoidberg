@@ -1451,6 +1451,156 @@ func incidentSteps(title, assignee string) ([]engine.Step, error) {
 - Member names in JSON match exactly, as `encoding/json/v2` matches them: give a struct
   field a tag, as `Done` above does, when the API's names are lower case.
 
+#### Lists that come in pages
+
+A check sees one response. When the API can filter, ask for the one item, as `open-ticket`
+does with `?title=`, and one page decides. When it can only list, in pages, write a step that
+reads them: embed the `httpexec.Step`, which keeps its apply, and give it a `Check` that
+sends one check request per page through a copy of the step, so every page gets its secrets,
+redaction and retry rules. These are from the guide example: a step that adds a user to a
+group whose members come 100 to a page, each page naming the next.
+
+```go
+type pagedStep struct {
+	*httpexec.Step
+	has func(item jsontext.Value) (bool, error)
+}
+
+// maxPages stops a check whose API keeps sending a next page.
+const maxPages = 1000
+
+func (s *pagedStep) Check(ctx context.Context, env *engine.Env) (bool, error) {
+	first, err := url.Parse(s.CheckRequest.URL)
+	if err != nil {
+		return false, err
+	}
+	page := *s.Step // each page's request goes through a copy of the step
+	next := s.CheckRequest.URL
+	for range maxPages {
+		page.CheckRequest.URL = next
+		next = ""
+		page.Done = func(status int, body []byte) (bool, error) {
+			if status != http.StatusOK {
+				return false, &httpexec.StatusError{Method: http.MethodGet, URL: first.Redacted(), StatusCode: status}
+			}
+			var p struct {
+				Items []jsontext.Value `json:"items"`
+				Next  string           `json:"next"`
+			}
+			if err := json.Unmarshal(body, &p); err != nil {
+				return false, err
+			}
+			next = p.Next
+			for _, item := range p.Items {
+				if found, err := s.has(item); err != nil || found {
+					return found, err
+				}
+			}
+			return false, nil
+		}
+		if done, err := page.Check(ctx, env); err != nil || done {
+			return done, err
+		}
+		if next == "" {
+			return false, nil
+		}
+		// Every request carries the step's token: follow a next page only
+		// on the server the first one came from.
+		u, err := url.Parse(next)
+		if err != nil || u.Scheme != first.Scheme || u.Host != first.Host {
+			return false, errors.New("the next page is on another server than the first")
+		}
+	}
+	return false, errors.New("the list has more than 1000 pages")
+}
+```
+
+```go
+return &pagedStep{
+	Step: &httpexec.Step{
+		StepName:     "member-" + user,
+		CheckRequest: httpexec.Request{URL: members + "?per_page=100", SecretHeaders: auth},
+		ApplyRequest: httpexec.Request{Method: http.MethodPost, URL: members, SecretHeaders: auth, Body: body},
+	},
+	has: func(item jsontext.Value) (bool, error) {
+		var m struct {
+			User string `json:"user"`
+		}
+		err := json.Unmarshal(item, &m)
+		return m.User == user, err
+	},
+}, nil
+```
+
+- **Follow a next page only on the first page's server.** The step sends its token with
+  every request, and the next page's URL comes from the response.
+- **Stop after a limit,** as `maxPages` does, so an API that keeps answering with a next page
+  can't keep the check going.
+- Adjust the page's shape to the API, such as a cursor in the body to add to the next
+  request. `Done` sees the body, not the headers: for an API that names the next page only in
+  a `Link` header, send the requests in your check yourself, with `httpexec.NewClient()` and
+  the token from a secret. Each page is at most 1 MiB, as for any check.
+- `docs` shows the first page's request and the apply, from the embedded step.
+
+### Other databases
+
+A database that answers HTTP, such as Elasticsearch, OpenSearch or CouchDB, takes an
+`httpexec.Step`, as any API does. Creating an index needs no `Done`: GET on an index answers
+200 when it exists and 404 when it doesn't, which is what a check without one expects.
+
+```go
+func indexStep(index string, settings []byte) *httpexec.Step {
+	u := "https://search.example.com:9200/" + url.PathEscape(index)
+	auth := []httpexec.SecretHeader{{Name: "Authorization", Prefix: "ApiKey ", Ref: "env:SEARCH_API_KEY"}}
+	return &httpexec.Step{
+		StepName:     "index-" + index,
+		CheckRequest: httpexec.Request{URL: u, SecretHeaders: auth},
+		ApplyRequest: httpexec.Request{
+			Method:        http.MethodPut,
+			URL:           u,
+			Header:        map[string]string{"Content-Type": "application/json"},
+			SecretHeaders: auth,
+			Body:          settings,
+		},
+	}
+}
+```
+
+A CouchDB database is the same step: `PUT /<db>` and `GET /<db>`, with `Authorization: Basic`
+from a secret.
+
+Other databases have a command-line client, and a [shell step](#shell-commands) runs it.
+DynamoDB's API wants every request signed with AWS's scheme; the `aws` CLI signs them with the
+credentials it finds itself, from the environment, a profile or the machine's role:
+
+```go
+func tableStep(table string) *shell.Step {
+	return &shell.Step{
+		StepName:  "table-" + table,
+		CheckArgv: []string{"aws", "dynamodb", "describe-table", "--table-name", table},
+		ApplyArgv: []string{"sh", "-c", `aws dynamodb create-table --table-name "$1" \
+	--attribute-definitions AttributeName=id,AttributeType=S \
+	--key-schema AttributeName=id,KeyType=HASH \
+	--billing-mode PAY_PER_REQUEST >/dev/null &&
+aws dynamodb wait table-exists --table-name "$1"`, "sh", table},
+	}
+}
+```
+
+- The table name goes in as an argument, never inside the command line's text. The apply waits
+  until the table is ready, so the step is done when it returns.
+- A shell step's check is "not done" on any non-zero exit, so a `describe-table` that fails
+  for another reason, such as no credentials, reads as not done too; the `create-table` then
+  fails with the real error and the run stops.
+- MongoDB and Redis work the same way with `mongosh` and `redis-cli`. When the client needs a
+  password, use a [script step](#script-steps), which gets secrets as environment variables:
+  `redis-cli` reads its password from `REDISCLI_AUTH`, and the script can pass `mongosh` a
+  connection string from one. Pass values the same way, as arguments or environment variables,
+  and read them in `--eval` code with `process.env`, rather than writing them into the code.
+- Or use the database's Go driver in a step of your own, as the build step in
+  [Steps: check, then apply](#steps-check-then-apply) is written, opening the client in the
+  step rather than in `Build`.
+
 ### SSH
 
 `sshexec.Step` runs a check command and an apply command on a remote host. SSH hands a command
@@ -1755,6 +1905,60 @@ esac
 
 With `--output json`, the `end` event's `result` is `would-change` and its `exit_code` 5, and
 each `would-apply` step event carries `changes`.
+
+### Many items
+
+An action works on one thing per run: one release, one user, one host. For many, run the tool
+once per item from a script. Each run keeps its own state and lock, so a failure on one item
+doesn't hold up the others, and its exit code says how that item went.
+[`examples/guide/drift-each.sh`](../examples/guide/drift-each.sh) checks several releases for
+drift this way:
+
+```sh
+#!/bin/sh
+# Checks each release named on the command line for drift: one run of the
+# tool per release. The runs' JSON events go to drift.json, each run's
+# start event naming its release, and what the tool says to a person to
+# drift.log. Exits 1 if any release would change or its check failed.
+set -u
+: >drift.json
+: >drift.log
+status=0
+for release in "$@"; do
+	./guide site release deploy --version "$release" --dry-run --exit-code --output json \
+		>>drift.json 2>>drift.log </dev/null
+	code=$?
+	case $code in
+	0) echo "$release: as deployed" ;;
+	5) echo "$release: would change"; status=1 ;;
+	*) echo "$release: failed with exit code $code, see drift.log"; status=1 ;;
+	esac
+done
+exit $status
+```
+
+With 1.4.0 deployed:
+
+```console
+$ examples/guide/drift-each.sh 1.4.0 1.5.0 ../1.4; echo "exit $?"
+1.4.0: as deployed
+1.5.0: would change
+../1.4: failed with exit code 2, see drift.log
+exit 1
+```
+
+- Pass each item as one argument, quoted (`"$release"`), never pasted into a command line, so
+  an item can't become a flag or a second command; the tool checks its value, as it refused
+  `../1.4` here.
+- Name output files after the run, not the item: an item such as `../1.4` isn't a safe file
+  name. Each run's `start` event has its `params`, so one file of JSON lines says which run is
+  which.
+- Runs with different parameters don't share a lock, so a script may run them side by side.
+  Two runs that apply with the same parameters do, and the second exits 4; a dry run takes no
+  lock.
+- To apply rather than check, drop `--dry-run --exit-code`: a run that fails exits 1 and keeps
+  its state, so the next run of that item, with `--resume`, carries on where it stopped. Pass
+  `--yes` only if the script is meant to go past gates.
 
 ## Run history
 

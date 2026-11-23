@@ -1,0 +1,131 @@
+package main
+
+import (
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/TheLoomLabs/zoidberg/engine"
+	"github.com/TheLoomLabs/zoidberg/httpexec"
+	"github.com/TheLoomLabs/zoidberg/secret"
+	"github.com/TheLoomLabs/zoidberg/shell"
+)
+
+// groupAPI answers the member list in pages of the given bodies, keyed by
+// page URL, and accepts a POST.
+func groupAPI(pages map[string]string) *httpexec.Fake {
+	return &httpexec.Fake{Func: func(req *http.Request) (*http.Response, error) {
+		if req.Method == http.MethodPost {
+			return httpexec.Response(http.StatusCreated, ""), nil
+		}
+		body, ok := pages[req.URL.String()]
+		if !ok {
+			return httpexec.Response(http.StatusNotFound, ""), nil
+		}
+		return httpexec.Response(http.StatusOK, body), nil
+	}}
+}
+
+const firstPage = "https://groups.example.com/v1/groups/ops/members?per_page=100"
+
+func runMember(t *testing.T, api *httpexec.Fake) (string, error) {
+	t.Helper()
+	step, err := memberStep("ops", "ada")
+	if err != nil {
+		t.Fatal(err)
+	}
+	step.(*pagedStep).Exec = api
+	step.(*pagedStep).Secrets = secret.Fake{"env:GROUPS_TOKEN": "tok-groups"}
+	var out strings.Builder
+	err = (&engine.Runner{Steps: []engine.Step{step}}).Run(t.Context(), &engine.Env{Out: &out})
+	return out.String(), err
+}
+
+func TestMemberStepFindsTheMemberOnALaterPage(t *testing.T) {
+	api := groupAPI(map[string]string{
+		firstPage: `{"items":[{"user":"bob"},{"user":"cy"}],"next":"https://groups.example.com/v1/groups/ops/members?page=2"}`,
+		"https://groups.example.com/v1/groups/ops/members?page=2": `{"items":[{"user":"ada"}]}`,
+	})
+	out, err := runMember(t, api)
+	if err != nil || out != "skipped     member-ada\n" {
+		t.Fatalf("run = %q, %v", out, err)
+	}
+	reqs := api.Requests()
+	if len(reqs) != 2 || reqs[1].Header.Get("Authorization") != "Bearer tok-groups" {
+		t.Errorf("requests: %v", reqs)
+	}
+}
+
+func TestMemberStepAddsAMemberOnNoPage(t *testing.T) {
+	api := groupAPI(map[string]string{
+		firstPage: `{"items":[{"user":"bob"}],"next":"https://groups.example.com/v1/groups/ops/members?page=2"}`,
+		"https://groups.example.com/v1/groups/ops/members?page=2": `{"items":[{"user":"cy"}]}`,
+	})
+	out, err := runMember(t, api)
+	if err != nil || out != "applied     member-ada\n" {
+		t.Fatalf("run = %q, %v", out, err)
+	}
+	reqs := api.Requests()
+	if len(reqs) != 3 || reqs[2].Method != http.MethodPost {
+		t.Errorf("requests: %v", reqs)
+	}
+}
+
+func TestMemberStepFollowsNextOnlyOnTheSameServer(t *testing.T) {
+	api := groupAPI(map[string]string{
+		firstPage: `{"items":[],"next":"https://elsewhere.example.net/steal"}`,
+	})
+	_, err := runMember(t, api)
+	if err == nil || !strings.Contains(err.Error(), "another server") {
+		t.Fatalf("err = %v, want a refusal", err)
+	}
+	if reqs := api.Requests(); len(reqs) != 1 {
+		t.Errorf("sent %d requests, want only the first page", len(reqs))
+	}
+}
+
+func TestMemberStepStopsAtAnEndlessList(t *testing.T) {
+	api := groupAPI(map[string]string{firstPage: `{"items":[],"next":"` + firstPage + `"}`})
+	if _, err := runMember(t, api); err == nil || !strings.Contains(err.Error(), "more than 1000 pages") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestIndexStep(t *testing.T) {
+	api := &httpexec.Fake{Func: func(req *http.Request) (*http.Response, error) {
+		if req.Method == http.MethodGet {
+			return httpexec.Response(http.StatusNotFound, `{"error":"index_not_found_exception"}`), nil
+		}
+		return httpexec.Response(http.StatusOK, `{"acknowledged":true}`), nil
+	}}
+	step := indexStep("logs-2026", []byte(`{"settings":{"number_of_shards":1}}`))
+	step.Exec = api
+	step.Secrets = secret.Fake{"env:SEARCH_API_KEY": "key-1"}
+	if err := (&engine.Runner{Steps: []engine.Step{step}}).Run(t.Context(), &engine.Env{}); err != nil {
+		t.Fatal(err)
+	}
+	reqs := api.Requests()
+	if len(reqs) != 2 || reqs[1].Method != http.MethodPut || reqs[1].URL.String() != "https://search.example.com:9200/logs-2026" ||
+		reqs[1].Header.Get("Authorization") != "ApiKey key-1" {
+		t.Errorf("requests: %v", reqs)
+	}
+}
+
+func TestTableStep(t *testing.T) {
+	fake := &shell.Fake{Func: func(argv []string) ([]byte, []byte, error) {
+		if slices.Contains(argv, "describe-table") {
+			return nil, nil, &shell.ExitError{Argv: argv, Code: 254}
+		}
+		return nil, nil, nil
+	}}
+	step := tableStep("orders; rm -rf /")
+	step.Exec = fake
+	if err := (&engine.Runner{Steps: []engine.Step{step}}).Run(t.Context(), &engine.Env{}); err != nil {
+		t.Fatal(err)
+	}
+	calls := fake.Calls()
+	if len(calls) != 2 || calls[1][0] != "sh" || calls[1][len(calls[1])-1] != "orders; rm -rf /" {
+		t.Errorf("calls: %q", calls)
+	}
+}

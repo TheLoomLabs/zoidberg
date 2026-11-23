@@ -341,8 +341,8 @@ installed.
 ## Write your own process
 
 [Writing processes](docs/writing-processes.md) is the full guide: the check and apply contract,
-parameters, outputs, manual steps, scripts, secrets, each executor, testing and running from
-CI, with a worked example. This section is the short version.
+parameters, outputs, manual steps, scripts, secrets, each executor and other databases,
+testing, and running from CI and over many items, with a worked example. This section is the short version.
 
 A tool is a Go `main` package that registers systems, resources and actions and hands them to
 `cli.New`. This one becomes `ops app backup create` (the same code
@@ -686,6 +686,12 @@ key in the query or a token in the body, comes from `SecretRefs` and goes in pla
 and JSON events. A custom CA or a client certificate needs no setting: give the step a client
 that has them. See [API tokens and
 secrets](docs/writing-processes.md#api-tokens-and-secrets).
+
+The guide also shows a check that reads [a list that comes in
+pages](docs/writing-processes.md#lists-that-come-in-pages), databases that answer HTTP or have a
+command-line client, such as OpenSearch, DynamoDB, MongoDB and Redis ([Other
+databases](docs/writing-processes.md#other-databases)), and a script that runs a tool once per
+item ([Many items](docs/writing-processes.md#many-items)).
 
 ### SSH steps
 
