@@ -46,6 +46,8 @@ import (
 
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+
+	"github.com/TheLoomLabs/zoidberg/internal/printable"
 )
 
 // Step is one idempotent unit of a process.
@@ -344,7 +346,7 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 			passed = st.Params // recorded before gates kept their own
 		}
 		if !maps.Equal(passed, r.Params) {
-			fmt.Fprintf(prompt, "gate %s was passed with other parameter values; asking again\n", name)
+			fmt.Fprintf(prompt, "gate %s was passed with other parameter values; asking again\n", printable.Line(name))
 			delete(completed, name)
 			st.Completed = slices.DeleteFunc(st.Completed, func(c string) bool { return c == name })
 		}

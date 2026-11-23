@@ -138,7 +138,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"github.com/TheLoomLabs/zoidberg/internal/printable"
 	"maps"
 	"os"
 	"path/filepath"
@@ -152,6 +151,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/TheLoomLabs/zoidberg/engine"
+	"github.com/TheLoomLabs/zoidberg/internal/printable"
 )
 
 // System groups the resources of one system, such as a database cluster.

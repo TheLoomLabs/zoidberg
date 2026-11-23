@@ -481,3 +481,26 @@ func TestAuditKind(t *testing.T) {
 		t.Errorf("kinds = %v, want %v", got, want)
 	}
 }
+
+// A gate's name, which can come from data, is escaped in the line that says it
+// asks again.
+func TestGateAsksAgainNameEscaped(t *testing.T) {
+	const name = "go\x1b[31m-live\u202e"
+	r := runner(t, &Gate{StepName: name, Summary: "Go live."})
+	r.Params = map[string]string{"notice": "5"}
+	if err := r.Run(t.Context(), &Env{In: strings.NewReader("yes\n")}); err != nil {
+		t.Fatal(err)
+	}
+	r.Resume = true
+	r.Params = map[string]string{"notice": "60"}
+	var prompt strings.Builder
+	if err := r.Run(t.Context(), &Env{Prompt: &prompt}); !errors.Is(err, ErrNeedsPerson) {
+		t.Fatalf("err = %v, want ErrNeedsPerson", err)
+	}
+	if want := `gate go\x1b[31m-live\u202e was passed with other parameter values; asking again` + "\n"; !strings.Contains(prompt.String(), want) {
+		t.Errorf("prompt lacks %q:\n%q", want, prompt.String())
+	}
+	if strings.ContainsAny(prompt.String(), "\x1b\u202e") {
+		t.Errorf("prompt has a raw control character: %q", prompt.String())
+	}
+}

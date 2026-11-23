@@ -495,6 +495,18 @@ func TestInitModulePathAsToolName(t *testing.T) {
 			t.Errorf("init %s created %s", c.tool, dir)
 		}
 	}
+	// A directory path isn't a module path: init makes ./ops itself.
+	for _, c := range []struct{ tool, want string }{
+		{"./ops", "zoidberg init ops"},
+		{"../work/ops", "zoidberg init ops"},
+		{"/tmp/ops", "zoidberg init ops"},
+		{"./Ops", "zoidberg init ops"},
+	} {
+		err := initProject(filepath.Join(t.TempDir(), "x"), project{Tool: c.tool, Module: c.tool})
+		if err == nil || !strings.Contains(err.Error(), c.want) || strings.Contains(err.Error(), "--module") {
+			t.Errorf("init %s: err = %v, want the hint %q and no --module", c.tool, err, c.want)
+		}
+	}
 	// A name that is bad for another reason has no module path hint.
 	if err := initProject(filepath.Join(t.TempDir(), "x"), project{Tool: "Ops", Module: "Ops"}); err == nil || strings.Contains(err.Error(), "--module") {
 		t.Errorf("init Ops: err = %v", err)

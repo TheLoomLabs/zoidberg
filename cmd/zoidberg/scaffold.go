@@ -112,11 +112,20 @@ type project struct {
 func initProject(dir string, p project) error {
 	if err := checkName("tool", p.Tool); err != nil {
 		if strings.Contains(p.Tool, "/") {
-			// A module path where the tool's name goes.
-			if last := path.Base(strings.TrimRight(p.Tool, "/")); nameRE.MatchString(last) {
-				return fmt.Errorf("%w; the tool's name is one word, and a module path goes after --module: zoidberg init %s --module %s", err, last, strings.TrimRight(p.Tool, "/"))
+			dir := strings.TrimRight(p.Tool, "/")
+			last := path.Base(dir)
+			switch {
+			case strings.HasPrefix(p.Tool, ".") || strings.HasPrefix(p.Tool, "/"):
+				// A directory: init makes ./<tool> itself.
+				if nameRE.MatchString(last) {
+					return fmt.Errorf("%w; the tool's name is one word, and init creates ./%s itself: zoidberg init %s", err, last, last)
+				}
+				return fmt.Errorf("%w; the tool's name is one word, such as ops, and init creates ./ops itself: zoidberg init ops", err)
+			case nameRE.MatchString(last):
+				// A module path where the tool's name goes.
+				return fmt.Errorf("%w; the tool's name is one word, and a module path goes after --module: zoidberg init %s --module %s", err, last, dir)
 			}
-			return fmt.Errorf("%w; the tool's name is one word, such as ops, and a module path goes after --module: zoidberg init ops --module %s", err, strings.TrimRight(p.Tool, "/"))
+			return fmt.Errorf("%w; the tool's name is one word, such as ops, and a module path goes after --module: zoidberg init ops --module %s", err, dir)
 		}
 		return err
 	}
