@@ -57,6 +57,21 @@ func TestMemberStepFindsTheMemberOnALaterPage(t *testing.T) {
 	}
 }
 
+func TestMemberStepFollowsARelativeNext(t *testing.T) {
+	api := groupAPI(map[string]string{
+		firstPage: `{"items":[{"user":"bob"}],"next":"/v1/groups/ops/members?page=2"}`,
+		"https://groups.example.com/v1/groups/ops/members?page=2": `{"items":[{"user":"ada"}]}`,
+	})
+	if out, err := runMember(t, api); err != nil || out != "skipped     member-ada\n" {
+		t.Fatalf("run = %q, %v", out, err)
+	}
+	// Relative to another server is still another server.
+	api = groupAPI(map[string]string{firstPage: `{"items":[],"next":"//elsewhere.example.net/steal"}`})
+	if _, err := runMember(t, api); err == nil || !strings.Contains(err.Error(), "another server") {
+		t.Fatalf("err = %v, want a refusal", err)
+	}
+}
+
 func TestMemberStepAddsAMemberOnNoPage(t *testing.T) {
 	api := groupAPI(map[string]string{
 		firstPage: `{"items":[{"user":"bob"}],"next":"https://groups.example.com/v1/groups/ops/members?page=2"}`,

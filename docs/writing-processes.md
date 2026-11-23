@@ -1505,11 +1505,17 @@ func (s *pagedStep) Check(ctx context.Context, env *engine.Env) (bool, error) {
 			return false, nil
 		}
 		// Every request carries the step's token: follow a next page only
-		// on the server the first one came from.
+		// on the server the first one came from. A relative next is relative
+		// to the page that named it.
 		u, err := url.Parse(next)
-		if err != nil || u.Scheme != first.Scheme || u.Host != first.Host {
+		if err != nil {
+			return false, err
+		}
+		here, _ := url.Parse(page.CheckRequest.URL)
+		if u = here.ResolveReference(u); u.Scheme != first.Scheme || u.Host != first.Host {
 			return false, errors.New("the next page is on another server than the first")
 		}
+		next = u.String()
 	}
 	return false, errors.New("the list has more than 1000 pages")
 }
@@ -1533,7 +1539,8 @@ return &pagedStep{
 ```
 
 - **Follow a next page only on the first page's server.** The step sends its token with
-  every request, and the next page's URL comes from the response.
+  every request, and the next page's URL comes from the response. A relative URL, such as
+  `/v1/groups/ops/members?page=2`, is resolved against the page that sent it.
 - **Stop after a limit,** as `maxPages` does, so an API that keeps answering with a next page
   can't keep the check going.
 - Adjust the page's shape to the API, such as a cursor in the body to add to the next
@@ -1591,7 +1598,8 @@ aws dynamodb wait table-exists --table-name "$1"`, "sh", table},
   until the table is ready, so the step is done when it returns.
 - A shell step's check is "not done" on any non-zero exit, so a `describe-table` that fails
   for another reason, such as no credentials, reads as not done too; the `create-table` then
-  fails with the real error and the run stops.
+  fails with the real error and the run stops. A dry run calls only the check, so it shows such
+  a step as `would-apply`, and `--dry-run --exit-code` exits 5, as for a change, not 1.
 - MongoDB and Redis work the same way with `mongosh` and `redis-cli`. When the client needs a
   password, use a [script step](#script-steps), which gets secrets as environment variables:
   `redis-cli` reads its password from `REDISCLI_AUTH`, and the script can pass `mongosh` a

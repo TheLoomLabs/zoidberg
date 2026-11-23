@@ -66,11 +66,17 @@ func (s *pagedStep) Check(ctx context.Context, env *engine.Env) (bool, error) {
 			return false, nil
 		}
 		// Every request carries the step's token: follow a next page only
-		// on the server the first one came from.
+		// on the server the first one came from. A relative next is relative
+		// to the page that named it.
 		u, err := url.Parse(next)
-		if err != nil || u.Scheme != first.Scheme || u.Host != first.Host {
+		if err != nil {
+			return false, err
+		}
+		here, _ := url.Parse(page.CheckRequest.URL)
+		if u = here.ResolveReference(u); u.Scheme != first.Scheme || u.Host != first.Host {
 			return false, errors.New("the next page is on another server than the first")
 		}
+		next = u.String()
 	}
 	return false, errors.New("the list has more than 1000 pages")
 }
