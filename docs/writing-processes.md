@@ -1953,7 +1953,9 @@ With more than one action, or more than one target, scripting a dry run for each
 actions are in place, which would change and which steps, and which couldn't be checked. An
 action's values come from the target, as a run would get them, so a tool with many actions
 gives its targets the settings they need. `deploy` needs `--version`, which no flag can give
-a check, so without a target it is reported as not checked, which isn't a failure. With a
+a check, so without a target it is reported as not checked. That isn't a failure of the
+action, so beside actions that were checked it leaves the exit code alone; but a check that
+verified nothing exits 6, so a job can't pass on it. With a
 targets file that gives the `prod` target `{"settings": {"version": "1.4.0"}}`, the same
 check, before 1.4.0 was deployed:
 
@@ -1961,7 +1963,8 @@ check, before 1.4.0 was deployed:
 $ ./guide check; echo "exit $?"
 site release deploy  not checked: needs --version
 1 action: 0 in place, 0 would change, 0 couldn't be checked, 1 not checked
-exit 0
+nothing was checked: every action needs a value; give --target, or set it in the default target
+exit 6
 $ ./guide check --target prod; echo "exit $?"
 on target prod
 site release deploy  would change: releases-dir, build, upload, make-current (a person would do go-live, announce)
@@ -1972,14 +1975,18 @@ exit 5
 
 The exit code is the one `--dry-run --exit-code` gives, with one more: 0 when everything is in
 place, 5 when anything would change, 6 when an action couldn't be checked, such as a host that
-is down or a secret that isn't set, or one whose run is in progress. Its error is listed with
+is down or a secret that isn't set, or one whose run is in progress, or when nothing was
+checked at all. Its error is listed with
 the action and the others are still checked; 6 wins over 5 because the report is incomplete.
 `--action "site release"` checks only that system, resource or action, and `--output json`
 writes one object per action, with `status` `in-place`, `would-change`, `could-not-check` or
 `not-checked`, and for the steps that would change or ask, `steps`. A check keeps no record:
 no state, no audit log, so `runs` doesn't list it, and its checks hold no lock, so it doesn't
-wait for a deploy. It takes each action's lock only for an instant, to see whether a run holds
-it; a run that starts at that instant is refused, as if another run were in progress. The cron job above becomes `./guide check --target prod`.
+wait for a deploy. To see whether a run holds an action's lock it takes a shared lock for an
+instant, which another check doesn't conflict with; a run that starts then waits a few
+milliseconds for it. A step with `Limits.Poll` that isn't done counts as in place, as in
+`--dry-run`: it would wait, which changes nothing. The cron job above becomes
+`./guide check --target prod`.
 
 ### Many items
 

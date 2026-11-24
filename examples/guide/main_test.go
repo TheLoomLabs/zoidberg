@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -112,5 +113,41 @@ func TestChecksReportErrors(t *testing.T) {
 	}
 	if done, err := pointsAt(filepath.Join(dir, "missing"), "x"); done || err != nil {
 		t.Errorf("pointsAt a missing link: %v, %v; want false", done, err)
+	}
+}
+
+// TestDocsCheckExample holds the guide's transcript of `check` to what the
+// tool prints.
+func TestDocsCheckExample(t *testing.T) {
+	old := stepsDir
+	stepsDir = "steps"
+	t.Cleanup(func() { stepsDir = old })
+	t.Setenv("TMPDIR", t.TempDir())
+	t.Setenv("GUIDE_UPLOAD_TOKEN", "tok-123")
+	cfg := filepath.Join(t.TempDir(), "targets.json")
+	if err := os.WriteFile(cfg, []byte(`{"targets": {"prod": {"settings": {"version": "1.4.0"}}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	state := t.TempDir()
+	var b strings.Builder
+	shown := func(command string, args ...string) {
+		root := newTool()
+		var out bytes.Buffer
+		root.SetOut(&out)
+		root.SetErr(&out)
+		root.SetArgs(append([]string{"--state-dir", state, "--config", cfg}, args...))
+		code := cli.ExitCode(root.ExecuteContext(t.Context()))
+		b.WriteString("$ " + command + "\n" + out.String())
+		fmt.Fprintf(&b, "exit %d\n", code)
+	}
+	shown(`./guide check; echo "exit $?"`, "check")
+	shown(`./guide check --target prod; echo "exit $?"`, "check", "--target", "prod")
+
+	doc, err := os.ReadFile("../../docs/writing-processes.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(doc), b.String()) {
+		t.Errorf("the guide lacks this transcript of check:\n%s", b.String())
 	}
 }

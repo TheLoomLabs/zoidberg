@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // Holders that remove the lock file and its directory, as cleaning old
@@ -106,5 +107,57 @@ func TestLockAfterLockFileRemoved(t *testing.T) {
 	mine, _ := f.Stat()
 	if !os.SameFile(mine, now) {
 		t.Error("the lock taken isn't on the file at its path")
+	}
+}
+
+func TestLockHeld(t *testing.T) {
+	state := filepath.Join(t.TempDir(), "sub", "state.json")
+	// Never locked: not held, and looking makes nothing.
+	if err := LockHeld(state); err != nil {
+		t.Fatalf("never locked: %v", err)
+	}
+	if _, err := os.Stat(filepath.Dir(state)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("LockHeld made the directory: %v", err)
+	}
+	l, err := LockState(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := LockHeld(state); !errors.Is(err, ErrLocked) {
+		t.Errorf("held: err = %v, want ErrLocked", err)
+	}
+	l.Close()
+	if err := LockHeld(state); err != nil {
+		t.Errorf("released: %v", err)
+	}
+	// Looking doesn't leave the lock held, or in the way of a run.
+	l, err = LockState(state)
+	if err != nil {
+		t.Fatalf("after LockHeld: %v", err)
+	}
+	l.Close()
+}
+
+func TestLockWaitsForAnInstant(t *testing.T) {
+	state := filepath.Join(t.TempDir(), "state.json")
+	l, err := LockState(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.AfterFunc(15*time.Millisecond, func() { l.Close() })
+	// Held for a moment: taken once it lets go, not refused.
+	l2, err := LockState(state)
+	if err != nil {
+		t.Fatalf("a lock held for an instant: %v", err)
+	}
+	l2.Close()
+	// Held for good: refused, after the wait.
+	l3, err := LockState(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l3.Close()
+	if _, err := LockState(state); !errors.Is(err, ErrLocked) {
+		t.Errorf("a lock held for good: err = %v, want ErrLocked", err)
 	}
 }

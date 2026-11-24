@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"os"
 	"path/filepath"
 	"strings"
 	"text/tabwriter"
@@ -110,7 +109,10 @@ type checkResult struct {
 	Error string      `json:"error,omitempty"`
 }
 
-var errCouldntCheck = errors.New("some actions couldn't be checked")
+var (
+	errCouldntCheck   = errors.New("some actions couldn't be checked")
+	errNothingChecked = errors.New("nothing was checked")
+)
 
 func checkCmd(g *globals) *cobra.Command {
 	var action, output string
@@ -120,20 +122,23 @@ func checkCmd(g *globals) *cobra.Command {
 		Long: `Run the checks of every action, as --dry-run does, and say for each one whether
 it is in place, would change something (and which steps), or couldn't be
 checked (and why). Nothing is applied and nothing asks. The exit code tells
-scripts the outcome: 0 when every action is in place, 5 when any would change something, and 6 when any
-couldn't be checked, which takes precedence, since the report is incomplete.
+scripts the outcome: 0 when every action is in place, 5 when any would change
+something, and 6 when any couldn't be checked, which takes precedence, since
+the report is incomplete. It is also 6 when every action was only "not
+checked", so a job can't pass having verified nothing.
 
 An action with parameters is checked with the values a run would get from the
 target (--target, or the targets file's default), and from the parameters'
 defaults. One that needs a value neither gives is reported as not checked,
-and doesn't change the exit code. A manual step or gate is reported as one a
-person would do; it isn't a change.
+which doesn't change the exit code unless nothing else was checked. A manual
+step or gate is reported as one a person would do; it isn't a change. A step
+that waits and isn't done counts as in place, as in --dry-run.
 
 A check writes no state, audit log or run history, so runs doesn't list it,
-and its checks hold no lock. It does take each action's lock for an instant,
-only to see whether a run holds it: an action whose run is in progress can't
-be checked, because its steps are half done. A run that starts in that instant
-is refused, as if another run were in progress, and can be started again.`,
+and its checks hold no lock. To see whether a run holds an action's lock it
+takes a shared lock for an instant, which another check doesn't conflict with,
+and a run that starts then waits a few milliseconds for it. An action whose
+run is in progress can't be checked, because its steps are half done.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if output != "text" && output != "json" {
@@ -200,6 +205,11 @@ is refused, as if another run were in progress, and can be started again.`,
 				writeCheckText(out, tgt, results, counts)
 			}
 			switch {
+			case counts[3] == len(results):
+				// Nothing was verified: a cron job mustn't pass on that.
+				cmd.SilenceErrors = true
+				fmt.Fprintln(cmd.ErrOrStderr(), "nothing was checked: every action needs a value; give --target, or set it in the default target")
+				return withCode(ExitCouldntCheck, errNothingChecked)
 			case counts[2] > 0:
 				cmd.SilenceErrors = true
 				fmt.Fprintf(cmd.ErrOrStderr(), "%s couldn't be checked\n", plural(counts[2], "action"))
@@ -292,16 +302,12 @@ func checkOne(ctx context.Context, base string, tgt *target, it checkItem) (res 
 	}
 
 	statePath := filepath.Join(actionDir(base, it.path, tgt, run), "state.json")
-	// A lock file that doesn't exist was never taken: no run has been here.
-	// Looking must not make one.
-	if _, err := os.Stat(statePath + ".lock"); err == nil {
-		switch lock, err := engine.LockState(statePath); {
-		case errors.Is(err, engine.ErrLocked):
-			res.Status, res.Error = checkCouldNot, "a run is in progress; check again when it finishes"
-			return res
-		case err == nil:
-			lock.Close()
-		}
+	// A run holds the lock for its whole duration. Looking takes a shared
+	// lock for an instant, which other checks don't collide with, and a run
+	// that starts then waits for it. It makes no lock file.
+	if err := engine.LockHeld(statePath); errors.Is(err, engine.ErrLocked) {
+		res.Status, res.Error = checkCouldNot, "a run is in progress; check again when it finishes"
+		return res
 	}
 
 	var targetName string

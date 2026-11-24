@@ -27,9 +27,9 @@ new` refuses both names too. A tool whose exit-code handling lists the codes sho
 **New:** `<tool> check` runs the checks of every action, as `--dry-run` does, and says for each whether
 it is in place, would change something (and which steps), or couldn't be checked (and why). It exits 0 when
 everything is in place, 5 when something would change, and 6 when an action couldn't be checked (a check
-failed, or a run of it is in progress), which takes precedence over 5. `--target` gives the values of
+failed, or a run of it is in progress), which takes precedence over 5, or when every action was only "not checked". `--target` gives the values of
 actions with parameters, `--action "site release"` narrows it, and `--output json` writes one object per
-action. It writes no state, audit log or run history, and takes an action's lock only for an instant, to see whether a run holds it. `cli.ExitCouldntCheck` is the new
+action. It writes no state, audit log or run history, and takes a shared lock on an action for an instant, to see whether a run holds it. A run's attempt to lock now waits up to about 50 ms for a lock that is only taken for an instant, before it fails with exit 4 (and so does `runs clean`). `cli.ExitCouldntCheck` is the new
 exit code.
 
 ## v0.8.0

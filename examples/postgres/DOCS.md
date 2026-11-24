@@ -26,7 +26,7 @@ Every action checks each step before changing anything, and takes these flags:
 | 3 | A step needed a person, and the run couldn't ask. |
 | 4 | Another run of the same action holds the lock. |
 | 5 | A dry run with `--exit-code`, or `check`, found a step that would change something. |
-| 6 | `check` couldn't check an action: a check failed, or a run of it is in progress. |
+| 6 | `check` couldn't check an action (a check failed, or a run of it is in progress), or checked none. |
 | 129 | SIGHUP stopped the run, as when an ssh session drops. |
 | 130 | SIGINT (Ctrl-C) stopped the run. |
 | 143 | SIGTERM stopped the run. |

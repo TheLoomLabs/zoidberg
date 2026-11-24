@@ -8,7 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/TheLoomLabs/zoidberg/engine"
 )
@@ -170,11 +172,19 @@ func TestCheckNeedsValue(t *testing.T) {
 	cfg := writeConfig(t, checkTargets)
 	var built []Values
 	for _, args := range [][]string{nil, {"--config", cfg, "--target", "empty"}} {
-		out, _, err := check(t, t.TempDir(), paramAction(&built), args...)
-		// Not being able to fill a value isn't a failure.
+		// Not being able to fill a value isn't a failure of the action,
+		// so next to an action that was checked it leaves the code alone.
+		systems := append(paramAction(&built), checkTree(false, false)[1])
+		out, _, err := check(t, t.TempDir(), systems, args...)
 		wantExit(t, err, 0)
-		if !strings.Contains(out, "not checked: needs --host") || !strings.Contains(out, "1 not checked") {
+		if !strings.Contains(out, "not checked: needs --host") || !strings.Contains(out, "1 in place, 0 would change, 0 couldn't be checked, 1 not checked") {
 			t.Errorf("%v output:\n%s", args, out)
+		}
+		// With nothing checked at all, a script mustn't pass.
+		out, errOut, err := check(t, t.TempDir(), paramAction(&built), args...)
+		wantExit(t, err, ExitCouldntCheck)
+		if !strings.Contains(out, "1 not checked") || !strings.Contains(errOut, "nothing was checked") {
+			t.Errorf("%v output:\n%s\n%s", args, out, errOut)
 		}
 	}
 	if len(built) != 0 {
@@ -292,4 +302,66 @@ func TestCheckLeavesNoRun(t *testing.T) {
 	if strings.Contains(out, "s r") {
 		t.Errorf("runs lists a check:\n%s", out)
 	}
+}
+
+func TestCheckLockHeldBriefly(t *testing.T) {
+	// Another check, or a clean, holds the lock for an instant: that is
+	// not a run in progress.
+	dir := t.TempDir()
+	path := filepath.Join(dir, "s", "r", "ok", "state.json")
+	lock, err := engine.LockState(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		time.Sleep(15 * time.Millisecond)
+		lock.Close()
+	}()
+	out, _, err := check(t, dir, checkTree(false, false), "--action", "s r ok")
+	wantExit(t, err, 0)
+	if !strings.Contains(out, "s r ok  in place") {
+		t.Errorf("output:\n%s", out)
+	}
+}
+
+// TestCheckNeverCollides runs checks side by side, and then beside runs. A
+// check holds the lock for an instant; neither another check nor a run may
+// take that for a run in progress. (A check that comes while a run really
+// works is rightly told so.)
+func TestCheckNeverCollides(t *testing.T) {
+	n := 150
+	if testing.Short() {
+		n = 20
+	}
+	dir := t.TempDir()
+	if _, err := run(t, dir, checkTree(false, false), "s", "r", "ok"); err != nil {
+		t.Fatal(err)
+	}
+	checks := func(wg *sync.WaitGroup, allowRun bool) {
+		for range 4 {
+			wg.Go(func() {
+				for range n {
+					out, _, err := check(t, dir, checkTree(false, false), "--action", "s r ok")
+					if err != nil && !(allowRun && strings.Contains(out, "a run is in progress")) {
+						t.Errorf("check: %v\n%s", err, out)
+						return
+					}
+				}
+			})
+		}
+	}
+	var wg sync.WaitGroup
+	checks(&wg, false)
+	wg.Wait()
+
+	checks(&wg, true)
+	wg.Go(func() {
+		for range n {
+			if out, err := run(t, dir, checkTree(false, false), "s", "r", "ok"); err != nil {
+				t.Errorf("run: %v\n%s", err, out)
+				return
+			}
+		}
+	})
+	wg.Wait()
 }

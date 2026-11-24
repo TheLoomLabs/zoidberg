@@ -929,7 +929,7 @@ that work:
   | 3 | A manual step or gate needed a person, and the run couldn't ask. |
   | 4 | Another run of the same action is in progress. |
   | 5 | A dry run with `--exit-code`, or `check`, found a step that would change something. A gate or manual step that would ask doesn't count. |
-  | 6 | `check` couldn't check an action: a check failed, or a run of it is in progress. |
+  | 6 | `check` couldn't check an action (a check failed, or a run of it is in progress), or checked none. |
   | 129 | SIGHUP stopped the run, as when an ssh session drops. `--resume` continues it. |
   | 130 | SIGINT (Ctrl-C) stopped the run. `--resume` continues it. |
   | 143 | SIGTERM stopped the run. `--resume` continues it. |
@@ -1005,9 +1005,10 @@ that work:
   ```
 
   The exit code is 0 when everything is in place, 5 when anything would change, and 6 when an
-  action couldn't be checked (a check failed, or a run of it is in progress). 6 wins over 5,
-  since the report is then incomplete; the drift is still listed. So a cron job can tell the
-  three apart:
+  action couldn't be checked (a check failed, or a run of it is in progress), or when every
+  action was only "not checked", since a job mustn't pass having verified nothing. 6 wins over
+  5, since the report is then incomplete; the drift is still listed. So a cron job can tell
+  the three apart:
 
   ```sh
   for target in staging prod; do
@@ -1023,10 +1024,12 @@ that work:
   A check keeps no record of its own: the job's output and exit code are the record.
 
   A check writes no state, audit log or run history, so `runs` doesn't list it, and its checks
-  hold no lock, so it doesn't wait for a deploy or make one wait. It does take each action's
-  lock for an instant, to see whether a run holds it, and reports an action whose run is in
-  progress as one it couldn't check, because that run has changed some steps and not others yet.
-  A run that starts in that same instant is refused, as if another run were in progress.
+  hold no lock, so it doesn't wait for a deploy or make one wait. To see whether a run holds an
+  action's lock it takes a shared lock for an instant, which another check doesn't conflict
+  with; a run that starts at that instant waits a few milliseconds for it, and isn't refused.
+  An action whose run is in progress is one it couldn't check, because that run has changed
+  some steps and not others yet. A step that waits for something (a step with `Limits.Poll`)
+  and isn't done counts as in place, as in `--dry-run`: waiting changes nothing.
 
 ## Example: PostgreSQL
 

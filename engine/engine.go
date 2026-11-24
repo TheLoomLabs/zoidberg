@@ -618,10 +618,17 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 
 // LockState takes the lock that a run with Options.StatePath statePath
 // holds for its whole duration, so a program can change the run's files
-// while no run uses them; the cli's runs clean does. It fails at once, with
-// ErrLocked, when a run holds it. Closing the file releases it. Locking is
+// while no run uses them; the cli's runs clean does. It fails with ErrLocked
+// when a run holds it, after waiting a few tens of milliseconds for a lock
+// that is only taken for an instant. Closing the file releases it. Locking is
 // unix-only.
 func LockState(statePath string) (*os.File, error) { return lock(statePath + ".lock") }
+
+// LockHeld returns ErrLocked when a run holds the lock of the state at
+// statePath. It takes no lock that a run or a clean can collide with for
+// more than an instant: they wait for it. A state that was never locked is
+// not held, and the lock file is not made.
+func LockHeld(statePath string) error { return lockHeld(statePath + ".lock") }
 
 func (r *Runner) validate() error {
 	if r.Resume && r.StatePath == "" {

@@ -9,10 +9,58 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+	"time"
 )
 
-// lock takes an exclusive, non-blocking flock on path, making its directory
-// if it is missing. The lock is released when the returned file is closed or
+// A lock that is held is tried again lockTries times, lockWait apart, before
+// it is called held. A check takes a lock for an instant to see whether a run
+// holds it, and a run holds it for far longer, so a refusal that lasts is a
+// run, and one that doesn't is not.
+const (
+	lockTries = 6
+	lockWait  = 10 * time.Millisecond
+)
+
+// flock takes a lock of the kind how (LOCK_EX or LOCK_SH) without blocking,
+// waiting for a short time for one that is held.
+func flock(f *os.File, how int) error {
+	var err error
+	for try := range lockTries {
+		if err = syscall.Flock(int(f.Fd()), how|syscall.LOCK_NB); !errors.Is(err, syscall.EWOULDBLOCK) {
+			return err
+		}
+		if try < lockTries-1 {
+			time.Sleep(lockWait)
+		}
+	}
+	return err
+}
+
+// lockHeld says whether another process holds the exclusive lock at path,
+// with ErrLocked. It takes a shared lock, which other shared locks don't
+// conflict with, and lets it go at once; and a run that wants the lock
+// meanwhile waits for it, as flock does. A lock file that doesn't exist
+// isn't made: nobody has locked it.
+func lockHeld(path string) error {
+	f, err := os.Open(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("open lock: %w", err)
+	}
+	defer f.Close()
+	if err := flock(f, syscall.LOCK_SH); err != nil {
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return fmt.Errorf("%w: %s", ErrLocked, path)
+		}
+		return fmt.Errorf("lock %s: %w", path, err)
+	}
+	return nil
+}
+
+// lock takes an exclusive flock on path that waits only for a short time (see
+// lockTries), making its directory if it is missing. The lock is released when the returned file is closed or
 // the process exits.
 //
 // Whoever holds the lock can remove the lock file and its directory, as
@@ -30,7 +78,7 @@ func lock(path string) (*os.File, error) {
 			}
 			return nil, fmt.Errorf("open lock: %w", err)
 		}
-		if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		if err := flock(f, syscall.LOCK_EX); err != nil {
 			f.Close()
 			if errors.Is(err, syscall.EWOULDBLOCK) {
 				return nil, fmt.Errorf("%w: %s", ErrLocked, path)

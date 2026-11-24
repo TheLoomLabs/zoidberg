@@ -22,7 +22,7 @@ const (
 	ExitNeedsPerson  = 3   // a manual step or gate needed an answer, and the run couldn't ask
 	ExitLocked       = 4   // another run of the same action is in progress
 	ExitWouldChange  = 5   // with --dry-run --exit-code, or check: a step would change something
-	ExitCouldntCheck = 6   // check couldn't check an action: a check failed, or a run of it is in progress
+	ExitCouldntCheck = 6   // check couldn't check an action (a check failed, or a run of it is in progress), or checked none
 	ExitHangup       = 129 // SIGHUP stopped the run, as when an ssh session drops (128 + 1)
 	ExitInterrupted  = 130 // SIGINT stopped the run (128 + 2, as shells report it)
 	ExitTerminated   = 143 // SIGTERM stopped the run (128 + 15)
