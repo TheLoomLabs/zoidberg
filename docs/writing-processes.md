@@ -1046,14 +1046,19 @@ exit 8
    whose steps are not the same (the fingerprint changed). Then it runs the checks again
    before it changes anything: a step the plan found already done that would change something
    now stops it before any step runs ("the systems changed since the plan was made: make the
-   plan again"). A step planned to change that is done by now is skipped, as in any run. And the
+   plan again"), and so does a step that would now make another change than the one the plan
+   shows, since what was approved is that diff, that SQL or that change. (A step with nothing
+   to describe is compared as it is: it changes something, or it doesn't.) A step planned to change that is done by now is skipped, as in any run. And the
    run itself won't apply a step the plan found done: one that stops being done while the run
    goes on fails at its check, exit code 8, having changed nothing. Manual steps still ask,
    gates still ask or take `--yes`, and the maintenance window and `require_reason` apply to
    `apply` as to any run (`--outside-window` with a `--reason` works).
 4. **After it ran.** The plan file records who applied it and the run's ID, so it can't be applied
-   twice. If a step failed, the plan is not marked applied: fix the cause and `apply` again;
-   the steps that are done are skipped.
+   twice. If an apply fails part-way, the plan records that it started: fix the cause and run
+   `<tool> apply FILE --resume`, which continues that run (the plan's own, not another one's)
+   with the same checks, except the comparison of what each step would change, since the
+   failed run may have done part of it. A plain `apply` of a started plan is refused, with that
+   hint. The plan's expiry is judged when the apply began, so a fix after hours still finishes it.
 
 A target can ask for all of this, and set how long a plan can be used:
 

@@ -1162,14 +1162,18 @@ that work:
   `plan approve FILE` records who approved it, and refuses the person who planned it. `apply FILE`
   runs the plan's action with its values, against its target, if the steps are as they were; before
   changing anything it checks every step again, and refuses (exit code 8) when a step the plan
-  found already done would change something now, and a step that stops being done while the
-  run goes on stops the run before it changes anything. A step planned to change that is done
-  by now is skipped, as in any run. Manual steps still ask, and the target's maintenance window
+  found already done would change something now, or a step would now make another change than
+  the one the plan shows (what was approved is the diff, the SQL or the change in the plan, not
+  just that the step changes something); a step that stops being done while the run goes on
+  stops the run before it changes anything. A step planned to change that is done by now is
+  skipped, as in any run. Manual steps still ask, and the target's maintenance window
   and `--reason` rules still apply. A plan expires after a day, or after the target's
   `plan_expires_after` (`"8h"`); an expired, unapproved, edited or applied plan is refused, with
   exit code 8, so cron and CI can tell it from a failed step. A target with `"require_plan": true`
   refuses a plain run, with a hint. The audit log, `runs show` and the change record say who
-  planned, approved and applied it. A plan whose apply failed stays approved: apply it again.
+  planned, approved and applied it. If an apply fails part-way, `apply FILE --resume` continues that run, with the same checks (the
+  plan is approved, unedited and the run is its own), and the plan's expiry is judged when the
+  apply began, so a fix after hours still finishes it; a plan whose apply finished is used up.
 
   This is a process control and an evidence trail on machines the team trusts, not a
   cryptographic guarantee. User names are the operating system's. A digest and sums catch a plan

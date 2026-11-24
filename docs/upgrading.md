@@ -59,7 +59,8 @@ database; it adds about 460 KB to a tool's binary.
 **New:** approved plans, for changes that need a second person. `--plan FILE` on any action does the dry run and saves it
 as a plan; `<tool> plan show FILE` prints it and `<tool> plan approve FILE` approves it, refusing the person who planned
 it; `<tool> apply FILE` runs that plan and nothing else, after checking again that the steps and the target's values are
-the same and that nothing a step was planned as done would change now. A plan expires after a day, or after the target's
+the same, that nothing a step was planned as done would change now, and that no step would make another change than
+the plan shows; `apply FILE --resume` continues an apply that failed part-way. A plan expires after a day, or after the target's
 `plan_expires_after`; a target with `"require_plan": true` refuses a plain run. A refused plan, or a target that needs
 one, exits with the new code 8. The audit log's start line, the JSON start event, `runs show` and the change record say
 who planned and approved the plan, and `runs show --output json` has a `plan` object. It is a process control, not a

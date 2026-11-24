@@ -418,9 +418,14 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 		return withCode(ExitUsage, errors.New("--plan makes a plan from a dry run; it can't be used with --resume"))
 	}
 	if o.apply != nil {
-		switch word, text := o.apply.status(now()); word {
-		case "approved":
-		case "waiting":
+		switch word, text := o.apply.status(now()); {
+		case word == "approved" && !resume:
+		case word == "approved":
+			return refused("plan %s was never applied, so there is nothing to resume; apply it without --resume", o.apply.id())
+		case word == "started" && resume:
+		case word == "started":
+			return refused("plan %s was %s; continue that run with: %s apply %s --resume", o.apply.id(), text, g.tool, shellQuote(o.planPath))
+		case word == "waiting":
 			return refused("plan %s is not approved yet: someone other than %s approves it with: %s plan approve %s", o.apply.id(), o.apply.PlannedBy, g.tool, shellQuote(o.planPath))
 		default:
 			return refused("plan %s is %s; make a new plan", o.apply.id(), text)
@@ -526,8 +531,13 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 	if o.apply != nil {
 		// Before anything is changed: the steps are the plan's, and what it
 		// found done still is.
-		if err := preflight(cmd, o.apply, steps, opts); err != nil {
+		if err := preflight(cmd, o.apply, steps, opts, resume); err != nil {
 			return err
+		}
+	}
+	if o.apply != nil && resume {
+		if id := stateRunID(dir); id == "" || id != o.apply.Started.RunID {
+			return refused("the last run of %s against this target isn't plan %s's own, so --resume can't continue it", strings.Join(path, " "), o.apply.id())
 		}
 	}
 	statePath := filepath.Join(dir, "state.json")
@@ -567,6 +577,21 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 		r.Started = func() { wh.start(ctx) }
 		defer func() { wh.end(cmd.Context(), err) }()
 	}
+	if o.apply != nil && !resume {
+		// An apply that starts is noted in the plan, so a stop part-way
+		// is continued with --resume, and expiry is judged by this time.
+		started := r.Started
+		r.Started = func() {
+			if started != nil {
+				started()
+			}
+			o.apply.Started = &planStarted{By: operator(), At: now().UTC().Truncate(time.Second)}
+			o.apply.Started.Sum = o.apply.Started.sum(o.apply.Approved.Sum)
+			if werr := o.apply.write(o.planPath, true); werr != nil {
+				fmt.Fprintf(env.Prompt, "warning: %s couldn't be marked as started: %v\n", o.planPath, werr)
+			}
+		}
+	}
 	err = r.Run(ctx, env)
 	if err == nil && o.plan != "" {
 		saved := planFromEvents(strings.Join(path, " "), tgt, values, reason, planEvents, now().UTC().Truncate(time.Second))
@@ -577,16 +602,29 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 			saved.id(), printable.Line(o.plan), utc(saved.Expires), printable.Line(saved.PlannedBy), g.tool, shellQuote(o.plan))
 		return nil
 	}
-	if err == nil && o.apply != nil {
+	if o.apply != nil {
+		runID := ""
 		for _, e := range planEvents {
 			if e.Event == "start" {
-				o.apply.Applied = &planApplied{By: operator(), At: now().UTC().Truncate(time.Second), RunID: e.RunID}
+				runID = e.RunID
 			}
 		}
-		if a := o.apply.Applied; a != nil {
-			a.Sum = a.sum(o.apply.Approved.Sum)
-			if werr := o.apply.write(o.planPath, true); werr != nil {
+		p := o.apply
+		switch {
+		case runID == "":
+			// It never started: nothing to note.
+		case err == nil:
+			p.Applied = &planApplied{By: operator(), At: now().UTC().Truncate(time.Second), RunID: runID}
+			p.Applied.Sum = p.Applied.sum(p.Approved.Sum)
+			if werr := p.write(o.planPath, true); werr != nil {
 				fmt.Fprintf(env.Prompt, "warning: the plan ran, but %s couldn't be marked applied: %v\n", o.planPath, werr)
+			}
+		case p.Started != nil && p.Started.RunID == "":
+			// Stopped part-way: say which run --resume continues.
+			p.Started.RunID = runID
+			p.Started.Sum = p.Started.sum(p.Approved.Sum)
+			if werr := p.write(o.planPath, true); werr != nil {
+				fmt.Fprintf(env.Prompt, "warning: %s couldn't be updated with its run: %v\n", o.planPath, werr)
 			}
 		}
 	}

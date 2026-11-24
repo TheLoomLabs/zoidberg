@@ -57,7 +57,10 @@ type planFile struct {
 	// Digest is a SHA-256 of everything above.
 	Digest   string        `json:"digest"`
 	Approved *planApproval `json:"approved,omitempty"`
-	Applied  *planApplied  `json:"applied,omitempty"`
+	// Started is the first apply of the plan, which a failed one leaves for
+	// --resume to continue. Applied is the one that finished.
+	Started *planStarted `json:"started,omitempty"`
+	Applied *planApplied `json:"applied,omitempty"`
 }
 
 // planStep is what the dry run said about one step.
@@ -73,6 +76,17 @@ type planApproval struct {
 	By  string    `json:"by"`
 	At  time.Time `json:"at"`
 	Sum string    `json:"sum"`
+}
+
+type planStarted struct {
+	By    string    `json:"by"`
+	At    time.Time `json:"at"`
+	RunID string    `json:"run_id,omitempty"`
+	Sum   string    `json:"sum"`
+}
+
+func (a *planStarted) sum(approval string) string {
+	return hash(approval, a.By, a.At.Format(time.RFC3339Nano), a.RunID)
 }
 
 type planApplied struct {
@@ -98,7 +112,7 @@ func hash(parts ...string) string {
 // digest is the digest of the plan's body: what was planned.
 func (p *planFile) digest() string {
 	body := *p
-	body.Digest, body.Approved, body.Applied = "", nil, nil
+	body.Digest, body.Approved, body.Started, body.Applied = "", nil, nil, nil
 	data, err := json.Marshal(body, json.Deterministic(true))
 	if err != nil {
 		return ""
@@ -136,6 +150,9 @@ func readPlan(path string) (*planFile, error) {
 		return nil, tampered
 	}
 	if a := p.Approved; a != nil && a.sum(p.Digest) != a.Sum {
+		return nil, tampered
+	}
+	if a := p.Started; a != nil && (p.Approved == nil || a.sum(p.Approved.Sum) != a.Sum) {
 		return nil, tampered
 	}
 	if a := p.Applied; a != nil && (p.Approved == nil || a.sum(p.Approved.Sum) != a.Sum) {
@@ -193,6 +210,10 @@ func (p *planFile) status(at time.Time) (word, text string) {
 	switch {
 	case p.Applied != nil:
 		return "applied", "applied by " + p.Applied.By + " at " + utc(p.Applied.At)
+	case p.Started != nil:
+		// Expiry is judged when the apply began: a fix after hours still
+		// finishes it.
+		return "started", "started by " + p.Started.By + " at " + utc(p.Started.At) + ", and didn't finish"
 	case !at.Before(p.Expires):
 		return "expired", "expired at " + utc(p.Expires)
 	case p.Approved != nil:
@@ -335,10 +356,15 @@ func applyCmd(g *globals) *cobra.Command {
 		Long: `Run the action a plan saved, with its values, against its target, if the plan is
 approved, hasn't expired or been applied, and is unedited. The action's steps must be
 the same as when it was planned. Before changing anything, apply checks every step
-again: a step the plan found already done that would change something now, or one that
-changes something while the run goes on, stops the run (exit code 8). A step that was
-planned to change and is done by now is skipped, as in any run. Manual steps still ask,
-and the target's maintenance window still applies.`,
+again: a step the plan found already done that would change something now, a step that
+would now make another change than the one the plan shows, or one that changes something
+while the run goes on, stops the run (exit code 8). A step that was planned to change and
+is done by now is skipped, as in any run. Manual steps still ask, and the target's
+maintenance window still applies.
+
+If an apply fails part-way, "apply FILE --resume" continues that run, with the same
+checks: it is the plan's own run, and the plan is approved and unedited. The plan's
+expiry is judged when the apply began.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			p, err := readPlan(args[0])
@@ -359,6 +385,7 @@ and the target's maintenance window still applies.`,
 		},
 	}
 	f := cmd.Flags()
+	f.BoolVar(&o.resume, "resume", false, "continue the plan's own apply, which stopped part-way; the plan's expiry was judged when that apply began")
 	f.BoolVar(&o.yes, "yes", false, "pass confirmation gates without asking; manual steps still need a person")
 	f.BoolVar(&o.nonInteractive, "non-interactive", false, "never ask: a manual step or gate that needs an answer fails (exit code 3); the default when stdin is not a terminal")
 	f.StringVar(&o.output, "output", "text", "text, or json for one JSON event per line on stdout")
@@ -387,7 +414,7 @@ func planValues(name string, params []Param, tgt *target, p *planFile) (values, 
 // preflight checks a plan against the systems as they are now, with a dry
 // run, before anything changes: the steps are the plan's, and a step the
 // plan found done is still done.
-func preflight(cmd *cobra.Command, p *planFile, steps []engine.Step, opts engine.Options) error {
+func preflight(cmd *cobra.Command, p *planFile, steps []engine.Step, opts engine.Options, resume bool) error {
 	var events []engine.Event
 	env := &engine.Env{Out: io.Discard, Prompt: io.Discard, DryRun: true, Events: func(e engine.Event) { events = append(events, e) }}
 	if err := (&engine.Runner{Steps: steps, Options: opts}).Run(cmd.Context(), env); err != nil {
@@ -397,16 +424,22 @@ func preflight(cmd *cobra.Command, p *planFile, steps []engine.Step, opts engine
 	if now.Process != p.Process {
 		return refused("the steps of %s changed since the plan was made (fingerprint %s, now %s); make the plan again", p.Action, p.Process, now.Process)
 	}
-	var changed []string
+	var changed, other []string
 	for _, planned := range p.Steps {
-		if planned.Result != engine.WouldSkip {
-			continue
-		}
 		for _, s := range now.Steps {
-			if s.Step == planned.Step && s.Result != engine.WouldSkip {
+			switch {
+			case s.Step != planned.Step:
+			case planned.Result == engine.WouldSkip && s.Result != engine.WouldSkip:
 				changed = append(changed, s.Step)
+			case !resume && planned.Result == engine.WouldApply && s.Result == engine.WouldApply && s.Changes != planned.Changes:
+				// What was approved is another change than this one. A
+				// resume skips this: the failed run may have done part of it.
+				other = append(other, s.Step)
 			}
 		}
+	}
+	if len(other) > 0 {
+		return refused("%s would now change something else than plan %s says: the systems changed since the plan was made: make the plan again", strings.Join(slices.Compact(other), ", "), p.id())
 	}
 	if len(changed) > 0 {
 		return refused("plan %s found %s already done, and %s would change something now; the systems changed since the plan was made: make the plan again",
