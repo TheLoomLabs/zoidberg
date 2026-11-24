@@ -22,7 +22,7 @@ From v0.8.0.
 
 **Needs:** a system named `check` or `runs` is now refused when the tool starts, as `help`, `completion`
 and `docs` already were: `check` and `runs` are commands of the tool itself. Rename the system. `zoidberg
-new` refuses both names too. A tool whose exit-code handling lists the codes should know the new one, 6.
+new` refuses both names too. A tool whose exit-code handling lists the codes should know the new ones, 6 and 7.
 
 **New:** `<tool> check` runs the checks of every action, as `--dry-run` does, and says for each whether
 it is in place, would change something (and which steps), or couldn't be checked (and why). It exits 0 when
@@ -42,8 +42,9 @@ new fields don't change the schema version.
 action takes already were: `--outside-window` is one of them now. Rename the parameter.
 
 **New:** a target in the targets file can have `windows`, when runs that change things are allowed against it:
-`{"days": "mon-fri", "from": "22:00", "to": "05:00", "zone": "Europe/Berlin"}`. Outside every window, a run is refused
-before any step runs, with exit code 2 and a message that says when the next window opens; `--outside-window`, with
+`{"days": "mon-fri", "from": "22:00", "to": "05:00", "zone": "Europe/Berlin"}` (the zone is an exact IANA name; `CET`
+or `europe/berlin` is refused, with the right name suggested). Outside every window, a run is refused
+before any step runs, with the new exit code 7 and a message that says when the next window opens; `--outside-window`, with
 `--reason`, runs anyway. Dry runs, `check`, `runs`, `docs` and `config show` are always allowed. The override is recorded:
 `"outside_window":true` on the audit log's start line and the JSON start event, `outside_window` in `runs --output json`
 and the webhook message, `[outside the window]` in `runs`, and a `Window` row in the change record. See [Maintenance

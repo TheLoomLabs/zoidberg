@@ -83,6 +83,7 @@ const wantDocs = "# tool\n\n" +
 	"| 4 | Another run of the same action holds the lock. |\n" +
 	"| 5 | A dry run with `--exit-code`, or `check`, found a step that would change something. |\n" +
 	"| 6 | `check` couldn't check an action (a check failed, or a run of it is in progress), or checked none. |\n" +
+	"| 7 | The target's maintenance window is closed, and `--outside-window` wasn't given. |\n" +
 	"| 129 | SIGHUP stopped the run, as when an ssh session drops. |\n" +
 	"| 130 | SIGINT (Ctrl-C) stopped the run. |\n" +
 	"| 143 | SIGTERM stopped the run. |\n\n" +

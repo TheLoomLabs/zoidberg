@@ -221,6 +221,13 @@ func TestWindowFileErrors(t *testing.T) {
 		{`{"from": "22:00", "to": "05:00"}`, `zone is missing`},
 		{`{"from": "22:00", "to": "05:00", "zone": "Mars/Base"}`, `zone "Mars/Base" is not a time zone name`},
 		{`{"from": "22:00", "to": "05:00", "zone": "Local"}`, `zone "Local" is whatever zone`},
+		{`{"from": "22:00", "to": "05:00", "zone": "CET"}`, `zone "CET" is not a time zone name such as Europe/Berlin`},
+		{`{"from": "22:00", "to": "05:00", "zone": "EST"}`, `a name with no region`},
+		{`{"from": "22:00", "to": "05:00", "zone": "utc"}`, `zone "utc" is not a time zone name`},
+		{`{"from": "22:00", "to": "05:00", "zone": "Europe"}`, `zone "Europe" is not a time zone name`},
+		{`{"from": "22:00", "to": "05:00", "zone": "europe/berlin"}`, `zone "europe/berlin" is not a time zone name`},
+		{`{"from": "22:00", "to": "05:00", "zone": "EUROPE/BERLIN"}`, `zone "EUROPE/BERLIN" is not a time zone name`},
+		{`{"from": "22:00", "to": "05:00", "zone": "Europe/berlin"}`, `zone "Europe/berlin" is not a time zone name`},
 		{`{"from": "22:00", "to": "05:00", "zone": "UTC", "weekday": "mon"}`, `weekday`},
 	} {
 		cfg := writeConfig(t, `{"targets": {"prod": {"windows": [`+tt.window+`]}}}`)
@@ -268,8 +275,13 @@ func TestWindowRun(t *testing.T) {
 	dir, rt := t.TempDir(), newReasonTool()
 	_, _, err := run(dir, rt, "--target", "prod", "s", "r", "deploy")
 	want := "target prod is outside its maintenance window (mon-fri 22:00-05:00 Europe/Berlin); the next one opens Mon 2026-03-02 22:00 CET (Mon 2026-03-02 16:00 EST for you); to run now anyway, give --outside-window and --reason"
-	if ExitCode(err) != ExitUsage || err == nil || err.Error() != want {
+	if ExitCode(err) != ExitOutsideWindow || ExitCode(err) != 7 || err == nil || err.Error() != want {
 		t.Fatalf("outside: exit %d, err %v\nwant %s", ExitCode(err), err, want)
+	}
+	// As JSON, the end event says it too.
+	out, _, _ := run(t.TempDir(), newReasonTool(), "--target", "prod", "s", "r", "deploy", "--output", "json")
+	if !strings.Contains(out, `"event":"end","result":"outside-window","exit_code":7`) {
+		t.Errorf("end event:\n%s", out)
 	}
 	if rt.first.checks+rt.first.applies != 0 {
 		t.Error("a step ran")
@@ -293,7 +305,7 @@ func TestWindowRun(t *testing.T) {
 			t.Errorf("%v: %v", args, err)
 		}
 	}
-	out, _, _ := run(dir, rt, "s", "config", "show")
+	out, _, _ = run(dir, rt, "s", "config", "show")
 	if !strings.Contains(out, "runs only in: mon-fri 22:00-05:00 Europe/Berlin)") {
 		t.Errorf("config show:\n%s", out)
 	}
@@ -379,7 +391,7 @@ func TestWindowResumeAndLongRun(t *testing.T) {
 
 	// Resuming outside the window is refused...
 	_, _, err = execute(t.Context(), dir, rt.systems(), strings.NewReader(""), append(args, "--resume")...)
-	if ExitCode(err) != ExitUsage || err == nil || !strings.Contains(err.Error(), "outside its maintenance window") || rt.second.applies != 1 {
+	if ExitCode(err) != ExitOutsideWindow || err == nil || !strings.Contains(err.Error(), "outside its maintenance window") || rt.second.applies != 1 {
 		t.Fatalf("resume outside: exit %d, %v", ExitCode(err), err)
 	}
 	// ...unless overridden, which is recorded for that invocation only.
@@ -439,6 +451,30 @@ func TestWindowDocsExample(t *testing.T) {
 		}
 		if !strings.Contains(string(doc), shown) {
 			t.Errorf("%s lacks the refusal:\n%s", file, shown)
+		}
+	}
+}
+
+// A wrong-case name is refused wherever the tool runs, and the error says the
+// right one where the system's zone files show it.
+func TestWindowZoneSuggestion(t *testing.T) {
+	if _, err := os.Stat("/usr/share/zoneinfo/Europe"); err != nil {
+		t.Skip("no system zone files to suggest from")
+	}
+	for name, want := range map[string]string{
+		"europe/berlin": "Europe/Berlin", "EUROPE/BERLIN": "Europe/Berlin", "Europe/berlin": "Europe/Berlin",
+		"america/argentina/buenos_aires": "America/Argentina/Buenos_Aires", "utc": "UTC",
+	} {
+		w := &window{From: "22:00", To: "05:00", Zone: name}
+		err := w.check()
+		if err == nil || !strings.Contains(err.Error(), "(did you mean "+want+"?)") {
+			t.Errorf("%s: err = %v, want a suggestion of %s", name, err, want)
+		}
+	}
+	// A name that is exact is accepted, with a slash or as UTC.
+	for _, name := range []string{"Europe/Berlin", "America/Argentina/Buenos_Aires", "Etc/GMT+5", "UTC", "Asia/Kolkata"} {
+		if err := (&window{From: "22:00", To: "05:00", Zone: name}).check(); err != nil {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 }

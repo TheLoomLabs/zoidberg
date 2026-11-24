@@ -956,9 +956,12 @@ change things are allowed, with `windows`, next to `confirm`, `require_reason` a
   ends, so the last minute is the one before it, and `24:00` is the end of the day. A `to`
   before `from` runs past midnight: with `fri` and `22:00` to `05:00`, the window is open until
   Saturday 05:00. The two can't be the same; for the whole day, write `00:00` to `24:00`.
-- **`zone`** is an IANA time zone name, such as `Europe/Berlin` or `America/New_York`, or
-  `UTC`. It is required, since a window without a zone means whatever the machine's is. The
-  program carries the time zone database, so a container without one works.
+- **`zone`** is an IANA time zone name, written exactly as the database does, such as
+  `Europe/Berlin` or `America/New_York`, or `UTC`. It is required, since a window without a
+  zone means whatever the machine's is. A name in the wrong case (`europe/berlin`), which a
+  Mac loads and Linux doesn't, is refused on both with the right one suggested, and so is a
+  name with no region (`CET`, `EST`), which is a fixed offset with no summer time. The program
+  carries the time zone database, so a container without one works.
 - **Summer and winter time follow the zone.** A window is a time on the wall clock there: on
   the night the clocks go back, a window from 22:00 to 05:00 is an hour longer, and an hour
   shorter on the night they go forward. An hour that comes twice is in the window both times,
@@ -967,7 +970,7 @@ change things are allowed, with `windows`, next to `confirm`, `require_reason` a
   are the same, a missing zone or a misspelled key is an error that names the target and the
   window, and exit code 2, before any run starts.
 
-Outside every window, a run against the target is refused before any step is checked, with exit code 2 and a message that names
+Outside every window, a run against the target is refused before any step is checked, with exit code 7 (its own, so cron and CI can tell it from a wrong command line) and a message that names
 the windows and says when the next one opens, in the window's zone and, when it differs, in
 yours:
 

@@ -421,7 +421,7 @@ func actionCmd(g *globals, path []string, act Action) *cobra.Command {
 				// the start counts: a resume is a start, and is held to it too.
 				if open, _, _ := tgt.windowOpen(now()); !open {
 					if !outsideWindow {
-						return withCode(ExitUsage, errors.New(tgt.closedMessage(now(), userZone())+"; to run now anyway, give --outside-window and --reason"))
+						return withCode(ExitOutsideWindow, errors.New(tgt.closedMessage(now(), userZone())+"; to run now anyway, give --outside-window and --reason"))
 					}
 					outside = true
 				}

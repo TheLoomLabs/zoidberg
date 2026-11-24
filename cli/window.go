@@ -3,6 +3,8 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -98,10 +100,80 @@ func (w *window) check() error {
 	if w.Zone == "Local" {
 		return errors.New(`zone "Local" is whatever zone the machine is in: name one, such as "Europe/Berlin"`)
 	}
-	if w.loc, err = time.LoadLocation(w.Zone); err != nil {
-		return fmt.Errorf("zone %q is not a time zone name such as Europe/Berlin or America/New_York", w.Zone)
+	return w.checkZone()
+}
+
+// zoneDirs are the places the system keeps its time zone files, as Go's
+// time package looks for them.
+var zoneDirs = []string{"/usr/share/zoneinfo", "/usr/share/lib/zoneinfo", "/usr/lib/locale/TZ", "/etc/zoneinfo"}
+
+// checkZone loads the window's zone. The name must be exactly an IANA name,
+// such as Europe/Berlin: a file system that ignores case, as a Mac's does,
+// loads europe/berlin, and a targets file that does would stop working on
+// Linux. So does a name with no region, such as CET or EST, which means a
+// fixed offset, with no summer time, that people don't expect.
+func (w *window) checkZone() error {
+	bad := func(hint string) error {
+		return fmt.Errorf("zone %q is not a time zone name such as Europe/Berlin or America/New_York%s", w.Zone, hint)
 	}
+	suggest := func() string {
+		if s := zoneSuggestion(w.Zone); s != "" && s != w.Zone {
+			return fmt.Sprintf(" (did you mean %s?)", s)
+		}
+		return ""
+	}
+	switch {
+	case w.Zone == "UTC":
+	case !strings.Contains(w.Zone, "/"):
+		hint := ` (a name with no region, such as CET or EST, is a fixed offset: use the region's name; "UTC" is the one exception)`
+		if zoneSuggestion(w.Zone) == "UTC" {
+			hint = suggest() // utc
+		}
+		return bad(hint)
+	}
+	loc, err := time.LoadLocation(w.Zone)
+	if err != nil {
+		return bad(suggest())
+	}
+	if s := zoneSuggestion(w.Zone); s != "" && s != w.Zone {
+		return bad(suggest())
+	}
+	w.loc = loc
 	return nil
+}
+
+// zoneSuggestion is the name as the system's time zone files spell it, found
+// one part at a time by ignoring case, or "" when there is no such file or
+// no zone directory to look in.
+func zoneSuggestion(name string) string {
+	for _, dir := range zoneDirs {
+		if _, err := os.Stat(dir); err != nil {
+			continue
+		}
+		var parts []string
+		for part := range strings.SplitSeq(name, "/") {
+			entries, err := os.ReadDir(filepath.Join(append([]string{dir}, parts...)...))
+			if err != nil {
+				return ""
+			}
+			found := ""
+			for _, e := range entries {
+				if e.Name() == part {
+					found = part
+					break
+				}
+				if found == "" && strings.EqualFold(e.Name(), part) {
+					found = e.Name()
+				}
+			}
+			if found == "" {
+				return ""
+			}
+			parts = append(parts, found)
+		}
+		return strings.Join(parts, "/")
+	}
+	return ""
 }
 
 // digits reports whether s is only the digits 0 to 9: Atoi alone also takes

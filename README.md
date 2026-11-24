@@ -932,6 +932,7 @@ that work:
   | 4 | Another run of the same action is in progress. |
   | 5 | A dry run with `--exit-code`, or `check`, found a step that would change something. A gate or manual step that would ask doesn't count. |
   | 6 | `check` couldn't check an action (a check failed, or a run of it is in progress), or checked none. |
+  | 7 | The target's maintenance window is closed, and `--outside-window` wasn't given. |
   | 129 | SIGHUP stopped the run, as when an ssh session drops. `--resume` continues it. |
   | 130 | SIGINT (Ctrl-C) stopped the run. `--resume` continues it. |
   | 143 | SIGTERM stopped the run. `--resume` continues it. |
@@ -1097,11 +1098,12 @@ that work:
   ```
 
   `days` are the days a window starts on (`mon-fri`, `sat,sun`, a range such as `sat-mon`; every
-  day when left out), `from` and `to` are 24-hour times in the `zone` (an IANA name), and a `to`
+  day when left out), `from` and `to` are 24-hour times in the `zone` (an IANA name written
+  exactly, such as `Europe/Berlin`, or `UTC`), and a `to`
   before `from` runs past midnight. A target can have several windows. The zone's own summer
   and winter time is followed: a window is a time on the wall clock there. The file is
   checked when it is read, with an error for a bad day, time or zone. Outside the window, a
-  run against the target is refused before any step runs, with exit code 2 and a message that
+  run against the target is refused before any step runs, with exit code 7 and a message that
   says when the next window opens, there and where you are:
 
   ```console

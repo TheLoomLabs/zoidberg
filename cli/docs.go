@@ -87,6 +87,7 @@ func markdown(tool string, systems []System) string {
 		{ExitLocked, "Another run of the same action holds the lock."},
 		{ExitWouldChange, "A dry run with `--exit-code`, or `check`, found a step that would change something."},
 		{ExitCouldntCheck, "`check` couldn't check an action (a check failed, or a run of it is in progress), or checked none."},
+		{ExitOutsideWindow, "The target's maintenance window is closed, and `--outside-window` wasn't given."},
 		{ExitHangup, "SIGHUP stopped the run, as when an ssh session drops."},
 		{ExitInterrupted, "SIGINT (Ctrl-C) stopped the run."},
 		{ExitTerminated, "SIGTERM stopped the run."},
