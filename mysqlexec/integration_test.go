@@ -19,7 +19,7 @@ import (
 
 	"github.com/TheLoomLabs/zoidberg/engine"
 	"github.com/TheLoomLabs/zoidberg/internal/mytest"
-	"github.com/TheLoomLabs/zoidberg/sqlexec"
+	"github.com/TheLoomLabs/zoidberg/sqlstep"
 )
 
 // startMySQL starts a throwaway server and returns its port and an open DB
@@ -105,10 +105,10 @@ func TestValuesInDDL(t *testing.T) {
 		db := withMode(t, port, mode)
 		for j, pw := range passwords {
 			user := fmt.Sprintf("u%d'%d", i, j) // the name needs quoting too
-			step := &sqlexec.Step{
+			step := &sqlstep.Step{
 				StepName:   "user",
-				CheckQuery: sqlexec.Query{SQL: "SELECT 1 FROM mysql.user WHERE user = ? AND host = ?", Args: []any{user, "127.0.0.1"}},
-				ApplyQuery: sqlexec.Query{SQL: "CREATE USER ?@? IDENTIFIED BY ?", Args: []any{user, "127.0.0.1", pw}},
+				CheckQuery: sqlstep.Query{SQL: "SELECT 1 FROM mysql.user WHERE user = ? AND host = ?", Args: []any{user, "127.0.0.1"}},
+				ApplyQuery: sqlstep.Query{SQL: "CREATE USER ?@? IDENTIFIED BY ?", Args: []any{user, "127.0.0.1", pw}},
 				Exec:       db,
 			}
 			for k, want := range []string{"applied     user\n", "skipped     user\n"} {
@@ -187,7 +187,7 @@ func TestCheckCannotWrite(t *testing.T) {
 		"GRANT SELECT ON *.* TO zoidberg@'127.0.0.1'",
 		"SELECT 1 FROM kept FOR UPDATE",
 	} {
-		step := &sqlexec.Step{StepName: "sneaky", CheckQuery: sqlexec.Query{SQL: sneaky}, Exec: db}
+		step := &sqlstep.Step{StepName: "sneaky", CheckQuery: sqlstep.Query{SQL: sneaky}, Exec: db}
 		if _, err := step.Check(t.Context(), nil); err == nil {
 			t.Errorf("check %q: no error, want MySQL to refuse it", sneaky)
 		} else {

@@ -23,7 +23,7 @@ import (
 	mssql "github.com/microsoft/go-mssqldb"
 
 	"github.com/TheLoomLabs/zoidberg/engine"
-	"github.com/TheLoomLabs/zoidberg/sqlexec"
+	"github.com/TheLoomLabs/zoidberg/sqlstep"
 )
 
 // server returns the test server's DSN, or skips the test.
@@ -157,10 +157,10 @@ func TestLoginStep(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		step := &sqlexec.Step{
+		step := &sqlstep.Step{
 			StepName:   "login",
-			CheckQuery: sqlexec.Query{SQL: "SELECT 1 FROM sys.server_principals WHERE name = @p1", Args: []any{login}},
-			ApplyQuery: sqlexec.Query{SQL: "CREATE LOGIN " + Ident(login) + " WITH PASSWORD = " + lit + ", CHECK_POLICY = OFF"},
+			CheckQuery: sqlstep.Query{SQL: "SELECT 1 FROM sys.server_principals WHERE name = @p1", Args: []any{login}},
+			ApplyQuery: sqlstep.Query{SQL: "CREATE LOGIN " + Ident(login) + " WITH PASSWORD = " + lit + ", CHECK_POLICY = OFF"},
 			Exec:       db,
 		}
 		t.Cleanup(func() { db.Exec(context.Background(), "DROP LOGIN "+Ident(login)) })
@@ -260,7 +260,7 @@ func TestCheckCannotWrite(t *testing.T) {
 		"SELECT 1; INSERT INTO kept VALUES (3)", // a batch of two
 		"SELECT 1 FROM kept WITH (TABLOCKX)",
 	} {
-		step := &sqlexec.Step{StepName: "sneaky", CheckQuery: sqlexec.Query{SQL: sneaky}, Exec: db}
+		step := &sqlstep.Step{StepName: "sneaky", CheckQuery: sqlstep.Query{SQL: sneaky}, Exec: db}
 		_, err := step.Check(t.Context(), nil)
 		t.Logf("check %q: %v", sneaky, err)
 	}

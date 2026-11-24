@@ -18,7 +18,25 @@ listed below.
 
 ## Unreleased
 
-**Needs:** nothing.
+**Needs:** nothing. PostgreSQL code that uses `sqlexec.Step`, `Query`, `Executor` and `Fake`
+builds as it did: they are aliases of the types in the new package `sqlstep`.
+
+**New:** package `sqlstep` has the SQL steps and the fake with no database driver in them. A tool
+that only uses MySQL or MariaDB (`mysqlexec`) or SQL Server (`mssqlexec`) used to compile and
+download the PostgreSQL driver, because its steps were `sqlexec.Step` values. To drop it, build
+the steps with `sqlstep` instead and stop importing `sqlexec`:
+
+```go
+// before
+step := &sqlexec.Step{CheckQuery: sqlexec.Query{SQL: "..."}, Exec: db}
+// after
+step := &sqlstep.Step{CheckQuery: sqlstep.Query{SQL: "..."}, Exec: db}
+```
+
+Rename `sqlexec.Executor` and `sqlexec.Fake` the same way, import
+`github.com/TheLoomLabs/zoidberg/sqlstep` where you imported `sqlexec`, and run `go mod tidy`:
+`github.com/jackc/pgx/v5` leaves your `go.mod`. A tool that also uses PostgreSQL keeps `sqlexec`
+for its `Open`, `Ident`, `Literal`, `Role`, `Grant` and `ScramSHA256`.
 
 **Breaks or changes:**
 - **`httpexec` errors show the URL without user information, query values or fragment.** A

@@ -8,11 +8,11 @@ import (
 
 	"github.com/go-sql-driver/mysql"
 
-	"github.com/TheLoomLabs/zoidberg/sqlexec"
+	"github.com/TheLoomLabs/zoidberg/sqlstep"
 )
 
-// DB plugs into sqlexec's steps.
-var _ sqlexec.Executor = (*DB)(nil)
+// DB plugs into sqlstep's steps.
+var _ sqlstep.Executor = (*DB)(nil)
 
 func TestIdent(t *testing.T) {
 	tests := []struct {

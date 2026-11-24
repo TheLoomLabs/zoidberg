@@ -22,16 +22,3 @@ func TestDoc(t *testing.T) {
 		t.Errorf("Doc() = %q, want %q", got, want)
 	}
 }
-
-func TestSQLText(t *testing.T) {
-	for _, c := range []struct{ in, want string }{
-		{"SELECT 1", "SELECT 1"},
-		{"SELECT 1\n\t\tFROM t\n\t\t\tWHERE x", "SELECT 1\n  FROM t\n  \tWHERE x"},
-		{"\n  SELECT 1\n    FROM t\n  WHERE x\n", "SELECT 1\n    FROM t\n  WHERE x"},
-		{"SELECT 1\n\n\t\tFROM t\n\t\t\n\t\tWHERE x", "SELECT 1\n\n  FROM t\n\n  WHERE x"},
-	} {
-		if got := sqlText(c.in); got != c.want {
-			t.Errorf("sqlText(%q) = %q, want %q", c.in, got, c.want)
-		}
-	}
-}

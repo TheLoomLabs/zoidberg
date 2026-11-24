@@ -75,15 +75,17 @@ The idea comes from Maximos Nikiforakis's post
 - **Script steps.** `script.Step` turns any executable that answers `check` and `apply` into a
   step, so existing Bash, Python or PowerShell scripts keep working. Parameters, earlier steps'
   outputs and secrets reach the script as environment variables, and its output is redacted.
-- **SQL executor.** `sqlexec.Step` builds a step from a check query (done when it returns a
-  row) and an apply statement, run on PostgreSQL through `database/sql` and pgx. In queries,
+- **SQL executor.** `sqlstep.Step` builds a step from a check query (done when it returns a
+  row) and an apply statement; `sqlexec` runs it on PostgreSQL through `database/sql` and pgx
+  (`sqlexec.Step` is the same type). In queries,
   values go as bind parameters. PostgreSQL doesn't take bind parameters in DDL such as
   `CREATE ROLE ... PASSWORD`, so quote those values with `sqlexec.Literal`; quote
   identifiers such as role names with `sqlexec.Ident`. Checks run in a read-only
   transaction, so they can't write data or schema. `mysqlexec` runs the same steps on MySQL
   and MariaDB, with `?` values in every statement and `mysqlexec.Ident` for names, and
   `mssqlexec` on SQL Server, where a check runs in a transaction that is always rolled back.
-  Each driver is downloaded only by processes that import its package.
+  Each driver is downloaded only by processes that import its package: a MySQL or SQL Server
+  tool that builds its steps with `sqlstep` neither compiles nor downloads pgx.
 - **HTTP executor.** `httpexec.Step` builds a step from a check request (by default done on
   2xx, not done on 404) and an apply request (fails unless 2xx). Checks may only use GET or
   HEAD unless a step says otherwise. Headers can come from secret references, and neither

@@ -2,14 +2,14 @@
 // on database/sql with the go-mssqldb driver. It is a package of its own so
 // that a process that doesn't use SQL Server never downloads this driver.
 //
-// Its DB is a sqlexec.Executor, so steps are sqlexec.Step values, as for
+// Its DB is a sqlstep.Executor, so steps are sqlstep.Step values, as for
 // PostgreSQL:
 //
 //	db, err := mssqlexec.Open(dsn)
-//	step := &sqlexec.Step{
+//	step := &sqlstep.Step{
 //		StepName:   "app-db",
-//		CheckQuery: sqlexec.Query{SQL: "SELECT 1 FROM sys.databases WHERE name = @p1", Args: []any{name}},
-//		ApplyQuery: sqlexec.Query{SQL: "CREATE DATABASE " + mssqlexec.Ident(name)},
+//		CheckQuery: sqlstep.Query{SQL: "SELECT 1 FROM sys.databases WHERE name = @p1", Args: []any{name}},
+//		ApplyQuery: sqlstep.Query{SQL: "CREATE DATABASE " + mssqlexec.Ident(name)},
 //		Exec:       db,
 //	}
 //
@@ -56,7 +56,7 @@ import (
 	"github.com/microsoft/go-mssqldb/msdsn"
 )
 
-// DB runs queries for sqlexec steps. It implements sqlexec.Executor.
+// DB runs queries for sqlstep steps. It implements sqlstep.Executor.
 type DB struct {
 	DB *sql.DB
 }

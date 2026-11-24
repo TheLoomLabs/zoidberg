@@ -18,6 +18,7 @@ import (
 	"github.com/TheLoomLabs/zoidberg/mysqlexec"
 	"github.com/TheLoomLabs/zoidberg/shell"
 	"github.com/TheLoomLabs/zoidberg/sqlexec"
+	"github.com/TheLoomLabs/zoidberg/sqlstep"
 	"github.com/TheLoomLabs/zoidberg/sshexec"
 )
 
@@ -55,11 +56,11 @@ func grantStep(db sqlexec.Executor, role, user string) *sqlexec.Step {
 // databaseStep creates a MySQL database. MySQL takes ? parameters
 // everywhere, so the check passes the name as one; the CREATE DATABASE
 // quotes it with mysqlexec.Ident, since no database can bind a name.
-func databaseStep(db sqlexec.Executor, name string) *sqlexec.Step {
-	return &sqlexec.Step{
+func databaseStep(db sqlstep.Executor, name string) *sqlstep.Step {
+	return &sqlstep.Step{
 		StepName:   "database-" + name,
-		CheckQuery: sqlexec.Query{SQL: "SELECT 1 FROM information_schema.schemata WHERE schema_name = ?", Args: []any{name}},
-		ApplyQuery: sqlexec.Query{SQL: "CREATE DATABASE " + mysqlexec.Ident(name)},
+		CheckQuery: sqlstep.Query{SQL: "SELECT 1 FROM information_schema.schemata WHERE schema_name = ?", Args: []any{name}},
+		ApplyQuery: sqlstep.Query{SQL: "CREATE DATABASE " + mysqlexec.Ident(name)},
 		Exec:       db,
 	}
 }
@@ -67,15 +68,15 @@ func databaseStep(db sqlexec.Executor, name string) *sqlexec.Step {
 // loginStep creates a SQL Server login. CREATE LOGIN takes no parameters,
 // so the password goes in as a literal, quoted with mssqlexec.Literal, and
 // the name with mssqlexec.Ident; the check binds the name as @p1.
-func loginStep(db sqlexec.Executor, name, password string) (*sqlexec.Step, error) {
+func loginStep(db sqlstep.Executor, name, password string) (*sqlstep.Step, error) {
 	pw, err := mssqlexec.Literal(password)
 	if err != nil {
 		return nil, err
 	}
-	return &sqlexec.Step{
+	return &sqlstep.Step{
 		StepName:   "login-" + name,
-		CheckQuery: sqlexec.Query{SQL: "SELECT 1 FROM sys.server_principals WHERE name = @p1", Args: []any{name}},
-		ApplyQuery: sqlexec.Query{SQL: "CREATE LOGIN " + mssqlexec.Ident(name) + " WITH PASSWORD = " + pw},
+		CheckQuery: sqlstep.Query{SQL: "SELECT 1 FROM sys.server_principals WHERE name = @p1", Args: []any{name}},
+		ApplyQuery: sqlstep.Query{SQL: "CREATE LOGIN " + mssqlexec.Ident(name) + " WITH PASSWORD = " + pw},
 		Exec:       db,
 	}, nil
 }
@@ -84,7 +85,7 @@ func loginStep(db sqlexec.Executor, name, password string) (*sqlexec.Step, error
 // Open checks with a login that can only read, and no check can write,
 // whatever the database.
 type splitExecutor struct {
-	checks, apply sqlexec.Executor
+	checks, apply sqlstep.Executor
 }
 
 func (s splitExecutor) Exists(ctx context.Context, query string, args ...any) (bool, error) {

@@ -26,6 +26,7 @@ import (
 	"github.com/TheLoomLabs/zoidberg/secret"
 	"github.com/TheLoomLabs/zoidberg/shell"
 	"github.com/TheLoomLabs/zoidberg/sqlexec"
+	"github.com/TheLoomLabs/zoidberg/sqlstep"
 	"github.com/TheLoomLabs/zoidberg/sshexec"
 )
 
@@ -58,7 +59,7 @@ func TestGrantStep(t *testing.T) {
 }
 
 func TestDatabaseStep(t *testing.T) {
-	db := &sqlexec.Fake{}
+	db := &sqlstep.Fake{}
 	const name = "app`; DROP DATABASE x; --"
 	r := &engine.Runner{Steps: []engine.Step{databaseStep(db, name)}}
 	if err := r.Run(t.Context(), &engine.Env{}); err != nil {
@@ -74,7 +75,7 @@ func TestDatabaseStep(t *testing.T) {
 }
 
 func TestLoginStep(t *testing.T) {
-	db := &sqlexec.Fake{}
+	db := &sqlstep.Fake{}
 	step, err := loginStep(db, "app]; DROP LOGIN sa; --", "it's ]secret")
 	if err != nil {
 		t.Fatal(err)
@@ -92,7 +93,7 @@ func TestLoginStep(t *testing.T) {
 }
 
 func TestSplitExecutor(t *testing.T) {
-	checks, apply := &sqlexec.Fake{}, &sqlexec.Fake{}
+	checks, apply := &sqlstep.Fake{}, &sqlstep.Fake{}
 	db := splitExecutor{checks: checks, apply: apply}
 	if err := (&engine.Runner{Steps: []engine.Step{databaseStep(db, "app")}}).Run(t.Context(), &engine.Env{}); err != nil {
 		t.Fatal(err)

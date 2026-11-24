@@ -4,14 +4,14 @@
 // Its tests run against MySQL 8.4; it uses only statements MariaDB has too,
 // but isn't tested against MariaDB.
 //
-// Its DB is a sqlexec.Executor, so steps are sqlexec.Step values, as for
+// Its DB is a sqlstep.Executor, so steps are sqlstep.Step values, as for
 // PostgreSQL:
 //
 //	db, err := mysqlexec.Open(dsn)
-//	step := &sqlexec.Step{
+//	step := &sqlstep.Step{
 //		StepName:   "app-user",
-//		CheckQuery: sqlexec.Query{SQL: "SELECT 1 FROM mysql.user WHERE user = ? AND host = ?", Args: []any{name, "%"}},
-//		ApplyQuery: sqlexec.Query{SQL: "CREATE USER ?@? IDENTIFIED BY ?", Args: []any{name, "%", password}},
+//		CheckQuery: sqlstep.Query{SQL: "SELECT 1 FROM mysql.user WHERE user = ? AND host = ?", Args: []any{name, "%"}},
+//		ApplyQuery: sqlstep.Query{SQL: "CREATE USER ?@? IDENTIFIED BY ?", Args: []any{name, "%", password}},
 //		Exec:       db,
 //	}
 //
@@ -54,7 +54,7 @@ import (
 	"github.com/go-sql-driver/mysql"
 )
 
-// DB runs queries for sqlexec steps. It implements sqlexec.Executor.
+// DB runs queries for sqlstep steps. It implements sqlstep.Executor.
 type DB struct {
 	DB *sql.DB
 

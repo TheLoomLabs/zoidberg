@@ -13,7 +13,7 @@ release. Every Go snippet below is code from that example or from the zoidberg s
 test checks that it still is. Every command was run, and its output is pasted as it came.
 
 The snippets leave out `package` and `import` lines. The packages they use are all under
-`github.com/TheLoomLabs/zoidberg/`: `cli`, `engine`, `shell`, `script`, `secret`, `sqlexec`,
+`github.com/TheLoomLabs/zoidberg/`: `cli`, `engine`, `shell`, `script`, `secret`, `sqlstep`, `sqlexec`,
 `httpexec` and `sshexec`. When you test with secrets, use values of realistic length: a
 one-letter secret gets redacted wherever that letter appears.
 
@@ -1007,9 +1007,13 @@ func archiveStep(dir, file string) *shell.Step {
 
 ### SQL
 
-`sqlexec.Step` runs a check query, done when it returns a row, and an apply statement, on
-PostgreSQL, on MySQL and MariaDB with [`mysqlexec`](#mysql-and-mariadb), or on SQL Server with
-[`mssqlexec`](#sql-server). Never write a value into SQL text as it is:
+A `sqlstep.Step` runs a check query, done when it returns a row, and an apply statement, on
+PostgreSQL with `sqlexec`, on MySQL and MariaDB with [`mysqlexec`](#mysql-and-mariadb), or on SQL
+Server with [`mssqlexec`](#sql-server). Package `sqlstep` has the steps and the fake with no
+database driver in it, and each executor package has its own database's driver, so a process
+that uses one database never downloads the others' drivers. `sqlexec.Step`, `Query`, `Executor`
+and `Fake` are the same types under their old names, so PostgreSQL code is unchanged. Never write
+a value into SQL text as it is:
 
 ```go
 func grantStep(db sqlexec.Executor, role, user string) *sqlexec.Step {
@@ -1050,16 +1054,17 @@ with tests against a real server.
 #### MySQL and MariaDB
 
 `mysqlexec.Open(dsn)` opens a MySQL or MariaDB server, with a DSN in the driver's form
-(`user:password@tcp(host:3306)/dbname`). Its `DB` is a `sqlexec.Executor`, so the steps are
-`sqlexec.Step` values as above. The driver is in `mysqlexec` alone: a process that imports only
-`sqlexec` doesn't download it.
+(`user:password@tcp(host:3306)/dbname`). Its `DB` is a `sqlstep.Executor`, so the steps are
+`sqlstep.Step` values, as for PostgreSQL. The driver is in `mysqlexec` alone, and a process that
+imports only `mysqlexec` and `sqlstep` doesn't download the PostgreSQL driver, nor does one that
+imports only `sqlexec` download this one.
 
 ```go
-func databaseStep(db sqlexec.Executor, name string) *sqlexec.Step {
-	return &sqlexec.Step{
+func databaseStep(db sqlstep.Executor, name string) *sqlstep.Step {
+	return &sqlstep.Step{
 		StepName:   "database-" + name,
-		CheckQuery: sqlexec.Query{SQL: "SELECT 1 FROM information_schema.schemata WHERE schema_name = ?", Args: []any{name}},
-		ApplyQuery: sqlexec.Query{SQL: "CREATE DATABASE " + mysqlexec.Ident(name)},
+		CheckQuery: sqlstep.Query{SQL: "SELECT 1 FROM information_schema.schemata WHERE schema_name = ?", Args: []any{name}},
+		ApplyQuery: sqlstep.Query{SQL: "CREATE DATABASE " + mysqlexec.Ident(name)},
 		Exec:       db,
 	}
 }
@@ -1092,18 +1097,18 @@ func databaseStep(db sqlexec.Executor, name string) *sqlexec.Step {
 
 `mssqlexec.Open(dsn)` opens a Microsoft SQL Server, with a DSN that is a URL
 (`sqlserver://user:password@host:1433?database=app`) or an ADO connection string. Its `DB` is a
-`sqlexec.Executor` too, and the driver is in `mssqlexec` alone.
+`sqlstep.Executor` too, and the driver is in `mssqlexec` alone.
 
 ```go
-func loginStep(db sqlexec.Executor, name, password string) (*sqlexec.Step, error) {
+func loginStep(db sqlstep.Executor, name, password string) (*sqlstep.Step, error) {
 	pw, err := mssqlexec.Literal(password)
 	if err != nil {
 		return nil, err
 	}
-	return &sqlexec.Step{
+	return &sqlstep.Step{
 		StepName:   "login-" + name,
-		CheckQuery: sqlexec.Query{SQL: "SELECT 1 FROM sys.server_principals WHERE name = @p1", Args: []any{name}},
-		ApplyQuery: sqlexec.Query{SQL: "CREATE LOGIN " + mssqlexec.Ident(name) + " WITH PASSWORD = " + pw},
+		CheckQuery: sqlstep.Query{SQL: "SELECT 1 FROM sys.server_principals WHERE name = @p1", Args: []any{name}},
+		ApplyQuery: sqlstep.Query{SQL: "CREATE LOGIN " + mssqlexec.Ident(name) + " WITH PASSWORD = " + pw},
 		Exec:       db,
 	}, nil
 }
@@ -1133,7 +1138,7 @@ func loginStep(db sqlexec.Executor, name, password string) (*sqlexec.Step, error
 
 ```go
 type splitExecutor struct {
-	checks, apply sqlexec.Executor
+	checks, apply sqlstep.Executor
 }
 
 func (s splitExecutor) Exists(ctx context.Context, query string, args ...any) (bool, error) {
@@ -1777,7 +1782,7 @@ step.Exec = api
 step.Secrets = secret.Fake{"env:DNS_TOKEN": "tok-dns"}
 ```
 
-- `shell.Fake` answers commands, `sqlexec.Fake` queries, `httpexec.Fake` requests and
+- `shell.Fake` answers commands, `sqlstep.Fake` queries, `httpexec.Fake` requests and
   `sshexec.Fake` remote commands. A script step takes a `shell.Fake` in its `Exec`.
 - Test checks both ways: one test where the work is already done (expect no apply), and one
   where it isn't. Test a `Done` function on its own, with each response it can get, as
