@@ -879,3 +879,105 @@ func TestPlanResumeChangeDiffers(t *testing.T) {
 		t.Errorf("the planned change: %v\n%s", err, out)
 	}
 }
+
+// A copy of an approved plan has no mark of the first apply, and a plan file
+// can have its marks deleted: this machine's audit log is what remembers.
+func TestPlanAppliedOnceByHistory(t *testing.T) {
+	p := newPctx(t, planConfig)
+	setClock(t, utcTime("2026-03-02 10:00"), "UTC")
+	as(t, "alice")
+	p.makePlan()
+	as(t, "bob")
+	p.mustRun("plan", "approve", p.plan)
+	data, err := os.ReadFile(p.plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copyPath := filepath.Join(t.TempDir(), "copy.plan")
+	if err := os.WriteFile(copyPath, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p.mustRun("apply", p.plan)
+	if p.tool.b.applies != 1 {
+		t.Fatalf("b applied %d times", p.tool.b.applies)
+	}
+	// The copy has no marks, but the history names the run.
+	p.tool.b.done, p.tool.c.done = false, false
+	_, _, err = p.run("apply", copyPath)
+	wantCode(t, err, ExitPlanRefused, "was applied here already, by run ")
+	// So does the original with its marks deleted by hand.
+	pf := p.read()
+	pf.Started, pf.Applied = nil, nil
+	if err := pf.write(p.plan, true); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = p.run("apply", p.plan)
+	wantCode(t, err, ExitPlanRefused, "was applied here already")
+	if p.tool.b.applies != 1 {
+		t.Errorf("b applied %d times", p.tool.b.applies)
+	}
+}
+
+// The plan names its run as the apply starts, so a process that is killed
+// leaves a plan that --resume can continue.
+func TestPlanKilledApply(t *testing.T) {
+	p := newPctx(t, planConfig)
+	setClock(t, utcTime("2026-03-02 10:00"), "UTC")
+	as(t, "alice")
+	p.makePlan()
+	as(t, "bob")
+	p.mustRun("plan", "approve", p.plan)
+	var midRun []byte
+	p.tool.c.onApply = func() { // the plan file as a kill here would leave it
+		midRun, _ = os.ReadFile(p.plan)
+	}
+	p.tool.c.applyErr = errors.New("boom")
+	if _, _, err := p.run("apply", p.plan); ExitCode(err) != ExitFailed {
+		t.Fatalf("the apply didn't fail: %v", err)
+	}
+	if err := os.WriteFile(p.plan, midRun, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if s := p.read().Started; s == nil || s.RunID == "" {
+		t.Fatalf("the plan doesn't name its run while it runs: %+v", s)
+	}
+	p.tool.c.applyErr, p.tool.c.onApply = nil, nil
+	out := p.mustRun("apply", p.plan, "--resume")
+	if !strings.Contains(out, "applied     c") || p.read().Applied == nil {
+		t.Errorf("resume after a kill:\n%s", out)
+	}
+}
+
+// The started and applied marks are held by their own sums.
+func TestPlanMarksTampering(t *testing.T) {
+	p := newPctx(t, planConfig)
+	setClock(t, utcTime("2026-03-02 10:00"), "UTC")
+	as(t, "alice")
+	p.makePlan()
+	as(t, "bob")
+	p.mustRun("plan", "approve", p.plan)
+	p.tool.c.applyErr = errors.New("boom")
+	p.run("apply", p.plan)
+	p.tool.c.applyErr = nil
+	pf := p.read()
+	pf.Started.By = "carol"
+	if err := pf.write(p.plan, true); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := p.run("apply", p.plan, "--resume")
+	wantCode(t, err, ExitPlanRefused, "was edited since it was made")
+
+	q := newPctx(t, planConfig)
+	as(t, "alice")
+	q.makePlan()
+	as(t, "bob")
+	q.mustRun("plan", "approve", q.plan)
+	q.mustRun("apply", q.plan)
+	pf = q.read()
+	pf.Applied.By = "carol"
+	if err := pf.write(q.plan, true); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = q.run("plan", "show", q.plan)
+	wantCode(t, err, ExitPlanRefused, "was edited since it was made")
+}

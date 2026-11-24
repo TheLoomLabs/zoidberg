@@ -167,7 +167,7 @@ func (c *config) check(params map[string]bool) error {
 		if t.PlanExpiresAfter != "" {
 			d, err := time.ParseDuration(t.PlanExpiresAfter)
 			if err != nil || d < time.Minute || d > 90*24*time.Hour {
-				return fmt.Errorf("target %s: plan_expires_after %q is not a time between a minute and 90 days, such as \"8h\" or \"36h\"", name, t.PlanExpiresAfter)
+				return fmt.Errorf("target %s: plan_expires_after %q is not a time between a minute and 90 days, written in hours or minutes, such as \"8h\", \"36h\" or \"2160h\" (there is no \"d\")", name, t.PlanExpiresAfter)
 			}
 			t.planTTL = d
 		}

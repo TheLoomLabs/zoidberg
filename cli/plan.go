@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bufio"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -393,6 +394,29 @@ checks: it is the plan's own run, and the plan is approved, unedited and not exp
 	f.BoolVar(&o.outsideWindow, "outside-window", false, "run although the target's maintenance window is closed; needs --reason")
 	f.StringVar(&o.reason, "reason", "", "why you apply it; the plan's own reason is used when this is left out")
 	return cmd
+}
+
+// planRun gives the run that carried out the plan with this ID, from the start
+// lines of an audit log, or "" when none did. It sees this machine's history
+// only: a copy applied elsewhere is not seen until the history is shared.
+func planRun(path, id string) (string, error) {
+	f, err := os.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	sc.Buffer(nil, 1<<20)
+	for sc.Scan() {
+		var l auditLine
+		if json.Unmarshal(sc.Bytes(), &l) == nil && l.Run == "start" && l.Plan != nil && l.Plan.ID == id {
+			return l.RunID, nil
+		}
+	}
+	return "", sc.Err()
 }
 
 // planValues gives an applied plan's values: the plan's, which must be what

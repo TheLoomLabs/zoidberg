@@ -1053,8 +1053,12 @@ exit 8
    goes on fails at its check, exit code 8, having changed nothing. Manual steps still ask,
    gates still ask or take `--yes`, and the maintenance window and `require_reason` apply to
    `apply` as to any run (`--outside-window` with a `--reason` works).
-4. **After it ran.** The plan file records who applied it and the run's ID, so it can't be applied
-   twice. If an apply fails part-way, the plan records that it started: fix the cause and run
+4. **After it ran.** The plan file records who applied it and the run's ID, and the run's audit
+   log names the plan, so it can't be applied twice: not from the file, and not from a copy of
+   it or a file with its marks deleted, which `apply` refuses when the target's audit log on
+   this machine already holds a run of that plan. (A copy applied on another machine isn't seen until
+   the history is shared.) If an apply fails part-way, or its process is killed, the plan records
+   the run it started as the run begins: fix the cause and run
    `<tool> apply FILE --resume`, which continues that run (the plan's own, not another one's)
    with the same checks, including the comparison of what each step would change (steps the
    failed run finished are done now and aren't compared; one it left part-done needs a new
@@ -1069,7 +1073,7 @@ A target can ask for all of this, and set how long a plan can be used:
 
 `"require_plan": true` makes a plain run, or a `--resume`, against the target exit with code 8 and
 a hint; a dry run and `--plan` are allowed. `"plan_expires_after"` is a duration between a minute
-and 90 days; a day when left out. The audit log's start line has a `plan` object (`id`,
+and 90 days, written in hours or minutes (`"36h"`, `"2160h"`; there is no `d`); a day when left out. The audit log's start line has a `plan` object (`id`,
 `planned_by`, `planned_at`, `approved_by`, `approved_at`) for a run that carried out a plan, the JSON
 start event has it too, `runs show` has a `plan` line and the [change record](#run-history) a
 `Plan` row; who applied it is the run's user.

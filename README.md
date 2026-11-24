@@ -1174,7 +1174,9 @@ that work:
   planned, approved and applied it. If an apply fails part-way, `apply FILE --resume` continues that run, with the same checks (the
   plan is approved, unedited and the run is its own, and what each step would change is compared again),
   and the plan's expiry still binds it: once the plan has expired, the rest needs a new plan and a
-  new approval. A plan whose apply finished is used up.
+  new approval. A plan whose apply finished is used up, and so is a copy of it: `apply` refuses a plan that this
+  machine's audit log already shows a run of. A copy applied on another machine isn't seen until the
+  history is shared. A process killed mid-apply leaves a plan that `--resume` continues.
 
   This is a process control and an evidence trail on machines the team trusts, not a
   cryptographic guarantee. User names are the operating system's. A digest and sums catch a plan

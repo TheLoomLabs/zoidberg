@@ -411,7 +411,19 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 	if o.plan != "" || o.apply != nil {
 		// The plan is made from the dry run's events, and an applied plan
 		// records the run it started.
-		env.Observe = func(e engine.Event) { planEvents = append(planEvents, e) }
+		env.Observe = func(e engine.Event) {
+			planEvents = append(planEvents, e)
+			if e.Event == "start" && o.apply != nil && !resume {
+				// The run's ID goes into the plan as the run starts, so a
+				// kill -9 leaves a plan that --resume can continue.
+				a := o.apply
+				a.Started = &planStarted{By: operator(), At: now().UTC().Truncate(time.Second), RunID: e.RunID}
+				a.Started.Sum = a.Started.sum(a.Approved.Sum)
+				if werr := a.write(o.planPath, true); werr != nil {
+					fmt.Fprintf(env.Prompt, "warning: %s couldn't be marked as started: %v\n", o.planPath, werr)
+				}
+			}
+		}
 	}
 	name := strings.Join(path, " ")
 	if o.plan != "" && resume {
@@ -537,6 +549,15 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 			return err
 		}
 	}
+	if o.apply != nil && !resume {
+		// A copy of the plan has no mark of the first apply, but this
+		// machine's history has.
+		if run, err := planRun(filepath.Join(dir, "audit.jsonl"), o.apply.id()); err != nil {
+			return withCode(ExitFailed, err)
+		} else if run != "" {
+			return refused("plan %s was applied here already, by run %s; make a new plan", o.apply.id(), run)
+		}
+	}
 	if o.apply != nil && resume {
 		if id := stateRunID(dir); id == "" || id != o.apply.Started.RunID {
 			return refused("the last run of %s against this target isn't plan %s's own, so --resume can't continue it", strings.Join(path, " "), o.apply.id())
@@ -579,21 +600,6 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 		r.Started = func() { wh.start(ctx) }
 		defer func() { wh.end(cmd.Context(), err) }()
 	}
-	if o.apply != nil && !resume {
-		// An apply that starts is noted in the plan, so a stop part-way
-		// is continued with --resume, and a plan's use is noted.
-		started := r.Started
-		r.Started = func() {
-			if started != nil {
-				started()
-			}
-			o.apply.Started = &planStarted{By: operator(), At: now().UTC().Truncate(time.Second)}
-			o.apply.Started.Sum = o.apply.Started.sum(o.apply.Approved.Sum)
-			if werr := o.apply.write(o.planPath, true); werr != nil {
-				fmt.Fprintf(env.Prompt, "warning: %s couldn't be marked as started: %v\n", o.planPath, werr)
-			}
-		}
-	}
 	err = r.Run(ctx, env)
 	if err == nil && o.plan != "" {
 		saved := planFromEvents(strings.Join(path, " "), tgt, values, reason, planEvents, now().UTC().Truncate(time.Second))
@@ -620,13 +626,6 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 			p.Applied.Sum = p.Applied.sum(p.Approved.Sum)
 			if werr := p.write(o.planPath, true); werr != nil {
 				fmt.Fprintf(env.Prompt, "warning: the plan ran, but %s couldn't be marked applied: %v\n", o.planPath, werr)
-			}
-		case p.Started != nil && p.Started.RunID == "":
-			// Stopped part-way: say which run --resume continues.
-			p.Started.RunID = runID
-			p.Started.Sum = p.Started.sum(p.Approved.Sum)
-			if werr := p.write(o.planPath, true); werr != nil {
-				fmt.Fprintf(env.Prompt, "warning: %s couldn't be updated with its run: %v\n", o.planPath, werr)
 			}
 		}
 	}
@@ -676,7 +675,7 @@ func actionCmd(g *globals, path []string, act Action) *cobra.Command {
 	f.StringVar(&output, "output", "text", "text, or json for one JSON event per line on stdout")
 	f.BoolVar(&exitCode, "exit-code", false, "with --dry-run: exit with code 5 when a step would change something, 0 when none would")
 	f.BoolVar(&outsideWindow, "outside-window", false, "run although the target's maintenance window is closed; needs --reason, and the audit log, runs and the target's webhook record it")
-	f.StringVar(&planFile, "plan", "", "do a dry run and save what would happen to this file, as a plan for someone else to approve and `apply`")
+	f.StringVar(&planFile, "plan", "", "do a dry run and save what would happen to this `file`, as a plan for someone else to approve and apply")
 	f.StringVar(&reason, "reason", "", `why you run it, such as "CHG-1234 rotate the keys"; the audit log, runs and the target's webhook record it`)
 	for _, p := range act.Params {
 		usage := p.Usage
