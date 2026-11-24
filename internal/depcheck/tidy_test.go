@@ -22,6 +22,21 @@ func TestTidyWithoutPostgresDriver(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The go line of the repository's own go.mod, so the app builds with the
+	// Go the repository needs.
+	mod, err := os.ReadFile(filepath.Join(repo, "go.mod"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var goVersion string
+	for line := range strings.SplitSeq(string(mod), "\n") {
+		if v, ok := strings.CutPrefix(line, "go "); ok {
+			goVersion = strings.TrimSpace(v)
+		}
+	}
+	if goVersion == "" {
+		t.Fatal("no go line in go.mod")
+	}
 	for _, c := range []struct{ pkg, use string }{
 		{"mysqlexec", `var _ sqlstep.Executor = (*mysqlexec.DB)(nil)`},
 		{"mssqlexec", `var _ sqlstep.Executor = (*mssqlexec.DB)(nil)`},
@@ -33,7 +48,7 @@ func TestTidyWithoutPostgresDriver(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			write("go.mod", "module example.com/app\n\ngo 1.27.4\n\nrequire github.com/TheLoomLabs/zoidberg v0.0.0\n\nreplace github.com/TheLoomLabs/zoidberg => "+repo+"\n")
+			write("go.mod", "module example.com/app\n\ngo "+goVersion+"\n\nrequire github.com/TheLoomLabs/zoidberg v0.0.0\n\nreplace github.com/TheLoomLabs/zoidberg => "+repo+"\n")
 			write("main.go", "package main\n\nimport (\n\t\"github.com/TheLoomLabs/zoidberg/"+c.pkg+"\"\n\t\"github.com/TheLoomLabs/zoidberg/sqlstep\"\n)\n\n"+c.use+"\n\nfunc main() {}\n")
 			goCmd := func(args ...string) string {
 				t.Helper()
@@ -48,12 +63,12 @@ func TestTidyWithoutPostgresDriver(t *testing.T) {
 			}
 			goCmd("mod", "tidy")
 			goCmd("build", ".")
-			mod, err := os.ReadFile(filepath.Join(dir, "go.mod"))
+			tidied, err := os.ReadFile(filepath.Join(dir, "go.mod"))
 			if err != nil {
 				t.Fatal(err)
 			}
-			if strings.Contains(string(mod), "jackc/pgx") {
-				t.Errorf("go.mod after tidy needs pgx:\n%s", mod)
+			if strings.Contains(string(tidied), "jackc/pgx") {
+				t.Errorf("go.mod after tidy needs pgx:\n%s", tidied)
 			}
 			if out := goCmd("mod", "why", "-m", "github.com/jackc/pgx/v5"); !strings.Contains(out, "does not need module") {
 				t.Errorf("go mod why -m pgx:\n%s", out)

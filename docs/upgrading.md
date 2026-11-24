@@ -33,7 +33,7 @@ step := &sqlexec.Step{CheckQuery: sqlexec.Query{SQL: "..."}, Exec: db}
 step := &sqlstep.Step{CheckQuery: sqlstep.Query{SQL: "..."}, Exec: db}
 ```
 
-Rename `sqlexec.Executor` and `sqlexec.Fake` the same way, import
+Rename `sqlexec.Executor`, `sqlexec.Fake` and `sqlexec.Call` (which a `Fake`'s `Func` takes) the same way, import
 `github.com/TheLoomLabs/zoidberg/sqlstep` where you imported `sqlexec`, and run `go mod tidy`:
 `github.com/jackc/pgx/v5` leaves your `go.mod`. A tool that also uses PostgreSQL keeps `sqlexec`
 for its `Open`, `Ident`, `Literal`, `Role`, `Grant` and `ScramSHA256`.
