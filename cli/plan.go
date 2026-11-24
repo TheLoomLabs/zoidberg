@@ -415,26 +415,20 @@ func planRun(path, id string) (string, error) {
 		return "", err
 	}
 	defer f.Close()
-	r := bufio.NewReaderSize(f, 64<<10)
+	// A whole line at a time, whatever its size: a start line holds the
+	// run's values, which have no limit, and a step's error can be huge.
+	r := bufio.NewReader(f)
 	for {
-		line, long, err := r.ReadLine()
+		line, err := r.ReadBytes('\n')
+		var l auditLine
+		if len(line) > 0 && json.Unmarshal(line, &l) == nil && l.Run == "start" && l.Plan != nil && l.Plan.ID == id {
+			return l.RunID, nil
+		}
 		if err != nil {
 			if err == io.EOF {
 				err = nil
 			}
 			return "", err
-		}
-		if long {
-			// Too long to be a start line, which is a few hundred bytes: a
-			// step's huge error. Skip the rest of it.
-			for long && err == nil {
-				_, long, err = r.ReadLine()
-			}
-			continue
-		}
-		var l auditLine
-		if json.Unmarshal(line, &l) == nil && l.Run == "start" && l.Plan != nil && l.Plan.ID == id {
-			return l.RunID, nil
 		}
 	}
 }

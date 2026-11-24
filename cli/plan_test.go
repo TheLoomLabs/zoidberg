@@ -1025,3 +1025,30 @@ func TestPlanSameSecond(t *testing.T) {
 		t.Fatalf("two plans have the id %s", a)
 	}
 }
+
+// A start line holds the run's values, which have no size limit: a plan whose
+// start line is long is still found.
+func TestPlanHistoryLongStartLine(t *testing.T) {
+	host := strings.Repeat("h", 70<<10)
+	p := newPctx(t, `{"targets": {"prod": {"settings": {"host": "`+host+`"}, "require_reason": true}}}`)
+	setClock(t, utcTime("2026-03-02 10:00"), "UTC")
+	as(t, "alice")
+	p.makePlan()
+	as(t, "bob")
+	p.mustRun("plan", "approve", p.plan)
+	data, err := os.ReadFile(p.plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copyPath := filepath.Join(t.TempDir(), "copy.plan")
+	if err := os.WriteFile(copyPath, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p.mustRun("apply", p.plan)
+	p.tool.b.done = false
+	_, _, err = p.run("apply", copyPath)
+	wantCode(t, err, ExitPlanRefused, "was applied here already")
+	if p.tool.b.applies != 1 {
+		t.Errorf("b applied %d times", p.tool.b.applies)
+	}
+}
