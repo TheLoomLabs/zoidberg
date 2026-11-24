@@ -208,7 +208,11 @@ run is in progress can't be checked, because its steps are half done.`,
 			case counts[3] == len(results):
 				// Nothing was verified: a cron job mustn't pass on that.
 				cmd.SilenceErrors = true
-				fmt.Fprintln(cmd.ErrOrStderr(), "nothing was checked: every action needs a value; give --target, or set it in the default target")
+				hint := "give --target, or set a default target in the targets file"
+				if tgt != nil {
+					hint = "set them in target " + printable.Line(tgt.name)
+				}
+				fmt.Fprintln(cmd.ErrOrStderr(), "nothing was checked: every action needs a value; "+hint)
 				return withCode(ExitCouldntCheck, errNothingChecked)
 			case counts[2] > 0:
 				cmd.SilenceErrors = true

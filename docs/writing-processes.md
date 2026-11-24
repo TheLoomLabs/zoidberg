@@ -1963,7 +1963,7 @@ check, before 1.4.0 was deployed:
 $ ./guide check; echo "exit $?"
 site release deploy  not checked: needs --version
 1 action: 0 in place, 0 would change, 0 couldn't be checked, 1 not checked
-nothing was checked: every action needs a value; give --target, or set it in the default target
+nothing was checked: every action needs a value; give --target, or set a default target in the targets file
 exit 6
 $ ./guide check --target prod; echo "exit $?"
 on target prod

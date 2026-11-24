@@ -183,7 +183,11 @@ func TestCheckNeedsValue(t *testing.T) {
 		// With nothing checked at all, a script mustn't pass.
 		out, errOut, err := check(t, t.TempDir(), paramAction(&built), args...)
 		wantExit(t, err, ExitCouldntCheck)
-		if !strings.Contains(out, "1 not checked") || !strings.Contains(errOut, "nothing was checked") {
+		hint := "give --target"
+		if len(args) > 0 {
+			hint = "set them in target empty"
+		}
+		if !strings.Contains(out, "1 not checked") || !strings.Contains(errOut, "nothing was checked") || !strings.Contains(errOut, hint) {
 			t.Errorf("%v output:\n%s\n%s", args, out, errOut)
 		}
 	}
