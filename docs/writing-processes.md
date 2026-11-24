@@ -2099,6 +2099,19 @@ continue it with: guide site release deploy --notice=5 --version=1.4.0 --resume
 - **A run is `unfinished`** when its last invocation started and wrote no end: it is still
   running, or it was killed. Runs from before the audit log had start and end lines list with
   the user blank, and with no result unless a step failed.
+- **`runs show RUN --output markdown`** (or `md`) writes the run as a Markdown change record
+  for a ticket, a wiki or a postmortem. It has the action and target, who started the run and
+  why (`--reason`), when it started and ended (in UTC), its result, the run's ID and the
+  fingerprint of its steps, and the values. Each step is a row: its result in words (`done`,
+  `already done`, `done in an earlier attempt`, `failed`, `refused`, `confirmed`), how long it
+  took, and who confirmed a manual step or gate. A resumed run has a section for each attempt,
+  with who started or resumed it and when, and the errors are listed at the end. For a change
+  ticket, run `./guide runs show d2e68430 --output markdown` after the deploy and paste the
+  output. The audit log has no step outputs, so the record has none, and a dry run writes no
+  audit log, so it has no record. What came from the log is shown, not interpreted: names,
+  values and errors are code spans, the rest is escaped, and invisible characters are escapes,
+  so a step name or an error can't add a heading, a link or a table cell. The README shows a
+  record.
 - **Both take `--output json`**: `runs` writes one object per run, `runs show` the run with its
   audit lines. A line in an audit log that isn't an audit record, or a log that can't be read,
   is skipped with a warning on stderr, and the rest still list.

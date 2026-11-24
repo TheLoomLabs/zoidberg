@@ -85,7 +85,7 @@ const wantDocs = "# tool\n\n" +
 	"| 129 | SIGHUP stopped the run, as when an ssh session drops. |\n" +
 	"| 130 | SIGINT (Ctrl-C) stopped the run. |\n" +
 	"| 143 | SIGTERM stopped the run. |\n\n" +
-	"`tool runs` lists recent runs, newest first, `tool runs show RUN` shows one run's steps, and `tool runs clean` removes old runs.\n\n" +
+	"`tool runs` lists recent runs, newest first, `tool runs show RUN` shows one run's steps (`--output markdown` writes it as a change record for a ticket), and `tool runs clean` removes old runs.\n\n" +
 	"`tool check` runs the checks of every action, changing nothing, and says which are in place, would change something, or couldn't be checked; `--action` narrows it, and `--target` picks the settings.\n\n" +
 	"## db\n\nThe database\n\n`tool db config show` prints its non-secret configuration and the targets.\n\n" +
 	"### db users\n\nLogin users\n\n" +

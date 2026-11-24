@@ -51,6 +51,9 @@ type auditLine struct {
 	// waited.
 	Checks int    `json:"checks,omitzero"`
 	Waited string `json:"waited,omitempty"`
+	// Process is the fingerprint of the steps that ran. Logs from before it
+	// was recorded lack it.
+	Process string `json:"process,omitempty"`
 }
 
 // runInfo is one run, from its lines in the audit log: a first run and
@@ -506,7 +509,17 @@ func runShowCmd(g *globals) *cobra.Command {
 		Short: "Show one run's steps; <run> is its ID or the start of it",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			match, err := loadRuns(g, output, runQuery{
+			if output == "md" {
+				output = "markdown"
+			}
+			if output != "text" && output != "json" && output != "markdown" {
+				return withCode(ExitUsage, fmt.Errorf("--output must be text, json or markdown, not %q", output))
+			}
+			load := output
+			if load == "markdown" {
+				load = "text" // the same runs, shown another way
+			}
+			match, err := loadRuns(g, load, runQuery{
 				keep:  func(r *runInfo) bool { return strings.HasPrefix(r.ID, args[0]) },
 				lines: true,
 			}, cmd.ErrOrStderr())
@@ -523,6 +536,14 @@ func runShowCmd(g *globals) *cobra.Command {
 			out := cmd.OutOrStdout()
 			if output == "json" {
 				writeJSON(out, r)
+				return nil
+			}
+			if output == "markdown" {
+				resume := ""
+				if r.Resumable {
+					resume = resumeCommand(g, r)
+				}
+				writeRecord(out, r, resume)
 				return nil
 			}
 			w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
@@ -591,7 +612,7 @@ func runShowCmd(g *globals) *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&output, "output", "text", "text, or json for the run as one JSON object")
+	cmd.Flags().StringVar(&output, "output", "text", "text, json for the run as one JSON object, or markdown (md) for a change record to paste into a ticket")
 	return cmd
 }
 

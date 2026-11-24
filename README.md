@@ -43,7 +43,8 @@ The idea comes from Maximos Nikiforakis's post
 - **Run history.** `<tool> runs` lists recent runs, newest first: when each started, the
   action, target, result and failed step, who started it and why (`--reason`), its ID and its
   values, with filters for the action, target and result. `<tool> runs show RUN` shows one
-  run's steps and, when it can be continued, the command that resumes it. Both read the audit
+  run's steps and, when it can be continued, the command that resumes it; with
+  `--output markdown` it writes the run as a change record for a ticket (see [Automation](#automation)). Both read the audit
   logs, and both take `--output json`. `<tool> runs clean` removes old runs, by age
   (`--older-than 90d`) or by keeping the newest (`--keep 50`), with a dry run; it keeps the
   runs `--resume` can continue and leaves an action that is running alone.
@@ -1030,6 +1031,59 @@ that work:
   An action whose run is in progress is one it couldn't check, because that run has changed
   some steps and not others yet. A step that waits for something (a step with `Limits.Poll`)
   and isn't done counts as in place, as in `--dry-run`: waiting changes nothing.
+
+- **Change records.** Companies with change management want every production change in a ticket,
+  and an incident wants a timeline. `<tool> runs show RUN --output markdown` (or `md`) writes the
+  run as Markdown to paste into either: the action and target, who started it and why
+  (`--reason`), when it started and ended, its result, the run's ID and the fingerprint of its
+  steps, the values it ran with, and each step's result, time taken and, for a manual step or gate, who
+  confirmed it. A resumed run has a section for each attempt, with who resumed it and when, and the
+  errors are listed at the end. Times are UTC. It reads the audit log, so it shows what `runs show`
+  shows (values and secret references, not secrets), and not the steps' outputs, which the audit
+  log never holds. Text from the log can't make Markdown of its own: names, values and errors are
+  code spans, prose is escaped, and the invisible characters are shown as escapes. A dry run
+  writes no audit log, so it has no record. Here, a publish that failed and was resumed:
+
+  ```markdown
+  # Change record: notes site publish
+
+  | | |
+  |---|---|
+  | Action | `notes site publish` |
+  | Started | 2026-03-02 14:05:12 UTC by `you` |
+  | Reason | CHG-1234 publish the notes |
+  | Ended | 2026-03-02 14:19:44 UTC |
+  | Result | `ok` |
+  | Run | `d2e68430-5d1e-4a0b-9c7a-3f1b9f6c2a10` |
+  | Process | `a5d3e85416315390` |
+
+  ## Attempt 1
+
+  2026-03-02 14:05:12 UTC by `you`: CHG-1234 publish the notes
+
+  | Time | Step | Result | Took | By |
+  |---|---|---|---|---|
+  | 14:05:13 | `create-dir` | done | under 1s |  |
+  | 14:05:14 | `write-page` | done | 1s |  |
+  | 14:05:17 | `publish` | failed | 4s |  |
+  | 14:05:17 | | ended: failed | | |
+
+  ## Attempt 2, resumed
+
+  2026-03-02 14:19:40 UTC by `you`: CHG-1234 publish target is up
+
+  | Time | Step | Result | Took | By |
+  |---|---|---|---|---|
+  | 14:19:40 | `create-dir` | done in an earlier attempt | under 1s |  |
+  | 14:19:40 | `write-page` | done in an earlier attempt | under 1s |  |
+  | 14:19:44 | `publish` | done | 5s |  |
+  | 14:19:44 | | ended: ok | | |
+
+  ## Errors
+
+  - 14:05:17, `publish`: `publish target unavailable (set DEMO_PUBLISH_OK=1)`
+
+  ```
 
 ## Example: PostgreSQL
 

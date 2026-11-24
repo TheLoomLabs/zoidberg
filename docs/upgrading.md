@@ -32,6 +32,12 @@ actions with parameters, `--action "site release"` narrows it, and `--output jso
 action. It writes no state, audit log or run history, and takes a shared lock on an action for an instant, to see whether a run holds it. A run's attempt to lock now waits up to about 50 ms for a lock that is only taken for an instant, before it fails with exit 4 (and so does `runs clean`). `cli.ExitCouldntCheck` is the new
 exit code.
 
+**New:** `<tool> runs show RUN --output markdown` (or `md`) writes a run as a Markdown change record for a ticket or
+a postmortem: who started it and why, when, the result, each step's result and time, who confirmed a manual step or
+gate, each resume, and the errors. Text from the audit log can't make Markdown of its own. `runs show --output json`
+now has a `process` field on each audit line, the fingerprint of the steps that ran, as the audit log already held;
+new fields don't change the schema version.
+
 ## v0.8.0
 
 From v0.7.0.

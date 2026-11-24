@@ -92,7 +92,8 @@ func markdown(tool string, systems []System) string {
 	} {
 		p("| %d | %s |\n", c.code, c.text)
 	}
-	p("\n`%s runs` lists recent runs, newest first, `%[1]s runs show RUN` shows one run's steps, "+
+	p("\n`%s runs` lists recent runs, newest first, `%[1]s runs show RUN` shows one run's steps "+
+		"(`--output markdown` writes it as a change record for a ticket), "+
 		"and `%[1]s runs clean` removes old runs.\n\n"+
 		"`%[1]s check` runs the checks of every action, changing nothing, and says which are in place, "+
 		"would change something, or couldn't be checked; `--action` narrows it, and `--target` picks the settings.\n\n", tool)

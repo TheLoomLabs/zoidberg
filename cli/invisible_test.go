@@ -75,7 +75,7 @@ func TestInvisibleCharactersInOutputs(t *testing.T) {
 		line(`step":"step-`+esc+`","result":"confirmed","user":"`+esc+`","kind":"manual"`),
 		line(`run":"end","result":"ok"`))
 	for _, args := range [][]string{
-		{"runs"}, {"runs", "show", "abcdef12"}, {"runs", "report", "--since", "all"},
+		{"runs"}, {"runs", "show", "abcdef12"}, {"runs", "show", "abcdef12", "--output", "markdown"}, {"runs", "report", "--since", "all"},
 	} {
 		out, _, err := execute(t.Context(), audit, systems, strings.NewReader(""), args...)
 		if err != nil {
