@@ -365,7 +365,7 @@ type globals struct {
 }
 
 func actionCmd(g *globals, path []string, act Action) *cobra.Command {
-	var dryRun, resume, yes, allowChanged, nonInteractive, exitCode bool
+	var dryRun, resume, yes, allowChanged, nonInteractive, exitCode, outsideWindow bool
 	var output, reason string
 	flagValues := make(map[string]*paramValue, len(act.Params))
 	cmd := &cobra.Command{
@@ -411,6 +411,20 @@ func actionCmd(g *globals, path []string, act Action) *cobra.Command {
 			tgt, err := cfg.selectTarget(*g.target)
 			if err != nil {
 				return withCode(ExitUsage, err)
+			}
+			if outsideWindow && reason == "" && !dryRun {
+				return withCode(ExitUsage, errors.New("--outside-window needs --reason, saying why this run can't wait for the window, such as --reason \"CHG-1234 fix the outage\""))
+			}
+			outside := false // started by --outside-window, with the window closed
+			if !dryRun && tgt != nil {
+				// A run that starts in the window may go on past its end, so only
+				// the start counts: a resume is a start, and is held to it too.
+				if open, _, _ := tgt.windowOpen(now()); !open {
+					if !outsideWindow {
+						return withCode(ExitUsage, errors.New(tgt.closedMessage(now(), userZone())+"; to run now anyway, give --outside-window and --reason"))
+					}
+					outside = true
+				}
 			}
 			if tgt != nil && tgt.RequireReason && reason == "" && !dryRun {
 				return withCode(ExitUsage, fmt.Errorf("target %s needs --reason, saying why this run is made, such as --reason \"CHG-1234 rotate the keys\"", tgt.name))
@@ -466,18 +480,19 @@ func actionCmd(g *globals, path []string, act Action) *cobra.Command {
 				}
 			}
 			r := &engine.Runner{Steps: steps, Options: engine.Options{
-				StatePath:    statePath,
-				AuditPath:    filepath.Join(dir, "audit.jsonl"),
-				Resume:       resume,
-				Params:       values,
-				Target:       targetName,
-				Version:      act.Version,
-				AllowChanged: allowChanged,
-				Reason:       reason,
+				StatePath:     statePath,
+				AuditPath:     filepath.Join(dir, "audit.jsonl"),
+				Resume:        resume,
+				Params:        values,
+				Target:        targetName,
+				Version:       act.Version,
+				AllowChanged:  allowChanged,
+				Reason:        reason,
+				OutsideWindow: outside,
 			}}
 			ctx, stop := cancelOnSignal(cmd.Context())
 			defer stop()
-			if wh := newWebhook(g.tool, strings.Join(path, " "), tgt, values, reason, resume, env.Prompt); wh != nil && !dryRun {
+			if wh := newWebhook(g.tool, strings.Join(path, " "), tgt, values, reason, resume, outside, env.Prompt); wh != nil && !dryRun {
 				// Only a run that starts, holding its lock, is told of: a
 				// run that finds another one running sends nothing. A
 				// signal stops the start message at once, as it stops the
@@ -515,6 +530,7 @@ func actionCmd(g *globals, path []string, act Action) *cobra.Command {
 	f.BoolVar(&nonInteractive, "non-interactive", false, "never ask: a manual step or gate that needs an answer fails (exit code 3); the default when stdin is not a terminal")
 	f.StringVar(&output, "output", "text", "text, or json for one JSON event per line on stdout")
 	f.BoolVar(&exitCode, "exit-code", false, "with --dry-run: exit with code 5 when a step would change something, 0 when none would")
+	f.BoolVar(&outsideWindow, "outside-window", false, "run although the target's maintenance window is closed; needs --reason, and the audit log, runs and the target's webhook record it")
 	f.StringVar(&reason, "reason", "", `why you run it, such as "CHG-1234 rotate the keys"; the audit log, runs and the target's webhook record it`)
 	for _, p := range act.Params {
 		usage := p.Usage
@@ -577,7 +593,7 @@ func examples(command string, exs []Example, indent string) string {
 
 // sharedFlags are the flags every action takes, which a parameter can't be
 // named.
-var sharedFlags = []string{"dry-run", "explain", "resume", "yes", "allow-changed", "non-interactive", "output", "exit-code", "reason", "state-dir", "config", "target", "help"}
+var sharedFlags = []string{"dry-run", "explain", "resume", "yes", "allow-changed", "non-interactive", "output", "exit-code", "reason", "outside-window", "state-dir", "config", "target", "help"}
 
 // maxReason bounds --reason: a line, such as a ticket and a few words.
 const maxReason = 500
@@ -661,6 +677,9 @@ func configCmd(g *globals, sys System) *cobra.Command {
 				}
 				if t.Webhook != "" {
 					notes = append(notes, "webhook from "+t.Webhook)
+				}
+				if len(t.Windows) > 0 {
+					notes = append(notes, "runs only in: "+t.windowList())
 				}
 				label := name
 				if len(notes) > 0 {

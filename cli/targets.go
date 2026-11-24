@@ -53,6 +53,10 @@ type target struct {
 	// a run against the target starts and when it ends. The URL is a secret:
 	// for most chat services, whoever has it can post.
 	Webhook string `json:"webhook"`
+	// Windows are when runs that change things are allowed against the
+	// target; none means always. Dry runs, check and the commands that only
+	// read are allowed at any time.
+	Windows []window `json:"windows"`
 }
 
 // targetName is what a target may be called. It names a state directory,
@@ -150,6 +154,11 @@ func (c *config) check(params map[string]bool) error {
 		if t.Webhook != "" && !secret.IsRef(t.Webhook) {
 			// Don't show it: the URL is the secret.
 			return fmt.Errorf("target %s: webhook is not a reference such as env:NAME, keychain:item or op://vault/item/field; the URL is a secret, so put it there, not in this file", name)
+		}
+		for i := range t.Windows {
+			if err := t.Windows[i].check(); err != nil {
+				return fmt.Errorf("target %s: window %d: %w", name, i+1, err)
+			}
 		}
 		for _, key := range slices.Sorted(maps.Keys(t.Settings)) {
 			if !params[key] {

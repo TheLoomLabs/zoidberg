@@ -13,6 +13,7 @@ Every action checks each step before changing anything, and takes these flags:
 | `--yes` | Pass confirmation gates without asking. Manual steps still need a person. |
 | `--non-interactive` | Never ask: a step that needs an answer fails. The default when stdin is not a terminal. |
 | `--output json` | Write the run to stdout as JSON events, one per line. |
+| `--outside-window` | Run although the target's maintenance window is closed. It needs `--reason`; the audit log, `runs`, the webhook and the change record say so. |
 | `--target NAME` | Run against a target from `$XDG_CONFIG_HOME/guide/targets.json`: its settings and secret references give the parameters of the same name their values. Runs against different targets keep separate state. |
 | `--config FILE` | The targets file to use instead. |
 | `--reason TEXT` | Why you run it, such as a change ticket. The audit log, `runs` and the target's webhook record it; a target with `require_reason` needs it. |

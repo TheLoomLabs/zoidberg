@@ -38,6 +38,19 @@ gate, each resume, and the errors. Text from the audit log can't make Markdown o
 now has a `process` field on each audit line, the fingerprint of the steps that ran, as the audit log already held;
 new fields don't change the schema version.
 
+**Needs:** a parameter named `outside-window` is refused when the tool starts, as `reason` and the other flags every
+action takes already were: `--outside-window` is one of them now. Rename the parameter.
+
+**New:** a target in the targets file can have `windows`, when runs that change things are allowed against it:
+`{"days": "mon-fri", "from": "22:00", "to": "05:00", "zone": "Europe/Berlin"}`. Outside every window, a run is refused
+before any step runs, with exit code 2 and a message that says when the next window opens; `--outside-window`, with
+`--reason`, runs anyway. Dry runs, `check`, `runs`, `docs` and `config show` are always allowed. The override is recorded:
+`"outside_window":true` on the audit log's start line and the JSON start event, `outside_window` in `runs --output json`
+and the webhook message, `[outside the window]` in `runs`, and a `Window` row in the change record. See [Maintenance
+windows](writing-processes.md#maintenance-windows). In the engine, `Options.OutsideWindow` records it, and `Event` and the
+audit record have the field. The cli now imports `time/tzdata`, so a window's zone works where the machine has no time zone
+database; it adds about 450 KB to a tool's binary.
+
 ## v0.8.0
 
 From v0.7.0.

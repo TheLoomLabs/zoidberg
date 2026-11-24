@@ -40,6 +40,9 @@ type runMessage struct {
 	Reason string            `json:"reason,omitempty"`
 	User   string            `json:"user"`
 	Resume bool              `json:"resume,omitzero"`
+	// OutsideWindow is set when the run was started outside the target's
+	// maintenance window, with --outside-window.
+	OutsideWindow bool `json:"outside_window,omitzero"`
 	// Result is on an end message, as the JSON output's end event says it:
 	// ok, failed, needs-person, interrupted, ...
 	Result     string `json:"result,omitempty"`
@@ -56,13 +59,13 @@ type webhook struct {
 	url  string // resolved at the start; empty when it couldn't be
 }
 
-func newWebhook(tool, action string, tgt *target, values Values, reason string, resume bool, warn io.Writer) *webhook {
+func newWebhook(tool, action string, tgt *target, values Values, reason string, resume, outsideWindow bool, warn io.Writer) *webhook {
 	if tgt == nil || tgt.Webhook == "" {
 		return nil
 	}
 	return &webhook{ref: tgt.Webhook, warn: warn, msg: runMessage{
 		V: 1, Tool: tool, Action: action, Target: tgt.name, Values: values,
-		Reason: reason, User: engine.Operator(), Resume: resume,
+		Reason: reason, User: engine.Operator(), Resume: resume, OutsideWindow: outsideWindow,
 	}}
 }
 
@@ -85,7 +88,11 @@ func (w *webhook) start(ctx context.Context) {
 	if w.msg.Resume {
 		verb = "resumed"
 	}
-	w.send(ctx, "start", verb+" by "+w.msg.User)
+	what := verb + " by " + w.msg.User
+	if w.msg.OutsideWindow {
+		what += " outside the maintenance window"
+	}
+	w.send(ctx, "start", what)
 	if context.Cause(ctx) != nil && !errors.Is(context.Cause(ctx), context.DeadlineExceeded) {
 		// A signal stopped it: the receiver may be hung, and the person
 		// asked to stop now, so don't wait for it again at the end.

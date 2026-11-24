@@ -17,6 +17,7 @@ type fakeStep struct {
 	done            bool
 	applyErr        error
 	checks, applies int
+	onApply         func() // called at the start of Apply
 }
 
 func (f *fakeStep) Name() string { return f.name }
@@ -26,6 +27,9 @@ func (f *fakeStep) Check(context.Context, *engine.Env) (bool, error) {
 }
 func (f *fakeStep) Apply(context.Context, *engine.Env) error {
 	f.applies++
+	if f.onApply != nil {
+		f.onApply()
+	}
 	if f.applyErr != nil {
 		return f.applyErr
 	}

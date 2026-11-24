@@ -185,6 +185,10 @@ type Options struct {
 	// a change ticket. The start event and the audit log's start line for
 	// this invocation record it.
 	Reason string
+	// OutsideWindow says this run, or this resume of one, was started
+	// outside its target's maintenance window, by an override. The start
+	// event and the audit log's start line for this invocation record it.
+	OutsideWindow bool
 	// Started, if set, is called once the run has started: it holds its
 	// lock and has loaded its state, just before the start event. A run
 	// that stops before, such as one that finds another run holding the
@@ -248,6 +252,9 @@ type auditRecord struct {
 	Resume bool `json:"resume,omitzero"`
 	// Reason is on a start line: why this invocation was started.
 	Reason string `json:"reason,omitempty"`
+	// OutsideWindow is on a start line: this invocation was started outside
+	// its target's maintenance window, by an override.
+	OutsideWindow bool `json:"outside_window,omitzero"`
 	// User is the OS user who answered a manual step or gate, or, on a
 	// start line, who started the run.
 	User string `json:"user,omitempty"`
@@ -417,11 +424,11 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 	if r.Started != nil {
 		r.Started()
 	}
-	emit(Event{Event: "start", RunID: st.RunID, Process: process, DryRun: env.DryRun, Resume: r.Resume, Params: r.Params, Target: r.Target, Reason: r.Reason})
+	emit(Event{Event: "start", RunID: st.RunID, Process: process, DryRun: env.DryRun, Resume: r.Resume, Params: r.Params, Target: r.Target, Reason: r.Reason, OutsideWindow: r.OutsideWindow})
 	if audit != nil {
 		// The start and end lines let a reader of the log tell who ran
 		// it and how each invocation ended.
-		if err := appendAudit(auditRecord{Run: "start", User: Operator(), Resume: r.Resume, Reason: r.Reason}); err != nil {
+		if err := appendAudit(auditRecord{Run: "start", User: Operator(), Resume: r.Resume, Reason: r.Reason, OutsideWindow: r.OutsideWindow}); err != nil {
 			return err
 		}
 		defer func() {

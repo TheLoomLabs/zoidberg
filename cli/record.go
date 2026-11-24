@@ -44,6 +44,9 @@ func writeRecord(w io.Writer, r *runInfo, resume string) {
 	if r.Reason != "" {
 		row("Reason", mdText(r.Reason))
 	}
+	if r.OutsideWindow {
+		row("Window", "started outside the maintenance window, with `--outside-window`")
+	}
 	if !r.Ended.Equal(r.Started) {
 		row("Ended", utc(r.Ended))
 	}
@@ -85,6 +88,9 @@ func writeRecord(w io.Writer, r *runInfo, resume string) {
 			line := utc(first.Time)
 			if first.User != "" {
 				line += " by " + mdCode(first.User)
+			}
+			if first.OutsideWindow {
+				line += ", outside the maintenance window"
 			}
 			if first.Reason != "" {
 				line += ": " + mdText(first.Reason)

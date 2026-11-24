@@ -70,8 +70,9 @@ The idea comes from Maximos Nikiforakis's post
 - **Targets.** `--target prod` runs an action against a named environment from the tool's
   targets file, `~/.config/<tool>/targets.json`. A target's settings and secret references
   give the action's parameters their values, so one file says what "prod" means. A target
-  can ask before every run, need a `--reason` such as a change ticket, and tell a webhook
-  when each run starts and ends; each target keeps its own state and lock. See the
+  can ask before every run, need a `--reason` such as a change ticket, tell a webhook
+  when each run starts and ends, and allow runs only in maintenance windows; each target keeps
+  its own state and lock. See the
   [PostgreSQL example](#example-postgresql) and [the
   guide](docs/writing-processes.md#reasons-and-webhooks).
 - **Script steps.** `script.Step` turns any executable that answers `check` and `apply` into a
@@ -1084,6 +1085,36 @@ that work:
   - 14:05:17, `publish`: `publish target unavailable (set DEMO_PUBLISH_OK=1)`
 
   ```
+
+- **Maintenance windows.** A target can say when runs that change things are allowed, next to
+  `confirm` and `require_reason`. Here `prod` takes runs on weeknights from 22:00 until 05:00
+  the next morning, Berlin time:
+
+  ```json
+  {"targets": {"prod": {"windows": [
+    {"days": "mon-fri", "from": "22:00", "to": "05:00", "zone": "Europe/Berlin"}
+  ]}}}
+  ```
+
+  `days` are the days a window starts on (`mon-fri`, `sat,sun`, a range such as `sat-mon`; every
+  day when left out), `from` and `to` are 24-hour times in the `zone` (an IANA name), and a `to`
+  before `from` runs past midnight. A target can have several windows. The zone's own summer
+  and winter time is followed: a window is a time on the wall clock there. The file is
+  checked when it is read, with an error for a bad day, time or zone. Outside the window, a
+  run against the target is refused before any step runs, with exit code 2 and a message that
+  says when the next window opens, there and where you are:
+
+  ```console
+  $ ./tool --target prod site release deploy --version 1.4.0 --reason "CHG-1234 release 1.4.0"
+  Error: target prod is outside its maintenance window (mon-fri 22:00-05:00 Europe/Berlin); the next one opens Tue 2026-11-24 22:00 CET; to run now anyway, give --outside-window and --reason
+  ```
+
+  `--outside-window`, with a `--reason`, runs anyway; the audit log, `runs` (the reason shows
+  as `[outside the window]`), `runs show`, the change record, the JSON start event and the
+  target's webhook all say it was outside. A dry run, `check`, `runs`, `docs` and `config show`
+  are always allowed, and `config show` lists the windows. A run that starts in the window
+  isn't stopped when the window ends. `--resume` is a new start: outside the window it needs
+  the override too, and the override is recorded for that resume alone.
 
 ## Example: PostgreSQL
 

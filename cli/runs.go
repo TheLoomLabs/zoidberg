@@ -39,8 +39,11 @@ type auditLine struct {
 	Run    string            `json:"run,omitempty"`
 	Resume bool              `json:"resume,omitzero"`
 	Reason string            `json:"reason,omitempty"`
-	User   string            `json:"user,omitempty"`
-	Yes    bool              `json:"yes,omitzero"`
+	// OutsideWindow is on the start line of an invocation that began
+	// outside its target's maintenance window, with --outside-window.
+	OutsideWindow bool   `json:"outside_window,omitzero"`
+	User          string `json:"user,omitempty"`
+	Yes           bool   `json:"yes,omitzero"`
 	// Kind is "manual" or "gate" on the line of a step that asked. Logs
 	// from before it was written lack it.
 	Kind string `json:"kind,omitempty"`
@@ -68,10 +71,13 @@ type runInfo struct {
 	User    string            `json:"user,omitempty"`
 	// Reason is why the run was started, as its first --reason said; each
 	// resume's is on its start line.
-	Reason     string `json:"reason,omitempty"`
-	Result     string `json:"result,omitempty"`
-	FailedStep string `json:"failed_step,omitempty"`
-	Error      string `json:"error,omitempty"`
+	Reason string `json:"reason,omitempty"`
+	// OutsideWindow is set when any invocation of the run began outside its
+	// target's maintenance window, with --outside-window.
+	OutsideWindow bool   `json:"outside_window,omitzero"`
+	Result        string `json:"result,omitempty"`
+	FailedStep    string `json:"failed_step,omitempty"`
+	Error         string `json:"error,omitempty"`
 	// Resumable is set when the run is the one its state file holds and it
 	// didn't finish, so --resume continues it.
 	Resumable bool        `json:"resumable,omitzero"`
@@ -419,6 +425,7 @@ func (r *runInfo) finish() {
 		}
 		switch {
 		case l.Run == "start":
+			r.OutsideWindow = r.OutsideWindow || l.OutsideWindow
 			if !r.hasStart {
 				r.User, r.Reason = l.User, l.Reason
 			}
@@ -441,6 +448,15 @@ func (r *runInfo) finish() {
 		r.FailedStep, r.Error = "", ""
 	}
 	r.Resumable = r.Resumable && r.Result != "ok" && r.Result != ""
+}
+
+// reasonText is the run's first reason, marked when it began outside the
+// maintenance window.
+func (r *runInfo) reasonText() string {
+	if r.OutsideWindow {
+		return "[outside the window] " + r.Reason
+	}
+	return r.Reason
 }
 
 // resultText is how the run ended, with the step it failed at.
@@ -487,7 +503,7 @@ func runsCmd(g *globals) *cobra.Command {
 				// and errors can hold escape sequences.
 				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", r.Started.Local().Format(time.DateTime), printable.Line(r.Action),
 					printable.Line(dash(r.Target)), printable.Line(r.resultText()), printable.Line(dash(r.User)),
-					printable.Line(r.ID[:min(8, len(r.ID))]), printable.Line(Values(r.Params).String()), printable.Line(r.Reason))
+					printable.Line(r.ID[:min(8, len(r.ID))]), printable.Line(Values(r.Params).String()), printable.Line(r.reasonText()))
 			}
 			return w.Flush()
 		},
@@ -565,6 +581,9 @@ func runShowCmd(g *globals) *cobra.Command {
 			if r.Reason != "" {
 				fmt.Fprintf(w, "reason\t%s\n", printable.Line(r.Reason))
 			}
+			if r.OutsideWindow {
+				fmt.Fprintf(w, "window\tstarted outside the maintenance window, with --outside-window\n")
+			}
 			fmt.Fprintf(w, "result\t%s\n", printable.Line(r.resultText()))
 			w.Flush()
 			fmt.Fprintln(out, "steps:")
@@ -577,6 +596,9 @@ func runShowCmd(g *globals) *cobra.Command {
 						verb = "resumed"
 					}
 					line := fmt.Sprintf("  %s  %-11s by %s", at, verb, dash(l.User))
+					if l.OutsideWindow {
+						line += " outside the window"
+					}
 					if l.Reason != "" {
 						line += ": " + l.Reason
 					}
