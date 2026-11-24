@@ -25,12 +25,15 @@ Every action checks each step before changing anything, and takes these flags:
 | 2 | A wrong command line, or a `--resume` that can't continue. |
 | 3 | A step needed a person, and the run couldn't ask. |
 | 4 | Another run of the same action holds the lock. |
-| 5 | A dry run with `--exit-code` found a step that would change something. |
+| 5 | A dry run with `--exit-code`, or `check`, found a step that would change something. |
+| 6 | `check` couldn't check an action: a check failed, or a run of it is in progress. |
 | 129 | SIGHUP stopped the run, as when an ssh session drops. |
 | 130 | SIGINT (Ctrl-C) stopped the run. |
 | 143 | SIGTERM stopped the run. |
 
 `demo runs` lists recent runs, newest first, `demo runs show RUN` shows one run's steps, and `demo runs clean` removes old runs.
+
+`demo check` runs the checks of every action, changing nothing, and says which are in place, would change something, or couldn't be checked; `--action` narrows it, and `--target` picks the settings.
 
 ## notes
 

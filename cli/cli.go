@@ -318,9 +318,10 @@ func New(tool string, systems ...System) *cobra.Command {
 	g.target = root.PersistentFlags().String("target", "",
 		"the target to run against, from the targets file (default: its default target, if any)")
 
-	sysNames := names(tool, "help", "completion", "docs", "runs") // cobra adds help and completion
+	sysNames := names(tool, "help", "completion", "docs", "runs", "check") // cobra adds help and completion
 	root.AddCommand(docsCmd(tool, systems))
 	root.AddCommand(runsCmd(g))
+	root.AddCommand(checkCmd(g))
 	for _, sys := range systems {
 		sysNames.add(sys.Name)
 		sysCmd := group(sys.Name, printable.Line(sys.Short))
@@ -341,6 +342,7 @@ func New(tool string, systems ...System) *cobra.Command {
 					g.params[p.Name] = true
 				}
 				g.actions[sys.Name+" "+res.Name+" "+act.Name] = act.Params
+				g.all = append(g.all, checkItem{[]string{sys.Name, res.Name, act.Name}, act})
 				resCmd.AddCommand(actionCmd(g, []string{sys.Name, res.Name, act.Name}, act))
 			}
 		}
@@ -358,6 +360,8 @@ type globals struct {
 	// actions are each action's parameters, by its path, such as
 	// "site release deploy".
 	actions map[string][]Param
+	// all are the tool's actions in order, which check goes through.
+	all []checkItem
 }
 
 func actionCmd(g *globals, path []string, act Action) *cobra.Command {
@@ -411,35 +415,9 @@ func actionCmd(g *globals, path []string, act Action) *cobra.Command {
 			if tgt != nil && tgt.RequireReason && reason == "" && !dryRun {
 				return withCode(ExitUsage, fmt.Errorf("target %s needs --reason, saying why this run is made, such as --reason \"CHG-1234 rotate the keys\"", tgt.name))
 			}
-			values := make(Values, len(act.Params))
-			run := Values{} // the values that decide which run this is
-			for _, p := range act.Params {
-				// A value the target sets is the target's: a flag can't
-				// change it, so --target staging can't run with prod's
-				// host. Flags fill the rest, and Default what is left.
-				f := *flagValues[p.Name]
-				fromTarget := false
-				if v, ok := tgt.value(p.Name); ok {
-					if f.given {
-						return withCode(ExitUsage, fmt.Errorf("--%s: target %s sets %s; leave the flag out, or use another target", p.Name, tgt.name, p.Name))
-					}
-					f.value, f.given, fromTarget = v, true, true
-				}
-				if p.Required && f.value == "" {
-					if tgt != nil {
-						return withCode(ExitUsage, fmt.Errorf("%s needs --%s, or %s in target %s", name, p.Name, p.Name, tgt.name))
-					}
-					return withCode(ExitUsage, fmt.Errorf("%s needs --%s", name, p.Name))
-				}
-				if values[p.Name], err = f.check(); err != nil {
-					if fromTarget {
-						err = fmt.Errorf("target %s: %w", tgt.name, err)
-					}
-					return withCode(ExitUsage, err)
-				}
-				if !p.SameRun {
-					run[p.Name] = values[p.Name]
-				}
+			values, run, err := actionValues(name, act.Params, tgt, flagValues)
+			if err != nil {
+				return withCode(ExitUsage, err)
 			}
 			steps := act.Steps
 			if act.Build != nil {
@@ -460,15 +438,12 @@ func actionCmd(g *globals, path []string, act Action) *cobra.Command {
 			if err != nil {
 				return withCode(ExitUsage, err)
 			}
-			dir := filepath.Join(append([]string{base}, path...)...)
+			dir := actionDir(base, path, tgt, run)
 			var targetName string
 			if tgt != nil {
 				targetName = tgt.name
 				name += " on target " + tgt.name
 				fmt.Fprintf(env.Out, "on target %s\n", printable.Line(tgt.name))
-				// Runs against different targets never share state or a
-				// lock. "target-" can't clash with a run's hash or a file.
-				dir = filepath.Join(dir, "target-"+tgt.name)
 				if tgt.Confirm {
 					// The person sees what they approve: the target's
 					// values, with references as references, and the plan.
@@ -478,10 +453,6 @@ func actionCmd(g *globals, path []string, act Action) *cobra.Command {
 					}
 					steps = append([]engine.Step{&engine.Gate{StepName: "target " + tgt.name, Summary: summary, Plan: true}}, steps...)
 				}
-			}
-			if len(run) > 0 {
-				// Each run gets its own state, lock and audit log.
-				dir = filepath.Join(dir, run.key())
 			}
 			statePath := filepath.Join(dir, "state.json")
 			if _, err := os.Stat(statePath); resume && errors.Is(err, os.ErrNotExist) {

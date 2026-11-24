@@ -80,11 +80,13 @@ const wantDocs = "# tool\n\n" +
 	"| 2 | A wrong command line, or a `--resume` that can't continue. |\n" +
 	"| 3 | A step needed a person, and the run couldn't ask. |\n" +
 	"| 4 | Another run of the same action holds the lock. |\n" +
-	"| 5 | A dry run with `--exit-code` found a step that would change something. |\n" +
+	"| 5 | A dry run with `--exit-code`, or `check`, found a step that would change something. |\n" +
+	"| 6 | `check` couldn't check an action: a check failed, or a run of it is in progress. |\n" +
 	"| 129 | SIGHUP stopped the run, as when an ssh session drops. |\n" +
 	"| 130 | SIGINT (Ctrl-C) stopped the run. |\n" +
 	"| 143 | SIGTERM stopped the run. |\n\n" +
 	"`tool runs` lists recent runs, newest first, `tool runs show RUN` shows one run's steps, and `tool runs clean` removes old runs.\n\n" +
+	"`tool check` runs the checks of every action, changing nothing, and says which are in place, would change something, or couldn't be checked; `--action` narrows it, and `--target` picks the settings.\n\n" +
 	"## db\n\nThe database\n\n`tool db config show` prints its non-secret configuration and the targets.\n\n" +
 	"### db users\n\nLogin users\n\n" +
 	"#### db users drop\n\nDrop all users\n\n```sh\ntool db users drop\n```\n\n" +
@@ -390,7 +392,7 @@ func TestDocsTOC(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := "Actions:\n\n- [db users a0](#db-users-a0): Action 0\n- [web site_x a1](#web-site_x-a1): Action 1\n"
-	if !strings.Contains(out, want) || !strings.Contains(out, "removes old runs.\n\nActions:") || !strings.Contains(out, "#### web site_x a1\n") {
+	if !strings.Contains(out, want) || !strings.Contains(out, "picks the settings.\n\nActions:") || !strings.Contains(out, "#### web site_x a1\n") {
 		t.Errorf("docs:\n%s\nwant a table of contents with:\n%s", out, want)
 	}
 	if out, _ := run(t, t.TempDir(), actions(tocMin-1), "docs"); strings.Contains(out, "Actions:") {

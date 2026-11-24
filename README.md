@@ -20,6 +20,7 @@ The idea comes from Maximos Nikiforakis's post
   state or audit log. Note that the check commands themselves do run, so keep them
   read-only. With `--exit-code` it exits 5 when anything would change, so cron or CI can
   tell when a system has drifted from what the process leaves.
+  `<tool> check` does this for every action at once; see Automation.
 - **`--resume`.** Progress is saved to a state file after every step. After a failure,
   `--resume` skips the steps the failed run completed and carries on from the step that
   failed. Without `--resume`, a run starts fresh and checks every step again. If the action's
@@ -927,7 +928,8 @@ that work:
   | 2 | A wrong command line: an unknown flag or command, a missing parameter, `--resume` with nothing to resume or with steps that changed. |
   | 3 | A manual step or gate needed a person, and the run couldn't ask. |
   | 4 | Another run of the same action is in progress. |
-  | 5 | A dry run with `--exit-code` found a step that would change something. A gate or manual step that would ask doesn't count. |
+  | 5 | A dry run with `--exit-code`, or `check`, found a step that would change something. A gate or manual step that would ask doesn't count. |
+  | 6 | `check` couldn't check an action: a check failed, or a run of it is in progress. |
   | 129 | SIGHUP stopped the run, as when an ssh session drops. `--resume` continues it. |
   | 130 | SIGINT (Ctrl-C) stopped the run. `--resume` continues it. |
   | 143 | SIGTERM stopped the run. `--resume` continues it. |
@@ -975,6 +977,51 @@ that work:
   write-page: would-apply
   publish: would-apply
   ```
+
+- **`check`.** `--dry-run --exit-code` answers for one action; `<tool> check` answers for all of
+  them. It runs each action's checks, changes nothing and asks nothing, and says which actions
+  are in place, which would change something and which steps, and which couldn't be checked and
+  why. An action with parameters is checked with the values the target gives it (`--target`, or
+  the targets file's default) and its parameters' defaults; one that needs a value neither gives
+  is listed as not checked, which isn't a failure. A manual step or gate is listed as
+  something a person would do; it isn't a change. `--action "notes site"` narrows it to a
+  system, a resource or one action, and `--output json` writes one object per action. After
+  the demo's site is published, someone deletes its `PUBLISHED` file:
+
+  ```console
+  $ ./demo check; echo "exit $?"
+  notes site publish    in place
+  notes site unpublish  would change: unpublish, delete-dir (a person would do confirm, tell-readers)
+  notes site archive    would change: archive, link-latest
+  3 actions: 1 in place, 2 would change, 0 couldn't be checked, 0 not checked
+  2 actions would change something
+  exit 5
+  $ rm /tmp/zoidberg-demo/PUBLISHED
+  $ ./demo check --action "notes site publish"; echo "exit $?"
+  notes site publish  would change: publish
+  1 action: 0 in place, 1 would change, 0 couldn't be checked, 0 not checked
+  1 action would change something
+  exit 5
+  ```
+
+  The exit code is 0 when everything is in place, 5 when anything would change, and 6 when an
+  action couldn't be checked (a check failed, or a run of it is in progress). 6 wins over 5,
+  since the report is then incomplete; the drift is still listed. So a cron job can tell the
+  three apart:
+
+  ```sh
+  ./tool check --target prod > drift.log 2>&1
+  case $? in
+  0) ;;
+  5) mail -s "prod drifted" ops@example.com < drift.log ;;
+  *) mail -s "drift check failed" ops@example.com < drift.log ;;
+  esac
+  ```
+
+  A check takes no lock and writes no state, audit log or run history: it never holds up a
+  deploy, and `runs` doesn't list it. It does look at each action's lock, and reports an action
+  whose run is in progress as one it couldn't check, because that run has changed some steps and
+  not others yet.
 
 ## Example: PostgreSQL
 

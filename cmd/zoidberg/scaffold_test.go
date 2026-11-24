@@ -29,6 +29,8 @@ func TestCheckAction(t *testing.T) {
 		{action{System: "help", Resource: "r", Name: "a"}, `system name "help" is reserved`},
 		{action{System: "completion", Resource: "r", Name: "a"}, `system name "completion" is reserved`},
 		{action{System: "docs", Resource: "r", Name: "a"}, `system name "docs" is reserved`},
+		{action{System: "runs", Resource: "r", Name: "a"}, `system name "runs" is reserved`},
+		{action{System: "check", Resource: "r", Name: "a"}, `system name "check" is reserved`},
 		{action{System: "s", Resource: "config", Name: "a"}, `resource name "config" is reserved`},
 	}
 	for _, tt := range tests {

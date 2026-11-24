@@ -84,7 +84,8 @@ func markdown(tool string, systems []System) string {
 		{ExitUsage, "A wrong command line, or a `--resume` that can't continue."},
 		{ExitNeedsPerson, "A step needed a person, and the run couldn't ask."},
 		{ExitLocked, "Another run of the same action holds the lock."},
-		{ExitWouldChange, "A dry run with `--exit-code` found a step that would change something."},
+		{ExitWouldChange, "A dry run with `--exit-code`, or `check`, found a step that would change something."},
+		{ExitCouldntCheck, "`check` couldn't check an action: a check failed, or a run of it is in progress."},
 		{ExitHangup, "SIGHUP stopped the run, as when an ssh session drops."},
 		{ExitInterrupted, "SIGINT (Ctrl-C) stopped the run."},
 		{ExitTerminated, "SIGTERM stopped the run."},
@@ -92,7 +93,9 @@ func markdown(tool string, systems []System) string {
 		p("| %d | %s |\n", c.code, c.text)
 	}
 	p("\n`%s runs` lists recent runs, newest first, `%[1]s runs show RUN` shows one run's steps, "+
-		"and `%[1]s runs clean` removes old runs.\n\n", tool)
+		"and `%[1]s runs clean` removes old runs.\n\n"+
+		"`%[1]s check` runs the checks of every action, changing nothing, and says which are in place, "+
+		"would change something, or couldn't be checked; `--action` narrows it, and `--target` picks the settings.\n\n", tool)
 
 	toc(&b, systems)
 

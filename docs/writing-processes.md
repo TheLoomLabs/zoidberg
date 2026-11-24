@@ -1946,6 +1946,40 @@ esac
 With `--output json`, the `end` event's `result` is `would-change` and its `exit_code` 5, and
 each `would-apply` step event carries `changes`.
 
+#### Every action at once
+
+With more than one action, or more than one target, scripting a dry run for each is a chore.
+`./guide check` runs the checks of every action, changes nothing, asks nothing, and says which
+actions are in place, which would change and which steps, and which couldn't be checked. An
+action's values come from the target, as a run would get them, so a tool with many actions
+gives its targets the settings they need. `deploy` needs `--version`, which no flag can give
+a check, so without a target it is reported as not checked, which isn't a failure. With a
+targets file that gives the `prod` target `{"settings": {"version": "1.4.0"}}`, the same
+check, before 1.4.0 was deployed:
+
+```console
+$ ./guide check; echo "exit $?"
+site release deploy  not checked: needs --version
+1 action: 0 in place, 0 would change, 0 couldn't be checked, 1 not checked
+exit 0
+$ ./guide check --target prod; echo "exit $?"
+on target prod
+site release deploy  would change: releases-dir, build, upload, make-current (a person would do go-live, announce)
+1 action: 0 in place, 1 would change, 0 couldn't be checked, 0 not checked
+1 action would change something
+exit 5
+```
+
+The exit code is the one `--dry-run --exit-code` gives, with one more: 0 when everything is in
+place, 5 when anything would change, 6 when an action couldn't be checked, such as a host that
+is down or a secret that isn't set, or one whose run is in progress. Its error is listed with
+the action and the others are still checked; 6 wins over 5 because the report is incomplete.
+`--action "site release"` checks only that system, resource or action, and `--output json`
+writes one object per action, with `status` `in-place`, `would-change`, `could-not-check` or
+`not-checked`, and for the steps that would change or ask, `steps`. A check keeps no record:
+no state, no audit log, so `runs` doesn't list it, and it takes no lock, so it never holds up
+a deploy. The cron job above becomes `./guide check --target prod`.
+
 ### Many items
 
 An action works on one thing per run: one release, one user, one host. For many, run the tool

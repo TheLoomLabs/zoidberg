@@ -69,7 +69,7 @@ func (a action) Func() string {
 
 func checkAction(a action) error {
 	return errors.Join(
-		checkName("system", a.System, "help", "completion", "docs"),
+		checkName("system", a.System, "help", "completion", "docs", "runs", "check"),
 		checkName("resource", a.Resource, "config"),
 		checkName("action", a.Name),
 	)

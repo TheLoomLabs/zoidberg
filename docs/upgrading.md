@@ -16,6 +16,22 @@ Runs that a tool started before an upgrade can be continued with `--resume` afte
 release so far reads the state and audit files the earlier ones wrote. The exceptions are
 listed below.
 
+## Unreleased
+
+From v0.8.0.
+
+**Needs:** a system named `check` or `runs` is now refused when the tool starts, as `help`, `completion`
+and `docs` already were: `check` and `runs` are commands of the tool itself. Rename the system. `zoidberg
+new` refuses both names too. A tool whose exit-code handling lists the codes should know the new one, 6.
+
+**New:** `<tool> check` runs the checks of every action, as `--dry-run` does, and says for each whether
+it is in place, would change something (and which steps), or couldn't be checked (and why). It exits 0 when
+everything is in place, 5 when something would change, and 6 when an action couldn't be checked (a check
+failed, or a run of it is in progress), which takes precedence over 5. `--target` gives the values of
+actions with parameters, `--action "site release"` narrows it, and `--output json` writes one object per
+action. It writes no state, audit log or run history and holds no lock. `cli.ExitCouldntCheck` is the new
+exit code.
+
 ## v0.8.0
 
 From v0.7.0.
