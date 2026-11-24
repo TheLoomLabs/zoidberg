@@ -1960,6 +1960,70 @@ func deploy(t *testing.T, state, answers string, args ...string) (string, error)
 }
 ```
 
+### Testing a whole action
+
+Package `processtest` runs an action the way its command does, in a Go test: through the real
+`cli` and `engine`, in a temporary state directory, so a failure and the `--resume` after it see
+each other's state. The values are checked as on the command line (`Required`, `Type`, `Choices`,
+`Validate`), a target's settings give the values of the same name, and the result has the exit code a
+script would see. Steps run for real, so give them fakes or a temporary directory as above, or
+use `processtest.NewStep`, a step the test scripts, for what has no fake.
+
+```go
+func TestPublishFailsThenResumes(t *testing.T) {
+	act, _ := siteAction(t, "publish")
+	tool := processtest.New(t, act)
+
+	// The publish step fails until DEMO_PUBLISH_OK is set.
+	res := tool.Run(nil)
+	res.AssertCode(cli.ExitFailed)
+	res.AssertFailed("publish", "publish target unavailable")
+	res.AssertSteps("create-dir applied", "write-page applied", "publish failed")
+
+	t.Setenv("DEMO_PUBLISH_OK", "1")
+	res = tool.Resume(nil)
+	res.AssertOK()
+	res.AssertSteps("create-dir resumed", "write-page resumed", "publish applied")
+}
+```
+
+- `processtest.New(t, action)` makes the tool. `Run(values)` runs the action, `DryRun(values)` does a
+  dry run, `Resume(values)` continues the last run with those values, and `Args(values, "--reason", "CHG-1")` runs it
+  with other flags of its command. `Target("prod", settings)` runs against a target.
+- A manual step or gate asks, and the test answers it by step name with `Answer("confirm", true)`: yes passes
+  it, and no refuses it, which stops the run, as a person's would. A step that asks and has no answer
+  fails the test. `NonInteractive()` makes runs nobody can answer, which stop at the first question with exit
+  code 3.
+- A result says what happened: `AssertOK()`, `AssertCode(code)`, `AssertFailed(step, text)`,
+  `AssertSteps("create-dir skipped", "write-page applied")` (each step's result, in order: applied,
+  skipped, resumed, failed, retrying, would-apply, and so on), `AssertAsked(steps...)`. A failed
+  assertion shows the steps the run took and its exit code, so the message says what happened instead.
+  `Steps()`, `Result(step)`, `StepError(step)`, `Changes(step)` and `Events` give the same to your own checks, and
+  `tool.Audit()` is what the audit log holds.
+- `processtest.NewStep(name)` is a scripted step: not done until applied, `Done()` makes it done already,
+  `FailApply(n, err)` fails its first n applies, `FailCheck(n, err)` its first n checks, `SetDone(bool)` changes
+  what the system is like between runs, and `Checks()` and `Applies()` count the calls. With `engine.Limit`,
+  it tests retries:
+
+```go
+func TestRetriesAFlakyStep(t *testing.T) {
+	busy := processtest.NewStep("start-job").FailApply(2, errors.New("429 Too Many Requests"))
+	step := engine.Limit(busy, engine.Limits{Attempts: 3, Wait: time.Millisecond})
+	tool := processtest.New(t, cli.Action{Name: "run-job", Steps: []engine.Step{step}})
+
+	res := tool.Run(nil)
+	res.AssertOK()
+	res.AssertSteps("start-job retrying", "start-job retrying", "start-job applied")
+	if busy.Applies() != 3 {
+		t.Errorf("the step was applied %d times, want 3", busy.Applies())
+	}
+}
+```
+
+[`examples/demo/process_test.go`](../examples/demo/process_test.go) tests the demo's three kinds of
+action this way: a run and a second one that finds everything done, a failure and its resume, a dry run that
+changes nothing, a gate and a manual step answered yes and no, and a run in a job that stops at the gate.
+
 **Keep the docs current.** `guide docs` prints the Markdown documentation
 [described above](#documenting-an-action). This is why `Build` rejects nothing (see [Parameters](#parameters)): `docs` builds each action
 with placeholder values, and an action whose `Build` fails is documented without its steps.

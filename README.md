@@ -101,6 +101,12 @@ The idea comes from Maximos Nikiforakis's post
   login. `sshexec.Quote` quotes arguments for the remote shell.
 - **`config show`.** Every system gets a built-in `<system> config show` that prints its
   non-secret configuration and the targets.
+- **Tests for a process.** Package `processtest` runs an action in a Go test the way its command
+  runs it, in a temporary state directory, with no real database, host or API: a run, a dry run or a `--resume`;
+  manual steps and gates answered by name, yes or no; steps scripted to fail a number of times (for retries); and
+  asserts on each step's result, the exit code and the audit log, with messages that say what the run did instead.
+  See [the guide](docs/writing-processes.md#testing-a-whole-action) and
+  [`examples/demo/process_test.go`](examples/demo/process_test.go).
 - **Generated docs.** `<tool> docs` prints Markdown documentation for the whole tool that
   reads like the runbook: every action's command line, parameters and examples, and each
   step with why it is there, its timeout and retries, and what it does: the commands, the

@@ -39,7 +39,11 @@ func main() {
 }
 
 func newTool() *cobra.Command {
-	dir := filepath.Join(os.TempDir(), "zoidberg-demo")
+	return cli.New("demo", notesSystem(filepath.Join(os.TempDir(), "zoidberg-demo")))
+}
+
+// notesSystem is the tool's one system, which keeps its site in dir.
+func notesSystem(dir string) cli.System {
 	page := filepath.Join(dir, "index.html")
 	published := filepath.Join(dir, "PUBLISHED")
 	archive := &archiveStep{page: page, dir: filepath.Join(dir, "archive")}
@@ -91,7 +95,7 @@ func newTool() *cobra.Command {
 		}},
 	}
 
-	return cli.New("demo", notes)
+	return notes
 }
 
 // archiveStep copies the page to archive/<hash of its content>.html and

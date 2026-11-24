@@ -16,6 +16,14 @@ Runs that a tool started before an upgrade can be continued with `--resume` afte
 release so far reads the state and audit files the earlier ones wrote. The exceptions are
 listed below.
 
+## Unreleased
+
+**New:** package `processtest` tests a whole action in a Go test: it runs the action through the real `cli` and
+`engine` in a temporary state directory, as a run, a dry run or a resume, answers manual steps and gates by name,
+scripts steps that fail a number of times (`processtest.NewStep`), and asserts on each step's result, the exit
+code and the audit log. Nothing changes for a tool that doesn't use it. See [Testing a whole
+action](writing-processes.md#testing-a-whole-action).
+
 ## v0.9.0
 
 From v0.8.0.
