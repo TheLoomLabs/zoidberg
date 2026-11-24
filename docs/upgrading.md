@@ -16,7 +16,9 @@ Runs that a tool started before an upgrade can be continued with `--resume` afte
 release so far reads the state and audit files the earlier ones wrote. The exceptions are
 listed below.
 
-## Unreleased
+## v0.8.0
+
+From v0.7.0.
 
 **Needs:** nothing. PostgreSQL code that uses `sqlexec.Step`, `Query`, `Executor` and `Fake`
 builds as it did: they are aliases of the types in the new package `sqlstep`.
