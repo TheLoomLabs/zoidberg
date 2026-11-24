@@ -1977,8 +1977,9 @@ the action and the others are still checked; 6 wins over 5 because the report is
 `--action "site release"` checks only that system, resource or action, and `--output json`
 writes one object per action, with `status` `in-place`, `would-change`, `could-not-check` or
 `not-checked`, and for the steps that would change or ask, `steps`. A check keeps no record:
-no state, no audit log, so `runs` doesn't list it, and it takes no lock, so it never holds up
-a deploy. The cron job above becomes `./guide check --target prod`.
+no state, no audit log, so `runs` doesn't list it, and its checks hold no lock, so it doesn't
+wait for a deploy. It takes each action's lock only for an instant, to see whether a run holds
+it; a run that starts at that instant is refused, as if another run were in progress. The cron job above becomes `./guide check --target prod`.
 
 ### Many items
 

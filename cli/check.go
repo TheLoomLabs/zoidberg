@@ -129,10 +129,11 @@ defaults. One that needs a value neither gives is reported as not checked,
 and doesn't change the exit code. A manual step or gate is reported as one a
 person would do; it isn't a change.
 
-A check takes no lock and writes no state, audit log or run history, so it
-never holds up a run, and runs doesn't list it. It does look at each action's
-lock: an action whose run is in progress can't be checked, because its steps
-are half done.`,
+A check writes no state, audit log or run history, so runs doesn't list it,
+and its checks hold no lock. It does take each action's lock for an instant,
+only to see whether a run holds it: an action whose run is in progress can't
+be checked, because its steps are half done. A run that starts in that instant
+is refused, as if another run were in progress, and can be started again.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if output != "text" && output != "json" {

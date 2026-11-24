@@ -29,7 +29,7 @@ it is in place, would change something (and which steps), or couldn't be checked
 everything is in place, 5 when something would change, and 6 when an action couldn't be checked (a check
 failed, or a run of it is in progress), which takes precedence over 5. `--target` gives the values of
 actions with parameters, `--action "site release"` narrows it, and `--output json` writes one object per
-action. It writes no state, audit log or run history and holds no lock. `cli.ExitCouldntCheck` is the new
+action. It writes no state, audit log or run history, and takes an action's lock only for an instant, to see whether a run holds it. `cli.ExitCouldntCheck` is the new
 exit code.
 
 ## v0.8.0

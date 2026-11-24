@@ -1010,18 +1010,23 @@ that work:
   three apart:
 
   ```sh
-  ./tool check --target prod > drift.log 2>&1
-  case $? in
-  0) ;;
-  5) mail -s "prod drifted" ops@example.com < drift.log ;;
-  *) mail -s "drift check failed" ops@example.com < drift.log ;;
-  esac
+  for target in staging prod; do
+    ./tool check --target "$target" > drift.log 2>&1
+    case $? in
+    0) ;;
+    5) mail -s "$target drifted" ops@example.com < drift.log ;;
+    *) mail -s "$target drift check failed" ops@example.com < drift.log ;;
+    esac
+  done
   ```
 
-  A check takes no lock and writes no state, audit log or run history: it never holds up a
-  deploy, and `runs` doesn't list it. It does look at each action's lock, and reports an action
-  whose run is in progress as one it couldn't check, because that run has changed some steps and
-  not others yet.
+  A check keeps no record of its own: the job's output and exit code are the record.
+
+  A check writes no state, audit log or run history, so `runs` doesn't list it, and its checks
+  hold no lock, so it doesn't wait for a deploy or make one wait. It does take each action's
+  lock for an instant, to see whether a run holds it, and reports an action whose run is in
+  progress as one it couldn't check, because that run has changed some steps and not others yet.
+  A run that starts in that same instant is refused, as if another run were in progress.
 
 ## Example: PostgreSQL
 
