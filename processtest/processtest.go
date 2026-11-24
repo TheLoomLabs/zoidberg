@@ -21,6 +21,10 @@
 // its command does, so the values are checked (Required, Type, Choices,
 // Validate), a target's settings are applied, and the result has the exit
 // code a script would see.
+//
+// The action runs as one action of a tool, so the messages that name it say
+// "test process <action>", as in "test process ship needs --host". The tool
+// reads no file of the developer's: runs use a temporary targets file.
 package processtest
 
 import (
@@ -61,7 +65,9 @@ func New(t testing.TB, action cli.Action) *Tool {
 
 // Target runs the action against a target with these settings, as
 // --target name does: a setting gives the parameter of the same name its
-// value, and a value that is also given to Run is refused.
+// value, and a value that is also given to Run is refused. Only settings: a
+// target's confirm, windows and other rules aren't set here (add a
+// engine.Gate step to test a gate).
 func (x *Tool) Target(name string, settings map[string]string) *Tool {
 	x.t.Helper()
 	conf := map[string]any{"targets": map[string]any{name: map[string]any{"settings": settings}}}
@@ -171,6 +177,13 @@ func (x *Tool) execute(values cli.Values, flags ...string) *Result {
 	args := []string{"--state-dir", x.dir}
 	if x.config != "" {
 		args = append(args, "--config", x.config, "--target", x.target)
+	} else {
+		// No targets, and not the developer's own file either.
+		empty := filepath.Join(x.t.TempDir(), "targets.json")
+		if err := os.WriteFile(empty, []byte("{}"), 0o600); err != nil {
+			x.t.Fatal(err)
+		}
+		args = append(args, "--config", empty)
 	}
 	args = append(args, "test", "process", act.Name, "--output", "json")
 	for _, k := range slices.Sorted(maps.Keys(values)) {

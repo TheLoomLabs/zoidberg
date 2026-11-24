@@ -1965,9 +1965,48 @@ func deploy(t *testing.T, state, answers string, args ...string) (string, error)
 Package `processtest` runs an action the way its command does, in a Go test: through the real
 `cli` and `engine`, in a temporary state directory, so a failure and the `--resume` after it see
 each other's state. The values are checked as on the command line (`Required`, `Type`, `Choices`,
-`Validate`), a target's settings give the values of the same name, and the result has the exit code a
-script would see. Steps run for real, so give them fakes or a temporary directory as above, or
+`Validate`), a target's settings give the values of the same name (`Target` sets settings only, not a target's `confirm`
+or `windows`), the tool reads no targets file of yours, and the result has the exit code a script would see. Its
+messages name the action as `test process <action>`. Steps run for real, so give them fakes or a temporary directory as above, or
 use `processtest.NewStep`, a step the test scripts, for what has no fake.
+
+A first test of a new action is a few lines: build the tool from the action, run it, and say what each step
+should have done. Here the action comes from a helper that gives it a temporary directory; for yours, pass the
+action itself (`processtest.New(t, backupCreate())`):
+
+```go
+// siteAction is the notes action called name, working in a new temporary
+// directory, which is returned too.
+func siteAction(t *testing.T, name string) (cli.Action, string) {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "site")
+	for _, act := range notesSystem(dir).Resources[0].Actions {
+		if act.Name == name {
+			return act, dir
+		}
+	}
+	t.Fatalf("no action %q", name)
+	return cli.Action{}, ""
+}
+
+func TestPublishProcess(t *testing.T) {
+	t.Setenv("DEMO_PUBLISH_OK", "1")
+	act, dir := siteAction(t, "publish")
+	tool := processtest.New(t, act)
+
+	res := tool.Run(nil)
+	res.AssertOK()
+	res.AssertSteps("create-dir applied", "write-page applied", "publish applied")
+	if _, err := os.Stat(filepath.Join(dir, "PUBLISHED")); err != nil {
+		t.Error("the site wasn't published:", err)
+	}
+
+	// A second run finds everything in place.
+	tool.Run(nil).AssertSteps("create-dir skipped", "write-page skipped", "publish skipped")
+}
+```
+
+A failure and the `--resume` after it use the same tool, so they share its state:
 
 ```go
 func TestPublishFailsThenResumes(t *testing.T) {

@@ -3,6 +3,8 @@ package processtest_test
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -196,5 +198,100 @@ func TestAssertionsSayWhatHappened(t *testing.T) {
 		if !strings.Contains(all, want) {
 			t.Errorf("no message with %q in:\n%s", want, all)
 		}
+	}
+}
+
+// The kit reads nothing of the developer's: a targets file in the home
+// directory, whatever it says, doesn't reach the runs.
+func TestHermetic(t *testing.T) {
+	for name, content := range map[string]string{
+		"a default target that asks": `{"default":"prod","targets":{"prod":{"confirm":true,"require_reason":true}}}`,
+		"not JSON":                   "this is not json",
+	} {
+		t.Run(name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+			for _, dir := range []string{filepath.Join(home, ".config", "tool"), filepath.Join(home, "Library", "Application Support", "tool")} {
+				if err := os.MkdirAll(dir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, "targets.json"), []byte(content), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			a := processtest.NewStep("a")
+			res := processtest.New(t, action(a)).Run(nil)
+			res.AssertOK()
+			res.AssertSteps("a applied")
+		})
+	}
+}
+
+// Assertions that can't fail are the worst bug in a test kit: each one is
+// held by a run it must refuse.
+func TestAssertionsCanFail(t *testing.T) {
+	asks := processtest.NewStep("after")
+	tool := processtest.New(t, action(&engine.Manual{StepName: "tell", Instruction: "tell them"}, asks)).Answer("tell", true)
+	ok := tool.Run(nil)
+	failing := processtest.NewStep("boom").FailApply(1, errors.New("disk full"))
+	bad := processtest.New(t, action(failing)).Run(nil)
+
+	rec := &recorder{TB: t}
+	processtest.WithTest(ok, rec).AssertAsked("tell")      // right: no message
+	processtest.WithTest(ok, rec).AssertAsked("other")     // wrong step
+	processtest.WithTest(ok, rec).AssertAsked("tell", "x") // too many
+	processtest.WithTest(ok, rec).AssertAsked()            // too few
+	if len(rec.msgs) != 3 {
+		t.Errorf("AssertAsked: %d failures, want 3:\n%s", len(rec.msgs), strings.Join(rec.msgs, "\n"))
+	}
+
+	rec = &recorder{TB: t}
+	processtest.WithTest(bad, rec).AssertFailed("boom", "disk full") // right
+	processtest.WithTest(bad, rec).AssertFailed("boom", "timeout")   // wrong text
+	processtest.WithTest(bad, rec).AssertFailed("other", "")         // a step that didn't fail
+	if len(rec.msgs) != 2 {
+		t.Errorf("AssertFailed: %d failures, want 2:\n%s", len(rec.msgs), strings.Join(rec.msgs, "\n"))
+	}
+}
+
+func TestScriptedStepSettings(t *testing.T) {
+	// FailCheck fails the first n checks, and then the check answers.
+	flaky := processtest.NewStep("flaky").FailCheck(2, errors.New("no route"))
+	step := engine.Limit(flaky, engine.Limits{Attempts: 3, Wait: time.Millisecond})
+	res := processtest.New(t, action(step)).Run(nil)
+	res.AssertOK()
+	res.AssertSteps("flaky retrying", "flaky retrying", "flaky applied")
+	if flaky.Checks() != 3 || flaky.Applies() != 1 { // two that failed, and one that said not done
+		t.Errorf("checks = %d, applies = %d, want 3 and 1", flaky.Checks(), flaky.Applies())
+	}
+	// Without a failure, FailCheck(0) leaves the check alone.
+	if s := processtest.NewStep("s").FailCheck(0, nil); processtest.New(t, action(s)).Run(nil).Result("s") != engine.Applied {
+		t.Error("FailCheck(0) changed the step")
+	}
+
+	// SetDone changes what the system is like between runs.
+	s := processtest.NewStep("s").Done()
+	tool := processtest.New(t, action(s))
+	tool.DryRun(nil).AssertSteps("s would-skip")
+	s.SetDone(false)
+	tool.DryRun(nil).AssertSteps("s would-apply")
+	tool.Run(nil).AssertSteps("s applied")
+	s.SetDone(false)
+	tool.Run(nil).AssertSteps("s applied")
+	if s.Applies() != 2 {
+		t.Errorf("applies = %d, want 2", s.Applies())
+	}
+
+	// Checks counts every call, a dry run's included.
+	c := processtest.NewStep("c")
+	ct := processtest.New(t, action(c))
+	if c.Checks() != 0 {
+		t.Error("checked before any run")
+	}
+	ct.DryRun(nil)
+	ct.DryRun(nil)
+	if c.Checks() != 2 || c.Applies() != 0 {
+		t.Errorf("after two dry runs: checks = %d, applies = %d, want 2 and 0", c.Checks(), c.Applies())
 	}
 }
