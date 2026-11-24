@@ -15,7 +15,7 @@ import (
 	"github.com/TheLoomLabs/zoidberg/script"
 	"github.com/TheLoomLabs/zoidberg/secret"
 	"github.com/TheLoomLabs/zoidberg/shell"
-	"github.com/TheLoomLabs/zoidberg/sqlexec"
+	"github.com/TheLoomLabs/zoidberg/sqlstep"
 	"github.com/TheLoomLabs/zoidberg/sshexec"
 )
 
@@ -231,7 +231,7 @@ func TestDocsSteps(t *testing.T) {
 func TestDocsReadyMadeSteps(t *testing.T) {
 	got := docsOf(t,
 		&shell.Step{StepName: "sh", CheckArgv: []string{"test", "-e", "/srv/x"}, ApplyArgv: []string{"touch", "/srv/x"}},
-		&sqlexec.Step{StepName: "sql", CheckQuery: sqlexec.Query{SQL: "SELECT 1 FROM t WHERE k = $1", Args: []any{"s3cret-arg"}}, ApplyQuery: sqlexec.Query{SQL: "INSERT INTO t VALUES ($1)", Args: []any{"s3cret-arg"}}},
+		&sqlstep.Step{StepName: "sql", CheckQuery: sqlstep.Query{SQL: "SELECT 1 FROM t WHERE k = $1", Args: []any{"s3cret-arg"}}, ApplyQuery: sqlstep.Query{SQL: "INSERT INTO t VALUES ($1)", Args: []any{"s3cret-arg"}}},
 		&httpexec.Step{StepName: "http",
 			ApplyRequest: httpexec.Request{Method: "POST", URL: "https://user:s3cret-pw@api.example.com/v1/x?api_key=s3cret-key&channel=ops#s3cret-frag",
 				SecretHeaders: []httpexec.SecretHeader{{Name: "Authorization", Prefix: "Bearer ", Ref: "keychain:api/token"}}},

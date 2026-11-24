@@ -10,7 +10,8 @@ import (
 	"testing"
 )
 
-// A module that imports only mysqlexec, or only mssqlexec, doesn't need the
+// A module that imports cli and httpexec, as a tool does, and only mysqlexec,
+// or only mssqlexec, for SQL, doesn't need the
 // PostgreSQL driver: go mod tidy leaves it out of go.mod and go mod why finds
 // no import path to it. It runs the go command with GOPROXY=off, so the
 // module cache must already hold the dependencies (any earlier build of this
@@ -49,7 +50,7 @@ func TestTidyWithoutPostgresDriver(t *testing.T) {
 				}
 			}
 			write("go.mod", "module example.com/app\n\ngo "+goVersion+"\n\nrequire github.com/TheLoomLabs/zoidberg v0.0.0\n\nreplace github.com/TheLoomLabs/zoidberg => "+repo+"\n")
-			write("main.go", "package main\n\nimport (\n\t\"github.com/TheLoomLabs/zoidberg/"+c.pkg+"\"\n\t\"github.com/TheLoomLabs/zoidberg/sqlstep\"\n)\n\n"+c.use+"\n\nfunc main() {}\n")
+			write("main.go", "package main\n\nimport (\n\t\"github.com/TheLoomLabs/zoidberg/cli\"\n\t\"github.com/TheLoomLabs/zoidberg/httpexec\"\n\t\"github.com/TheLoomLabs/zoidberg/"+c.pkg+"\"\n\t\"github.com/TheLoomLabs/zoidberg/sqlstep\"\n)\n\n"+c.use+"\n\nvar _ = cli.New\n\nvar _ = httpexec.NewClient\n\nfunc main() {}\n")
 			goCmd := func(args ...string) string {
 				t.Helper()
 				cmd := exec.Command("go", args...)
@@ -69,6 +70,10 @@ func TestTidyWithoutPostgresDriver(t *testing.T) {
 			}
 			if strings.Contains(string(tidied), "jackc/pgx") {
 				t.Errorf("go.mod after tidy needs pgx:\n%s", tidied)
+			}
+			// go.sum lists a module whose files go mod download would fetch.
+			if sum, err := os.ReadFile(filepath.Join(dir, "go.sum")); err != nil || strings.Contains(string(sum), "jackc/pgx") {
+				t.Errorf("go.sum (%v) names pgx:\n%s", err, sum)
 			}
 			if out := goCmd("mod", "why", "-m", "github.com/jackc/pgx/v5"); !strings.Contains(out, "does not need module") {
 				t.Errorf("go mod why -m pgx:\n%s", out)

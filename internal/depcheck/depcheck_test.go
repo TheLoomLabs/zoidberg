@@ -28,12 +28,35 @@ func listDeps(t *testing.T, test bool, tags, pkg string) []string {
 	return strings.Fields(string(out))
 }
 
+// pgxUsers are the packages that may need the PostgreSQL driver: its executor
+// and the examples that use it. Every other package, tests included, must not,
+// or a tool that imports it, cli most of all, downloads the driver whatever
+// database it uses.
+var pgxUsers = map[string]bool{
+	"sqlexec":           true,
+	"examples/guide":    true,
+	"examples/postgres": true,
+}
+
 // A tool that uses only MySQL or only SQL Server neither compiles the
-// PostgreSQL driver nor needs it for its tests: sqlstep, the steps and the
-// fake, has no driver, and mysqlexec and mssqlexec import nothing from sqlexec.
-func TestOtherDatabasesHaveNoPostgresDriver(t *testing.T) {
-	const module = "github.com/TheLoomLabs/zoidberg/"
-	for _, pkg := range []string{"sqlstep", "mysqlexec", "mssqlexec"} {
+// PostgreSQL driver nor needs it for any test of a package it imports:
+// sqlstep, the steps and the fake, has no driver, and nothing but sqlexec and
+// the examples imports sqlexec.
+func TestOnlyPostgresNeedsItsDriver(t *testing.T) {
+	const module = "github.com/TheLoomLabs/zoidberg"
+	out, err := exec.Command("go", "list", module+"/...").CombinedOutput()
+	if err != nil {
+		t.Fatalf("go list: %v\n%s", err, out)
+	}
+	pkgs := strings.Fields(string(out))
+	if len(pkgs) < 10 {
+		t.Fatalf("only %d packages listed:\n%s", len(pkgs), out)
+	}
+	for _, pkg := range pkgs {
+		short := strings.TrimPrefix(pkg, module+"/")
+		if pgxUsers[short] {
+			continue
+		}
 		for _, c := range []struct {
 			name string
 			test bool
@@ -43,10 +66,10 @@ func TestOtherDatabasesHaveNoPostgresDriver(t *testing.T) {
 			{"tests", true, ""},
 			{"integration tests", true, "integration"},
 		} {
-			t.Run(pkg+" "+c.name, func(t *testing.T) {
-				for _, dep := range listDeps(t, c.test, c.tags, module+pkg) {
-					if strings.HasPrefix(dep, pgx) || dep == module+"sqlexec" {
-						t.Errorf("%s needs %s", pkg, dep)
+			t.Run(short+" "+c.name, func(t *testing.T) {
+				for _, dep := range listDeps(t, c.test, c.tags, pkg) {
+					if strings.HasPrefix(dep, pgx) || dep == module+"/sqlexec" {
+						t.Errorf("%s needs %s", short, dep)
 					}
 				}
 			})
@@ -55,7 +78,7 @@ func TestOtherDatabasesHaveNoPostgresDriver(t *testing.T) {
 	// And the control: PostgreSQL's executor does need its driver, so the
 	// check can fail.
 	found := false
-	for _, dep := range listDeps(t, false, "", module+"sqlexec") {
+	for _, dep := range listDeps(t, false, "", module+"/sqlexec") {
 		found = found || strings.HasPrefix(dep, pgx)
 	}
 	if !found {
