@@ -1192,10 +1192,9 @@ go test -tags integration ./...
 
 ## Status
 
-The latest release is v0.4.0. It has the step engine with dry-run, resume, locking and the
-audit log; manual steps and gates; outputs between steps; shell, script, SQL, HTTP and SSH
-steps; typed parameters and targets; run history; timeouts and retries; and ready-made steps.
-The API can still change between releases: [Upgrading](docs/upgrading.md) lists what
+zoidberg has the step engine with dry-run, resume, locking and the audit log; manual steps
+and gates; outputs between steps; shell, script, SQL, HTTP and SSH steps; typed parameters and
+targets; run history; drift checks; timeouts and retries; and ready-made steps. The API can still change between releases: [Upgrading](docs/upgrading.md) lists what
 each one breaks or needs.
 
 ## License
