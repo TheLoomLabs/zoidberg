@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -30,6 +31,10 @@ var operator = engine.Operator
 // target says otherwise with plan_expires_after.
 const defaultPlanTTL = 24 * time.Hour
 
+// planNonce is random, so two plans of the same dry run have different IDs.
+// Tests replace it.
+var planNonce = func() string { return rand.Text() }
+
 // A plan is what a dry run found, saved to a file for someone else to
 // approve and for apply to carry out and nothing else:
 //
@@ -44,7 +49,9 @@ const defaultPlanTTL = 24 * time.Hour
 // where the team trusts who can write, such as a ticket's attachments or a
 // repository with review.
 type planFile struct {
-	V       int               `json:"v"`
+	V int `json:"v"`
+	// Nonce makes every plan its own, even two made in the same second.
+	Nonce   string            `json:"nonce"`
 	Action  string            `json:"action"`
 	Target  string            `json:"target,omitempty"`
 	Values  map[string]string `json:"values,omitempty"`
@@ -143,7 +150,7 @@ func readPlan(path string) (*planFile, error) {
 	if err := json.Unmarshal(data, p, json.RejectUnknownMembers(true)); err != nil {
 		return nil, withCode(ExitUsage, fmt.Errorf("%s is not a plan: %w", path, err))
 	}
-	if p.V != 1 || p.Action == "" || len(p.Digest) < 12 {
+	if p.V != 1 || p.Nonce == "" || p.Action == "" || len(p.Digest) < 12 {
 		return nil, withCode(ExitUsage, fmt.Errorf("%s is not a plan this tool can read", path))
 	}
 	tampered := refused("%s was edited since it was made: its digest or its approval doesn't match; make the plan again", path)
@@ -227,7 +234,7 @@ func (p *planFile) status(at time.Time) (word, text string) {
 
 // planFromEvents makes the plan of a dry run from the events it gave.
 func planFromEvents(name string, tgt *target, values Values, reason string, events []engine.Event, at time.Time) *planFile {
-	p := &planFile{V: 1, Action: name, Values: maps.Clone(values), PlannedBy: operator(), PlannedAt: at, Reason: reason}
+	p := &planFile{V: 1, Nonce: planNonce(), Action: name, Values: maps.Clone(values), PlannedBy: operator(), PlannedAt: at, Reason: reason}
 	if tgt != nil {
 		p.Target = tgt.name
 	}
@@ -408,15 +415,28 @@ func planRun(path, id string) (string, error) {
 		return "", err
 	}
 	defer f.Close()
-	sc := bufio.NewScanner(f)
-	sc.Buffer(nil, 1<<20)
-	for sc.Scan() {
+	r := bufio.NewReaderSize(f, 64<<10)
+	for {
+		line, long, err := r.ReadLine()
+		if err != nil {
+			if err == io.EOF {
+				err = nil
+			}
+			return "", err
+		}
+		if long {
+			// Too long to be a start line, which is a few hundred bytes: a
+			// step's huge error. Skip the rest of it.
+			for long && err == nil {
+				_, long, err = r.ReadLine()
+			}
+			continue
+		}
 		var l auditLine
-		if json.Unmarshal(sc.Bytes(), &l) == nil && l.Run == "start" && l.Plan != nil && l.Plan.ID == id {
+		if json.Unmarshal(line, &l) == nil && l.Run == "start" && l.Plan != nil && l.Plan.ID == id {
 			return l.RunID, nil
 		}
 	}
-	return "", sc.Err()
 }
 
 // planValues gives an applied plan's values: the plan's, which must be what

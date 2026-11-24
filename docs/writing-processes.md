@@ -1006,12 +1006,12 @@ on target prod
 would-skip  create-dir
 would-apply write-page
 would-apply publish
-saved plan 4f512e65f1b1 to change.plan, good until 2026-11-25 19:00:00 UTC; someone other than alice approves it with: tool plan approve change.plan
+saved plan 27fe2babec41 to change.plan, good until 2026-11-25 19:00:00 UTC; someone other than alice approves it with: tool plan approve change.plan
 $ tool plan approve change.plan
-Error: plan 4f512e65f1b1 was made by alice: a plan is approved by someone else
+Error: plan 27fe2babec41 was made by alice: a plan is approved by someone else
 exit 8
 $ tool plan show change.plan
-plan 4f512e65f1b1: notes site publish on target prod
+plan 27fe2babec41: notes site publish on target prod
 planned by alice at 2026-11-24 19:00:00 UTC: CHG-1234 publish the notes
 not approved yet; the plan is good until 2026-11-25 19:00:00 UTC
 process a5d3e85416315390
@@ -1019,14 +1019,14 @@ would-skip  create-dir
 would-apply write-page
 would-apply publish
 $ tool plan approve change.plan
-approved plan 4f512e65f1b1 as bob; apply it with: tool apply change.plan
+approved plan 27fe2babec41 as bob; apply it with: tool apply change.plan
 $ tool apply change.plan
 on target prod
 skipped     create-dir
 applied     write-page
 applied     publish
 $ tool apply change.plan
-Error: plan 4f512e65f1b1 is applied by bob at 2026-11-24 19:22:00 UTC; make a new plan
+Error: plan 27fe2babec41 is applied by bob at 2026-11-24 19:22:00 UTC; make a new plan
 exit 8
 ```
 
@@ -1056,8 +1056,8 @@ exit 8
 4. **After it ran.** The plan file records who applied it and the run's ID, and the run's audit
    log names the plan, so it can't be applied twice: not from the file, and not from a copy of
    it or a file with its marks deleted, which `apply` refuses when the target's audit log on
-   this machine already holds a run of that plan. (A copy applied on another machine isn't seen until
-   the history is shared.) If an apply fails part-way, or its process is killed, the plan records
+   this machine already holds a run of that plan. (A copy applied on another machine, or with another `--state-dir`, isn't seen until
+   the history is shared, and `runs clean` removes what it reads.) If an apply fails part-way, or its process is killed, the plan records
    the run it started as the run begins: fix the cause and run
    `<tool> apply FILE --resume`, which continues that run (the plan's own, not another one's)
    with the same checks, including the comparison of what each step would change (steps the

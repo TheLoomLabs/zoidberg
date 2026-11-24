@@ -617,6 +617,9 @@ func TestEngineNoChange(t *testing.T) {
 // needs a plan, planned by alice, approved by bob and applied.
 func planFlow(t *testing.T) string {
 	t.Helper()
+	old := planNonce
+	planNonce = func() string { return "docs-example" }
+	t.Cleanup(func() { planNonce = old })
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	cfg := writeConfig(t, `{"targets": {"prod": {"require_plan": true, "require_reason": true}}}`)
 	state, file := t.TempDir(), filepath.Join(t.TempDir(), "change.plan")
@@ -980,4 +983,45 @@ func TestPlanMarksTampering(t *testing.T) {
 	}
 	_, _, err = q.run("plan", "show", q.plan)
 	wantCode(t, err, ExitPlanRefused, "was edited since it was made")
+}
+
+// A step's huge error makes a long audit line, which doesn't stop later
+// applies from reading the history.
+func TestPlanHistoryLongLine(t *testing.T) {
+	p := newPctx(t, planConfig)
+	setClock(t, utcTime("2026-03-02 10:00"), "UTC")
+	as(t, "alice")
+	p.makePlan()
+	as(t, "bob")
+	p.mustRun("plan", "approve", p.plan)
+	p.tool.c.applyErr = errors.New(strings.Repeat("x", 3<<20))
+	if _, _, err := p.run("apply", p.plan); ExitCode(err) != ExitFailed {
+		t.Fatalf("the apply didn't fail: %v", err)
+	}
+	p.tool.c.applyErr = nil
+	// Another plan, a minute later, for the same action and target.
+	setClock(t, utcTime("2026-03-02 10:01"), "UTC")
+	q := &pctx{t: t, state: p.state, plan: filepath.Join(t.TempDir(), "again.plan"), cfg: p.cfg, tool: p.tool}
+	as(t, "alice")
+	q.makePlan()
+	as(t, "bob")
+	q.mustRun("plan", "approve", q.plan)
+	out := q.mustRun("apply", q.plan)
+	if !strings.Contains(out, "applied     c") {
+		t.Errorf("apply after a long audit line:\n%s", out)
+	}
+}
+
+// Two plans made in the same second are two plans: the applied-once check
+// must not refuse the second one for the first one's apply.
+func TestPlanSameSecond(t *testing.T) {
+	p := newPctx(t, planConfig)
+	setClock(t, utcTime("2026-03-02 10:00"), "UTC")
+	as(t, "alice")
+	other := filepath.Join(t.TempDir(), "two.plan")
+	p.makePlan()
+	p.mustRun("--target", "prod", "s", "r", "ship", "--plan", other, "--reason", "CHG-1234 ship it")
+	if a, b := p.read().id(), (&pctx{t: t, plan: other}).read().id(); a == b {
+		t.Fatalf("two plans have the id %s", a)
+	}
 }
