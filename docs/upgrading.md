@@ -38,6 +38,10 @@ gate, each resume, and the errors. Text from the audit log can't make Markdown o
 now has a `process` field on each audit line, the fingerprint of the steps that ran, as the audit log already held;
 new fields don't change the schema version.
 
+**Needs:** a system named `plan` or `apply` is refused when the tool starts, and a parameter named `plan` is refused as a
+flag every action takes: `plan` and `apply` are commands of the tool itself, and `--plan` is a flag. `zoidberg new` refuses
+the system names too. Rename them. A tool whose exit-code handling lists the codes should know 8 as well.
+
 **Needs:** a parameter named `outside-window` is refused when the tool starts, as `reason` and the other flags every
 action takes already were: `--outside-window` is one of them now. Rename the parameter.
 
@@ -51,6 +55,17 @@ and the webhook message, `[outside the window]` in `runs`, and a `Window` row in
 windows](writing-processes.md#maintenance-windows). In the engine, `Options.OutsideWindow` records it, and `Event` and the
 audit record have the field. The cli now imports `time/tzdata`, so a window's zone works where the machine has no time zone
 database; it adds about 460 KB to a tool's binary.
+
+**New:** approved plans, for changes that need a second person. `--plan FILE` on any action does the dry run and saves it
+as a plan; `<tool> plan show FILE` prints it and `<tool> plan approve FILE` approves it, refusing the person who planned
+it; `<tool> apply FILE` runs that plan and nothing else, after checking again that the steps and the target's values are
+the same and that nothing a step was planned as done would change now. A plan expires after a day, or after the target's
+`plan_expires_after`; a target with `"require_plan": true` refuses a plain run. A refused plan, or a target that needs
+one, exits with the new code 8. The audit log's start line, the JSON start event, `runs show` and the change record say
+who planned and approved the plan, and `runs show --output json` has a `plan` object. It is a process control, not a
+cryptographic guarantee; see [Approved plans](writing-processes.md#approved-plans). In the engine, `Options.Plan` and
+`Options.NoChange` carry a plan's reference and the steps it found done, `ErrNotApproved` is what a step in `NoChange`
+fails with, and `Env.Observe` receives every event even when the results are printed.
 
 ## v0.8.0
 

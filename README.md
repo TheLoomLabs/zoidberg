@@ -71,8 +71,8 @@ The idea comes from Maximos Nikiforakis's post
   targets file, `~/.config/<tool>/targets.json`. A target's settings and secret references
   give the action's parameters their values, so one file says what "prod" means. A target
   can ask before every run, need a `--reason` such as a change ticket, tell a webhook
-  when each run starts and ends, and allow runs only in maintenance windows; each target keeps
-  its own state and lock. See the
+  when each run starts and ends, allow runs only in maintenance windows, and need an approved
+  plan; each target keeps its own state and lock. See the
   [PostgreSQL example](#example-postgresql) and [the
   guide](docs/writing-processes.md#reasons-and-webhooks).
 - **Script steps.** `script.Step` turns any executable that answers `check` and `apply` into a
@@ -933,6 +933,7 @@ that work:
   | 5 | A dry run with `--exit-code`, or `check`, found a step that would change something. A gate or manual step that would ask doesn't count. |
   | 6 | `check` couldn't check an action (a check failed, or a run of it is in progress), or checked none. |
   | 7 | The target's maintenance window is closed, and `--outside-window` wasn't given. |
+  | 8 | A plan can't be used: it isn't approved, has expired, was applied, was edited or is out of date; or the target needs a plan. |
   | 129 | SIGHUP stopped the run, as when an ssh session drops. `--resume` continues it. |
   | 130 | SIGINT (Ctrl-C) stopped the run. `--resume` continues it. |
   | 143 | SIGTERM stopped the run. `--resume` continues it. |
@@ -1117,6 +1118,63 @@ that work:
   are always allowed, and `config show` lists the windows. A run that starts in the window
   isn't stopped when the window ends. `--resume` is a new start: outside the window it needs
   the override too, and the override is recorded for that resume alone.
+
+- **Approved plans.** For changes that need a second pair of eyes, as with Terraform's plan and
+  apply but with no server. The planner does a dry run that is saved to a file, someone else reads
+  it and approves it, and `apply` carries out that plan and nothing else:
+
+  ```console
+  $ tool --target prod notes site publish --reason "CHG-1234 publish the notes"
+  Error: target prod needs an approved plan: make one with the same values and --plan FILE, have someone else approve it with tool plan approve FILE, then run tool apply FILE
+  exit 8
+  $ tool --target prod notes site publish --reason "CHG-1234 publish the notes" --plan change.plan
+  on target prod
+  would-skip  create-dir
+  would-apply write-page
+  would-apply publish
+  saved plan 4f512e65f1b1 to change.plan, good until 2026-11-25 19:00:00 UTC; someone other than alice approves it with: tool plan approve change.plan
+  $ tool plan approve change.plan
+  Error: plan 4f512e65f1b1 was made by alice: a plan is approved by someone else
+  exit 8
+  $ tool plan show change.plan
+  plan 4f512e65f1b1: notes site publish on target prod
+  planned by alice at 2026-11-24 19:00:00 UTC: CHG-1234 publish the notes
+  not approved yet; the plan is good until 2026-11-25 19:00:00 UTC
+  process a5d3e85416315390
+  would-skip  create-dir
+  would-apply write-page
+  would-apply publish
+  $ tool plan approve change.plan
+  approved plan 4f512e65f1b1 as bob; apply it with: tool apply change.plan
+  $ tool apply change.plan
+  on target prod
+  skipped     create-dir
+  applied     write-page
+  applied     publish
+  $ tool apply change.plan
+  Error: plan 4f512e65f1b1 is applied by bob at 2026-11-24 19:22:00 UTC; make a new plan
+  exit 8
+  ```
+
+  `<action> --plan FILE` (with the usual values, `--target` and `--reason`) saves the dry run: the
+  action, target, values (secret references, never secrets), the steps' fingerprint, each step's
+  result, who planned it and when, and the reason. `plan show FILE` prints it as a dry run does.
+  `plan approve FILE` records who approved it, and refuses the person who planned it. `apply FILE`
+  runs the plan's action with its values, against its target, if the steps are as they were; before
+  changing anything it checks every step again, and refuses (exit code 8) when a step the plan
+  found already done would change something now, and a step that stops being done while the
+  run goes on stops the run before it changes anything. A step planned to change that is done
+  by now is skipped, as in any run. Manual steps still ask, and the target's maintenance window
+  and `--reason` rules still apply. A plan expires after a day, or after the target's
+  `plan_expires_after` (`"8h"`); an expired, unapproved, edited or applied plan is refused, with
+  exit code 8, so cron and CI can tell it from a failed step. A target with `"require_plan": true`
+  refuses a plain run, with a hint. The audit log, `runs show` and the change record say who
+  planned, approved and applied it. A plan whose apply failed stays approved: apply it again.
+
+  This is a process control and an evidence trail on machines the team trusts, not a
+  cryptographic guarantee. User names are the operating system's. A digest and sums catch a plan
+  file that was edited by hand, but anyone who can write the file can recompute them, so keep
+  plans where only the team can write: a ticket's attachments, or a repository with review.
 
 ## Example: PostgreSQL
 

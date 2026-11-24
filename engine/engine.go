@@ -101,6 +101,10 @@ type Env struct {
 	// results being printed to Out; steps still write their own output to
 	// Out. The cli uses it for --output json.
 	Events func(Event)
+	// Observe, if set, is called with each Event as well, whether Events
+	// receives it or it is printed: a program that wants the run's events
+	// without giving up the printed results. The cli saves a plan from them.
+	Observe func(Event)
 
 	// WouldChange is set by a dry run: how many steps would change
 	// something, because their Check said not done (would-apply), or
@@ -123,7 +127,21 @@ var (
 	ErrNoPreviousRun = errors.New("no previous run to resume")
 	// ErrLocked means another run holds the state lock.
 	ErrLocked = errors.New("another run is in progress")
+	// ErrNotApproved means a step in Options.NoChange would have changed
+	// something: the plan the run carries out said it was already done.
+	ErrNotApproved = errors.New("this step would change something the approved plan did not")
 )
+
+// PlanRef names the approved plan a run carries out, with who planned and
+// approved it. The run's start event and the start line of its audit log
+// record it; who applied it is the run's own user.
+type PlanRef struct {
+	ID         string    `json:"id"`
+	PlannedBy  string    `json:"planned_by"`
+	PlannedAt  time.Time `json:"planned_at"`
+	ApprovedBy string    `json:"approved_by"`
+	ApprovedAt time.Time `json:"approved_at"`
+}
 
 // Result is the outcome of one step, as written to the audit log.
 type Result string
@@ -189,6 +207,14 @@ type Options struct {
 	// outside its target's maintenance window, by an override. The start
 	// event and the audit log's start line for this invocation record it.
 	OutsideWindow bool
+	// Plan, if set, is the approved plan this run carries out.
+	Plan *PlanRef
+	// NoChange names steps that must not change anything: the plan the run
+	// carries out found them already done. When one's Check says it isn't,
+	// the step fails with ErrNotApproved instead of being applied, so a
+	// system that changed since the plan can't make the run do more than
+	// was approved.
+	NoChange []string
 	// Started, if set, is called once the run has started: it holds its
 	// lock and has loaded its state, just before the start event. A run
 	// that stops before, such as one that finds another run holding the
@@ -255,6 +281,8 @@ type auditRecord struct {
 	// OutsideWindow is on a start line: this invocation was started outside
 	// its target's maintenance window, by an override.
 	OutsideWindow bool `json:"outside_window,omitzero"`
+	// Plan is on a start line: the approved plan this invocation carries out.
+	Plan *PlanRef `json:"plan,omitempty"`
 	// User is the OS user who answered a manual step or gate, or, on a
 	// start line, who started the run.
 	User string `json:"user,omitempty"`
@@ -306,6 +334,9 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 	}
 	emit := func(e Event) {
 		e.V = EventVersion
+		if env.Observe != nil {
+			env.Observe(e)
+		}
 		if env.Events != nil {
 			env.Events(e)
 		} else {
@@ -424,11 +455,11 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 	if r.Started != nil {
 		r.Started()
 	}
-	emit(Event{Event: "start", RunID: st.RunID, Process: process, DryRun: env.DryRun, Resume: r.Resume, Params: r.Params, Target: r.Target, Reason: r.Reason, OutsideWindow: r.OutsideWindow})
+	emit(Event{Event: "start", RunID: st.RunID, Process: process, DryRun: env.DryRun, Resume: r.Resume, Params: r.Params, Target: r.Target, Reason: r.Reason, OutsideWindow: r.OutsideWindow, Plan: r.Plan})
 	if audit != nil {
 		// The start and end lines let a reader of the log tell who ran
 		// it and how each invocation ended.
-		if err := appendAudit(auditRecord{Run: "start", User: Operator(), Resume: r.Resume, Reason: r.Reason, OutsideWindow: r.OutsideWindow}); err != nil {
+		if err := appendAudit(auditRecord{Run: "start", User: Operator(), Resume: r.Resume, Reason: r.Reason, OutsideWindow: r.OutsideWindow, Plan: r.Plan}); err != nil {
 			return err
 		}
 		defer func() {
@@ -502,6 +533,10 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 			done, err = s.Check(ctx, env)
 			if limits.Poll > 0 {
 				checks++
+			}
+			if err == nil && !done && !env.DryRun && slices.Contains(r.NoChange, name) {
+				err = ErrNotApproved
+				break
 			}
 			if err == nil && !done && !env.DryRun && !asks && limits.Poll > 0 {
 				// A waiting step: check again until done, or until

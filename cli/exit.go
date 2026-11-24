@@ -22,8 +22,9 @@ const (
 	ExitNeedsPerson   = 3   // a manual step or gate needed an answer, and the run couldn't ask
 	ExitLocked        = 4   // another run of the same action is in progress
 	ExitWouldChange   = 5   // with --dry-run --exit-code, or check: a step would change something
-	ExitOutsideWindow = 7   // the target's maintenance window is closed, and --outside-window wasn't given
 	ExitCouldntCheck  = 6   // check couldn't check an action (a check failed, or a run of it is in progress), or checked none
+	ExitOutsideWindow = 7   // the target's maintenance window is closed, and --outside-window wasn't given
+	ExitPlanRefused   = 8   // a plan can't be used: not approved, expired, applied, edited or out of date; or the target needs one
 	ExitHangup        = 129 // SIGHUP stopped the run, as when an ssh session drops (128 + 1)
 	ExitInterrupted   = 130 // SIGINT stopped the run (128 + 2, as shells report it)
 	ExitTerminated    = 143 // SIGTERM stopped the run (128 + 15)
@@ -88,6 +89,8 @@ func runCode(ctx context.Context, err error) int {
 		return ExitLocked
 	case errors.Is(err, engine.ErrNeedsPerson):
 		return ExitNeedsPerson
+	case errors.Is(err, engine.ErrNotApproved):
+		return ExitPlanRefused
 	case errors.Is(err, engine.ErrNoPreviousRun), errors.Is(err, engine.ErrChanged):
 		return ExitUsage
 	}
@@ -104,6 +107,7 @@ var endResults = map[int]string{
 	ExitWouldChange:   "would-change",
 	ExitCouldntCheck:  "could-not-check",
 	ExitOutsideWindow: "outside-window",
+	ExitPlanRefused:   "plan-refused",
 	ExitHangup:        "hangup",
 	ExitInterrupted:   "interrupted",
 	ExitTerminated:    "terminated",

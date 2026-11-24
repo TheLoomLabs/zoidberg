@@ -44,6 +44,9 @@ func writeRecord(w io.Writer, r *runInfo, resume string) {
 	if r.Reason != "" {
 		row("Reason", mdText(r.Reason))
 	}
+	if pl := r.Plan; pl != nil {
+		row("Plan", mdCode(pl.ID)+", planned by "+mdCode(pl.PlannedBy)+" at "+utc(pl.PlannedAt)+", approved by "+mdCode(pl.ApprovedBy)+" at "+utc(pl.ApprovedAt))
+	}
 	if r.OutsideWindow {
 		row("Window", "started outside the maintenance window, with `--outside-window`")
 	}

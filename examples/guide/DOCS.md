@@ -13,6 +13,7 @@ Every action checks each step before changing anything, and takes these flags:
 | `--yes` | Pass confirmation gates without asking. Manual steps still need a person. |
 | `--non-interactive` | Never ask: a step that needs an answer fails. The default when stdin is not a terminal. |
 | `--output json` | Write the run to stdout as JSON events, one per line. |
+| `--plan FILE` | Do a dry run and save what would happen to FILE, as a plan for someone else to approve (`plan approve`) and carry out (`apply`). |
 | `--outside-window` | Run although the target's maintenance window is closed. It needs `--reason`; the audit log, `runs`, the webhook and the change record say so. |
 | `--target NAME` | Run against a target from `$XDG_CONFIG_HOME/guide/targets.json`: its settings and secret references give the parameters of the same name their values. Runs against different targets keep separate state. |
 | `--config FILE` | The targets file to use instead. |
@@ -29,13 +30,14 @@ Every action checks each step before changing anything, and takes these flags:
 | 5 | A dry run with `--exit-code`, or `check`, found a step that would change something. |
 | 6 | `check` couldn't check an action (a check failed, or a run of it is in progress), or checked none. |
 | 7 | The target's maintenance window is closed, and `--outside-window` wasn't given. |
+| 8 | A plan can't be used: it isn't approved, has expired, was applied, was edited or is out of date; or the target needs a plan. |
 | 129 | SIGHUP stopped the run, as when an ssh session drops. |
 | 130 | SIGINT (Ctrl-C) stopped the run. |
 | 143 | SIGTERM stopped the run. |
 
 `guide runs` lists recent runs, newest first, `guide runs show RUN` shows one run's steps (`--output markdown` writes it as a change record for a ticket), and `guide runs clean` removes old runs.
 
-`guide check` runs the checks of every action, changing nothing, and says which are in place, would change something, or couldn't be checked; `--action` narrows it, and `--target` picks the settings.
+`guide check` runs the checks of every action, changing nothing, and says which are in place, would change something, or couldn't be checked; `--action` narrows it, and `--target` picks the settings. `--plan FILE` on an action saves its dry run as a plan: `guide plan show FILE` prints it, `guide plan approve FILE` approves it as someone other than the person who planned it, and `guide apply FILE` runs that plan and nothing else.
 
 ## site
 

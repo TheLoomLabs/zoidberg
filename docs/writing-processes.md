@@ -992,6 +992,90 @@ Error: target prod is outside its maintenance window (mon-fri 22:00-05:00 Europe
   the window ends. `--resume` is a new start: outside the window it needs the override and a
   reason, which is recorded for that resume and not for the run's first start.
 
+### Approved plans
+
+Some changes need a second pair of eyes before they happen. A plan is a dry run saved to a
+file: someone else approves it, and `apply` runs that plan and nothing else.
+
+```console
+$ tool --target prod notes site publish --reason "CHG-1234 publish the notes"
+Error: target prod needs an approved plan: make one with the same values and --plan FILE, have someone else approve it with tool plan approve FILE, then run tool apply FILE
+exit 8
+$ tool --target prod notes site publish --reason "CHG-1234 publish the notes" --plan change.plan
+on target prod
+would-skip  create-dir
+would-apply write-page
+would-apply publish
+saved plan 4f512e65f1b1 to change.plan, good until 2026-11-25 19:00:00 UTC; someone other than alice approves it with: tool plan approve change.plan
+$ tool plan approve change.plan
+Error: plan 4f512e65f1b1 was made by alice: a plan is approved by someone else
+exit 8
+$ tool plan show change.plan
+plan 4f512e65f1b1: notes site publish on target prod
+planned by alice at 2026-11-24 19:00:00 UTC: CHG-1234 publish the notes
+not approved yet; the plan is good until 2026-11-25 19:00:00 UTC
+process a5d3e85416315390
+would-skip  create-dir
+would-apply write-page
+would-apply publish
+$ tool plan approve change.plan
+approved plan 4f512e65f1b1 as bob; apply it with: tool apply change.plan
+$ tool apply change.plan
+on target prod
+skipped     create-dir
+applied     write-page
+applied     publish
+$ tool apply change.plan
+Error: plan 4f512e65f1b1 is applied by bob at 2026-11-24 19:22:00 UTC; make a new plan
+exit 8
+```
+
+1. **Plan.** `--plan FILE` on any action does the dry run, as `--dry-run` does, and saves what
+   would happen: the action, the target, the values (secret references, never secrets), the
+   steps' fingerprint, each step's result and what it would change, who planned it and when,
+   and the `--reason`. It doesn't overwrite a file, since that may be an approved plan, and it
+   can't be used with `--resume`. Planning needs no window and no approval: it changes nothing.
+2. **Show and approve.** `<tool> plan show FILE` prints the plan as a dry run prints one, with
+   who planned it, when it expires and whether it is approved (`--output json` prints the
+   file). `<tool> plan approve FILE` records who approved it and when. The person who planned
+   it can't approve it; an approved, expired or applied plan can't be approved again.
+3. **Apply.** `<tool> apply FILE` takes no values: it runs the plan's action with the plan's
+   values against the plan's target, and with the plan's `--reason` unless it is given its own.
+   It refuses, with exit code 8, a plan that isn't approved, has expired, was edited or was
+   applied; one whose target's setting for a value is not what the plan was made with; and one
+   whose steps are not the same (the fingerprint changed). Then it runs the checks again
+   before it changes anything: a step the plan found already done that would change something
+   now stops it before any step runs ("the systems changed since the plan was made: make the
+   plan again"). A step planned to change that is done by now is skipped, as in any run. And the
+   run itself won't apply a step the plan found done: one that stops being done while the run
+   goes on fails at its check, exit code 8, having changed nothing. Manual steps still ask,
+   gates still ask or take `--yes`, and the maintenance window and `require_reason` apply to
+   `apply` as to any run (`--outside-window` with a `--reason` works).
+4. **After it ran.** The plan file records who applied it and the run's ID, so it can't be applied
+   twice. If a step failed, the plan is not marked applied: fix the cause and `apply` again;
+   the steps that are done are skipped.
+
+A target can ask for all of this, and set how long a plan can be used:
+
+```json
+{"targets": {"prod": {"require_plan": true, "require_reason": true, "plan_expires_after": "8h"}}}
+```
+
+`"require_plan": true` makes a plain run, or a `--resume`, against the target exit with code 8 and
+a hint; a dry run and `--plan` are allowed. `"plan_expires_after"` is a duration between a minute
+and 90 days; a day when left out. The audit log's start line has a `plan` object (`id`,
+`planned_by`, `planned_at`, `approved_by`, `approved_at`) for a run that carried out a plan, the JSON
+start event has it too, `runs show` has a `plan` line and the [change record](#run-history) a
+`Plan` row; who applied it is the run's user.
+
+**What this is, and isn't.** It is a process control and an evidence trail on machines the
+team trusts. User names come from the operating system: nothing proves a person is who the
+file says, and a second user account on the same machine is a second pair of eyes only if
+people use them so. A digest and sums make a plan edited by hand refuse to run, but anyone who
+can write the file can recompute them. So keep plans where only the team can write: attach
+them to the change ticket, or commit them to a repository with review, and treat the approval
+in the file as one record next to the ticket's own.
+
 ## Ready-made steps
 
 Some steps are the same in every process. Package `files` makes the most common file-system

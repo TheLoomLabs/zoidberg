@@ -23,6 +23,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/TheLoomLabs/zoidberg/engine"
 	"github.com/TheLoomLabs/zoidberg/internal/printable"
 )
 
@@ -43,7 +44,10 @@ type auditLine struct {
 	// outside its target's maintenance window, with --outside-window.
 	OutsideWindow bool   `json:"outside_window,omitzero"`
 	User          string `json:"user,omitempty"`
-	Yes           bool   `json:"yes,omitzero"`
+	// Plan is on the start line of an invocation that carried out an
+	// approved plan.
+	Plan *engine.PlanRef `json:"plan,omitempty"`
+	Yes  bool            `json:"yes,omitzero"`
 	// Kind is "manual" or "gate" on the line of a step that asked. Logs
 	// from before it was written lack it.
 	Kind string `json:"kind,omitempty"`
@@ -74,10 +78,12 @@ type runInfo struct {
 	Reason string `json:"reason,omitempty"`
 	// OutsideWindow is set when any invocation of the run began outside its
 	// target's maintenance window, with --outside-window.
-	OutsideWindow bool   `json:"outside_window,omitzero"`
-	Result        string `json:"result,omitempty"`
-	FailedStep    string `json:"failed_step,omitempty"`
-	Error         string `json:"error,omitempty"`
+	OutsideWindow bool `json:"outside_window,omitzero"`
+	// Plan is the approved plan the run carried out, when it did.
+	Plan       *engine.PlanRef `json:"plan,omitempty"`
+	Result     string          `json:"result,omitempty"`
+	FailedStep string          `json:"failed_step,omitempty"`
+	Error      string          `json:"error,omitempty"`
 	// Resumable is set when the run is the one its state file holds and it
 	// didn't finish, so --resume continues it.
 	Resumable bool        `json:"resumable,omitzero"`
@@ -426,6 +432,9 @@ func (r *runInfo) finish() {
 		switch {
 		case l.Run == "start":
 			r.OutsideWindow = r.OutsideWindow || l.OutsideWindow
+			if l.Plan != nil && r.Plan == nil {
+				r.Plan = l.Plan
+			}
 			if !r.hasStart {
 				r.User, r.Reason = l.User, l.Reason
 			}
@@ -583,6 +592,9 @@ func runShowCmd(g *globals) *cobra.Command {
 			}
 			if r.OutsideWindow {
 				fmt.Fprintf(w, "window\tstarted outside the maintenance window, with --outside-window\n")
+			}
+			if p := r.Plan; p != nil {
+				fmt.Fprintf(w, "plan\t%s\n", printable.Line(fmt.Sprintf("%s, planned by %s at %s, approved by %s at %s", p.ID, p.PlannedBy, utc(p.PlannedAt), p.ApprovedBy, utc(p.ApprovedAt))))
 			}
 			fmt.Fprintf(w, "result\t%s\n", printable.Line(r.resultText()))
 			w.Flush()

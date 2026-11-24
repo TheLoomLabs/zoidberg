@@ -70,6 +70,7 @@ const wantDocs = "# tool\n\n" +
 	"| `--yes` | Pass confirmation gates without asking. Manual steps still need a person. |\n" +
 	"| `--non-interactive` | Never ask: a step that needs an answer fails. The default when stdin is not a terminal. |\n" +
 	"| `--output json` | Write the run to stdout as JSON events, one per line. |\n" +
+	"| `--plan FILE` | Do a dry run and save what would happen to FILE, as a plan for someone else to approve (`plan approve`) and carry out (`apply`). |\n" +
 	"| `--outside-window` | Run although the target's maintenance window is closed. It needs `--reason`; the audit log, `runs`, the webhook and the change record say so. |\n" +
 	"| `--target NAME` | Run against a target from `$XDG_CONFIG_HOME/tool/targets.json`: its settings and secret references give the parameters of the same name their values. Runs against different targets keep separate state. |\n" +
 	"| `--config FILE` | The targets file to use instead. |\n" +
@@ -84,11 +85,12 @@ const wantDocs = "# tool\n\n" +
 	"| 5 | A dry run with `--exit-code`, or `check`, found a step that would change something. |\n" +
 	"| 6 | `check` couldn't check an action (a check failed, or a run of it is in progress), or checked none. |\n" +
 	"| 7 | The target's maintenance window is closed, and `--outside-window` wasn't given. |\n" +
+	"| 8 | A plan can't be used: it isn't approved, has expired, was applied, was edited or is out of date; or the target needs a plan. |\n" +
 	"| 129 | SIGHUP stopped the run, as when an ssh session drops. |\n" +
 	"| 130 | SIGINT (Ctrl-C) stopped the run. |\n" +
 	"| 143 | SIGTERM stopped the run. |\n\n" +
 	"`tool runs` lists recent runs, newest first, `tool runs show RUN` shows one run's steps (`--output markdown` writes it as a change record for a ticket), and `tool runs clean` removes old runs.\n\n" +
-	"`tool check` runs the checks of every action, changing nothing, and says which are in place, would change something, or couldn't be checked; `--action` narrows it, and `--target` picks the settings.\n\n" +
+	"`tool check` runs the checks of every action, changing nothing, and says which are in place, would change something, or couldn't be checked; `--action` narrows it, and `--target` picks the settings. `--plan FILE` on an action saves its dry run as a plan: `tool plan show FILE` prints it, `tool plan approve FILE` approves it as someone other than the person who planned it, and `tool apply FILE` runs that plan and nothing else.\n\n" +
 	"## db\n\nThe database\n\n`tool db config show` prints its non-secret configuration and the targets.\n\n" +
 	"### db users\n\nLogin users\n\n" +
 	"#### db users drop\n\nDrop all users\n\n```sh\ntool db users drop\n```\n\n" +
@@ -394,7 +396,7 @@ func TestDocsTOC(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := "Actions:\n\n- [db users a0](#db-users-a0): Action 0\n- [web site_x a1](#web-site_x-a1): Action 1\n"
-	if !strings.Contains(out, want) || !strings.Contains(out, "picks the settings.\n\nActions:") || !strings.Contains(out, "#### web site_x a1\n") {
+	if !strings.Contains(out, want) || !strings.Contains(out, "and `tool apply FILE` runs that plan and nothing else.\n\nActions:") || !strings.Contains(out, "#### web site_x a1\n") {
 		t.Errorf("docs:\n%s\nwant a table of contents with:\n%s", out, want)
 	}
 	if out, _ := run(t, t.TempDir(), actions(tocMin-1), "docs"); strings.Contains(out, "Actions:") {

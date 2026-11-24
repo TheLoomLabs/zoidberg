@@ -17,7 +17,7 @@ const EventVersion = 1
 // cli writes them as JSON lines with --output json. Event says which kind:
 //
 //	start       the run began: RunID, Process, DryRun, Resume, Params, Target,
-//	            Reason, OutsideWindow
+//	            Reason, OutsideWindow, Plan
 //	step-start  a step is about to be checked: Step
 //	ask         a manual step or gate needs the operator's answer: Step,
 //	            Kind, Text. It comes before the question, and also when the
@@ -47,9 +47,12 @@ type Event struct {
 	Reason string `json:"reason,omitempty"`
 	// OutsideWindow is set on a start event of a run that began outside its
 	// target's maintenance window, by an override.
-	OutsideWindow bool   `json:"outside_window,omitzero"`
-	Step          string `json:"step,omitempty"`
-	Result        Result `json:"result,omitempty"`
+	OutsideWindow bool `json:"outside_window,omitzero"`
+	// Plan is set on a start event of a run that carries out an approved
+	// plan.
+	Plan   *PlanRef `json:"plan,omitempty"`
+	Step   string   `json:"step,omitempty"`
+	Result Result   `json:"result,omitempty"`
 	// Kind is "manual" or "gate", for an ask.
 	Kind string `json:"kind,omitempty"`
 	// Text is a manual step's instruction or a gate's summary.

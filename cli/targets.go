@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"encoding/json/v2"
 
@@ -57,6 +58,14 @@ type target struct {
 	// target; none means always. Dry runs, check and the commands that only
 	// read are allowed at any time.
 	Windows []window `json:"windows"`
+	// RequirePlan makes every run that changes things, but one of an
+	// approved plan, refuse: the change is planned, approved by someone else
+	// and applied.
+	RequirePlan bool `json:"require_plan"`
+	// PlanExpiresAfter is how long a plan of the target can be approved and
+	// applied, as a duration such as "8h"; a day when it is left out.
+	PlanExpiresAfter string `json:"plan_expires_after"`
+	planTTL          time.Duration
 }
 
 // targetName is what a target may be called. It names a state directory,
@@ -154,6 +163,13 @@ func (c *config) check(params map[string]bool) error {
 		if t.Webhook != "" && !secret.IsRef(t.Webhook) {
 			// Don't show it: the URL is the secret.
 			return fmt.Errorf("target %s: webhook is not a reference such as env:NAME, keychain:item or op://vault/item/field; the URL is a secret, so put it there, not in this file", name)
+		}
+		if t.PlanExpiresAfter != "" {
+			d, err := time.ParseDuration(t.PlanExpiresAfter)
+			if err != nil || d < time.Minute || d > 90*24*time.Hour {
+				return fmt.Errorf("target %s: plan_expires_after %q is not a time between a minute and 90 days, such as \"8h\" or \"36h\"", name, t.PlanExpiresAfter)
+			}
+			t.planTTL = d
 		}
 		for i := range t.Windows {
 			if err := t.Windows[i].check(); err != nil {

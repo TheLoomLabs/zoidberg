@@ -257,6 +257,8 @@ func TestBadRegistrationPanics(t *testing.T) {
 		{"system named docs", []System{{Name: "docs"}}},
 		{"system named runs", []System{{Name: "runs"}}},
 		{"system named check", []System{{Name: "check"}}},
+		{"system named plan", []System{{Name: "plan"}}},
+		{"system named apply", []System{{Name: "apply"}}},
 		{"duplicate action", []System{{Name: "s", Resources: []Resource{{Name: "r", Actions: []Action{{Name: "a"}, {Name: "a"}}}}}}},
 		{"empty resource name", []System{{Name: "s", Resources: []Resource{{Actions: act}}}}},
 	}

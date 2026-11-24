@@ -145,6 +145,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -318,10 +319,12 @@ func New(tool string, systems ...System) *cobra.Command {
 	g.target = root.PersistentFlags().String("target", "",
 		"the target to run against, from the targets file (default: its default target, if any)")
 
-	sysNames := names(tool, "help", "completion", "docs", "runs", "check") // cobra adds help and completion
+	sysNames := names(tool, "help", "completion", "docs", "runs", "check", "plan", "apply") // cobra adds help and completion
 	root.AddCommand(docsCmd(tool, systems))
 	root.AddCommand(runsCmd(g))
 	root.AddCommand(checkCmd(g))
+	root.AddCommand(planCmd(g))
+	root.AddCommand(applyCmd(g))
 	for _, sys := range systems {
 		sysNames.add(sys.Name)
 		sysCmd := group(sys.Name, printable.Line(sys.Short))
@@ -364,161 +367,263 @@ type globals struct {
 	all []checkItem
 }
 
+// runOpts are what one run of an action is asked to do: the flags of its
+// command, or an applied plan's.
+type runOpts struct {
+	dryRun, resume, yes, allowChanged, nonInteractive, exitCode, outsideWindow bool
+	output, reason                                                             string
+	flagValues                                                                 map[string]*paramValue
+	// plan is a file to save the dry run to, as a plan; apply is the
+	// approved plan to carry out, from planPath.
+	plan     string
+	apply    *planFile
+	planPath string
+}
+
+// runAction runs an action, or checks it with a dry run, as o says: the code
+// behind an action's command and behind apply.
+func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *runOpts) (err error) {
+	dryRun, resume, yes, allowChanged, nonInteractive, exitCode, outsideWindow := o.dryRun, o.resume, o.yes, o.allowChanged, o.nonInteractive, o.exitCode, o.outsideWindow
+	output, reason, flagValues := o.output, o.reason, o.flagValues
+	if o.plan != "" {
+		dryRun = true // a plan is what a dry run found
+	}
+	env := &engine.Env{
+		Out: cmd.OutOrStdout(), Prompt: cmd.ErrOrStderr(), DryRun: dryRun,
+		In: terminal(cmd.InOrStdin()), Yes: yes,
+	}
+	if nonInteractive {
+		env.In = nil
+	}
+	switch output {
+	case "text":
+	case "json":
+		// stdout carries only the events; everything a person
+		// reads, including the steps' own output, goes to stderr.
+		stdout := cmd.OutOrStdout()
+		env.Out = cmd.ErrOrStderr()
+		env.Events = func(e engine.Event) { writeJSON(stdout, e) }
+		defer func() { writeJSON(stdout, newEndEvent(err)) }()
+	default:
+		return withCode(ExitUsage, fmt.Errorf("--output must be text or json, not %q", output))
+	}
+	var planEvents []engine.Event
+	if o.plan != "" || o.apply != nil {
+		// The plan is made from the dry run's events, and an applied plan
+		// records the run it started.
+		env.Observe = func(e engine.Event) { planEvents = append(planEvents, e) }
+	}
+	name := strings.Join(path, " ")
+	if o.plan != "" && resume {
+		return withCode(ExitUsage, errors.New("--plan makes a plan from a dry run; it can't be used with --resume"))
+	}
+	if o.apply != nil {
+		switch word, text := o.apply.status(now()); word {
+		case "approved":
+		case "waiting":
+			return refused("plan %s is not approved yet: someone other than %s approves it with: %s plan approve %s", o.apply.id(), o.apply.PlannedBy, g.tool, shellQuote(o.planPath))
+		default:
+			return refused("plan %s is %s; make a new plan", o.apply.id(), text)
+		}
+	}
+	if allowChanged && !resume {
+		return withCode(ExitUsage, errors.New("--allow-changed only applies with --resume"))
+	}
+	if exitCode && !dryRun {
+		return withCode(ExitUsage, errors.New("--exit-code only applies with --dry-run"))
+	}
+	reason = strings.TrimSpace(reason)
+	given := reason // what the person said, for --outside-window
+	if reason == "" && o.apply != nil {
+		reason = o.apply.Reason // the plan's, unless apply is given its own
+	}
+	if !oneLine(reason) || len(reason) > maxReason {
+		return withCode(ExitUsage, fmt.Errorf("--reason must be one line of text, at most %d bytes", maxReason))
+	}
+	cfg, err := loadConfig(g)
+	if err != nil {
+		return withCode(ExitUsage, err)
+	}
+	var tgt *target
+	if o.apply == nil {
+		if tgt, err = cfg.selectTarget(*g.target); err != nil {
+			return withCode(ExitUsage, err)
+		}
+	} else if o.apply.Target != "" {
+		// The plan says where it is for: not the default target, and not
+		// another one given by --target.
+		if *g.target != "" && *g.target != o.apply.Target {
+			return withCode(ExitUsage, fmt.Errorf("--target %s: plan %s is for target %s", *g.target, o.apply.id(), o.apply.Target))
+		}
+		if tgt = cfg.Targets[o.apply.Target]; tgt == nil {
+			return withCode(ExitUsage, fmt.Errorf("plan %s is for target %s, which %s doesn't have", o.apply.id(), o.apply.Target, homeRelative(cfg.path)))
+		}
+	}
+	if tgt != nil && tgt.RequirePlan && !dryRun && o.apply == nil {
+		return refused("target %s needs an approved plan: make one with the same values and --plan FILE, have someone else approve it with %s plan approve FILE, then run %s apply FILE", tgt.name, g.tool, g.tool)
+	}
+	if outsideWindow && given == "" && !dryRun {
+		return withCode(ExitUsage, errors.New("--outside-window needs --reason, saying why this run can't wait for the window, such as --reason \"CHG-1234 fix the outage\""))
+	}
+	outside := false // started by --outside-window, with the window closed
+	if !dryRun && tgt != nil {
+		// A run that starts in the window may go on past its end, so only
+		// the start counts: a resume is a start, and is held to it too.
+		if open, _, _ := tgt.windowOpen(now()); !open {
+			if !outsideWindow {
+				return withCode(ExitOutsideWindow, errors.New(tgt.closedMessage(now(), userZone())+"; to run now anyway, give --outside-window and --reason"))
+			}
+			outside = true
+		}
+	}
+	if tgt != nil && tgt.RequireReason && reason == "" && !dryRun {
+		return withCode(ExitUsage, fmt.Errorf("target %s needs --reason, saying why this run is made, such as --reason \"CHG-1234 rotate the keys\"", tgt.name))
+	}
+	var values, run Values
+	if o.apply != nil {
+		if values, run, err = planValues(name, act.Params, tgt, o.apply); err != nil {
+			return err
+		}
+	} else if values, run, err = actionValues(name, act.Params, tgt, flagValues); err != nil {
+		return withCode(ExitUsage, err)
+	}
+	steps := act.Steps
+	if act.Build != nil {
+		if steps, err = act.Build(maps.Clone(values)); err != nil {
+			return withCode(ExitUsage, err)
+		}
+	}
+	if len(run) > 0 {
+		name += " (" + run.String() + ")"
+	}
+	if len(values) > 0 {
+		fmt.Fprintf(env.Out, "with %s\n", printable.Line(values.String()))
+	} else {
+		values = nil // a fixed action: no params in the audit
+	}
+
+	base, err := defaultStateDir(g.tool, *g.stateDir)
+	if err != nil {
+		return withCode(ExitUsage, err)
+	}
+	dir := actionDir(base, path, tgt, run)
+	var targetName string
+	if tgt != nil {
+		targetName = tgt.name
+		name += " on target " + tgt.name
+		fmt.Fprintf(env.Out, "on target %s\n", printable.Line(tgt.name))
+		if tgt.Confirm {
+			// The person sees what they approve: the target's
+			// values, with references as references, and the plan.
+			summary := "Run against target " + tgt.name
+			if values := tgt.String(); values != "" {
+				summary += ": " + values
+			}
+			steps = append([]engine.Step{&engine.Gate{StepName: "target " + tgt.name, Summary: summary, Plan: true}}, steps...)
+		}
+	}
+	opts := engine.Options{Params: values, Target: targetName, Version: act.Version}
+	if o.apply != nil {
+		// Before anything is changed: the steps are the plan's, and what it
+		// found done still is.
+		if err := preflight(cmd, o.apply, steps, opts); err != nil {
+			return err
+		}
+	}
+	statePath := filepath.Join(dir, "state.json")
+	if _, err := os.Stat(statePath); resume && errors.Is(err, os.ErrNotExist) {
+		// Say so before creating the directory, so a mistyped value
+		// doesn't leave an empty one behind.
+		return withCode(ExitUsage, fmt.Errorf("no previous run to resume for %s; run without --resume", name))
+	}
+	if !dryRun {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return withCode(ExitFailed, err)
+		}
+	}
+	r := &engine.Runner{Steps: steps, Options: engine.Options{
+		StatePath:     statePath,
+		AuditPath:     filepath.Join(dir, "audit.jsonl"),
+		Resume:        resume,
+		Params:        values,
+		Target:        targetName,
+		Version:       act.Version,
+		AllowChanged:  allowChanged,
+		Reason:        reason,
+		OutsideWindow: outside,
+	}}
+	if o.apply != nil {
+		a := o.apply
+		r.NoChange = a.noChange()
+		r.Plan = &engine.PlanRef{ID: a.id(), PlannedBy: a.PlannedBy, PlannedAt: a.PlannedAt, ApprovedBy: a.Approved.By, ApprovedAt: a.Approved.At}
+	}
+	ctx, stop := cancelOnSignal(cmd.Context())
+	defer stop()
+	if wh := newWebhook(g.tool, strings.Join(path, " "), tgt, values, reason, resume, outside, env.Prompt); wh != nil && !dryRun {
+		// Only a run that starts, holding its lock, is told of: a
+		// run that finds another one running sends nothing. A
+		// signal stops the start message at once, as it stops the
+		// run.
+		r.Started = func() { wh.start(ctx) }
+		defer func() { wh.end(cmd.Context(), err) }()
+	}
+	err = r.Run(ctx, env)
+	if err == nil && o.plan != "" {
+		saved := planFromEvents(strings.Join(path, " "), tgt, values, reason, planEvents, now().UTC().Truncate(time.Second))
+		if err := saved.write(o.plan, false); err != nil {
+			return err
+		}
+		fmt.Fprintf(env.Out, "saved plan %s to %s, good until %s; someone other than %s approves it with: %s plan approve %s\n",
+			saved.id(), printable.Line(o.plan), utc(saved.Expires), printable.Line(saved.PlannedBy), g.tool, shellQuote(o.plan))
+		return nil
+	}
+	if err == nil && o.apply != nil {
+		for _, e := range planEvents {
+			if e.Event == "start" {
+				o.apply.Applied = &planApplied{By: operator(), At: now().UTC().Truncate(time.Second), RunID: e.RunID}
+			}
+		}
+		if a := o.apply.Applied; a != nil {
+			a.Sum = a.sum(o.apply.Approved.Sum)
+			if werr := o.apply.write(o.planPath, true); werr != nil {
+				fmt.Fprintf(env.Prompt, "warning: the plan ran, but %s couldn't be marked applied: %v\n", o.planPath, werr)
+			}
+		}
+	}
+	if err == nil && exitCode && env.WouldChange > 0 {
+		// Not an error: the plan above says what would change.
+		cmd.SilenceErrors = true
+		fmt.Fprintf(cmd.ErrOrStderr(), "%s would change something\n", plural(env.WouldChange, "step"))
+		return withCode(ExitWouldChange, errWouldChange)
+	}
+	code := runCode(ctx, err)
+	switch {
+	case errors.Is(err, engine.ErrNoPreviousRun):
+		err = fmt.Errorf("no previous run to resume for %s; run without --resume", name)
+	case errors.Is(err, engine.ErrChanged):
+		changed, _ := errors.AsType[*engine.ChangedError](err)
+		err = fmt.Errorf("the steps of %s changed since its last run started (fingerprint %s, now %s); run without --resume to start over, or add --allow-changed to continue anyway",
+			name, changed.Started, changed.Now)
+	case errors.Is(err, engine.ErrLocked):
+		err = fmt.Errorf("another run of %s is in progress; try again when it finishes", name)
+	}
+	return withCode(code, err)
+}
+
 func actionCmd(g *globals, path []string, act Action) *cobra.Command {
 	var dryRun, resume, yes, allowChanged, nonInteractive, exitCode, outsideWindow bool
-	var output, reason string
+	var output, reason, planFile string
 	flagValues := make(map[string]*paramValue, len(act.Params))
 	cmd := &cobra.Command{
 		Use:     act.Name,
 		Short:   printable.Line(act.Short),
 		Example: examples(g.tool+" "+strings.Join(path, " "), act.Examples, "  "),
 		Args:    cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) (err error) {
-			env := &engine.Env{
-				Out: cmd.OutOrStdout(), Prompt: cmd.ErrOrStderr(), DryRun: dryRun,
-				In: terminal(cmd.InOrStdin()), Yes: yes,
-			}
-			if nonInteractive {
-				env.In = nil
-			}
-			switch output {
-			case "text":
-			case "json":
-				// stdout carries only the events; everything a person
-				// reads, including the steps' own output, goes to stderr.
-				stdout := cmd.OutOrStdout()
-				env.Out = cmd.ErrOrStderr()
-				env.Events = func(e engine.Event) { writeJSON(stdout, e) }
-				defer func() { writeJSON(stdout, newEndEvent(err)) }()
-			default:
-				return withCode(ExitUsage, fmt.Errorf("--output must be text or json, not %q", output))
-			}
-			name := strings.Join(path, " ")
-			if allowChanged && !resume {
-				return withCode(ExitUsage, errors.New("--allow-changed only applies with --resume"))
-			}
-			if exitCode && !dryRun {
-				return withCode(ExitUsage, errors.New("--exit-code only applies with --dry-run"))
-			}
-			reason = strings.TrimSpace(reason)
-			if !oneLine(reason) || len(reason) > maxReason {
-				return withCode(ExitUsage, fmt.Errorf("--reason must be one line of text, at most %d bytes", maxReason))
-			}
-			cfg, err := loadConfig(g)
-			if err != nil {
-				return withCode(ExitUsage, err)
-			}
-			tgt, err := cfg.selectTarget(*g.target)
-			if err != nil {
-				return withCode(ExitUsage, err)
-			}
-			if outsideWindow && reason == "" && !dryRun {
-				return withCode(ExitUsage, errors.New("--outside-window needs --reason, saying why this run can't wait for the window, such as --reason \"CHG-1234 fix the outage\""))
-			}
-			outside := false // started by --outside-window, with the window closed
-			if !dryRun && tgt != nil {
-				// A run that starts in the window may go on past its end, so only
-				// the start counts: a resume is a start, and is held to it too.
-				if open, _, _ := tgt.windowOpen(now()); !open {
-					if !outsideWindow {
-						return withCode(ExitOutsideWindow, errors.New(tgt.closedMessage(now(), userZone())+"; to run now anyway, give --outside-window and --reason"))
-					}
-					outside = true
-				}
-			}
-			if tgt != nil && tgt.RequireReason && reason == "" && !dryRun {
-				return withCode(ExitUsage, fmt.Errorf("target %s needs --reason, saying why this run is made, such as --reason \"CHG-1234 rotate the keys\"", tgt.name))
-			}
-			values, run, err := actionValues(name, act.Params, tgt, flagValues)
-			if err != nil {
-				return withCode(ExitUsage, err)
-			}
-			steps := act.Steps
-			if act.Build != nil {
-				if steps, err = act.Build(maps.Clone(values)); err != nil {
-					return withCode(ExitUsage, err)
-				}
-			}
-			if len(run) > 0 {
-				name += " (" + run.String() + ")"
-			}
-			if len(values) > 0 {
-				fmt.Fprintf(env.Out, "with %s\n", printable.Line(values.String()))
-			} else {
-				values = nil // a fixed action: no params in the audit
-			}
-
-			base, err := defaultStateDir(g.tool, *g.stateDir)
-			if err != nil {
-				return withCode(ExitUsage, err)
-			}
-			dir := actionDir(base, path, tgt, run)
-			var targetName string
-			if tgt != nil {
-				targetName = tgt.name
-				name += " on target " + tgt.name
-				fmt.Fprintf(env.Out, "on target %s\n", printable.Line(tgt.name))
-				if tgt.Confirm {
-					// The person sees what they approve: the target's
-					// values, with references as references, and the plan.
-					summary := "Run against target " + tgt.name
-					if values := tgt.String(); values != "" {
-						summary += ": " + values
-					}
-					steps = append([]engine.Step{&engine.Gate{StepName: "target " + tgt.name, Summary: summary, Plan: true}}, steps...)
-				}
-			}
-			statePath := filepath.Join(dir, "state.json")
-			if _, err := os.Stat(statePath); resume && errors.Is(err, os.ErrNotExist) {
-				// Say so before creating the directory, so a mistyped value
-				// doesn't leave an empty one behind.
-				return withCode(ExitUsage, fmt.Errorf("no previous run to resume for %s; run without --resume", name))
-			}
-			if !dryRun {
-				if err := os.MkdirAll(dir, 0o700); err != nil {
-					return withCode(ExitFailed, err)
-				}
-			}
-			r := &engine.Runner{Steps: steps, Options: engine.Options{
-				StatePath:     statePath,
-				AuditPath:     filepath.Join(dir, "audit.jsonl"),
-				Resume:        resume,
-				Params:        values,
-				Target:        targetName,
-				Version:       act.Version,
-				AllowChanged:  allowChanged,
-				Reason:        reason,
-				OutsideWindow: outside,
-			}}
-			ctx, stop := cancelOnSignal(cmd.Context())
-			defer stop()
-			if wh := newWebhook(g.tool, strings.Join(path, " "), tgt, values, reason, resume, outside, env.Prompt); wh != nil && !dryRun {
-				// Only a run that starts, holding its lock, is told of: a
-				// run that finds another one running sends nothing. A
-				// signal stops the start message at once, as it stops the
-				// run.
-				r.Started = func() { wh.start(ctx) }
-				defer func() { wh.end(cmd.Context(), err) }()
-			}
-			err = r.Run(ctx, env)
-			if err == nil && exitCode && env.WouldChange > 0 {
-				// Not an error: the plan above says what would change.
-				cmd.SilenceErrors = true
-				fmt.Fprintf(cmd.ErrOrStderr(), "%s would change something\n", plural(env.WouldChange, "step"))
-				return withCode(ExitWouldChange, errWouldChange)
-			}
-			code := runCode(ctx, err)
-			switch {
-			case errors.Is(err, engine.ErrNoPreviousRun):
-				err = fmt.Errorf("no previous run to resume for %s; run without --resume", name)
-			case errors.Is(err, engine.ErrChanged):
-				changed, _ := errors.AsType[*engine.ChangedError](err)
-				err = fmt.Errorf("the steps of %s changed since its last run started (fingerprint %s, now %s); run without --resume to start over, or add --allow-changed to continue anyway",
-					name, changed.Started, changed.Now)
-			case errors.Is(err, engine.ErrLocked):
-				err = fmt.Errorf("another run of %s is in progress; try again when it finishes", name)
-			}
-			return withCode(code, err)
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return runAction(cmd, g, path, act, &runOpts{
+				dryRun: dryRun, resume: resume, yes: yes, allowChanged: allowChanged, nonInteractive: nonInteractive,
+				exitCode: exitCode, outsideWindow: outsideWindow, output: output, reason: reason, flagValues: flagValues, plan: planFile,
+			})
 		},
 	}
 	f := cmd.Flags()
@@ -531,6 +636,7 @@ func actionCmd(g *globals, path []string, act Action) *cobra.Command {
 	f.StringVar(&output, "output", "text", "text, or json for one JSON event per line on stdout")
 	f.BoolVar(&exitCode, "exit-code", false, "with --dry-run: exit with code 5 when a step would change something, 0 when none would")
 	f.BoolVar(&outsideWindow, "outside-window", false, "run although the target's maintenance window is closed; needs --reason, and the audit log, runs and the target's webhook record it")
+	f.StringVar(&planFile, "plan", "", "do a dry run and save what would happen to this file, as a plan for someone else to approve and `apply`")
 	f.StringVar(&reason, "reason", "", `why you run it, such as "CHG-1234 rotate the keys"; the audit log, runs and the target's webhook record it`)
 	for _, p := range act.Params {
 		usage := p.Usage
@@ -593,7 +699,7 @@ func examples(command string, exs []Example, indent string) string {
 
 // sharedFlags are the flags every action takes, which a parameter can't be
 // named.
-var sharedFlags = []string{"dry-run", "explain", "resume", "yes", "allow-changed", "non-interactive", "output", "exit-code", "reason", "outside-window", "state-dir", "config", "target", "help"}
+var sharedFlags = []string{"dry-run", "explain", "resume", "yes", "allow-changed", "non-interactive", "output", "exit-code", "reason", "outside-window", "plan", "state-dir", "config", "target", "help"}
 
 // maxReason bounds --reason: a line, such as a ticket and a few words.
 const maxReason = 500
