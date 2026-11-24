@@ -1056,9 +1056,10 @@ exit 8
 4. **After it ran.** The plan file records who applied it and the run's ID, so it can't be applied
    twice. If an apply fails part-way, the plan records that it started: fix the cause and run
    `<tool> apply FILE --resume`, which continues that run (the plan's own, not another one's)
-   with the same checks, except the comparison of what each step would change, since the
-   failed run may have done part of it. A plain `apply` of a started plan is refused, with that
-   hint. The plan's expiry is judged when the apply began, so a fix after hours still finishes it.
+   with the same checks, including the comparison of what each step would change (steps the
+   failed run finished are done now and aren't compared; one it left part-done needs a new
+   plan). A plain `apply` of a started plan is refused, with that hint. The plan's expiry binds
+   a resume too: once it has expired, the rest needs a new plan and a new approval.
 
 A target can ask for all of this, and set how long a plan can be used:
 

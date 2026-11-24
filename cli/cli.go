@@ -425,6 +425,8 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 		case word == "started" && resume:
 		case word == "started":
 			return refused("plan %s was %s; continue that run with: %s apply %s --resume", o.apply.id(), text, g.tool, shellQuote(o.planPath))
+		case word == "expired" && o.apply.Started != nil:
+			return refused("plan %s %s: the remaining steps need a new plan and a new approval", o.apply.id(), text)
 		case word == "waiting":
 			return refused("plan %s is not approved yet: someone other than %s approves it with: %s plan approve %s", o.apply.id(), o.apply.PlannedBy, g.tool, shellQuote(o.planPath))
 		default:
@@ -531,7 +533,7 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 	if o.apply != nil {
 		// Before anything is changed: the steps are the plan's, and what it
 		// found done still is.
-		if err := preflight(cmd, o.apply, steps, opts, resume); err != nil {
+		if err := preflight(cmd, o.apply, steps, opts); err != nil {
 			return err
 		}
 	}
@@ -579,7 +581,7 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 	}
 	if o.apply != nil && !resume {
 		// An apply that starts is noted in the plan, so a stop part-way
-		// is continued with --resume, and expiry is judged by this time.
+		// is continued with --resume, and a plan's use is noted.
 		started := r.Started
 		r.Started = func() {
 			if started != nil {

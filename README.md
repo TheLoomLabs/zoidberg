@@ -1172,8 +1172,9 @@ that work:
   exit code 8, so cron and CI can tell it from a failed step. A target with `"require_plan": true`
   refuses a plain run, with a hint. The audit log, `runs show` and the change record say who
   planned, approved and applied it. If an apply fails part-way, `apply FILE --resume` continues that run, with the same checks (the
-  plan is approved, unedited and the run is its own), and the plan's expiry is judged when the
-  apply began, so a fix after hours still finishes it; a plan whose apply finished is used up.
+  plan is approved, unedited and the run is its own, and what each step would change is compared again),
+  and the plan's expiry still binds it: once the plan has expired, the rest needs a new plan and a
+  new approval. A plan whose apply finished is used up.
 
   This is a process control and an evidence trail on machines the team trusts, not a
   cryptographic guarantee. User names are the operating system's. A digest and sums catch a plan

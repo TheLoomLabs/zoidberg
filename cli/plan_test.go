@@ -522,12 +522,11 @@ func TestPlanManualStepsAndWindows(t *testing.T) {
 	if p.read().Applied != nil {
 		t.Error("a run that needed a person marked the plan applied")
 	}
-	// The apply started, so it is continued: with the plan's expiry judged
-	// by when it began.
+	// The apply started, so it is continued, while the plan is good.
 	_, _, err = p.run("apply", p.plan)
 	wantCode(t, err, ExitPlanRefused, "continue that run with")
 	p.in = "yes\n"
-	setClock(t, utcTime("2026-03-09 23:00"), "UTC") // a week on, inside the window
+	setClock(t, utcTime("2026-03-02 23:00"), "UTC") // inside the window
 	out = p.mustRun("apply", p.plan, "--resume")
 	if !strings.Contains(out, "confirmed   tell") || p.read().Applied == nil {
 		t.Errorf("apply with an answer:\n%s", out)
@@ -701,10 +700,11 @@ func TestPlanJSONStartEvent(t *testing.T) {
 
 // describedStep says what it would change, as a file step does with a diff.
 type describedStep struct {
-	name    string
-	done    bool
-	desc    string
-	applies int
+	name     string
+	done     bool
+	desc     string
+	applies  int
+	applyErr error
 }
 
 func (d *describedStep) Name() string { return d.name }
@@ -713,6 +713,9 @@ func (d *describedStep) Check(context.Context, *engine.Env) (bool, error) {
 }
 func (d *describedStep) Apply(context.Context, *engine.Env) error {
 	d.applies++
+	if d.applyErr != nil {
+		return d.applyErr
+	}
 	d.done = true
 	return nil
 }
@@ -773,23 +776,20 @@ func TestPlanResume(t *testing.T) {
 		p.tool.c.applyErr = nil
 		return p
 	}
-	t.Run("a fix after the plan expired still finishes it", func(t *testing.T) {
+	t.Run("an expired plan can't be resumed", func(t *testing.T) {
 		p := setup(t)
 		setClock(t, utcTime("2026-03-09 10:00"), "UTC") // a week on
+		_, _, err := p.run("apply", p.plan, "--resume")
+		wantCode(t, err, ExitPlanRefused, "with its apply unfinished: the remaining steps need a new plan and a new approval")
+		if p.tool.c.applies != 1 { // the failed attempt only
+			t.Errorf("c applied %d times", p.tool.c.applies)
+		}
+		// Inside the expiry it finishes.
+		setClock(t, utcTime("2026-03-02 12:00"), "UTC")
 		out := p.mustRun("apply", p.plan, "--resume")
 		if !strings.Contains(out, "resumed     b") || !strings.Contains(out, "applied     c") || p.tool.b.applies != 1 {
 			t.Errorf("resume:\n%s", out)
 		}
-		// But a plan that was never started doesn't get that.
-		q := newPctx(t, planConfig)
-		setClock(t, utcTime("2026-03-02 10:00"), "UTC")
-		as(t, "alice")
-		q.makePlan()
-		as(t, "bob")
-		q.mustRun("plan", "approve", q.plan)
-		setClock(t, utcTime("2026-03-09 10:00"), "UTC")
-		_, _, err := q.run("apply", q.plan)
-		wantCode(t, err, ExitPlanRefused, "is expired")
 	})
 	t.Run("nothing to resume", func(t *testing.T) {
 		p := newPctx(t, planConfig)
@@ -839,4 +839,43 @@ func TestPlanResume(t *testing.T) {
 		_, _, err := p.run("apply", p.plan, "--resume")
 		wantCode(t, err, ExitPlanRefused, "isn't plan ")
 	})
+}
+
+// A failed apply, then someone changes what the failed step would do: the
+// resume refuses before it changes anything, as a fresh apply does.
+func TestPlanResumeChangeDiffers(t *testing.T) {
+	page := &describedStep{name: "write-page", desc: "create index.html (1 line)\n+<h1>notes</h1>", applyErr: errors.New("permission denied")}
+	other := &fakeStep{name: "other"}
+	systems := []System{{Name: "s", Resources: []Resource{{Name: "r", Actions: []Action{{Name: "ship", Steps: []engine.Step{page, other}}}}}}}
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	setClock(t, utcTime("2026-03-02 10:00"), "UTC")
+	state, file := t.TempDir(), filepath.Join(t.TempDir(), "change.plan")
+	run := func(args ...string) (string, error) {
+		out, errOut, err := execute(t.Context(), state, systems, strings.NewReader(""), args...)
+		return out + errOut, err
+	}
+	as(t, "alice")
+	if out, err := run("s", "r", "ship", "--plan", file); err != nil {
+		t.Fatalf("plan: %v\n%s", err, out)
+	}
+	as(t, "bob")
+	if _, err := run("plan", "approve", file); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run("apply", file); ExitCode(err) != ExitFailed {
+		t.Fatalf("the apply didn't fail: %v", err)
+	}
+	// The cause is fixed, and someone wrote the file meanwhile.
+	page.applyErr = nil
+	page.desc = "change index.html\n-<h1>someone else wrote this</h1><p>keep me</p>\n+<h1>notes</h1>"
+	_, err := run("apply", file, "--resume")
+	wantCode(t, err, ExitPlanRefused, "write-page would now change something else than plan ")
+	if page.applies != 1 || other.applies != 0 {
+		t.Errorf("a step ran: write-page %d, other %d", page.applies, other.applies)
+	}
+	// The change the plan shows goes through.
+	page.desc = "create index.html (1 line)\n+<h1>notes</h1>"
+	if out, err := run("apply", file, "--resume"); err != nil || !strings.Contains(out, "applied     write-page") {
+		t.Errorf("the planned change: %v\n%s", err, out)
+	}
 }

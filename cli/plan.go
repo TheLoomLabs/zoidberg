@@ -210,12 +210,14 @@ func (p *planFile) status(at time.Time) (word, text string) {
 	switch {
 	case p.Applied != nil:
 		return "applied", "applied by " + p.Applied.By + " at " + utc(p.Applied.At)
-	case p.Started != nil:
-		// Expiry is judged when the apply began: a fix after hours still
-		// finishes it.
-		return "started", "started by " + p.Started.By + " at " + utc(p.Started.At) + ", and didn't finish"
 	case !at.Before(p.Expires):
+		// A resume is bound by it too: the approval doesn't live forever.
+		if p.Started != nil {
+			return "expired", "expired at " + utc(p.Expires) + ", with its apply unfinished"
+		}
 		return "expired", "expired at " + utc(p.Expires)
+	case p.Started != nil:
+		return "started", "started by " + p.Started.By + " at " + utc(p.Started.At) + ", and didn't finish"
 	case p.Approved != nil:
 		return "approved", "approved by " + p.Approved.By + " at " + utc(p.Approved.At)
 	}
@@ -363,8 +365,7 @@ is done by now is skipped, as in any run. Manual steps still ask, and the target
 maintenance window still applies.
 
 If an apply fails part-way, "apply FILE --resume" continues that run, with the same
-checks: it is the plan's own run, and the plan is approved and unedited. The plan's
-expiry is judged when the apply began.`,
+checks: it is the plan's own run, and the plan is approved, unedited and not expired.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			p, err := readPlan(args[0])
@@ -385,7 +386,7 @@ expiry is judged when the apply began.`,
 		},
 	}
 	f := cmd.Flags()
-	f.BoolVar(&o.resume, "resume", false, "continue the plan's own apply, which stopped part-way; the plan's expiry was judged when that apply began")
+	f.BoolVar(&o.resume, "resume", false, "continue the plan's own apply, which stopped part-way, while the plan is still good")
 	f.BoolVar(&o.yes, "yes", false, "pass confirmation gates without asking; manual steps still need a person")
 	f.BoolVar(&o.nonInteractive, "non-interactive", false, "never ask: a manual step or gate that needs an answer fails (exit code 3); the default when stdin is not a terminal")
 	f.StringVar(&o.output, "output", "text", "text, or json for one JSON event per line on stdout")
@@ -414,7 +415,7 @@ func planValues(name string, params []Param, tgt *target, p *planFile) (values, 
 // preflight checks a plan against the systems as they are now, with a dry
 // run, before anything changes: the steps are the plan's, and a step the
 // plan found done is still done.
-func preflight(cmd *cobra.Command, p *planFile, steps []engine.Step, opts engine.Options, resume bool) error {
+func preflight(cmd *cobra.Command, p *planFile, steps []engine.Step, opts engine.Options) error {
 	var events []engine.Event
 	env := &engine.Env{Out: io.Discard, Prompt: io.Discard, DryRun: true, Events: func(e engine.Event) { events = append(events, e) }}
 	if err := (&engine.Runner{Steps: steps, Options: opts}).Run(cmd.Context(), env); err != nil {
@@ -431,9 +432,10 @@ func preflight(cmd *cobra.Command, p *planFile, steps []engine.Step, opts engine
 			case s.Step != planned.Step:
 			case planned.Result == engine.WouldSkip && s.Result != engine.WouldSkip:
 				changed = append(changed, s.Step)
-			case !resume && planned.Result == engine.WouldApply && s.Result == engine.WouldApply && s.Changes != planned.Changes:
-				// What was approved is another change than this one. A
-				// resume skips this: the failed run may have done part of it.
+			case planned.Result == engine.WouldApply && s.Result == engine.WouldApply && s.Changes != planned.Changes:
+				// What was approved is another change than this one. A resume is
+				// held to it too: the steps the failed run finished are done now and
+				// aren't compared, and one it left part-done needs a new plan.
 				other = append(other, s.Step)
 			}
 		}
