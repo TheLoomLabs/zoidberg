@@ -66,7 +66,7 @@ func New(t testing.TB, action cli.Action) *Tool {
 // Target runs the action against a target with these settings, as
 // --target name does: a setting gives the parameter of the same name its
 // value, and a value that is also given to Run is refused. Only settings: a
-// target's confirm, windows and other rules aren't set here (add a
+// target's confirm, windows and other rules aren't set here (add an
 // engine.Gate step to test a gate).
 func (x *Tool) Target(name string, settings map[string]string) *Tool {
 	x.t.Helper()
