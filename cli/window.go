@@ -104,12 +104,23 @@ func (w *window) check() error {
 	return nil
 }
 
+// digits reports whether s is only the digits 0 to 9: Atoi alone also takes
+// a sign.
+func digits(s string) bool {
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return s != ""
+}
+
 // minutes reads a time such as 22:00. end allows 24:00.
 func minutes(field, s string, end bool) (int, error) {
 	h, m, ok := strings.Cut(s, ":")
 	hours, herr := strconv.Atoi(h)
 	mins, merr := strconv.Atoi(m)
-	if !ok || herr != nil || merr != nil || len(h) != 2 || len(m) != 2 || mins > 59 || hours > 24 || hours == 24 && (!end || mins != 0) {
+	if !ok || herr != nil || merr != nil || !digits(h) || !digits(m) || len(h) != 2 || len(m) != 2 || mins > 59 || hours > 24 || hours == 24 && (!end || mins != 0) {
 		extra := ""
 		if end {
 			extra = `, or "24:00" for the end of the day`
@@ -152,11 +163,15 @@ func (w window) opensAfter(t time.Time) (time.Time, bool) {
 		open := time.Date(day.Year(), day.Month(), day.Day(), w.from/60, w.from%60, 0, 0, w.loc)
 		// A start that falls in the hour the clocks skip is read as a time on
 		// either side of it: the window opens at the first minute it holds.
+		held := false
 		for range 180 {
-			if w.contains(open) {
+			if held = w.contains(open); held {
 				break
 			}
 			open = open.Add(time.Minute)
+		}
+		if !held {
+			continue // the whole window falls in the skipped hour: not this day
 		}
 		if open.After(t) {
 			return open, true

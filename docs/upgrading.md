@@ -49,7 +49,7 @@ before any step runs, with exit code 2 and a message that says when the next win
 and the webhook message, `[outside the window]` in `runs`, and a `Window` row in the change record. See [Maintenance
 windows](writing-processes.md#maintenance-windows). In the engine, `Options.OutsideWindow` records it, and `Event` and the
 audit record have the field. The cli now imports `time/tzdata`, so a window's zone works where the machine has no time zone
-database; it adds about 450 KB to a tool's binary.
+database; it adds about 460 KB to a tool's binary.
 
 ## v0.8.0
 

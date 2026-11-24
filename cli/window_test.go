@@ -134,6 +134,27 @@ func TestWindowDST(t *testing.T) {
 	}
 }
 
+// A window that lies wholly in the hour the clocks skip never opens that
+// day: the next opening is the next day's.
+func TestWindowInSkippedHour(t *testing.T) {
+	tgt := windowTarget(`[{"from": "02:00", "to": "03:00", "zone": "Europe/Berlin"}]`)
+	open, next, _ := tgt.windowOpen(utcTime("2026-03-29 00:00")) // Sun 01:00 CET
+	if open {
+		t.Error("open in the skipped hour")
+	}
+	if want := utcTime("2026-03-30 00:00"); !next.Equal(want) { // Mon 02:00 CEST
+		t.Errorf("next = %s, want %s (Monday 02:00 CEST)", next.UTC(), want)
+	}
+	// Any other day it opens as usual.
+	_, next, _ = tgt.windowOpen(utcTime("2026-03-28 12:00"))
+	if want := utcTime("2026-03-29 00:00"); next.Equal(want) {
+		t.Errorf("next = %s: the skipped hour was offered", next.UTC())
+	}
+	if want := utcTime("2026-03-30 00:00"); !next.Equal(want) {
+		t.Errorf("next after Saturday noon = %s, want %s", next.UTC(), want)
+	}
+}
+
 func TestWindowNextOpening(t *testing.T) {
 	tgt := windowTarget(berlinNights)
 	for _, tt := range []struct{ now, next string }{
@@ -191,6 +212,11 @@ func TestWindowFileErrors(t *testing.T) {
 		{`{"from": "22:60", "to": "05:00", "zone": "UTC"}`, `from: "22:60" is not a time`},
 		{`{"from": "24:00", "to": "05:00", "zone": "UTC"}`, `from: "24:00" is not a time`},
 		{`{"from": "22:00", "to": "5pm", "zone": "UTC"}`, `to: "5pm" is not a time`},
+		{`{"from": "-1:30", "to": "05:00", "zone": "UTC"}`, `from: "-1:30" is not a time`},
+		{`{"from": "+1:00", "to": "05:00", "zone": "UTC"}`, `from: "+1:00" is not a time`},
+		{`{"from": "01:-5", "to": "05:00", "zone": "UTC"}`, `from: "01:-5" is not a time`},
+		{`{"from": "+1:+5", "to": "05:00", "zone": "UTC"}`, `is not a time`},
+		{`{"from": "22:00", "to": "٠٥:٠٠", "zone": "UTC"}`, `is not a time`},
 		{`{"from": "22:00", "to": "22:00", "zone": "UTC"}`, `from and to are the same time`},
 		{`{"from": "22:00", "to": "05:00"}`, `zone is missing`},
 		{`{"from": "22:00", "to": "05:00", "zone": "Mars/Base"}`, `zone "Mars/Base" is not a time zone name`},
