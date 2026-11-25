@@ -117,7 +117,7 @@ func undoFailedRun(ctx context.Context, env *engine.Env, steps []engine.Step, id
 	wh := hook()
 	o.Started = func() { wh.start(ctx) }
 	err = (&engine.Runner{Steps: rv.steps, Options: o}).Run(ctx, env)
-	wh.end(ctx, err)
+	wh.end(ctx, withCode(runCode(ctx, err), err))
 	if err != nil {
 		return errors.Join(failure, fmt.Errorf("undoing it failed: %w; continue the undo with --revert %s --resume", err, id))
 	}

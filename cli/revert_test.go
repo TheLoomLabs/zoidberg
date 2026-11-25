@@ -887,3 +887,29 @@ func TestRevertNeedsAnID(t *testing.T) {
 		t.Error("an empty --revert ran the action forward")
 	}
 }
+
+// When the undo itself fails, its webhook end says failed, as a revert's does.
+func TestUndoOnFailureWebhookWhenUndoFails(t *testing.T) {
+	c := newRevCtx(t)
+	hook := newHookServer(t)
+	t.Setenv("TEST_RUN_WEBHOOK", hook.URL)
+	c.tool.c.applyErr = errors.New("boom")
+	c.tool.ub.applyErr = errors.New("locked")
+	_, _, err := c.run("--target", "hooked", "s", "r", "ship", "--undo-on-failure")
+	wantCode(t, err, ExitFailed, "undoing it failed")
+	msgs := hook.got()
+	if len(msgs) != 4 || msgs[1].Result != "failed" || msgs[3].Result != "failed" || msgs[3].FailedStep != "undo b" || msgs[3].Reverts == "" {
+		t.Errorf("messages: %+v", msgs)
+	}
+	// A plain revert that fails says the same.
+	c2 := newRevCtx(t)
+	hook2 := newHookServer(t)
+	t.Setenv("TEST_RUN_WEBHOOK", hook2.URL)
+	out, _, _ := c2.run("--target", "hooked", "s", "r", "ship", "--output", "json")
+	c2.tool.ub.applyErr = errors.New("locked")
+	_, _, err = c2.run("--target", "hooked", "s", "r", "ship", "--revert", runIDOf(t, out))
+	wantCode(t, err, ExitFailed, "locked")
+	if m := hook2.got(); len(m) != 4 || m[3].Result != "failed" {
+		t.Errorf("messages of a failed revert: %+v", m)
+	}
+}
