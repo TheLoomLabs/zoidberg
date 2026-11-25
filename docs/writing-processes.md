@@ -1341,7 +1341,10 @@ func databaseStep(db sqlstep.Executor, name string) *sqlstep.Step {
   as `autocommit`, reaches a later statement. An apply statement that sets something on its
   session (`SET SESSION ...`) leaves it on a connection later statements may get.
 - When a step's timeout or Ctrl-C ends a statement, it is stopped on the server with
-  `KILL QUERY`, so a statement waiting for a lock doesn't run once it gets it.
+  `KILL QUERY`, so a statement waiting for a lock doesn't run once it gets it. The call returns
+  once the server has ended the statement, which can take a moment after the kill is sent; if
+  the server hasn't ended it within 5 seconds, the error says the statement may still be
+  running.
 - `Open` turns the driver's `interpolateParams` on and `multiStatements` off, whatever the DSN
   says. Character sets in which quoting values isn't safe (`big5`, `cp932`, `gb18030`, `gbk`,
   `sjis`) are refused, however the session gets one: the DSN's `charset`, a parameter such as

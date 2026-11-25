@@ -99,9 +99,9 @@ func config(dsn string) (*mysql.Config, error) {
 	return cfg, nil
 }
 
-// cancelGrace is how long a cancel waits for the server to stop the
-// statement.
-const cancelGrace = 5 * time.Second
+// cancelGrace is how long a cancel waits for the server to end the
+// statement. It is a variable so a test can shorten it.
+var cancelGrace = 5 * time.Second
 
 // Close closes the underlying handle.
 func (d *DB) Close() error { return d.DB.Close() }
@@ -209,7 +209,10 @@ func (d *DB) run(ctx context.Context, f func(*sql.Conn) error) error {
 }
 
 // kill stops the statement running on connection id, on a connection of its
-// own.
+// own, and returns once the server has ended it: KILL QUERY only tells the
+// server to, and the server ends the statement a little later. A caller that
+// is told "stopped" has the statement gone, so a lock it releases next can't
+// be taken by it. It fails if the statement is still there after cancelGrace.
 func (d *DB) kill(ctx context.Context, id uint64) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cancelGrace)
 	defer cancel()
@@ -218,11 +221,37 @@ func (d *DB) kill(ctx context.Context, id uint64) error {
 		db = sql.OpenDB(d.connector)
 		defer db.Close()
 	}
-	_, err := db.ExecContext(ctx, "KILL QUERY "+strconv.FormatUint(id, 10))
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	_, err = conn.ExecContext(ctx, "KILL QUERY "+strconv.FormatUint(id, 10))
 	if me, ok := errors.AsType[*mysql.MySQLError](err); ok && me.Number == errUnknownThread {
 		return nil // the server has already ended that connection
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	// The connection's statement is on the processlist until it has ended, and
+	// the connection itself until the server has cleaned it up. The caller's
+	// own connection was closed by the driver or is Sleep once it is over.
+	query := "SELECT 1 FROM information_schema.processlist WHERE id = " + strconv.FormatUint(id, 10) + " AND command <> 'Sleep'"
+	for wait := time.Millisecond; ; wait = min(2*wait, 25*time.Millisecond) {
+		var one int
+		err := conn.QueryRowContext(ctx, query).Scan(&one)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil && ctx.Err() == nil {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("the server didn't end it within %v", cancelGrace)
+		case <-time.After(wait):
+		}
+	}
 }
 
 // unsafeCharsets are the character sets in which the second byte of a

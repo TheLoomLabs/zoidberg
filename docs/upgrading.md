@@ -18,6 +18,11 @@ listed below.
 
 ## Unreleased
 
+**Changed:** when a `mysqlexec` statement is cancelled (a step's timeout, Ctrl-C), the call now returns once the
+server has ended the statement, as `mssqlexec` and `sqlexec` already did, not as soon as `KILL QUERY` was sent. That
+takes a few milliseconds more, at most 5 seconds; if the server hasn't ended it by then, the error says the
+statement may still be running.
+
 **Needs:** `--revert` is a flag of every action now, so an action with a parameter called `revert` is refused when
 the tool starts: rename the parameter.
 
