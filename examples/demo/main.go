@@ -59,15 +59,15 @@ func notesSystem(dir string) cli.System {
 				Name:  "publish",
 				Short: "Create, write and publish the site",
 				Steps: []engine.Step{
-					files.Dir("create-dir", dir),
-					files.File("write-page", page, "<h1>notes</h1>\n"),
-					&shell.Step{
+					engine.Undo(files.Dir("create-dir", dir), files.Absent("remove-dir", dir)),
+					engine.Undo(files.File("write-page", page, "<h1>notes</h1>\n"), files.Absent("remove-page", page)),
+					engine.Undo(&shell.Step{
 						StepName:  "publish",
 						CheckArgv: []string{"test", "-f", published},
 						ApplyArgv: []string{"sh", "-c",
 							`[ -n "$DEMO_PUBLISH_OK" ] || { echo "publish target unavailable (set DEMO_PUBLISH_OK=1)" >&2; exit 1; }; touch "$1"`,
 							"sh", published},
-					},
+					}, files.Absent("unpublish", published)),
 				},
 			}, {
 				Name:  "unpublish",

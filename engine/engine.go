@@ -112,6 +112,9 @@ type Env struct {
 	// manual step that would ask isn't counted: a gate asks on every run,
 	// and a manual step's work is a person's, not the process's.
 	WouldChange int
+	// NotUndone is set by a revert: how many of the steps it was to undo have
+	// no undo, so it only said so.
+	NotUndone int
 
 	// outputs holds the steps' outputs by step name, then key; step is the
 	// step being checked or applied. The runner sets both.
@@ -150,7 +153,10 @@ const (
 	Applied Result = "applied" // Check said not done; Apply succeeded.
 	Skipped Result = "skipped" // Check said done.
 	Resumed Result = "resumed" // Recorded as completed by an earlier run; not checked.
-	Failed  Result = "failed"  // Check or Apply returned an error.
+	// NotUndone is a revert's result for a step that has no undo: the run
+	// changed it, and the revert can't change it back.
+	NotUndone Result = "not-undone"
+	Failed    Result = "failed" // Check or Apply returned an error.
 	// Retrying is an attempt that failed when the step's Limits allow
 	// another: the runner waits and tries again.
 	Retrying   Result = "retrying"
@@ -215,6 +221,11 @@ type Options struct {
 	// system that changed since the plan can't make the run do more than
 	// was approved.
 	NoChange []string
+	// Reverts is the ID of the run this run undoes, when it is a revert:
+	// built with Revert from the steps of that run. The start event, the audit
+	// log's start line and the state record it, and a resume must be of the
+	// same revert.
+	Reverts string
 	// Started, if set, is called once the run has started: it holds its
 	// lock and has loaded its state, just before the start event. A run
 	// that stops before, such as one that finds another run holding the
@@ -255,6 +266,8 @@ type state struct {
 	// Process is the fingerprint of the process that started the run.
 	// Runs started before fingerprints were recorded have none.
 	Process string `json:"process,omitempty"`
+	// Reverts is the run this run undoes, when it is a revert.
+	Reverts string `json:"reverts,omitempty"`
 	// Outputs are the steps' outputs, by step name and then key. The file
 	// stores them as Saved, which can hold any string.
 	Outputs map[string]map[string]string `json:"-"`
@@ -283,6 +296,8 @@ type auditRecord struct {
 	OutsideWindow bool `json:"outside_window,omitzero"`
 	// Plan is on a start line: the approved plan this invocation carries out.
 	Plan *PlanRef `json:"plan,omitempty"`
+	// Reverts is on a start line: the run this invocation undoes.
+	Reverts string `json:"reverts,omitempty"`
 	// User is the OS user who answered a manual step or gate, or, on a
 	// start line, who started the run.
 	User string `json:"user,omitempty"`
@@ -345,11 +360,14 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 	}
 
 	process := fingerprint(r.Version, r.Steps)
-	st := state{RunID: uuid.New().String(), Completed: []string{}, Params: r.Params, Process: process}
+	st := state{RunID: uuid.New().String(), Completed: []string{}, Params: r.Params, Process: process, Reverts: r.Reverts}
 	if r.Resume {
 		loaded, err := loadState(r.StatePath)
 		if err != nil {
 			return err
+		}
+		if loaded.Reverts != r.Reverts {
+			return &RevertMismatchError{Started: loaded.Reverts, Now: r.Reverts}
 		}
 		switch {
 		case loaded.Process == "":
@@ -455,11 +473,11 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 	if r.Started != nil {
 		r.Started()
 	}
-	emit(Event{Event: "start", RunID: st.RunID, Process: process, DryRun: env.DryRun, Resume: r.Resume, Params: r.Params, Target: r.Target, Reason: r.Reason, OutsideWindow: r.OutsideWindow, Plan: r.Plan})
+	emit(Event{Event: "start", RunID: st.RunID, Process: process, DryRun: env.DryRun, Resume: r.Resume, Params: r.Params, Target: r.Target, Reason: r.Reason, OutsideWindow: r.OutsideWindow, Plan: r.Plan, Reverts: r.Reverts})
 	if audit != nil {
 		// The start and end lines let a reader of the log tell who ran
 		// it and how each invocation ended.
-		if err := appendAudit(auditRecord{Run: "start", User: Operator(), Resume: r.Resume, Reason: r.Reason, OutsideWindow: r.OutsideWindow, Plan: r.Plan}); err != nil {
+		if err := appendAudit(auditRecord{Run: "start", User: Operator(), Resume: r.Resume, Reason: r.Reason, OutsideWindow: r.OutsideWindow, Plan: r.Plan, Reverts: r.Reverts}); err != nil {
 			return err
 		}
 		defer func() {
@@ -487,6 +505,23 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 		if completed[name] {
 			env.ran[name] = true
 			if err := record(name, Resumed, nil); err != nil {
+				return err
+			}
+			continue
+		}
+
+		if _, ok := s.(notUndoneStep); ok {
+			// A revert's place for a step that has no undo: it says so, and
+			// the revert goes on with the others.
+			env.NotUndone++
+			if env.DryRun {
+				emit(Event{Event: "step", Step: name, Result: NotUndone, Error: "has no undo"})
+				continue
+			}
+			if err := write(auditRecord{Step: name, Result: NotUndone}, errors.New("has no undo")); err != nil {
+				return err
+			}
+			if err := complete(name); err != nil {
 				return err
 			}
 			continue

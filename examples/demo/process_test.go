@@ -115,3 +115,42 @@ func TestRetriesAFlakyStep(t *testing.T) {
 		t.Errorf("the step was applied %d times, want 3", busy.Applies())
 	}
 }
+
+func TestPublishRevert(t *testing.T) {
+	t.Setenv("DEMO_PUBLISH_OK", "1")
+	act, dir := siteAction(t, "publish")
+	tool := processtest.New(t, act)
+	id := tool.Run(nil).RunID()
+
+	// A dry run says what would be undone, in reverse order, and changes nothing.
+	tool.Args(nil, "--revert="+id, "--dry-run").AssertSteps("undo publish would-apply", "undo write-page would-apply", "undo create-dir would-apply")
+	if _, err := os.Stat(filepath.Join(dir, "index.html")); err != nil {
+		t.Fatal("a dry run removed the page:", err)
+	}
+
+	res := tool.Revert(nil, id)
+	res.AssertOK()
+	res.AssertSteps("undo publish applied", "undo write-page applied", "undo create-dir applied")
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Error("the site is still there")
+	}
+
+	// A second revert finds everything undone.
+	tool.Revert(nil, id).AssertSteps("undo publish skipped", "undo write-page skipped", "undo create-dir skipped")
+}
+
+// A run that failed is reverted too: the steps it applied are undone, and the
+// one that failed isn't, since nobody knows what its apply did.
+func TestRevertFailedPublish(t *testing.T) {
+	act, dir := siteAction(t, "publish")
+	tool := processtest.New(t, act)
+	res := tool.Run(nil)
+	res.AssertFailed("publish", "publish target unavailable")
+
+	rev := tool.Revert(nil, res.RunID())
+	rev.AssertOK()
+	rev.AssertSteps("undo write-page applied", "undo create-dir applied")
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Error("the site is still there")
+	}
+}

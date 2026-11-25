@@ -47,7 +47,9 @@ type auditLine struct {
 	// Plan is on the start line of an invocation that carried out an
 	// approved plan.
 	Plan *engine.PlanRef `json:"plan,omitempty"`
-	Yes  bool            `json:"yes,omitzero"`
+	// Reverts is on the start line of a revert: the run it undoes.
+	Reverts string `json:"reverts,omitempty"`
+	Yes     bool   `json:"yes,omitzero"`
 	// Kind is "manual" or "gate" on the line of a step that asked. Logs
 	// from before it was written lack it.
 	Kind string `json:"kind,omitempty"`
@@ -80,10 +82,14 @@ type runInfo struct {
 	// target's maintenance window, with --outside-window.
 	OutsideWindow bool `json:"outside_window,omitzero"`
 	// Plan is the approved plan the run carried out, when it did.
-	Plan       *engine.PlanRef `json:"plan,omitempty"`
-	Result     string          `json:"result,omitempty"`
-	FailedStep string          `json:"failed_step,omitempty"`
-	Error      string          `json:"error,omitempty"`
+	Plan *engine.PlanRef `json:"plan,omitempty"`
+	// Reverts is the run this run undid, when it is a revert; RevertedBy are
+	// the runs that undid this one, which runs show finds.
+	Reverts    string   `json:"reverts,omitempty"`
+	RevertedBy []string `json:"reverted_by,omitempty"`
+	Result     string   `json:"result,omitempty"`
+	FailedStep string   `json:"failed_step,omitempty"`
+	Error      string   `json:"error,omitempty"`
 	// Resumable is set when the run is the one its state file holds and it
 	// didn't finish, so --resume continues it.
 	Resumable bool        `json:"resumable,omitzero"`
@@ -435,6 +441,9 @@ func (r *runInfo) finish() {
 			if l.Plan != nil && r.Plan == nil {
 				r.Plan = l.Plan
 			}
+			if l.Reverts != "" {
+				r.Reverts = l.Reverts
+			}
 			if !r.hasStart {
 				r.User, r.Reason = l.User, l.Reason
 			}
@@ -469,6 +478,14 @@ func (r *runInfo) reasonText() string {
 }
 
 // resultText is how the run ended, with the step it failed at.
+// revertText says, for the list of runs, that the run is a revert.
+func (r *runInfo) revertText() string {
+	if r.Reverts == "" {
+		return ""
+	}
+	return " (undoes " + r.Reverts[:min(8, len(r.Reverts))] + ")"
+}
+
 func (r *runInfo) resultText() string {
 	if r.FailedStep != "" {
 		return dash(r.Result) + " at " + r.FailedStep
@@ -511,7 +528,7 @@ func runsCmd(g *globals) *cobra.Command {
 				// Everything here comes from the audit log, whose values
 				// and errors can hold escape sequences.
 				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", r.Started.Local().Format(time.DateTime), printable.Line(r.Action),
-					printable.Line(dash(r.Target)), printable.Line(r.resultText()), printable.Line(dash(r.User)),
+					printable.Line(dash(r.Target)), printable.Line(r.resultText()+r.revertText()), printable.Line(dash(r.User)),
 					printable.Line(r.ID[:min(8, len(r.ID))]), printable.Line(Values(r.Params).String()), printable.Line(r.reasonText()))
 			}
 			return w.Flush()
@@ -525,6 +542,18 @@ func runsCmd(g *globals) *cobra.Command {
 	f.StringVar(&output, "output", "text", "text, or json for one JSON object per run")
 	cmd.AddCommand(runShowCmd(g), runsReportCmd(g), runsCleanCmd(g))
 	return cmd
+}
+
+// markReverted notes the runs that undid r, from the history of its action.
+func markReverted(g *globals, output string, r *runInfo, warn io.Writer) error {
+	undoing, err := loadRuns(g, output, runQuery{action: r.Action, target: r.Target, keep: func(x *runInfo) bool { return x.Reverts == r.ID }}, warn)
+	if err != nil {
+		return err
+	}
+	for _, u := range slices.Backward(undoing) { // oldest first
+		r.RevertedBy = append(r.RevertedBy, u.ID)
+	}
+	return nil
 }
 
 func runShowCmd(g *globals) *cobra.Command {
@@ -558,6 +587,9 @@ func runShowCmd(g *globals) *cobra.Command {
 				return withCode(ExitUsage, fmt.Errorf("%q is the start of %d runs' IDs; give more of it", args[0], len(match)))
 			}
 			r := match[0]
+			if err := markReverted(g, load, r, cmd.ErrOrStderr()); err != nil {
+				return err
+			}
 			out := cmd.OutOrStdout()
 			if output == "json" {
 				writeJSON(out, r)
@@ -595,6 +627,12 @@ func runShowCmd(g *globals) *cobra.Command {
 			}
 			if p := r.Plan; p != nil {
 				fmt.Fprintf(w, "plan\t%s\n", printable.Line(fmt.Sprintf("%s, planned by %s at %s, approved by %s at %s", p.ID, p.PlannedBy, utc(p.PlannedAt), p.ApprovedBy, utc(p.ApprovedAt))))
+			}
+			if r.Reverts != "" {
+				fmt.Fprintf(w, "undoes\trun %s\n", printable.Line(r.Reverts))
+			}
+			if len(r.RevertedBy) > 0 {
+				fmt.Fprintf(w, "undone by\t%s\n", printable.Line("run "+strings.Join(r.RevertedBy, ", run ")))
 			}
 			fmt.Fprintf(w, "result\t%s\n", printable.Line(r.resultText()))
 			w.Flush()

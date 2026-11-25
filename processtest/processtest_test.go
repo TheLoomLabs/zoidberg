@@ -295,3 +295,47 @@ func TestScriptedStepSettings(t *testing.T) {
 		t.Errorf("after two dry runs: checks = %d, applies = %d, want 2 and 0", c.Checks(), c.Applies())
 	}
 }
+
+func TestRevert(t *testing.T) {
+	a, b := processtest.NewStep("a"), processtest.NewStep("b").Done()
+	ua, ub := processtest.NewStep("un-a"), processtest.NewStep("un-b")
+	tool := processtest.New(t, action(engine.Undo(a, ua), engine.Undo(b, ub)))
+
+	res := tool.Run(nil)
+	res.AssertOK()
+	id := res.RunID()
+	if id == "" {
+		t.Fatal("no run ID")
+	}
+	// b was found done: only a is undone.
+	rev := tool.Revert(nil, id)
+	rev.AssertOK()
+	rev.AssertSteps("undo a applied")
+	if ub.Applies() != 0 || ub.Checks() != 0 {
+		t.Error("an undo of a step the run found done was called")
+	}
+	// A revert is a run: its own ID, and its audit lines say what it undoes.
+	var reverts string
+	for _, l := range tool.Audit() {
+		if l.Run == "start" && l.Reverts != "" {
+			reverts = l.Reverts
+		}
+	}
+	if reverts != id || rev.RunID() == id {
+		t.Errorf("the revert's start line reverts %q (run %q, revert %q)", reverts, id, rev.RunID())
+	}
+	// Twice: everything is undone already.
+	tool.Revert(nil, id).AssertSteps("undo a skipped")
+	// A run that doesn't exist.
+	tool.Revert(nil, "nope").AssertCode(cli.ExitUsage)
+}
+
+func TestRevertAfterFailureAndResume(t *testing.T) {
+	a := processtest.NewStep("a")
+	ua := processtest.NewStep("un-a").FailApply(1, errors.New("locked"))
+	tool := processtest.New(t, action(engine.Undo(a, ua)))
+	id := tool.Run(nil).RunID()
+
+	tool.Revert(nil, id).AssertFailed("undo a", "locked")
+	tool.ResumeRevert(nil, id).AssertSteps("undo a applied")
+}

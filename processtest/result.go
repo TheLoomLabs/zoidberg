@@ -27,6 +27,17 @@ type Result struct {
 	Stdout, Stderr string
 }
 
+// RunID is the ID of the run, which Tool.Revert takes; "" when the run never
+// started, as when its values were refused.
+func (r *Result) RunID() string {
+	for _, e := range r.Events {
+		if e.Event == "start" {
+			return e.RunID
+		}
+	}
+	return ""
+}
+
 // Steps lists each step's result, in the order they happened, as "name
 // result": "create-dir applied", "write-page skipped", "publish failed". A step
 // that was retried has a "retrying" line for each attempt that failed.

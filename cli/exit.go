@@ -91,7 +91,7 @@ func runCode(ctx context.Context, err error) int {
 		return ExitNeedsPerson
 	case errors.Is(err, engine.ErrNotApproved):
 		return ExitPlanRefused
-	case errors.Is(err, engine.ErrNoPreviousRun), errors.Is(err, engine.ErrChanged):
+	case errors.Is(err, engine.ErrNoPreviousRun), errors.Is(err, engine.ErrChanged), isRevertMismatch(err):
 		return ExitUsage
 	}
 	return ExitFailed
@@ -148,3 +148,8 @@ func writeJSON(w io.Writer, v any) {
 // errWouldChange ends a dry run with --exit-code that found steps that would
 // change something. It isn't printed as an error.
 var errWouldChange = errors.New("steps would change something")
+
+func isRevertMismatch(err error) bool {
+	_, ok := errors.AsType[*engine.RevertMismatchError](err)
+	return ok
+}

@@ -18,6 +18,20 @@ listed below.
 
 ## Unreleased
 
+**Needs:** `--revert` is a flag of every action now, so an action with a parameter called `revert` is refused when
+the tool starts: rename the parameter.
+
+**New:** a step can say how to undo what it does, and a run can be undone. `engine.Undo(step, undo)` gives a step
+its undo (a step like any other, with its own check and apply; `engine.Manual` has an `Undo` field), and
+`<tool> ... --revert RUN` runs the undos in reverse order for the steps that run changed (not the ones it found
+done), as a run of its own: locked, resumable with `--revert RUN --resume`, in the audit log, `runs`, `runs show`
+and the change record, and held to the target's window, reason, `confirm` and plan rules (`--revert RUN --plan FILE`
+plans it). A step with no undo is reported as `not-undone`, and the revert exits 1. The audit log's start line and the
+start event have a `reverts` field, and `runs show --output json` has `reverts` and `reverted_by`; the webhook's
+messages have `reverts`. Engine API:
+`Undo`, `UndoOf`, `Revert`, `ChangesOf`, `Options.Reverts`, `Env.NotUndone`, `NotUndone`. Nothing changes for a tool
+that declares no undos.
+
 **New:** package `processtest` tests a whole action in a Go test: it runs the action through the real `cli` and
 `engine` in a temporary state directory, as a run, a dry run or a resume, answers manual steps and gates by name,
 scripts steps that fail a number of times (`processtest.NewStep`), and asserts on each step's result, the exit

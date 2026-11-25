@@ -50,9 +50,11 @@ type Event struct {
 	OutsideWindow bool `json:"outside_window,omitzero"`
 	// Plan is set on a start event of a run that carries out an approved
 	// plan.
-	Plan   *PlanRef `json:"plan,omitempty"`
-	Step   string   `json:"step,omitempty"`
-	Result Result   `json:"result,omitempty"`
+	Plan *PlanRef `json:"plan,omitempty"`
+	// Reverts is the run a revert undoes, on a start event.
+	Reverts string `json:"reverts,omitempty"`
+	Step    string `json:"step,omitempty"`
+	Result  Result `json:"result,omitempty"`
 	// Kind is "manual" or "gate", for an ask.
 	Kind string `json:"kind,omitempty"`
 	// Text is a manual step's instruction or a gate's summary.
@@ -98,6 +100,8 @@ func writeText(out io.Writer, e Event) {
 		fmt.Fprintf(out, "%-11s %s (not done; checking every %s for up to %s)\n", e.Result, step, e.Wait, e.Within)
 	case WouldWait:
 		fmt.Fprintf(out, "%-11s %s (not done; would check every %s for up to %s)\n", e.Result, step, e.Wait, e.Within)
+	case NotUndone:
+		fmt.Fprintf(out, "%-11s %s (it has no undo)\n", e.Result, step)
 	case Waited:
 		fmt.Fprintf(out, "%-11s %s (done after %s, %d checks)\n", e.Result, step, e.Waited, e.Checks)
 	case Retrying:

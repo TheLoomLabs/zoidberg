@@ -117,6 +117,20 @@ func (x *Tool) Resume(values cli.Values) *Result {
 	return x.execute(values, "--resume")
 }
 
+// Revert undoes what the run with this ID changed, as --revert does: in
+// reverse order, with each step's undo (see engine.Undo). RunID of the result
+// of that run gives the ID. Revert on a Tool with a Target runs against it.
+func (x *Tool) Revert(values cli.Values, run string) *Result {
+	x.t.Helper()
+	return x.execute(values, "--revert="+run)
+}
+
+// ResumeRevert continues a revert that stopped part-way.
+func (x *Tool) ResumeRevert(values cli.Values, run string) *Result {
+	x.t.Helper()
+	return x.execute(values, "--revert="+run, "--resume")
+}
+
 // Args runs the action with other flags of its command, such as "--reason" and
 // a text, "--yes" or "--allow-changed", along with the values.
 func (x *Tool) Args(values cli.Values, flags ...string) *Result {
@@ -167,7 +181,9 @@ type AuditLine struct {
 	Run    string `json:"run"`
 	Resume bool   `json:"resume"`
 	Reason string `json:"reason"`
-	User   string `json:"user"`
+	// Reverts is on the start line of a revert: the run it undoes.
+	Reverts string `json:"reverts"`
+	User    string `json:"user"`
 }
 
 func (x *Tool) execute(values cli.Values, flags ...string) *Result {

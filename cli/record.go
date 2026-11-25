@@ -47,6 +47,16 @@ func writeRecord(w io.Writer, r *runInfo, resume string) {
 	if pl := r.Plan; pl != nil {
 		row("Plan", mdCode(pl.ID)+", planned by "+mdCode(pl.PlannedBy)+" at "+utc(pl.PlannedAt)+", approved by "+mdCode(pl.ApprovedBy)+" at "+utc(pl.ApprovedAt))
 	}
+	if r.Reverts != "" {
+		row("Undoes", "run "+mdCode(r.Reverts))
+	}
+	if len(r.RevertedBy) > 0 {
+		var ids []string
+		for _, id := range r.RevertedBy {
+			ids = append(ids, "run "+mdCode(id))
+		}
+		row("Undone by", strings.Join(ids, ", "))
+	}
 	if r.OutsideWindow {
 		row("Window", "started outside the maintenance window, with `--outside-window`")
 	}
@@ -185,6 +195,8 @@ func stepResult(l auditLine) string {
 		s = "done, after waiting"
 	case "confirmed":
 		s = "confirmed"
+	case "not-undone":
+		s = "not undone: it has no undo"
 	case "would-apply":
 		s = "would change"
 	case "would-ask":

@@ -51,8 +51,10 @@ var planNonce = func() string { return rand.Text() }
 type planFile struct {
 	V int `json:"v"`
 	// Nonce makes every plan its own, even two made in the same second.
-	Nonce   string            `json:"nonce"`
-	Action  string            `json:"action"`
+	Nonce  string `json:"nonce"`
+	Action string `json:"action"`
+	// Reverts is the run this plan undoes, when it is the plan of a revert.
+	Reverts string            `json:"reverts,omitempty"`
 	Target  string            `json:"target,omitempty"`
 	Values  map[string]string `json:"values,omitempty"`
 	Process string            `json:"process"`
@@ -233,8 +235,8 @@ func (p *planFile) status(at time.Time) (word, text string) {
 }
 
 // planFromEvents makes the plan of a dry run from the events it gave.
-func planFromEvents(name string, tgt *target, values Values, reason string, events []engine.Event, at time.Time) *planFile {
-	p := &planFile{V: 1, Nonce: planNonce(), Action: name, Values: maps.Clone(values), PlannedBy: operator(), PlannedAt: at, Reason: reason}
+func planFromEvents(name, reverts string, tgt *target, values Values, reason string, events []engine.Event, at time.Time) *planFile {
+	p := &planFile{V: 1, Nonce: planNonce(), Action: name, Reverts: reverts, Values: maps.Clone(values), PlannedBy: operator(), PlannedAt: at, Reason: reason}
 	if tgt != nil {
 		p.Target = tgt.name
 	}
@@ -273,6 +275,9 @@ func (p *planFile) show(w io.Writer, at time.Time) {
 	title := p.Action
 	if p.Target != "" {
 		title += " on target " + p.Target
+	}
+	if p.Reverts != "" {
+		title = "undo run " + p.Reverts + " of " + title
 	}
 	line("plan %s: %s", p.id(), printable.Line(title))
 	if len(p.Values) > 0 {
@@ -459,7 +464,7 @@ func preflight(cmd *cobra.Command, p *planFile, steps []engine.Step, opts engine
 	if err := (&engine.Runner{Steps: steps, Options: opts}).Run(cmd.Context(), env); err != nil {
 		return withCode(ExitFailed, fmt.Errorf("check the steps against the plan: %w", err))
 	}
-	now := planFromEvents("", nil, nil, "", events, time.Time{})
+	now := planFromEvents("", "", nil, nil, "", events, time.Time{})
 	if now.Process != p.Process {
 		return refused("the steps of %s changed since the plan was made (fingerprint %s, now %s); make the plan again", p.Action, p.Process, now.Process)
 	}

@@ -28,6 +28,10 @@ type Manual struct {
 	// Done, if set, reports whether the manual work is already done. When it
 	// is, the step is skipped without asking.
 	Done func(ctx context.Context, env *Env) (bool, error)
+	// Undo, if set, is the step that undoes the work, for a revert: another
+	// Manual step that says how to undo it by hand, or an automated one. See
+	// Undo.
+	Undo Step
 }
 
 func (m *Manual) Name() string { return m.StepName }

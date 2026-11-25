@@ -68,6 +68,7 @@ func markdown(tool string, systems []System) string {
 		{"`--non-interactive`", "Never ask: a step that needs an answer fails. The default when stdin is not a terminal."},
 		{"`--output json`", "Write the run to stdout as JSON events, one per line."},
 		{"`--plan FILE`", "Do a dry run and save what would happen to FILE, as a plan for someone else to approve (`plan approve`) and carry out (`apply`)."},
+		{"`--revert RUN`", "Undo what a run changed, in reverse order, with each step's declared undo (`engine.Undo`): RUN is an ID from `runs`, or the start of one, and the target and values are the run's. With `--dry-run` it shows what would be undone, with `--resume` it continues that revert, and with `--plan FILE` it is planned like any change."},
 		{"`--outside-window`", "Run although the target's maintenance window is closed. It needs `--reason`; the audit log, `runs`, the webhook and the change record say so."},
 		{"`--target NAME`", fmt.Sprintf("Run against a target from `$XDG_CONFIG_HOME/%s/targets.json`: its settings and secret references give the parameters of the same name their values. Runs against different targets keep separate state.", tool)},
 		{"`--config FILE`", "The targets file to use instead."},
@@ -101,7 +102,7 @@ func markdown(tool string, systems []System) string {
 		"and `%[1]s runs clean` removes old runs.\n\n"+
 		"`%[1]s check` runs the checks of every action, changing nothing, and says which are in place, "+
 		"would change something, or couldn't be checked; `--action` narrows it, and `--target` picks the settings. "+
-		"`--plan FILE` on an action saves its dry run as a plan: `%[1]s plan show FILE` prints it, `%[1]s plan approve FILE` approves it as someone other than the person who planned it, and `%[1]s apply FILE` runs that plan and nothing else.\n\n", tool)
+		"`--plan FILE` on an action saves its dry run as a plan: `%[1]s plan show FILE` prints it, `%[1]s plan approve FILE` approves it as someone other than the person who planned it, and `%[1]s apply FILE` runs that plan and nothing else. `--revert RUN` on an action undoes what a run changed, in reverse order, with the undo each step declares.\n\n", tool)
 
 	toc(&b, systems)
 
@@ -229,6 +230,7 @@ func action(b *strings.Builder, path string, act Action) {
 		case *engine.Manual:
 			p("%s`%s`, by hand: the run waits for the operator to confirm it is done.\n", num, printable.Line(s.Name()))
 			item(b, indent, s.Instruction)
+			undoDocs(b, indent, s)
 		case *engine.Gate:
 			p("%s`%s`, a confirmation: the run asks before going on", num, printable.Line(s.Name()))
 			if s.Summary == "" {
@@ -249,10 +251,28 @@ func action(b *strings.Builder, path string, act Action) {
 			if d, ok := s.(engine.Documented); ok {
 				block(b, indent, d.Doc())
 			}
+			undoDocs(b, indent, s)
 		}
 	}
 	if !strings.HasSuffix(b.String(), "\n\n") {
 		p("\n")
+	}
+}
+
+// undoDocs says how a step is undone, when it can be: what `--revert` runs.
+func undoDocs(b *strings.Builder, indent string, s engine.Step) {
+	switch u := engine.UndoOf(s).(type) {
+	case nil:
+	case *engine.Manual:
+		item(b, indent, "Undone by hand, when a run is reverted:\n"+u.Instruction)
+	default:
+		if !strings.HasSuffix(b.String(), "\n\n") {
+			b.WriteString("\n")
+		}
+		b.WriteString(indent + "Undone, when a run is reverted, by `" + printable.Line(u.Name()) + "`:\n")
+		if d, ok := u.(engine.Documented); ok {
+			block(b, indent, d.Doc())
+		}
 	}
 }
 

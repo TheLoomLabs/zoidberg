@@ -378,6 +378,8 @@ type runOpts struct {
 	plan     string
 	apply    *planFile
 	planPath string
+	// revert is the run to undo: an ID, or the start of one.
+	revert string
 }
 
 // runAction runs an action, or checks it with a dry run, as o says: the code
@@ -408,7 +410,10 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 		return withCode(ExitUsage, fmt.Errorf("--output must be text or json, not %q", output))
 	}
 	var planEvents []engine.Event
-	if o.plan != "" || o.apply != nil {
+	if o.apply != nil {
+		o.revert = o.apply.Reverts // a plan of a revert applies the revert
+	}
+	if o.plan != "" || o.apply != nil || o.revert != "" {
 		// The plan is made from the dry run's events, and an applied plan
 		// records the run it started.
 		env.Observe = func(e engine.Event) {
@@ -526,6 +531,22 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 		return withCode(ExitUsage, err)
 	}
 	dir := actionDir(base, path, tgt, run)
+	var reverting *revert
+	if o.revert != "" {
+		var err error
+		if reverting, err = revertOf(filepath.Join(dir, "audit.jsonl"), o.revert, steps); err != nil {
+			return withCode(ExitUsage, fmt.Errorf("%s: %w", name, err))
+		}
+		if len(reverting.steps) == 0 {
+			fmt.Fprintf(env.Out, "run %s changed nothing, so there is nothing to undo\n", reverting.id)
+			return nil
+		}
+		fmt.Fprintf(env.Out, "undoing run %s\n", reverting.id)
+		steps = reverting.steps
+		if len(reverting.failed) > 0 {
+			fmt.Fprintf(env.Prompt, "note: %s failed in that run and may have changed something; a revert doesn't undo a step whose apply failed: check it by hand\n", strings.Join(reverting.failed, ", "))
+		}
+	}
 	var targetName string
 	if tgt != nil {
 		targetName = tgt.name
@@ -535,13 +556,20 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 			// The person sees what they approve: the target's
 			// values, with references as references, and the plan.
 			summary := "Run against target " + tgt.name
+			if reverting != nil {
+				summary = "Undo run " + reverting.id + " against target " + tgt.name
+			}
 			if values := tgt.String(); values != "" {
 				summary += ": " + values
 			}
 			steps = append([]engine.Step{&engine.Gate{StepName: "target " + tgt.name, Summary: summary, Plan: true}}, steps...)
 		}
 	}
-	opts := engine.Options{Params: values, Target: targetName, Version: act.Version}
+	revertID := ""
+	if reverting != nil {
+		revertID = reverting.id
+	}
+	opts := engine.Options{Params: values, Target: targetName, Version: act.Version, Reverts: revertID}
 	if o.apply != nil {
 		// Before anything is changed: the steps are the plan's, and what it
 		// found done still is.
@@ -584,6 +612,7 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 		AllowChanged:  allowChanged,
 		Reason:        reason,
 		OutsideWindow: outside,
+		Reverts:       revertID,
 	}}
 	if o.apply != nil {
 		a := o.apply
@@ -592,7 +621,7 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 	}
 	ctx, stop := cancelOnSignal(cmd.Context())
 	defer stop()
-	if wh := newWebhook(g.tool, strings.Join(path, " "), tgt, values, reason, resume, outside, env.Prompt); wh != nil && !dryRun {
+	if wh := newWebhook(g.tool, strings.Join(path, " "), tgt, values, reason, revertID, resume, outside, env.Prompt); wh != nil && !dryRun {
 		// Only a run that starts, holding its lock, is told of: a
 		// run that finds another one running sends nothing. A
 		// signal stops the start message at once, as it stops the
@@ -601,8 +630,20 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 		defer func() { wh.end(cmd.Context(), err) }()
 	}
 	err = r.Run(ctx, env)
+	if err == nil && reverting != nil {
+		// What the run changed and the process can't change back is said, and
+		// a revert that left something behind isn't a success.
+		if left := notUndone(planEvents); len(left) > 0 {
+			msg := fmt.Sprintf("%s changed by run %s can't be undone: no undo is declared for %s", plural(len(left), "step"), reverting.id, strings.Join(left, ", "))
+			if dryRun {
+				fmt.Fprintf(env.Prompt, "note: %s\n", msg)
+			} else {
+				err = errors.New(msg)
+			}
+		}
+	}
 	if err == nil && o.plan != "" {
-		saved := planFromEvents(strings.Join(path, " "), tgt, values, reason, planEvents, now().UTC().Truncate(time.Second))
+		saved := planFromEvents(strings.Join(path, " "), revertID, tgt, values, reason, planEvents, now().UTC().Truncate(time.Second))
 		if err := saved.write(o.plan, false); err != nil {
 			return err
 		}
@@ -651,7 +692,7 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 
 func actionCmd(g *globals, path []string, act Action) *cobra.Command {
 	var dryRun, resume, yes, allowChanged, nonInteractive, exitCode, outsideWindow bool
-	var output, reason, planFile string
+	var output, reason, planFile, revertRun string
 	flagValues := make(map[string]*paramValue, len(act.Params))
 	cmd := &cobra.Command{
 		Use:     act.Name,
@@ -661,7 +702,7 @@ func actionCmd(g *globals, path []string, act Action) *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runAction(cmd, g, path, act, &runOpts{
 				dryRun: dryRun, resume: resume, yes: yes, allowChanged: allowChanged, nonInteractive: nonInteractive,
-				exitCode: exitCode, outsideWindow: outsideWindow, output: output, reason: reason, flagValues: flagValues, plan: planFile,
+				exitCode: exitCode, outsideWindow: outsideWindow, output: output, reason: reason, flagValues: flagValues, plan: planFile, revert: revertRun,
 			})
 		},
 	}
@@ -676,6 +717,8 @@ func actionCmd(g *globals, path []string, act Action) *cobra.Command {
 	f.BoolVar(&exitCode, "exit-code", false, "with --dry-run: exit with code 5 when a step would change something, 0 when none would")
 	f.BoolVar(&outsideWindow, "outside-window", false, "run although the target's maintenance window is closed; needs --reason, and the audit log, runs and the target's webhook record it")
 	f.StringVar(&planFile, "plan", "", "do a dry run and save what would happen to this `file`, as a plan for someone else to approve and apply")
+	f.StringVar(&revertRun, "revert", "", "undo what this run changed, in reverse order: `RUN` is an ID from `runs`, or the start of one; give the target and the values the run had. With --dry-run it shows what would be undone"+
+		"; with --resume it continues that revert; with --plan it saves the revert as a plan")
 	f.StringVar(&reason, "reason", "", `why you run it, such as "CHG-1234 rotate the keys"; the audit log, runs and the target's webhook record it`)
 	for _, p := range act.Params {
 		usage := p.Usage
@@ -738,7 +781,7 @@ func examples(command string, exs []Example, indent string) string {
 
 // sharedFlags are the flags every action takes, which a parameter can't be
 // named.
-var sharedFlags = []string{"dry-run", "explain", "resume", "yes", "allow-changed", "non-interactive", "output", "exit-code", "reason", "outside-window", "plan", "state-dir", "config", "target", "help"}
+var sharedFlags = []string{"dry-run", "explain", "resume", "yes", "allow-changed", "non-interactive", "output", "exit-code", "reason", "outside-window", "plan", "revert", "state-dir", "config", "target", "help"}
 
 // maxReason bounds --reason: a line, such as a ticket and a few words.
 const maxReason = 500

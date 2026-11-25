@@ -1125,6 +1125,39 @@ that work:
   isn't stopped when the window ends. `--resume` is a new start: outside the window it needs
   the override too, and the override is recorded for that resume alone.
 
+- **Rollback.** A step can say how to undo what it does (`engine.Undo`), and `--revert RUN` runs those undos,
+  in reverse order, for the steps that run changed (never the ones it found already done). It is itself a
+  run: locked, resumable, recorded in the audit log, `runs`, `runs show` and the change record, held to the
+  target's window, reason and plan rules:
+
+  ```console
+  $ tool --target prod notes site publish --reason "CHG-1235 publish the notes"
+  on target prod
+  skipped     create-dir
+  applied     write-page
+  applied     publish
+  $ tool runs --limit 1
+  STARTED              ACTION              TARGET  RESULT  USER   RUN       VALUES  REASON
+  2026-11-24 19:00:00  notes site publish  prod    ok      alice  3f2a9c1d          CHG-1235 publish the notes
+  $ tool --target prod notes site publish --revert 3f2a9c1d --dry-run
+  undoing run 3f2a9c1d-5b7e-4c21-9a0e-6d84b2f1c0a7
+  on target prod
+  would-apply undo publish
+  would-apply undo write-page
+  $ tool --target prod notes site publish --revert 3f2a9c1d --reason "CHG-1236 take the notes down again"
+  undoing run 3f2a9c1d-5b7e-4c21-9a0e-6d84b2f1c0a7
+  on target prod
+  applied     undo publish
+  applied     undo write-page
+  $ tool runs --limit 2
+  STARTED              ACTION              TARGET  RESULT                USER   RUN       VALUES  REASON
+  2026-11-24 19:10:00  notes site publish  prod    ok (undoes 3f2a9c1d)  alice  8b41e6a0          CHG-1236 take the notes down again
+  2026-11-24 19:00:00  notes site publish  prod    ok                    alice  3f2a9c1d          CHG-1235 publish the notes
+  ```
+
+  `--revert RUN --dry-run` shows what would be undone. A step without an undo is reported as `not-undone`,
+  and the revert goes on with the others and exits 1. A step whose apply failed isn't undone, since nobody
+  can know what it did. See [the guide](docs/writing-processes.md#undoing-a-run).
 - **Approved plans.** For changes that need a second pair of eyes, as with Terraform's plan and
   apply but with no server. The planner does a dry run that is saved to a file, someone else reads
   it and approves it, and `apply` carries out that plan and nothing else:

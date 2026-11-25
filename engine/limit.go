@@ -105,6 +105,7 @@ type wrapped struct {
 	Step
 	limits  Limits
 	purpose string
+	undo    Step
 }
 
 // wrap returns a copy of s's wrapper, or a new one, for Limit or Purpose to
