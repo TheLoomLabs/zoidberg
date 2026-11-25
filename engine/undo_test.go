@@ -63,10 +63,7 @@ func TestRevertSteps(t *testing.T) {
 	b := &fakeStep{name: "b"}
 	c := Undo(&fakeStep{name: "c"}, &fakeStep{name: "y"})
 	d := Undo(&fakeStep{name: "d"}, &fakeStep{name: "z"})
-	undo, err := Revert([]Step{a, b, c, d}, []string{"a", "b", "c"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	undo := Revert([]Step{a, b, c, d}, []string{"a", "b", "c"})
 	// Reverse order, only what changed, every name starts with "undo ".
 	if got := names(undo); !slices.Equal(got, []string{"undo c", "undo b", "undo a"}) {
 		t.Errorf("names = %q", got)
@@ -74,15 +71,22 @@ func TestRevertSteps(t *testing.T) {
 	if _, ok := undo[1].(notUndoneStep); !ok {
 		t.Errorf("b has no undo, so its place is a notUndone, not %T", undo[1])
 	}
-	if _, err := Revert([]Step{a}, []string{"a", "gone"}); err == nil || !strings.Contains(err.Error(), `"gone"`) {
-		t.Errorf("a step the process lost: %v", err)
+	// The run's order decides, not the process's: steps reordered since the
+	// run are undone in the reverse of what the run did.
+	if got := names(Revert([]Step{c, b, a}, []string{"a", "b", "c"})); !slices.Equal(got, []string{"undo c", "undo b", "undo a"}) {
+		t.Errorf("a reordered process: %q", got)
+	}
+	// A step the process no longer has is a place that says "not undone".
+	gone := Revert([]Step{a}, []string{"a", "gone"})
+	if got := names(gone); !slices.Equal(got, []string{"undo gone", "undo a"}) {
+		t.Errorf("a step the process lost: %q", got)
+	}
+	if _, ok := gone[0].(notUndoneStep); !ok {
+		t.Errorf("the lost step is %T, not a notUndone", gone[0])
 	}
 	// A Manual undo keeps asking, and a Gate too.
 	m := &Manual{StepName: "tell", Instruction: "tell them"}
-	undo, err = Revert([]Step{Undo(&fakeStep{name: "e"}, m)}, []string{"e"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	undo = Revert([]Step{Undo(&fakeStep{name: "e"}, m)}, []string{"e"})
 	if q, ok := undo[0].(question); !ok || undo[0].Name() != "undo e" {
 		t.Errorf("the manual undo is %T named %q", undo[0], undo[0].Name())
 	} else if text, gate := q.question(); text != "tell them" || gate {
@@ -125,10 +129,7 @@ func TestRevertRun(t *testing.T) {
 	}
 
 	// The revert: c has no undo, a is undone, b is left alone.
-	undo, err := Revert(process, ch.Changed)
-	if err != nil {
-		t.Fatal(err)
-	}
+	undo := Revert(process, ch.Changed)
 	// A dry run changes nothing and says what it would undo.
 	out.Reset()
 	denv := &Env{Out: &out, DryRun: true}
@@ -186,12 +187,9 @@ func TestRevertResume(t *testing.T) {
 	statePath, auditPath := filepath.Join(dir, "state.json"), filepath.Join(dir, "audit.jsonl")
 	u1, u2 := &fakeStep{name: "u1"}, &fakeStep{name: "u2", applyErr: errors.New("boom")}
 	s1, s2 := Undo(&fakeStep{name: "s1"}, u1), Undo(&fakeStep{name: "s2"}, u2)
-	undo, err := Revert([]Step{s1, s2}, []string{"s1", "s2"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	undo := Revert([]Step{s1, s2}, []string{"s1", "s2"})
 	opts := Options{StatePath: statePath, AuditPath: auditPath, Reverts: "run-1"}
-	err = (&Runner{Steps: undo, Options: opts}).Run(context.Background(), &Env{})
+	err := (&Runner{Steps: undo, Options: opts}).Run(context.Background(), &Env{})
 	var se *StepError
 	if !errors.As(err, &se) || se.Step != "undo s2" {
 		t.Fatalf("the revert should fail at undo s2: %v", err)
@@ -242,6 +240,9 @@ func TestChangesOfCases(t *testing.T) {
 	if !slices.Equal(ch.Changed, []string{"tell", "a"}) || !slices.Equal(ch.Failed, []string{"b"}) {
 		t.Errorf("changes = %+v", ch)
 	}
+	if ch.Result != "failed" {
+		t.Errorf("result = %q, want failed", ch.Result)
+	}
 	// A resume that applies the failed step moves it to what changed, and the
 	// steps of the first invocation stay.
 	b.applyErr = nil
@@ -252,6 +253,9 @@ func TestChangesOfCases(t *testing.T) {
 	ch, _ = ChangesOf(auditPath, runID)
 	if !slices.Equal(ch.Changed, []string{"tell", "a", "b"}) || len(ch.Failed) != 0 {
 		t.Errorf("after the resume: %+v", ch)
+	}
+	if ch.Result != "ok" {
+		t.Errorf("result after the resume = %q, want ok", ch.Result)
 	}
 }
 

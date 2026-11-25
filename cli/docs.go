@@ -270,10 +270,13 @@ func undoDocs(b *strings.Builder, indent string, s engine.Step) {
 		if !strings.HasSuffix(b.String(), "\n\n") {
 			b.WriteString("\n")
 		}
-		b.WriteString(indent + "Undone, when a run is reverted, by `" + printable.Line(u.Name()) + "`:\n")
-		if d, ok := u.(engine.Documented); ok {
+		line := indent + "Undone, when a run is reverted, by `" + printable.Line(u.Name()) + "`"
+		if d, ok := u.(engine.Documented); ok && d.Doc() != "" {
+			b.WriteString(line + ":\n")
 			block(b, indent, d.Doc())
+			return
 		}
+		b.WriteString(line + ".\n")
 	}
 }
 

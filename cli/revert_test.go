@@ -57,6 +57,7 @@ func (rt *revTool) systems() []System {
 const revConfig = `{"targets": {
   "prod": {"settings": {"host": "db.prod"}, "require_reason": true},
   "gated": {"settings": {"host": "db.gated"}, "require_plan": true},
+  "hooked": {"settings": {"host": "db.hooked"}, "webhook": "env:TEST_RUN_WEBHOOK"},
   "night": {"settings": {"host": "db.night"}, "windows": [{"days": "mon-fri", "from": "22:00", "to": "05:00", "zone": "UTC"}]}
 }}`
 
@@ -170,6 +171,15 @@ func TestRevertFailedRun(t *testing.T) {
 	}
 	if !strings.Contains(errOut, "c failed in that run and may have changed something") {
 		t.Errorf("no note about the failed step:\n%s", errOut)
+	}
+	if !strings.Contains(errOut, "didn't finish, and this revert replaces its state, so it can't be resumed afterwards") {
+		t.Errorf("no note that the run can't be resumed:\n%s", errOut)
+	}
+	// A run that finished says nothing of the kind.
+	c2 := newRevCtx(t)
+	_, errOut2, _ := c2.undo(c2.ship())
+	if strings.Contains(errOut2, "resumed afterwards") {
+		t.Errorf("a finished run:\n%s", errOut2)
 	}
 }
 
@@ -696,11 +706,15 @@ func TestUndoOnFailureOfAnApply(t *testing.T) {
 	if !strings.Contains(out, "applied     undo b\napplied     undo a\n") {
 		t.Errorf("apply:\n%s", out)
 	}
-	// The plan's run was undone: it can't be resumed, and a new plan is the way on.
-	_, _, err = c.run("apply", file, "--resume")
-	wantCode(t, err, ExitPlanRefused, "isn't plan ")
-	_, _, err = c.run("apply", file)
-	wantCode(t, err, ExitPlanRefused, "continue that run with")
+	// The plan's run was undone: it is spent, and a new plan is the way on. The
+	// message doesn't send the person to --resume.
+	for _, args := range [][]string{{"apply", file, "--resume"}, {"apply", file}} {
+		_, _, err = c.run(args...)
+		wantCode(t, err, ExitPlanRefused, "was applied, failed, and was undone (by run ")
+		if err != nil && (!strings.Contains(err.Error(), "make a new plan") || strings.Contains(err.Error(), "continue that run")) {
+			t.Errorf("%v: %v", args, err)
+		}
+	}
 }
 
 // A revert undoes what its run changed. When a later run changed the same steps,
@@ -791,5 +805,85 @@ func TestUndoOnFailureNotAfterASignal(t *testing.T) {
 	}
 	if strings.Contains(errOut, "undoing") || c.tool.ua.applies+c.tool.ub.applies != 0 {
 		t.Errorf("a stopped run was undone:\n%s", errOut)
+	}
+}
+
+func TestRevertWebhook(t *testing.T) {
+	c := newRevCtx(t)
+	hook := newHookServer(t)
+	t.Setenv("TEST_RUN_WEBHOOK", hook.URL)
+	out, _, err := c.run("--target", "hooked", "s", "r", "ship", "--output", "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := runIDOf(t, out)
+	c.mustRun("--target", "hooked", "s", "r", "ship", "--revert", id)
+	msgs := hook.got()
+	if len(msgs) != 4 || msgs[0].Reverts != "" || msgs[2].Reverts != id || msgs[3].Reverts != id {
+		t.Fatalf("messages: %+v", msgs)
+	}
+	if !strings.Contains(msgs[2].Text, ", undoing run "+id) || msgs[2].Event != "start" || msgs[3].Event != "end" || msgs[3].Result != "ok" {
+		t.Errorf("the revert's messages: %+v %+v", msgs[2], msgs[3])
+	}
+
+	// With --undo-on-failure the undo run sends its own start and end.
+	c2 := newRevCtx(t)
+	hook2 := newHookServer(t)
+	t.Setenv("TEST_RUN_WEBHOOK", hook2.URL)
+	c2.tool.c.applyErr = errors.New("boom")
+	out, _, err = c2.run("--target", "hooked", "s", "r", "ship", "--undo-on-failure", "--output", "json")
+	wantCode(t, err, ExitFailed, "boom")
+	fid := runIDOf(t, out)
+	msgs = hook2.got()
+	if len(msgs) != 4 || msgs[0].Reverts != "" || msgs[1].Result != "failed" || msgs[2].Reverts != fid || msgs[3].Reverts != fid || msgs[3].Result != "ok" {
+		t.Errorf("messages with --undo-on-failure: %+v", msgs)
+	}
+}
+
+// A revert plan that a later run made stale is refused at apply, with exit 8.
+func TestRevertPlanGoneStale(t *testing.T) {
+	c := newRevCtx(t)
+	setClock(t, utcTime("2026-03-02 10:00"), "UTC")
+	dir := t.TempDir()
+	planFile := func(name string) string { return filepath.Join(dir, name) }
+	as(t, "alice")
+	c.mustRun("--target", "gated", "s", "r", "ship", "--plan", planFile("first.plan"))
+	as(t, "bob")
+	c.mustRun("plan", "approve", planFile("first.plan"))
+	r1 := runIDOf(t, c.mustRun("apply", planFile("first.plan"), "--output", "json"))
+
+	// A plan to undo it is made, and approved.
+	as(t, "alice")
+	c.mustRun("--target", "gated", "s", "r", "ship", "--revert", r1, "--plan", planFile("undo.plan"))
+	as(t, "bob")
+	c.mustRun("plan", "approve", planFile("undo.plan"))
+
+	// Meanwhile the steps are changed again, by another run.
+	c.tool.a.done, c.tool.b.done, c.tool.c.done = false, false, false
+	as(t, "alice")
+	c.mustRun("--target", "gated", "s", "r", "ship", "--plan", planFile("second.plan"))
+	as(t, "bob")
+	c.mustRun("plan", "approve", planFile("second.plan"))
+	c.mustRun("apply", planFile("second.plan"))
+
+	before := c.tool.ua.applies + c.tool.ub.applies + c.tool.uc.applies
+	_, _, err := c.run("apply", planFile("undo.plan"))
+	wantCode(t, err, ExitPlanRefused, "changed a, b, c after run "+r1[:8])
+	if err != nil && !strings.Contains(err.Error(), "make a new plan") {
+		t.Errorf("no hint: %v", err)
+	}
+	if c.tool.ua.applies+c.tool.ub.applies+c.tool.uc.applies != before {
+		t.Error("a stale revert plan undid something")
+	}
+}
+
+func TestRevertNeedsAnID(t *testing.T) {
+	c := newRevCtx(t)
+	for _, arg := range []string{"--revert=", "--revert= "} {
+		_, _, err := c.run("--target", "prod", "s", "r", "ship", arg, "--reason", "x")
+		wantCode(t, err, ExitUsage, "--revert needs the ID of a run")
+	}
+	if c.tool.a.applies != 0 {
+		t.Error("an empty --revert ran the action forward")
 	}
 }

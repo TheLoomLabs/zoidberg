@@ -103,56 +103,28 @@ func rename(s Step, name string) Step {
 	return named{s, name}
 }
 
-// Revert returns the steps that undo what a run changed: for each step of
-// steps whose name is in changed, in reverse order, the step Undo declared for
-// it, named "undo <name>". A step with no undo is there as a place that the run
-// reports as not undone (Env.NotUndone counts them), so a revert goes on with
-// the steps it can undo. It fails when changed names a step that steps doesn't
-// have, since that run changed something the process no longer knows how to
-// undo.
-func Revert(steps []Step, changed []string) ([]Step, error) {
-	left := make(map[string]bool, len(changed))
-	for _, c := range changed {
-		left[c] = true
+// Revert returns the steps that undo what a run changed: for each name in
+// changed, last first, the step Undo declared for the step of that name,
+// named "undo <name>". changed is the order the run changed the steps in, which
+// ChangesOf gives, so a revert undoes them in the reverse of what the run did
+// even when the process has been reordered since. A step with no undo, or one
+// the process no longer has, is there as a place that the run reports as not
+// undone (Env.NotUndone counts them), so a revert goes on with the steps it
+// can undo.
+func Revert(steps []Step, changed []string) []Step {
+	byName := make(map[string]Step, len(steps))
+	for _, s := range steps {
+		byName[s.Name()] = s
 	}
 	var undo []Step
-	for _, s := range slices.Backward(steps) {
-		name := s.Name()
-		if !left[name] {
-			continue
-		}
-		delete(left, name)
-		if u := UndoOf(s); u != nil {
+	for _, name := range slices.Backward(changed) {
+		if u := UndoOf(byName[name]); u != nil {
 			undo = append(undo, rename(u, RevertPrefix+name))
 		} else {
 			undo = append(undo, notUndone{RevertPrefix + name})
 		}
 	}
-	if len(left) > 0 {
-		return nil, fmt.Errorf("the run changed %s, which the process no longer has", quoteJoin(slices.Sorted(mapKeys(left))))
-	}
-	return undo, nil
-}
-
-func mapKeys(m map[string]bool) func(func(string) bool) {
-	return func(yield func(string) bool) {
-		for k := range m {
-			if !yield(k) {
-				return
-			}
-		}
-	}
-}
-
-func quoteJoin(names []string) string {
-	s := ""
-	for i, n := range names {
-		if i > 0 {
-			s += ", "
-		}
-		s += fmt.Sprintf("%q", n)
-	}
-	return s
+	return undo
 }
 
 // ErrRunNotFound means the audit log has no run with that ID.
@@ -170,6 +142,9 @@ type RunChanges struct {
 	Failed []string
 	// Reverts is the run this run reverts, when it was a revert.
 	Reverts string
+	// Result is how the run's last invocation ended: "ok", "failed", or ""
+	// when it has no end line, as a run that was killed.
+	Result string
 	// Later are the runs after this one that changed a step this run changed,
 	// which a revert of this run would undo too: their changes aren't this
 	// run's. A revert of this run doesn't count, nor does a run that only
@@ -257,6 +232,11 @@ func (c *RunChanges) note(rec auditRecord) {
 	switch {
 	case rec.Run == "start" && rec.Reverts != "":
 		c.Reverts = rec.Reverts
+		c.Result = ""
+	case rec.Run == "start":
+		c.Result = ""
+	case rec.Run == "end":
+		c.Result = string(rec.Result)
 	case rec.Step == "":
 	case rec.Result == Applied, rec.Result == Confirmed && rec.Kind == "manual":
 		if !slices.Contains(c.Changed, rec.Step) {

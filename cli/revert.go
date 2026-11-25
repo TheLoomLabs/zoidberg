@@ -21,6 +21,8 @@ type revert struct {
 	id     string
 	steps  []engine.Step
 	failed []string
+	// unfinished is set when the run didn't end well: it failed, or was killed.
+	unfinished bool
 }
 
 // resolveRun gives the ID of the run in an audit log that run is the ID or the
@@ -80,11 +82,7 @@ func revertOf(auditPath, run string, steps []engine.Step) (*revert, error) {
 		return nil, fmt.Errorf("run %s changed %s after run %s, so undoing run %s now would undo that change; revert run %s instead",
 			short(l.ID), strings.Join(l.Steps, ", "), short(id), short(id), short(l.ID))
 	}
-	undo, err := engine.Revert(steps, changes.Changed)
-	if err != nil {
-		return nil, fmt.Errorf("run %s: %w", id, err)
-	}
-	return &revert{id: id, steps: undo, failed: changes.Failed}, nil
+	return &revert{id: id, steps: engine.Revert(steps, changes.Changed), failed: changes.Failed, unfinished: changes.Result != "ok"}, nil
 }
 
 // notUndone lists the revert steps a run found to have no undo, from the
@@ -103,7 +101,7 @@ func notUndone(events []engine.Event) []string {
 // started with --undo-on-failure: the steps that run changed, in reverse order,
 // as a revert of it, which runs after the failed run ended and is a run of its
 // own. It returns the failure, with what went wrong undoing it if something did.
-func undoFailedRun(ctx context.Context, env *engine.Env, steps []engine.Step, id string, o engine.Options, failure error) error {
+func undoFailedRun(ctx context.Context, env *engine.Env, steps []engine.Step, id string, o engine.Options, failure error, hook func() *webhook) error {
 	rv, err := revertOf(o.AuditPath, id, steps)
 	if err != nil {
 		return errors.Join(failure, fmt.Errorf("couldn't undo it: %w", err))
@@ -115,7 +113,12 @@ func undoFailedRun(ctx context.Context, env *engine.Env, steps []engine.Step, id
 	o.Resume, o.AllowChanged, o.Reverts = false, false, id
 	o.Plan, o.NoChange, o.Started = nil, nil, nil
 	before := env.NotUndone
-	if err := (&engine.Runner{Steps: rv.steps, Options: o}).Run(ctx, env); err != nil {
+	// The undo is a run like any other: the target's webhook hears of it.
+	wh := hook()
+	o.Started = func() { wh.start(ctx) }
+	err = (&engine.Runner{Steps: rv.steps, Options: o}).Run(ctx, env)
+	wh.end(ctx, err)
+	if err != nil {
 		return errors.Join(failure, fmt.Errorf("undoing it failed: %w; continue the undo with --revert %s --resume", err, id))
 	}
 	if left := env.NotUndone - before; left > 0 {
@@ -126,3 +129,28 @@ func undoFailedRun(ctx context.Context, env *engine.Env, steps []engine.Step, id
 
 // short is the start of a run's ID that runs shows.
 func short(id string) string { return id[:min(8, len(id))] }
+
+// undoneBy gives the run that undid the run with this ID, from the start lines
+// of an audit log, or "" when none did.
+func undoneBy(auditPath, id string) string {
+	f, err := os.Open(auditPath)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	r := bufio.NewReader(f)
+	for {
+		line, err := r.ReadBytes('\n')
+		var l struct {
+			RunID   string `json:"run_id"`
+			Run     string `json:"run"`
+			Reverts string `json:"reverts"`
+		}
+		if json.Unmarshal(line, &l) == nil && l.Run == "start" && l.Reverts == id {
+			return l.RunID
+		}
+		if err != nil {
+			return ""
+		}
+	}
+}

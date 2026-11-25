@@ -411,6 +411,7 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 	default:
 		return withCode(ExitUsage, fmt.Errorf("--output must be text or json, not %q", output))
 	}
+	var startedRefusal string
 	var planEvents []engine.Event
 	forwardID := "" // the run this invocation started, which a failure may undo
 	if o.apply != nil {
@@ -447,7 +448,9 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 			return refused("plan %s was never applied, so there is nothing to resume; apply it without --resume", o.apply.id())
 		case word == "started" && resume:
 		case word == "started":
-			return refused("plan %s was %s; continue that run with: %s apply %s --resume", o.apply.id(), text, g.tool, shellQuote(o.planPath))
+			// Refused once the history is known: a started run that was undone
+			// can't be continued.
+			startedRefusal = fmt.Sprintf("plan %s was %s; continue that run with: %s apply %s --resume", o.apply.id(), text, g.tool, shellQuote(o.planPath))
 		case word == "expired" && o.apply.Started != nil:
 			return refused("plan %s %s: the remaining steps need a new plan and a new approval", o.apply.id(), text)
 		case word == "waiting":
@@ -540,6 +543,14 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 		return withCode(ExitUsage, err)
 	}
 	dir := actionDir(base, path, tgt, run)
+	if o.apply != nil && o.apply.Started != nil {
+		if by := undoneBy(filepath.Join(dir, "audit.jsonl"), o.apply.Started.RunID); by != "" {
+			return refused("plan %s was applied, failed, and was undone (by run %s), so it is spent; make a new plan", o.apply.id(), short(by))
+		}
+	}
+	if startedRefusal != "" {
+		return refused("%s", startedRefusal)
+	}
 	var reverting *revert
 	if o.revert != "" {
 		var err error
@@ -554,6 +565,9 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 			return nil
 		}
 		fmt.Fprintf(env.Out, "undoing run %s\n", reverting.id)
+		if reverting.unfinished && !dryRun && stateRunID(dir) == reverting.id {
+			fmt.Fprintf(env.Prompt, "note: run %s didn't finish, and this revert replaces its state, so it can't be resumed afterwards\n", short(reverting.id))
+		}
 		steps = reverting.steps
 		if len(reverting.failed) > 0 {
 			fmt.Fprintf(env.Prompt, "note: %s failed in that run and may have changed something; a revert doesn't undo a step whose apply failed: check it by hand\n", strings.Join(reverting.failed, ", "))
@@ -633,7 +647,8 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 	}
 	ctx, stop := cancelOnSignal(cmd.Context())
 	defer stop()
-	if wh := newWebhook(g.tool, strings.Join(path, " "), tgt, values, reason, revertID, resume, outside, env.Prompt); wh != nil && !dryRun {
+	wh := newWebhook(g.tool, strings.Join(path, " "), tgt, values, reason, revertID, resume, outside, env.Prompt)
+	if wh != nil && !dryRun {
 		// Only a run that starts, holding its lock, is told of: a
 		// run that finds another one running sends nothing. A
 		// signal stops the start message at once, as it stops the
@@ -646,7 +661,13 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 		// Only a step that failed: a run that couldn't ask, or that the person
 		// refused, stopped for another reason.
 		if se, ok := errors.AsType[*engine.StepError](err); ok && se.Phase != "ask" {
-			err = undoFailedRun(ctx, env, steps, forwardID, r.Options, err)
+			// The run's own end goes out before the undo, which is a run with
+			// its own messages.
+			wh.end(cmd.Context(), withCode(runCode(ctx, err), err))
+			wh = nil
+			err = undoFailedRun(ctx, env, steps, forwardID, r.Options, err, func() *webhook {
+				return newWebhook(g.tool, strings.Join(path, " "), tgt, values, reason, forwardID, false, outside, env.Prompt)
+			})
 		}
 	}
 	if err == nil && reverting != nil {
@@ -720,6 +741,9 @@ func actionCmd(g *globals, path []string, act Action) *cobra.Command {
 		Example: examples(g.tool+" "+strings.Join(path, " "), act.Examples, "  "),
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if cmd.Flags().Changed("revert") && strings.TrimSpace(revertRun) == "" {
+				return withCode(ExitUsage, errors.New("--revert needs the ID of a run, from runs"))
+			}
 			return runAction(cmd, g, path, act, &runOpts{
 				dryRun: dryRun, resume: resume, yes: yes, allowChanged: allowChanged, nonInteractive: nonInteractive,
 				exitCode: exitCode, outsideWindow: outsideWindow, output: output, reason: reason, flagValues: flagValues, plan: planFile, revert: revertRun, undoOnFailure: undoOnFailure,

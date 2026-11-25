@@ -1145,8 +1145,11 @@ STARTED              ACTION              TARGET  RESULT                USER   RU
   *changed*: the ones it applied, and the manual steps a person did in it. A step the run found already done
   wasn't its change, and is left alone (`create-dir` above). A step whose apply failed isn't undone either: nobody
   can know what it did, so the revert says so (`note: ... failed in that run and may have changed
-  something`), and you check it by hand. The undos run in the reverse order of the steps, and the steps
-  are named `undo <step>`. `--revert RUN --dry-run` shows what would be undone and changes nothing.
+  something`), and you check it by hand. The undos run in the reverse of the order the run changed the steps in, as its audit log
+  records it, even if the process has been reordered since; a step the process no longer has is reported as
+  not undone. The steps are named `undo <step>`. `--revert RUN --dry-run` shows what would be undone and changes
+  nothing. The revert replaces the state a failed run left, so that run can't be resumed after it is reverted;
+  the revert says so.
 - **A step with no undo** is reported, as `not-undone`, and the revert goes on with the others. It ends with
   exit code 1 and says which steps it couldn't undo, since a revert that left changes behind is not a
   success.
@@ -1173,7 +1176,9 @@ continues the run and doesn't redo what it did. Use the flag when a half-done st
 rollout that must not be left on half the servers, and the steps have undos. A run that was undone can't be
 resumed (the revert replaced its state): run the action again. A refused manual step or gate, a run that
 couldn't ask, a stop by a signal, and a failure before any step changed something don't undo anything. If an undo
-fails, the error says so, and `--revert RUN --resume` continues it. `--undo-on-failure` doesn't apply to a dry
+fails, the error says so, and `--revert RUN --resume` continues it. The undo is a run of its own: the target's
+webhook gets the failed run's end, and then the undo's start and end (with `reverts`). An approved plan whose
+apply failed and was undone is spent: `apply` says so and to make a new plan. `--undo-on-failure` doesn't apply to a dry
 run, a plan or a revert.
 
 Undoing is only as good as the undos: a step that deletes data can't always bring it back, and the undo of a
