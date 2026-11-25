@@ -399,6 +399,7 @@ checks: it is the plan's own run, and the plan is approved, unedited and not exp
 		},
 	}
 	f := cmd.Flags()
+	f.BoolVar(&o.undoOnFailure, "undo-on-failure", false, "when a step fails, undo the steps this apply changed, as --revert does; the plan can't be resumed after that, since its run was undone")
 	f.BoolVar(&o.resume, "resume", false, "continue the plan's own apply, which stopped part-way, while the plan is still good")
 	f.BoolVar(&o.yes, "yes", false, "pass confirmation gates without asking; manual steps still need a person")
 	f.BoolVar(&o.nonInteractive, "non-interactive", false, "never ask: a manual step or gate that needs an answer fails (exit code 3); the default when stdin is not a terminal")

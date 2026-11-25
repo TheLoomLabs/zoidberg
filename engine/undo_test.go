@@ -254,3 +254,37 @@ func TestChangesOfCases(t *testing.T) {
 		t.Errorf("after the resume: %+v", ch)
 	}
 }
+
+func TestChangesOfLaterRuns(t *testing.T) {
+	dir := t.TempDir()
+	statePath, auditPath := filepath.Join(dir, "state.json"), filepath.Join(dir, "audit.jsonl")
+	a, b := &fakeStep{name: "a"}, &fakeStep{name: "b"}
+	process := []Step{a, b}
+	run := func() string {
+		if err := (&Runner{Steps: process, Options: Options{StatePath: statePath, AuditPath: auditPath}}).Run(context.Background(), &Env{}); err != nil {
+			t.Fatal(err)
+		}
+		var id string
+		for _, rec := range readAuditAll(t, auditPath) {
+			id = rec.RunID
+		}
+		return id
+	}
+	r1 := run() // changes a and b
+	r2 := run() // finds both done: changes nothing
+	a.done = false
+	r3 := run() // changes a again
+	ch, err := ChangesOf(auditPath, r1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ch.Later) != 1 || ch.Later[0].ID != r3 || !slices.Equal(ch.Later[0].Steps, []string{"a"}) {
+		t.Errorf("later runs of the first: %+v (the second, %s, changed nothing)", ch.Later, r2)
+	}
+	if ch, _ := ChangesOf(auditPath, r3); len(ch.Later) != 0 {
+		t.Errorf("the last run has later runs: %+v", ch.Later)
+	}
+	if ch, _ := ChangesOf(auditPath, r2); len(ch.Later) != 0 || len(ch.Changed) != 0 {
+		t.Errorf("the second run: %+v", ch)
+	}
+}

@@ -154,3 +154,16 @@ func TestRevertFailedPublish(t *testing.T) {
 		t.Error("the site is still there")
 	}
 }
+
+// With --undo-on-failure a run that fails takes back what it had done.
+func TestPublishUndoOnFailure(t *testing.T) {
+	act, dir := siteAction(t, "publish")
+	tool := processtest.New(t, act)
+
+	res := tool.Args(nil, "--undo-on-failure")
+	res.AssertCode(cli.ExitFailed)
+	res.AssertSteps("create-dir applied", "write-page applied", "publish failed", "undo write-page applied", "undo create-dir applied")
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Error("the site is still there")
+	}
+}

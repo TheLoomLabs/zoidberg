@@ -1155,6 +1155,8 @@ that work:
   2026-11-24 19:00:00  notes site publish  prod    ok                    alice  3f2a9c1d          CHG-1235 publish the notes
   ```
 
+  `--undo-on-failure` does the same when a step fails (off by default: a half-done change is often better fixed
+  forward with `--resume`). A revert is refused when a later run changed the same steps: revert runs newest first.
   `--revert RUN --dry-run` shows what would be undone. A step without an undo is reported as `not-undone`,
   and the revert goes on with the others and exits 1. A step whose apply failed isn't undone, since nobody
   can know what it did. See [the guide](docs/writing-processes.md#undoing-a-run).

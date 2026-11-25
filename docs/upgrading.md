@@ -30,7 +30,8 @@ plans it). A step with no undo is reported as `not-undone`, and the revert exits
 start event have a `reverts` field, and `runs show --output json` has `reverts` and `reverted_by`; the webhook's
 messages have `reverts`. Engine API:
 `Undo`, `UndoOf`, `Revert`, `ChangesOf`, `Options.Reverts`, `Env.NotUndone`, `NotUndone`. Nothing changes for a tool
-that declares no undos.
+that declares no undos. `--undo-on-failure` undoes a failed run's changes the same way; it is off by default, and a
+parameter called `undo-on-failure` is refused too.
 
 **New:** package `processtest` tests a whole action in a Go test: it runs the action through the real `cli` and
 `engine` in a temporary state directory, as a run, a dry run or a resume, answers manual steps and gates by name,

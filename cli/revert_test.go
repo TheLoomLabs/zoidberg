@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json/v2"
 	"errors"
 	"os"
@@ -17,7 +18,9 @@ type revTool struct {
 	a, b, c    *fakeStep
 	ua, ub, uc *fakeStep
 	noUndoC    bool           // c has no undo
+	noUndoA    bool           // a has no undo
 	manualUndo *engine.Manual // a's undo, when set, is a manual instruction
+	askBeforeC bool           // a manual step before c
 }
 
 func newRevTool() *revTool {
@@ -34,11 +37,19 @@ func (rt *revTool) systems() []System {
 			if rt.manualUndo != nil {
 				undoA = rt.manualUndo
 			}
+			a := engine.Step(engine.Undo(rt.a, undoA))
+			if rt.noUndoA {
+				a = rt.a
+			}
 			c := engine.Step(rt.c)
 			if !rt.noUndoC {
 				c = engine.Undo(rt.c, rt.uc)
 			}
-			return []engine.Step{engine.Undo(rt.a, undoA), engine.Undo(rt.b, rt.ub), c}, nil
+			steps := []engine.Step{a, engine.Undo(rt.b, rt.ub)}
+			if rt.askBeforeC {
+				steps = append(steps, &engine.Manual{StepName: "tell", Instruction: "tell them"})
+			}
+			return append(steps, c), nil
 		},
 	}}}}}}
 }
@@ -572,5 +583,213 @@ func TestRevertDocsExample(t *testing.T) {
 		if !strings.Contains(string(doc), want.String()) {
 			t.Errorf("%s lacks this revert transcript:\n%s", file, want.String())
 		}
+	}
+}
+
+func TestUndoOnFailure(t *testing.T) {
+	c := newRevCtx(t)
+	c.tool.c.applyErr = errors.New("boom")
+	out, errOut, err := c.run("--target", "prod", "s", "r", "ship", "--reason", "CHG-1 ship", "--undo-on-failure")
+	// The run's failure is the result, and what it had changed is undone,
+	// in reverse order; the step that failed isn't.
+	wantCode(t, err, ExitFailed, `step "c": apply: boom`)
+	if !strings.Contains(out, "failed      c") || !strings.Contains(out, "applied     undo b\napplied     undo a\n") || strings.Contains(out, "undo c") {
+		t.Errorf("run:\n%s", out)
+	}
+	if !strings.Contains(errOut, "failed; undoing the steps it changed") || c.tool.ub.applies != 1 || c.tool.ua.applies != 1 || c.tool.uc.applies+c.tool.uc.checks != 0 {
+		t.Errorf("undo: %d %d, c's undo %d/%d\n%s", c.tool.ua.applies, c.tool.ub.applies, c.tool.uc.checks, c.tool.uc.applies, errOut)
+	}
+	// Two runs in the history: the failed one, and the revert that undoes it.
+	list := c.mustRun("runs")
+	if !strings.Contains(list, "failed at c") || !strings.Contains(list, "ok (undoes ") {
+		t.Errorf("runs:\n%s", list)
+	}
+	// The run was undone, so it can't be resumed; the revert says so.
+	_, _, err = c.run("--target", "prod", "s", "r", "ship", "--resume", "--reason", "CHG-1 ship")
+	wantCode(t, err, ExitUsage, "the last run was a revert of run ")
+}
+
+func TestUndoOnFailureIsOptIn(t *testing.T) {
+	c := newRevCtx(t)
+	c.tool.c.applyErr = errors.New("boom")
+	c.ship()
+	if c.tool.ua.applies+c.tool.ub.applies != 0 {
+		t.Error("a failed run was undone without the flag")
+	}
+	// And fixed forward.
+	c.tool.c.applyErr = nil
+	c.mustRun("--target", "prod", "s", "r", "ship", "--resume", "--reason", "CHG-1 ship")
+}
+
+func TestUndoOnFailureCases(t *testing.T) {
+	// Nothing was changed: nothing to undo, and no revert run.
+	c := newRevCtx(t)
+	c.tool.a.applyErr = errors.New("boom")
+	out, errOut, err := c.run("--target", "prod", "s", "r", "ship", "--reason", "CHG-1 ship", "--undo-on-failure")
+	wantCode(t, err, ExitFailed, "boom")
+	if strings.Contains(out+errOut, "undo") {
+		t.Errorf("nothing changed, but:\n%s\n%s", out, errOut)
+	}
+	// A refused manual step, and a run that can't ask, aren't failures to undo.
+	c = newRevCtx(t)
+	c.tool.askBeforeC = true
+	c.in = "no\n"
+	out, _, err = c.run("--target", "prod", "s", "r", "ship", "--reason", "CHG-1 ship", "--undo-on-failure")
+	wantCode(t, err, ExitFailed, "not confirmed")
+	if strings.Contains(out, "undo") || c.tool.ua.applies != 0 {
+		t.Errorf("a refusal undid the run:\n%s", out)
+	}
+	c = newRevCtx(t)
+	c.tool.askBeforeC = true
+	_, _, err = c.run("--target", "prod", "s", "r", "ship", "--reason", "CHG-1 ship", "--undo-on-failure", "--non-interactive")
+	wantCode(t, err, ExitNeedsPerson, "")
+	if c.tool.ua.applies != 0 {
+		t.Error("a run that couldn't ask was undone")
+	}
+	// A resumed run that fails again undoes everything the run changed, from
+	// both invocations.
+	c = newRevCtx(t)
+	c.tool.c.applyErr = errors.New("boom")
+	c.ship()
+	c.tool.b.done = false // b is done by the first invocation: found done now it is
+	_, _, err = c.run("--target", "prod", "s", "r", "ship", "--resume", "--reason", "CHG-1 again", "--undo-on-failure")
+	wantCode(t, err, ExitFailed, "boom")
+	if c.tool.ub.applies != 1 || c.tool.ua.applies != 1 {
+		t.Errorf("after a resume: undo b %d, undo a %d", c.tool.ub.applies, c.tool.ua.applies)
+	}
+	// It doesn't apply to a dry run, a plan or a revert.
+	for _, extra := range [][]string{{"--dry-run"}, {"--plan", filepath.Join(t.TempDir(), "x.plan")}, {"--revert", "abc"}} {
+		_, _, err := c.run(append([]string{"--target", "prod", "s", "r", "ship", "--undo-on-failure"}, extra...)...)
+		wantCode(t, err, ExitUsage, "--undo-on-failure only applies")
+	}
+}
+
+func TestUndoOnFailureWhenUndoFails(t *testing.T) {
+	c := newRevCtx(t)
+	c.tool.c.applyErr = errors.New("boom")
+	c.tool.ub.applyErr = errors.New("locked")
+	out, _, err := c.run("--target", "prod", "s", "r", "ship", "--reason", "CHG-1 ship", "--undo-on-failure", "--output", "json")
+	id := runIDOf(t, out)
+	wantCode(t, err, ExitFailed, "boom")
+	if err == nil || !strings.Contains(err.Error(), "undoing it failed: step \"undo b\"") || !strings.Contains(err.Error(), "--revert "+id+" --resume") {
+		t.Fatalf("err = %v", err)
+	}
+	// The undo is continued with what the message says.
+	c.tool.ub.applyErr = nil
+	rest := c.mustRun("--target", "prod", "s", "r", "ship", "--revert", id, "--resume", "--reason", "CHG-2 finish the undo")
+	if !strings.Contains(rest, "applied     undo b") || !strings.Contains(rest, "applied     undo a") {
+		t.Errorf("continuing the undo:\n%s", rest)
+	}
+}
+
+func TestUndoOnFailureOfAnApply(t *testing.T) {
+	c := newRevCtx(t)
+	setClock(t, utcTime("2026-03-02 10:00"), "UTC")
+	file := filepath.Join(t.TempDir(), "ship.plan")
+	as(t, "alice")
+	c.mustRun("--target", "gated", "s", "r", "ship", "--plan", file)
+	as(t, "bob")
+	c.mustRun("plan", "approve", file)
+	c.tool.c.applyErr = errors.New("boom")
+	out, _, err := c.run("apply", file, "--undo-on-failure")
+	wantCode(t, err, ExitFailed, "boom")
+	if !strings.Contains(out, "applied     undo b\napplied     undo a\n") {
+		t.Errorf("apply:\n%s", out)
+	}
+	// The plan's run was undone: it can't be resumed, and a new plan is the way on.
+	_, _, err = c.run("apply", file, "--resume")
+	wantCode(t, err, ExitPlanRefused, "isn't plan ")
+	_, _, err = c.run("apply", file)
+	wantCode(t, err, ExitPlanRefused, "continue that run with")
+}
+
+// A revert undoes what its run changed. When a later run changed the same steps,
+// what is there now is the later run's: the revert is refused, and names it.
+func TestRevertRefusedAfterALaterChange(t *testing.T) {
+	c := newRevCtx(t)
+	r1 := c.ship()
+	c.mustRun("--target", "prod", "s", "r", "ship", "--revert", r1, "--reason", "CHG-2 undo")
+	// The change is made again, by another run.
+	c.tool.a.done, c.tool.b.done, c.tool.c.done = false, false, false
+	r3 := c.ship()
+	undone := c.tool.ua.applies + c.tool.ub.applies + c.tool.uc.applies
+	_, _, err := c.undo(r1)
+	wantCode(t, err, ExitUsage, "run "+r3[:8]+" changed a, b, c after run "+r1[:8]+", so undoing run "+r1[:8]+" now would undo that change; revert run "+r3[:8]+" instead")
+	if got := c.tool.ua.applies + c.tool.ub.applies + c.tool.uc.applies; got != undone {
+		t.Error("a refused revert undid something")
+	}
+	// A dry run says it too.
+	_, _, err = c.undo(r1, "--dry-run")
+	wantCode(t, err, ExitUsage, "revert run "+r3[:8]+" instead")
+	// The later run itself can be reverted, and then the first has nothing of
+	// the later run's in the way: its own undos find their changes undone.
+	c.tool.ua.done, c.tool.ub.done, c.tool.uc.done = false, false, false
+	c.undo(r3)
+	if _, _, err = c.undo(r1); err == nil {
+		t.Error("run 1 can still be reverted, although run 3 changed the same steps")
+	}
+
+	// A later run that only found the steps done changed nothing of its own.
+	c2 := newRevCtx(t)
+	first := c2.ship()
+	c2.ship()
+	if _, _, err := c2.undo(first); err != nil {
+		t.Errorf("a later run that changed nothing: %v", err)
+	}
+	// A later run that changed other steps doesn't matter either.
+	c3 := newRevCtx(t)
+	c3.tool.c.applyErr = errors.New("boom")
+	f := c3.ship() // a and b are changed, c fails
+	c3.tool.c.applyErr = nil
+	c3.tool.c.done = false
+	c3.ship() // changes c only: a and b are found done
+	if _, _, err := c3.undo(f); err != nil {
+		t.Errorf("a later run that changed another step: %v", err)
+	}
+}
+
+func TestRevertResumeAfterALaterChange(t *testing.T) {
+	c := newRevCtx(t)
+	r1 := c.ship()
+	c.tool.ub.applyErr = errors.New("locked")
+	c.undo(r1) // stops at b
+	// Someone changes the steps again meanwhile; the revert can't go on, and
+	// says which run to revert first.
+	c.tool.ub.applyErr = nil
+	c.tool.a.done, c.tool.b.done, c.tool.c.done = false, false, false
+	r3 := c.ship()
+	_, _, err := c.undo(r1, "--resume")
+	wantCode(t, err, ExitUsage, "run "+r3[:8]+" changed a, b, c after run "+r1[:8])
+}
+
+func TestUndoOnFailureStepWithoutUndo(t *testing.T) {
+	c := newRevCtx(t)
+	c.tool.c.applyErr = errors.New("boom")
+	c.tool.noUndoC = true
+	c.tool.b.done = false
+	// c failed, so it isn't a step to undo: a, b are. Give b no undo by
+	// making a the step without one.
+	c.tool.noUndoA = true
+	out, _, err := c.run("--target", "prod", "s", "r", "ship", "--reason", "CHG-1 ship", "--undo-on-failure")
+	wantCode(t, err, ExitFailed, "1 step it changed can't be undone: no undo is declared for them")
+	if !strings.Contains(out, "applied     undo b\nnot-undone  undo a (it has no undo)\n") {
+		t.Errorf("run:\n%s", out)
+	}
+}
+
+// A run stopped by a signal, whose step then fails because it was stopped,
+// isn't undone: the person asked it to stop.
+func TestUndoOnFailureNotAfterASignal(t *testing.T) {
+	c := newRevCtx(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	c.tool.c.onApply = cancel
+	c.tool.c.applyErr = errors.New("interrupted")
+	_, errOut, err := execute(ctx, c.state, c.tool.systems(), strings.NewReader(""), "--config", c.cfg, "--target", "prod", "s", "r", "ship", "--reason", "CHG-1 ship", "--undo-on-failure")
+	if err == nil {
+		t.Fatal("the run succeeded")
+	}
+	if strings.Contains(errOut, "undoing") || c.tool.ua.applies+c.tool.ub.applies != 0 {
+		t.Errorf("a stopped run was undone:\n%s", errOut)
 	}
 }

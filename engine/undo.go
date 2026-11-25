@@ -170,6 +170,18 @@ type RunChanges struct {
 	Failed []string
 	// Reverts is the run this run reverts, when it was a revert.
 	Reverts string
+	// Later are the runs after this one that changed a step this run changed,
+	// which a revert of this run would undo too: their changes aren't this
+	// run's. A revert of this run doesn't count, nor does a run that only
+	// found the step done.
+	Later []LaterRun
+}
+
+// A LaterRun is a run after another that changed some of the steps the other
+// changed.
+type LaterRun struct {
+	ID    string
+	Steps []string
 }
 
 // ChangesOf reads the audit log at path for the run with this ID, with every
@@ -186,14 +198,27 @@ func ChangesOf(path, runID string) (*RunChanges, error) {
 	defer f.Close()
 	res := &RunChanges{}
 	found := false
+	// Every run's changes, and the order the runs first appear in: a run's
+	// lines are together in the log, since it holds the lock.
+	var order []string
+	changes := map[string]*RunChanges{}
 	r := bufio.NewReader(f)
 	for {
 		line, err := r.ReadBytes('\n')
 		if len(line) > 0 {
 			var rec auditRecord
-			if json.Unmarshal(line, &rec) == nil && rec.RunID == runID {
-				found = true
-				res.note(rec)
+			if json.Unmarshal(line, &rec) == nil && rec.RunID != "" {
+				c, ok := changes[rec.RunID]
+				if !ok {
+					c = &RunChanges{}
+					changes[rec.RunID] = c
+					order = append(order, rec.RunID)
+				}
+				c.note(rec)
+				if rec.RunID == runID {
+					found = true
+					res.note(rec)
+				}
 			}
 		}
 		if err != nil {
@@ -205,6 +230,25 @@ func ChangesOf(path, runID string) (*RunChanges, error) {
 	}
 	if !found {
 		return nil, fmt.Errorf("%w: %s", ErrRunNotFound, runID)
+	}
+	later := false
+	for _, id := range order {
+		if id == runID {
+			later = true
+			continue
+		}
+		if !later {
+			continue
+		}
+		var same []string
+		for _, s := range changes[id].Changed {
+			if slices.Contains(res.Changed, s) {
+				same = append(same, s)
+			}
+		}
+		if len(same) > 0 {
+			res.Later = append(res.Later, LaterRun{ID: id, Steps: same})
+		}
 	}
 	return res, nil
 }

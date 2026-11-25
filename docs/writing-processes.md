@@ -1157,10 +1157,24 @@ STARTED              ACTION              TARGET  RESULT                USER   RU
   `--revert RUN --resume`, which asks the manual undos again and skips the undos already done. A plain
   `--resume` refuses to continue a revert, and says how. Reverting twice finds everything undone and
   skips it; a revert can't be reverted (run the action again).
+- **Newest first.** A revert undoes what the run changed, so it is refused (before anything changes) when a
+  later run changed any of the same steps: what is there now is the later run's, and the message names it
+  (`run 8b41e6a0 changed write-page after run 3f2a9c1d ...; revert run 8b41e6a0 instead`). Revert the
+  runs newest first. A later run that only found the steps done changed nothing, and doesn't stand in the way.
 - **With approved plans.** A target that needs a plan needs one for a revert as well: `--revert RUN
   --plan FILE` saves the revert as a plan, `plan show` says which run it undoes, `plan approve` and `apply FILE`
   work as for any plan, and `apply` undoes that run and nothing else. A plain `--revert` is refused with
   the same hint as a plain run.
+
+**Undo on failure.** `--undo-on-failure` (on an action, and on `apply`) makes a run that fails at a step undo
+the steps it changed so far, in reverse order, as a revert of that run, which is a run of its own in the history.
+It is off by default, since a half-done change is often better fixed forward: fix the cause and `--resume`, which
+continues the run and doesn't redo what it did. Use the flag when a half-done state is worse than none, such as a
+rollout that must not be left on half the servers, and the steps have undos. A run that was undone can't be
+resumed (the revert replaced its state): run the action again. A refused manual step or gate, a run that
+couldn't ask, a stop by a signal, and a failure before any step changed something don't undo anything. If an undo
+fails, the error says so, and `--revert RUN --resume` continues it. `--undo-on-failure` doesn't apply to a dry
+run, a plan or a revert.
 
 Undoing is only as good as the undos: a step that deletes data can't always bring it back, and the undo of a
 database change is a new change. Write undos for the steps that can have them, and use the revert for a

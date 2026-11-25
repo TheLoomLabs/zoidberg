@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -74,6 +75,11 @@ func revertOf(auditPath, run string, steps []engine.Step) (*revert, error) {
 	if changes.Reverts != "" {
 		return nil, fmt.Errorf("run %s was itself a revert of run %s: to do it again, run the action", id, changes.Reverts)
 	}
+	if len(changes.Later) > 0 {
+		l := changes.Later[0]
+		return nil, fmt.Errorf("run %s changed %s after run %s, so undoing run %s now would undo that change; revert run %s instead",
+			short(l.ID), strings.Join(l.Steps, ", "), short(id), short(id), short(l.ID))
+	}
 	undo, err := engine.Revert(steps, changes.Changed)
 	if err != nil {
 		return nil, fmt.Errorf("run %s: %w", id, err)
@@ -92,3 +98,31 @@ func notUndone(events []engine.Event) []string {
 	}
 	return steps
 }
+
+// undoFailedRun undoes what a run that failed had changed, when its action was
+// started with --undo-on-failure: the steps that run changed, in reverse order,
+// as a revert of it, which runs after the failed run ended and is a run of its
+// own. It returns the failure, with what went wrong undoing it if something did.
+func undoFailedRun(ctx context.Context, env *engine.Env, steps []engine.Step, id string, o engine.Options, failure error) error {
+	rv, err := revertOf(o.AuditPath, id, steps)
+	if err != nil {
+		return errors.Join(failure, fmt.Errorf("couldn't undo it: %w", err))
+	}
+	if len(rv.steps) == 0 {
+		return failure // it changed nothing
+	}
+	fmt.Fprintf(env.Prompt, "run %s failed; undoing the steps it changed\n", id)
+	o.Resume, o.AllowChanged, o.Reverts = false, false, id
+	o.Plan, o.NoChange, o.Started = nil, nil, nil
+	before := env.NotUndone
+	if err := (&engine.Runner{Steps: rv.steps, Options: o}).Run(ctx, env); err != nil {
+		return errors.Join(failure, fmt.Errorf("undoing it failed: %w; continue the undo with --revert %s --resume", err, id))
+	}
+	if left := env.NotUndone - before; left > 0 {
+		return errors.Join(failure, fmt.Errorf("%s it changed can't be undone: no undo is declared for them", plural(left, "step")))
+	}
+	return failure
+}
+
+// short is the start of a run's ID that runs shows.
+func short(id string) string { return id[:min(8, len(id))] }
