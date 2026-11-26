@@ -2699,8 +2699,8 @@ it in the repository; it holds no credential.
 Credentials come from the AWS SDK's own chain on each machine: `AWS_ACCESS_KEY_ID` and
 `AWS_SECRET_ACCESS_KEY` in the environment, a profile (`AWS_PROFILE`), SSO, or an instance or
 task role. They can't be in the targets file, and a setting that isn't in the table is refused.
-`--state-dir`, when given, means a directory again, whatever the file says; without a `state`
-section nothing changes. A tool built without the store that finds `state.s3` in its file says so
+`--state-dir`, when given, means a directory again, whatever the file says, and the tool warns
+on stderr that it is not using the team's history; without a `state` section nothing changes. A tool built without the store that finds `state.s3` in its file says so
 and doesn't run, rather than keep a separate history without telling anyone. A targets file that
 can't be read at all stops `runs`, `runs clean`, `runs report`, `check` and the actions for the
 same reason.
@@ -2758,8 +2758,8 @@ The lock is a lease on the `lock` object, made with a conditional write that onl
 number of runs can win. Its holder renews it every 30 seconds. With the defaults:
 
 - A holder that has not **renewed for a minute stops**: its run ends with exit code 4 and
-  "the lock was lost", the step in progress is cancelled, nothing it writes after that lands, and
-  `--undo-on-failure` does not run. `--resume` continues the run.
+  "the lock was lost", the step in progress is cancelled, no state it writes after that lands (its
+  audit lines still do, so the history says what it was doing), and `--undo-on-failure` does not run. `--resume` continues the run.
 - Another run may **take the lock over** only when it is more than **two and a half minutes**
   old, by the bucket server's own clock (not the clocks of the machines, which may be wrong
   by any amount). So a holder has stopped at least a minute and a half before anyone else

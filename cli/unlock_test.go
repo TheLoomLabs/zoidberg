@@ -166,9 +166,13 @@ func TestStateStoreFromTheTargetsFile(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(shared, "s", "r", "ship", "target-prod", "audit.jsonl")); err != nil {
 		t.Errorf("the run isn't in the named store: %v", err)
 	}
-	// --state-dir is a directory, whatever the file says.
-	if _, _, err := execute(t.Context(), local, rt.systems(), strings.NewReader(""), "--config", cfg, "--target", "prod", "s", "r", "ship"); err != nil {
+	// --state-dir is a directory, whatever the file says, and the tool says so.
+	_, errOut, err := execute(t.Context(), local, rt.systems(), strings.NewReader(""), "--config", cfg, "--target", "prod", "s", "r", "ship")
+	if err != nil {
 		t.Fatal(err)
+	}
+	if !strings.Contains(errOut, "warning: --state-dir is given") || !strings.Contains(errOut, "zoidbergtest") || strings.Count(errOut, "warning: --state-dir") != 1 {
+		t.Errorf("no warning, or too many:\n%s", errOut)
 	}
 	if _, err := os.Stat(filepath.Join(local, "s", "r", "ship", "target-prod", "audit.jsonl")); err != nil {
 		t.Errorf("--state-dir was not used: %v", err)

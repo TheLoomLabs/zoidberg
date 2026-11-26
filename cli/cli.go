@@ -138,6 +138,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -312,9 +313,11 @@ func New(tool string, systems ...System) *cobra.Command {
 		SilenceUsage: true,
 		Version:      toolVersion(),
 	}
+	var g *globals
+	root.PersistentPreRun = func(cmd *cobra.Command, _ []string) { g.errOut = cmd.ErrOrStderr() }
 	stateDir := root.PersistentFlags().String("state-dir", "",
 		"directory for run state and audit logs (default $XDG_STATE_HOME/"+tool+")")
-	g := &globals{tool: tool, stateDir: stateDir, params: map[string]bool{}, actions: map[string][]Param{}}
+	g = &globals{tool: tool, stateDir: stateDir, params: map[string]bool{}, actions: map[string][]Param{}}
 	g.config = root.PersistentFlags().String("config", "",
 		"targets file (default $XDG_CONFIG_HOME/"+tool+"/targets.json)")
 	g.target = root.PersistentFlags().String("target", "",
@@ -366,6 +369,10 @@ type globals struct {
 	actions map[string][]Param
 	// all are the tool's actions in order, which check goes through.
 	all []checkItem
+	// errOut is where a command's warnings go; warnedState says the one about
+	// --state-dir has been given.
+	errOut      io.Writer
+	warnedState bool
 }
 
 // runOpts are what one run of an action is asked to do: the flags of its

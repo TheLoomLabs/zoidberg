@@ -18,11 +18,19 @@ import (
 // store the targets file names in "state", unless --state-dir is given, and
 // otherwise the state directory.
 func (g *globals) openStore(ctx context.Context) (store.Store, error) {
-	if *g.stateDir == "" {
-		kind, settings, err := g.stateSetting()
-		if err != nil {
+	kind, settings, err := g.stateSetting()
+	if err != nil {
+		if *g.stateDir == "" {
 			return nil, err
 		}
+		kind = "" // a directory was asked for: the file's state doesn't matter
+	}
+	if kind != "" && *g.stateDir != "" && !g.warnedState && g.errOut != nil {
+		// Easy to forget, and then to think this is the team's history.
+		g.warnedState = true
+		fmt.Fprintf(g.errOut, "warning: --state-dir is given, so this uses the directory %s, not the %s store the targets file names: its runs are not the team's\n", *g.stateDir, kind)
+	}
+	if *g.stateDir == "" {
 		if kind != "" {
 			who := fmt.Sprintf("%s@%s (process %d)", operator(), hostName(), os.Getpid())
 			st, err := store.Open(ctx, kind, settings, who)

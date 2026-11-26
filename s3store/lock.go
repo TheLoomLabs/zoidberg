@@ -364,10 +364,10 @@ func (l *lease) RemoveState(ctx context.Context) error { return l.write(ctx, nil
 // Tidy does nothing: a bucket has no directories to leave behind.
 func (l *lease) Tidy(context.Context) {}
 
-// Unlock deletes the lock object, whoever holds it, and writes the state again
-// under a lease of its own, which refuses whatever the holder writes after
-// this: it loses the lease at once, or at its next renewal. The next Lock fences
-// again, as it does after any takeover.
+// Unlock writes the state again under a lease of its own, which refuses
+// whatever the holder writes after this, and then deletes the lock object,
+// whoever holds it: the holder loses the lease at once, or at its next renewal.
+// The next Lock fences again, as it does after any takeover.
 func (d *dir) Unlock(ctx context.Context) (string, error) {
 	rec, o, err := d.readLock(ctx)
 	if errors.Is(err, store.ErrNotExist) {
@@ -376,18 +376,21 @@ func (d *dir) Unlock(ctx context.Context) (string, error) {
 	if err != nil && !errors.Is(err, errUnreadable) {
 		return "", err // one that can't be read is what unlock is for
 	}
-	if err := d.s.del(ctx, d.lockKey(), o.etag); err != nil && !isNotFound(err) {
-		if isConflict(err) {
-			return "", fmt.Errorf("%w: the lock of %s changed while it was being unlocked; look again", store.ErrLocked, d)
-		}
-		return "", err
-	}
+	// The state first, so the holder is fenced before the lock is free: a run
+	// that takes the lock after the delete fences itself on a state that
+	// nothing of ours changes under it.
 	if st, err := d.s.getObject(ctx, d.stateKey()); err == nil {
 		if data, uerr := unwrapState(st.data); uerr == nil {
 			if _, err := d.s.putOwn(ctx, d.stateKey(), wrapState("unlocked-"+token(), data), st.etag, false); err != nil && !isConflict(err) {
 				return "", err
 			}
 		}
+	}
+	if err := d.s.del(ctx, d.lockKey(), o.etag); err != nil && !isNotFound(err) {
+		if isConflict(err) {
+			return "", fmt.Errorf("%w: the lock of %s changed while it was being unlocked; look again", store.ErrLocked, d)
+		}
+		return "", err
 	}
 	if rec.Who == "" {
 		return "an unreadable lock", nil

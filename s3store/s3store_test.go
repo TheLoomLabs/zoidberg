@@ -863,3 +863,41 @@ func TestOpenFromSettings(t *testing.T) {
 		t.Errorf("an unknown kind: %v", err)
 	}
 }
+
+// Unlock fences the holder before it frees the lock, so a run that takes the
+// lock the moment it is free never meets the unlock's write.
+func TestUnlockFencesBeforeItFreesTheLock(t *testing.T) {
+	srv, bucket := setup(t)
+	alice := machine(t, srv, bucket, "alice")
+	var mu sync.Mutex
+	var seen []string
+	c := testConfig(srv.Endpoint, bucket)
+	c.HTTPClient = &http.Client{Transport: roundTripper(func(r *http.Request) (*http.Response, error) {
+		if r.Method == http.MethodPut || r.Method == http.MethodDelete {
+			mu.Lock()
+			seen = append(seen, r.Method+" "+r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:])
+			mu.Unlock()
+		}
+		return http.DefaultTransport.RoundTrip(r)
+	})}
+	bob, err := New(t.Context(), c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := alice.Dir("s/r/a").Lock(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	mu.Lock()
+	seen = nil
+	mu.Unlock()
+	if _, err := bob.Dir("s/r/a").(store.Unlocker).Unlock(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if got := strings.Join(seen, ", "); got != "PUT state.json, DELETE lock" {
+		t.Errorf("requests: %s, want the state first and then the lock", got)
+	}
+}
