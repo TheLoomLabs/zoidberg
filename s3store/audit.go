@@ -75,7 +75,16 @@ func (ap *appender) Append(line []byte) error {
 	deadline := time.Now().Add(timeout)
 	timer := time.AfterFunc(timeout, cancel)
 	defer timer.Stop()
-	defer context.AfterFunc(ap.run, func() { timer.Reset(max(min(ap.s.shortWait(), time.Until(deadline)), 0)) })()
+	cut := make(chan struct{})
+	stop := context.AfterFunc(ap.run, func() {
+		defer close(cut)
+		timer.Reset(max(min(ap.s.shortWait(), time.Until(deadline)), 0))
+	})
+	defer func() {
+		if !stop() { // the signal came: let what it started finish, so nothing of this write outlives it
+			<-cut
+		}
+	}()
 	_, err := ap.s.put(ctx, ap.key, ap.buf, "", false)
 	switch {
 	case err != nil && ctx.Err() != nil:
