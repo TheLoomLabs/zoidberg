@@ -338,6 +338,9 @@ else to approve and for "apply" to carry out, and nothing else.`
 			if err != nil {
 				return err
 			}
+			if err := approvalRefusal(cmd, g, p); err != nil {
+				return err
+			}
 			me := operator()
 			switch word, text := p.status(now()); {
 			case word == "applied" || word == "expired":
@@ -492,4 +495,32 @@ func preflight(cmd *cobra.Command, p *planFile, steps []engine.Step, opts engine
 			p.id(), plural(len(changed), "step"), strings.Join(slices.Compact(changed), ", "))
 	}
 	return nil
+}
+
+// approvalRefusal stops someone the plan's target doesn't let approve its
+// plans (rules.approve), and records who tried in the audit log of the plan's
+// action, in the directory of its target.
+func approvalRefusal(cmd *cobra.Command, g *globals, p *planFile) error {
+	if p.Target == "" {
+		return nil
+	}
+	cfg, err := loadConfig(g)
+	if err != nil {
+		return withCode(ExitUsage, err)
+	}
+	tgt := cfg.Targets[p.Target]
+	if tgt == nil || tgt.Rules == nil {
+		return nil
+	}
+	why := whoAmI().approve(tgt)
+	if why == "" {
+		return nil
+	}
+	if base, err := defaultStateDir(g.tool, *g.stateDir); err == nil {
+		recordRefusal(filepath.Join(actionDir(base, strings.Fields(p.Action), tgt, nil), "audit.jsonl"), auditLine{
+			User: operator(), Target: tgt.name, Reason: p.Reason,
+			Error: fmt.Sprintf("%s tried to approve plan %s of %s: %s", operator(), p.id(), p.Action, why),
+		}, cmd.ErrOrStderr())
+	}
+	return withCode(ExitNotAllowed, errors.New(why+refusalNotes(tgt)))
 }

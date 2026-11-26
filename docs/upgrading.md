@@ -18,6 +18,18 @@ listed below.
 
 ## Unreleased
 
+**Needs:** a tool that reads exit codes: a refusal by a target's rules exits with the new code 9 (`not-allowed` in the JSON
+end event). Nothing else changes for a targets file without `rules`.
+
+**New:** a target can say who may change things on it with `rules`: `run` (users and OS groups, for all actions or by
+action prefix such as `postgres role`), `approve` (who may approve its plans, checked again at `apply`) and
+`override_window` (who may use `--outside-window`). They are checked before any step of a run, `--resume`, `apply`,
+`--revert` and the undo of `--undo-on-failure`; a dry run, `--plan`, `check`, `runs`, `docs` and `config show` stay open,
+and `config show` lists the rules. A refusal is recorded in the audit log (a line with `"run":"refused"`, listed by `runs`
+as `refused`) without starting a run. Bad rules are refused when the file is read; a user or group the machine doesn't know is
+a warning. This is a guard rail and an audit on machines the team trusts, not access control. See
+[Who may change what](writing-processes.md#who-may-change-what). Engine API: none; `cli.ExitNotAllowed` is the new code.
+
 **New:** a fourth kind of secret reference, `vault:mount/path#field` (for example
 `vault:secret/pgops/admin#password`), read with the HashiCorp Vault CLI (`vault kv get -format=json`), so Vault's own
 login, `VAULT_ADDR` and namespace settings apply. It is accepted everywhere a reference is: the targets file,

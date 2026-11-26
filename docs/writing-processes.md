@@ -1128,6 +1128,65 @@ can write the file can recompute them. So keep plans where only the team can wri
 them to the change ticket, or commit them to a repository with review, and treat the approval
 in the file as one record next to the ticket's own.
 
+### Who may change what
+
+A target can say who may change things on it, with `rules`:
+
+```json
+{"targets": {"prod": {"rules": {
+  "run": [
+    {"actions": ["postgres role"], "users": ["alice"], "groups": ["dba"]},
+    {"groups": ["ops"]}
+  ],
+  "approve": {"groups": ["leads"]},
+  "override_window": {"users": ["alice"]}
+}}}}
+```
+
+- **`run`** lists who may run actions. A grant has `users` and `groups` (the operating system's
+  names; a person in a listed group counts) and, to limit it to some actions, `actions`: each is
+  a command path such as `postgres role`, which covers `postgres role create` and every other
+  action below it, whole words only (`postgres roles` is not under `postgres role`). A grant
+  with no `actions` covers every action. Without `run` anyone may run; with it, only what a
+  grant allows is allowed. It covers a run, `--resume`, `apply`, `--revert` and the undo of
+  `--undo-on-failure`, all of which change the target, and it is checked before any step.
+- **`approve`** is who may `plan approve` a plan of the target, besides never the person who made
+  it. `apply` checks it again: a plan whose approver isn't in `approve` now is refused (exit code 9).
+- **`override_window`** is who may run outside the target's maintenance window with
+  `--outside-window`. Without it anyone may, as before. It matters only when the window is closed.
+
+Reading stays open to everyone: a dry run, `--plan`, `plan show`, `check`, `runs`, `docs` and
+`config show` change nothing, and `config show` lists the rules. A target without `rules` behaves as it did.
+
+A refused person gets exit code 9, and the message names the rule and the user:
+
+```
+$ tool --target prod postgres role create
+Error: rules.run of target prod doesn't let carol run postgres role create: it allows user alice and group dba; group ops
+exit 9
+```
+
+The refusal is written to the action's audit log first, with no run, lock or state: who tried
+what, which rule stopped them and why, as a line with `"run":"refused"`. `runs` lists it with the
+result `refused`. A refused `plan approve` is recorded in the audit log of the plan's action, in the
+target's directory. The target's webhook isn't sent, as for any run that doesn't start.
+
+The file is checked when it is read. A rule that can't mean what it says is an error, with exit
+code 2: an empty `run` list (nobody could run anything), a grant or `approve` with no user or
+group, a name with a `*`, a comma or surrounding spaces, an unknown member, or an action no action
+starts with (a typo would otherwise grant nothing, quietly). A user or group the machine doesn't
+know is a **warning**, not an error, because a targets file is often shared by machines with
+different people: `config show` prints it, and so does a refusal. A typo in a name then shows up
+where it locks someone out.
+
+**What this is, and isn't.** The names come from the operating system and the targets file is a
+file on the machine, so this is a guard rail and an audit on machines the team trusts, like
+approved plans: it stops mistakes and leaves a record of who tried. It isn't access control.
+Anyone who can edit the targets file, or run the tool as another user, or run the steps' commands
+themselves, is not stopped. Real access control is the systems' own credentials: the database's
+roles, the cloud's policies, and a [Vault](#secrets-in-vault) policy per path, which decide what
+a person can actually reach.
+
 ### Undoing a run
 
 A change that went wrong, or turned out to be unwanted, can be undone by the same tool: each

@@ -495,6 +495,31 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 			return withCode(ExitUsage, fmt.Errorf("plan %s is for target %s, which %s doesn't have", o.apply.id(), o.apply.Target, homeRelative(cfg.path)))
 		}
 	}
+	var values, run Values
+	if o.apply != nil {
+		if values, run, err = planValues(name, act.Params, tgt, o.apply); err != nil {
+			return err
+		}
+	} else if values, run, err = actionValues(name, act.Params, tgt, flagValues); err != nil {
+		return withCode(ExitUsage, err)
+	}
+	base, err := defaultStateDir(g.tool, *g.stateDir)
+	if err != nil {
+		return withCode(ExitUsage, err)
+	}
+	dir := actionDir(base, path, tgt, run)
+	if !dryRun && tgt != nil && tgt.Rules != nil {
+		// Before anything else that could start or change something: the
+		// target's rules on who may do this.
+		if why := runRefusal(tgt, strings.Join(path, " "), o, resume, outsideWindow); why != "" {
+			tried := runVerb(o, resume)
+			recordRefusal(filepath.Join(dir, "audit.jsonl"), auditLine{
+				User: operator(), Target: tgt.name, Params: values, Reason: reason, Resume: resume, Reverts: o.revert,
+				Error: fmt.Sprintf("%s tried to %s %s: %s", operator(), tried, strings.Join(path, " "), why),
+			}, env.Prompt)
+			return withCode(ExitNotAllowed, errors.New(why+refusalNotes(tgt)))
+		}
+	}
 	if tgt != nil && tgt.RequirePlan && !dryRun && o.apply == nil {
 		return refused("target %s needs an approved plan: make one with the same values and --plan FILE, have someone else approve it with %s plan approve FILE, then run %s apply FILE", tgt.name, g.tool, g.tool)
 	}
@@ -515,14 +540,6 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 	if tgt != nil && tgt.RequireReason && reason == "" && !dryRun {
 		return withCode(ExitUsage, fmt.Errorf("target %s needs --reason, saying why this run is made, such as --reason \"CHG-1234 rotate the keys\"", tgt.name))
 	}
-	var values, run Values
-	if o.apply != nil {
-		if values, run, err = planValues(name, act.Params, tgt, o.apply); err != nil {
-			return err
-		}
-	} else if values, run, err = actionValues(name, act.Params, tgt, flagValues); err != nil {
-		return withCode(ExitUsage, err)
-	}
 	steps := act.Steps
 	if act.Build != nil {
 		if steps, err = act.Build(maps.Clone(values)); err != nil {
@@ -538,11 +555,6 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 		values = nil // a fixed action: no params in the audit
 	}
 
-	base, err := defaultStateDir(g.tool, *g.stateDir)
-	if err != nil {
-		return withCode(ExitUsage, err)
-	}
-	dir := actionDir(base, path, tgt, run)
 	if o.apply != nil && o.apply.Started != nil {
 		if by := undoneBy(filepath.Join(dir, "audit.jsonl"), o.apply.Started.RunID); by != "" {
 			return refused("plan %s was applied, failed, and was undone (by run %s), so it is spent; make a new plan", o.apply.id(), short(by))
@@ -914,6 +926,9 @@ func configCmd(g *globals, sys System) *cobra.Command {
 				if len(t.Windows) > 0 {
 					notes = append(notes, "runs only in: "+t.windowList())
 				}
+				if t.Rules != nil {
+					notes = append(notes, "has rules on who may change things")
+				}
 				label := name
 				if len(notes) > 0 {
 					label += " (" + strings.Join(notes, ", ") + ")"
@@ -922,6 +937,12 @@ func configCmd(g *globals, sys System) *cobra.Command {
 					label += ": " + values
 				}
 				fmt.Fprintf(out, "  %s\n", printable.Line(label))
+				for _, line := range t.Rules.show() {
+					fmt.Fprintf(out, "    rule, %s\n", printable.Line(line))
+				}
+				for _, w := range t.warnings {
+					fmt.Fprintf(cmd.ErrOrStderr(), "warning: target %s: %s\n", name, printable.Line(w))
+				}
 			}
 			return nil
 		},

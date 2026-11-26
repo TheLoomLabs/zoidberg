@@ -92,6 +92,7 @@ func markdown(tool string, systems []System) string {
 		{ExitCouldntCheck, "`check` couldn't check an action (a check failed, or a run of it is in progress), or checked none."},
 		{ExitOutsideWindow, "The target's maintenance window is closed, and `--outside-window` wasn't given."},
 		{ExitPlanRefused, "A plan can't be used: it isn't approved, has expired, was applied, was edited or is out of date; or the target needs a plan."},
+		{ExitNotAllowed, "The target's rules don't let this user do it: run, resume, apply, revert, run outside the window, or approve a plan."},
 		{ExitHangup, "SIGHUP stopped the run, as when an ssh session drops."},
 		{ExitInterrupted, "SIGINT (Ctrl-C) stopped the run."},
 		{ExitTerminated, "SIGTERM stopped the run."},

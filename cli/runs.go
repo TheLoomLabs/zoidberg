@@ -450,6 +450,10 @@ func (r *runInfo) finish() {
 			r.hasStart, ended = true, false
 		case l.Run == "end":
 			ended, r.Result = true, l.Result
+		case l.Run == "refused":
+			// Stopped by the target's rules before a run began.
+			ended, failed = true, false
+			r.Result, r.Error, r.User, r.Reason = "refused", l.Error, l.User, l.Reason
 		case l.Result == "failed" || l.Result == "refused":
 			failed, r.FailedStep, r.Error = true, l.Step, l.Error
 		}

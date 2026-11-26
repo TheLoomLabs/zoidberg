@@ -39,7 +39,7 @@ func windowTarget(windows string) *target {
 	if err != nil {
 		panic(err)
 	}
-	if err := c.check(nil); err != nil {
+	if err := c.check(nil, nil); err != nil {
 		panic(err)
 	}
 	return c.Targets["prod"]

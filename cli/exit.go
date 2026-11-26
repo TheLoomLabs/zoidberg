@@ -25,6 +25,7 @@ const (
 	ExitCouldntCheck  = 6   // check couldn't check an action (a check failed, or a run of it is in progress), or checked none
 	ExitOutsideWindow = 7   // the target's maintenance window is closed, and --outside-window wasn't given
 	ExitPlanRefused   = 8   // a plan can't be used: not approved, expired, applied, edited or out of date; or the target needs one
+	ExitNotAllowed    = 9   // the target's rules don't let this user do it
 	ExitHangup        = 129 // SIGHUP stopped the run, as when an ssh session drops (128 + 1)
 	ExitInterrupted   = 130 // SIGINT stopped the run (128 + 2, as shells report it)
 	ExitTerminated    = 143 // SIGTERM stopped the run (128 + 15)
@@ -108,6 +109,7 @@ var endResults = map[int]string{
 	ExitCouldntCheck:  "could-not-check",
 	ExitOutsideWindow: "outside-window",
 	ExitPlanRefused:   "plan-refused",
+	ExitNotAllowed:    "not-allowed",
 	ExitHangup:        "hangup",
 	ExitInterrupted:   "interrupted",
 	ExitTerminated:    "terminated",

@@ -71,8 +71,8 @@ The idea comes from Maximos Nikiforakis's post
   targets file, `~/.config/<tool>/targets.json`. A target's settings and secret references
   give the action's parameters their values, so one file says what "prod" means. A target
   can ask before every run, need a `--reason` such as a change ticket, tell a webhook
-  when each run starts and ends, allow runs only in maintenance windows, and need an approved
-  plan; each target keeps its own state and lock. See the
+  when each run starts and ends, allow runs only in maintenance windows, need an approved
+  plan, and say who may run, approve and override a window (`rules`); each target keeps its own state and lock. See the
   [PostgreSQL example](#example-postgresql) and [the
   guide](docs/writing-processes.md#reasons-and-webhooks).
 - **Script steps.** `script.Step` turns any executable that answers `check` and `apply` into a
@@ -941,6 +941,7 @@ that work:
   | 6 | `check` couldn't check an action (a check failed, or a run of it is in progress), or checked none. |
   | 7 | The target's maintenance window is closed, and `--outside-window` wasn't given. |
   | 8 | A plan can't be used: it isn't approved, has expired, was applied, was edited or is out of date; or the target needs a plan. |
+  | 9 | The target's rules don't let this user do it: run, resume, apply, revert, run outside the window, or approve a plan. |
   | 129 | SIGHUP stopped the run, as when an ssh session drops. `--resume` continues it. |
   | 130 | SIGINT (Ctrl-C) stopped the run. `--resume` continues it. |
   | 143 | SIGTERM stopped the run. `--resume` continues it. |
@@ -1125,6 +1126,15 @@ that work:
   are always allowed, and `config show` lists the windows. A run that starts in the window
   isn't stopped when the window ends. `--resume` is a new start: outside the window it needs
   the override too, and the override is recorded for that resume alone.
+
+- **Who may change what.** A target's `rules` say which users and OS groups may run actions on it
+  (all, or by action prefix such as `postgres role`), approve its plans, and run outside its
+  window. They are checked before any step of a run, `--resume`, `apply`, `--revert` or the undo
+  of `--undo-on-failure`; a dry run, `--plan`, `check`, `runs`, `docs` and `config show` stay open.
+  A refusal exits with code 9, names the rule and the user, and is recorded in the audit log without
+  starting a run. User and group names come from the operating system and the targets file is
+  local, so this is a guard rail and an audit on machines the team trusts, not access control: the
+  systems' own credentials are that. See [the guide](docs/writing-processes.md#who-may-change-what).
 
 - **Rollback.** A step can say how to undo what it does (`engine.Undo`), and `--revert RUN` runs those undos,
   in reverse order, for the steps that run changed (never the ones it found already done). It is itself a

@@ -66,6 +66,11 @@ type target struct {
 	// applied, as a duration such as "8h"; a day when it is left out.
 	PlanExpiresAfter string `json:"plan_expires_after"`
 	planTTL          time.Duration
+	// Rules say who may run actions on the target, approve its plans and
+	// override its window. Without them anyone may, as before.
+	Rules *rules `json:"rules"`
+	// warnings are what the rules' check found that isn't an error.
+	warnings []string
 }
 
 // targetName is what a target may be called. It names a state directory,
@@ -142,7 +147,7 @@ func loadConfig(g *globals) (*config, error) {
 	if err := json.Unmarshal(data, c, json.RejectUnknownMembers(true)); err != nil {
 		return nil, fmt.Errorf("%s: %w", homeRelative(path), err)
 	}
-	if err := c.check(g.params); err != nil {
+	if err := c.check(g.params, g.actions); err != nil {
 		return nil, fmt.Errorf("%s: %w", homeRelative(path), err)
 	}
 	return c, nil
@@ -151,7 +156,7 @@ func loadConfig(g *globals) (*config, error) {
 // check refuses a file that can't mean what it says: a key that is no
 // parameter, which would leave the parameter at its default, a secret
 // that isn't a reference, or a setting that holds a password.
-func (c *config) check(params map[string]bool) error {
+func (c *config) check(params map[string]bool, actions map[string][]Param) error {
 	for name, t := range c.Targets {
 		switch {
 		case !targetName.MatchString(name):
@@ -170,6 +175,13 @@ func (c *config) check(params map[string]bool) error {
 				return fmt.Errorf("target %s: plan_expires_after %q is not a time between a minute and 90 days, written in hours or minutes, such as \"8h\", \"36h\" or \"2160h\" (there is no \"d\")", name, t.PlanExpiresAfter)
 			}
 			t.planTTL = d
+		}
+		if t.Rules != nil {
+			w, err := t.Rules.check(actions)
+			if err != nil {
+				return fmt.Errorf("target %s: %w", name, err)
+			}
+			t.warnings = w
 		}
 		for i := range t.Windows {
 			if err := t.Windows[i].check(); err != nil {
