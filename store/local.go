@@ -84,7 +84,7 @@ func (d *localDir) String() string {
 	return d.audit
 }
 
-func (d *localDir) Lock(context.Context) (io.Closer, error) {
+func (d *localDir) Lock(context.Context) (Lease, error) {
 	if d.state == "" {
 		return nil, errors.New("no state file to lock")
 	}
@@ -99,8 +99,13 @@ func (d *localDir) Lock(context.Context) (io.Closer, error) {
 	if d.audit != "" {
 		removeTemps(filepath.Dir(d.audit), filepath.Base(d.audit)+".tmp")
 	}
-	return l, nil
+	return localLease{l}, nil
 }
+
+// localLease is an flock, which ends with the process and so is never lost.
+type localLease struct{ *os.File }
+
+func (localLease) Lost() <-chan struct{} { return nil }
 
 func (d *localDir) Held(context.Context) error {
 	if d.state == "" {

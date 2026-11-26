@@ -590,3 +590,30 @@ func TestRulesBeforeThePlanState(t *testing.T) {
 		t.Errorf("bob, values changed: exit %d, %v", ExitCode(err), err)
 	}
 }
+
+// A refusal takes no lock: it is recorded while another run holds the action's
+// lock, and the run's own lines and the refusal both stay.
+func TestRulesRefusalWhileAnotherRunHoldsTheLock(t *testing.T) {
+	people(t, teamPeople)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	rt, state, cfg := newRuleTool(), t.TempDir(), writeConfig(t, runRules)
+	// alice's run: it holds the lock while carol is refused.
+	var during error
+	rt.ship.onApply = func() {
+		_, _, during = rulesRun(t, rt, state, cfg, "carol", "s", "r", "ship")
+	}
+	if _, errOut, err := rulesRun(t, rt, state, cfg, "alice", "s", "r", "ship"); err != nil {
+		t.Fatalf("alice: %v\n%s", err, errOut)
+	}
+	if ExitCode(during) != ExitNotAllowed {
+		t.Errorf("carol during alice's run: exit %d, %v; want %d, not the lock's %d", ExitCode(during), during, ExitNotAllowed, ExitLocked)
+	}
+	data, err := os.ReadFile(filepath.Join(state, "s", "r", "ship", "target-prod", "audit.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := string(data)
+	if strings.Count(log, `"run":"refused"`) != 1 || strings.Count(log, `"run":"start"`) != 1 || strings.Count(log, `"run":"end"`) != 1 || !strings.Contains(log, `"step":"ship"`) {
+		t.Errorf("the log lost a line or has an extra one:\n%s", log)
+	}
+}

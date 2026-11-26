@@ -133,6 +133,10 @@ var (
 	ErrNoPreviousRun = errors.New("no previous run to resume")
 	// ErrLocked means another run holds the state lock.
 	ErrLocked = store.ErrLocked
+	// ErrLockLost means the run lost its lock while it held it, which a
+	// lease in a shared store can: it expired, or another run took it over.
+	// The run stops, and --resume continues it.
+	ErrLockLost = errors.New("the lock was lost: another run may have taken it")
 	// ErrNotApproved means a step in Options.NoChange would have changed
 	// something: the plan the run carries out said it was already done.
 	ErrNotApproved = errors.New("this step would change something the approved plan did not")
@@ -348,6 +352,20 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 			return err
 		}
 		defer l.Close()
+		if lost := l.Lost(); lost != nil {
+			// A lock that can be lost stops the run, and the step in progress,
+			// as soon as it is: two runs must not go on at once.
+			var cancel context.CancelCauseFunc
+			ctx, cancel = context.WithCancelCause(ctx)
+			defer cancel(nil)
+			go func() {
+				select {
+				case <-lost:
+					cancel(ErrLockLost)
+				case <-ctx.Done():
+				}
+			}()
+		}
 	}
 
 	prompt := env.Prompt
@@ -506,6 +524,9 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 
 	for i, s := range r.Steps {
 		if err := ctx.Err(); err != nil {
+			if cause := context.Cause(ctx); errors.Is(cause, ErrLockLost) {
+				return cause
+			}
 			return err
 		}
 		name := s.Name()

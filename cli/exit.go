@@ -86,7 +86,7 @@ func runCode(ctx context.Context, err error) int {
 		return ExitHangup
 	case ctx.Err() != nil:
 		return ExitInterrupted
-	case errors.Is(err, engine.ErrLocked):
+	case errors.Is(err, engine.ErrLocked), errors.Is(err, engine.ErrLockLost):
 		return ExitLocked
 	case errors.Is(err, engine.ErrNeedsPerson):
 		return ExitNeedsPerson

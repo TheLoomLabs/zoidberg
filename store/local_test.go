@@ -8,7 +8,10 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+
+	"encoding/json/v2"
 )
 
 func lines(t *testing.T, a Audit) []string {
@@ -222,5 +225,46 @@ func TestFiles(t *testing.T) {
 	}
 	if _, err := Files("", "").Lock(t.Context()); err == nil {
 		t.Error("a Dir with no files locked")
+	}
+}
+
+// Appenders of one log may be open together, as a run's and the one that
+// records a refusal: no line is lost or torn.
+func TestLocalAppendersTogether(t *testing.T) {
+	d := Local(t.TempDir()).Dir("s/r/a")
+	const writers, each = 8, 200
+	var wg sync.WaitGroup
+	for w := range writers {
+		wg.Go(func() {
+			ap, err := d.Audit().Appender(t.Context(), fmt.Sprint("run", w))
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer ap.Close()
+			for i := range each {
+				if err := ap.Append([]byte(fmt.Sprintf(`{"run_id":"run%d","n":%d,"pad":"%s"}`, w, i, strings.Repeat("x", 500)))); err != nil {
+					t.Error(err)
+				}
+			}
+		})
+	}
+	wg.Wait()
+	counts := map[string]int{}
+	d.Audit().Read(t.Context(), func(l Line) bool {
+		var rec struct {
+			RunID string `json:"run_id"`
+		}
+		if err := json.Unmarshal(l.Data, &rec); err != nil {
+			t.Errorf("torn line %q: %v", l.Data[:40], err)
+			return false
+		}
+		counts[rec.RunID]++
+		return true
+	})
+	for w := range writers {
+		if counts[fmt.Sprint("run", w)] != each {
+			t.Errorf("run%d has %d lines, want %d", w, counts[fmt.Sprint("run", w)], each)
+		}
 	}
 }

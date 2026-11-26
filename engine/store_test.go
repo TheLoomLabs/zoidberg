@@ -3,7 +3,6 @@ package engine
 import (
 	"context"
 	"errors"
-	"io"
 	"strings"
 	"sync"
 	"testing"
@@ -21,23 +20,34 @@ type memDir struct {
 	state  []byte
 	lines  []string
 	saves  int
+	lost   chan struct{}
 }
 
 func (d *memDir) String() string { return "memory" }
 
-func (d *memDir) Lock(context.Context) (io.Closer, error) {
+func (d *memDir) Lock(context.Context) (store.Lease, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.locked {
 		return nil, store.ErrLocked
 	}
 	d.locked = true
-	return closer(func() error { d.mu.Lock(); d.locked = false; d.mu.Unlock(); return nil }), nil
+	d.lost = make(chan struct{})
+	return memLease{d}, nil
 }
 
-type closer func() error
+type memLease struct{ d *memDir }
 
-func (c closer) Close() error { return c() }
+func (l memLease) Close() error {
+	l.d.mu.Lock()
+	l.d.locked = false
+	l.d.mu.Unlock()
+	return nil
+}
+func (l memLease) Lost() <-chan struct{} { return l.d.lost }
+
+// loseLock is what happens to a lease that another run takes over.
+func (d *memDir) loseLock() { close(d.lost) }
 
 func (d *memDir) Held(context.Context) error {
 	d.mu.Lock()
@@ -183,4 +193,36 @@ func TestRunOverADirThatIsLocked(t *testing.T) {
 		t.Errorf("a dry run wrote %d states and %d lines", d.saves, len(d.lines))
 	}
 	l.Close()
+}
+
+// A run whose lock is lost stops before its next step, cancels the step it is
+// in, and says why.
+func TestRunStopsWhenTheLockIsLost(t *testing.T) {
+	d := &memDir{}
+	a, b := &fakeStep{name: "a"}, &fakeStep{name: "b"}
+	lose := &loseAfter{fakeStep: a, d: d}
+	err := (&Runner{Steps: []Step{lose, b}, Options: Options{Dir: d}}).Run(t.Context(), nil)
+	if !errors.Is(err, ErrLockLost) {
+		t.Fatalf("err = %v, want ErrLockLost", err)
+	}
+	if b.checks != 0 {
+		t.Error("a step started after the lock was lost")
+	}
+	if d.locked {
+		t.Error("the lease was not closed")
+	}
+}
+
+// loseAfter loses the lock when its step has applied.
+type loseAfter struct {
+	*fakeStep
+	d *memDir
+}
+
+func (l *loseAfter) Apply(ctx context.Context, env *Env) error {
+	err := l.fakeStep.Apply(ctx, env)
+	l.d.loseLock()
+	// Give the watcher a moment to cancel the run's context.
+	<-ctx.Done()
+	return err
 }

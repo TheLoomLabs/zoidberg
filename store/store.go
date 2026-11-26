@@ -17,9 +17,13 @@
 //   - SaveState replaces the state whole: a reader sees the old or the new
 //     state, never a mixture, and when SaveState returns nil the new state
 //     is durable.
-//   - The audit lines of one Appender stay in the order they were appended,
-//     and an Appender's lines are together in a Dir's log: a run holds the
-//     Dir's lock while it writes.
+//   - The audit lines of one Appender stay in the order they were appended.
+//     Appenders of one Dir may be open at once, a run's and the one that
+//     records a refusal, which takes no lock because it starts no run, and
+//     none of their lines may be lost or torn. Only Rewrite and Tidy need
+//     the Dir's lock.
+//   - A lock may be lost while it is held (a store with leases): the Lease
+//     says so, and the run stops.
 package store
 
 import (
@@ -52,9 +56,9 @@ type Dir interface {
 	// Lock takes the Dir's lock, which a run holds for its whole duration, so
 	// two runs of an action never overlap. It fails with ErrLocked when another
 	// holds it, after waiting for a lock that is only taken for an instant.
-	// Closing what it returns lets the lock go. A leftover of a run that
-	// crashed while writing is cleaned up once the lock is held.
-	Lock(ctx context.Context) (io.Closer, error)
+	// Closing the Lease lets the lock go. A leftover of a run that crashed
+	// while writing is cleaned up once the lock is held.
+	Lock(ctx context.Context) (Lease, error)
 	// Held fails with ErrLocked when a run holds the lock, and takes nothing
 	// that a run can collide with for more than an instant. A Dir never locked
 	// isn't held, and looking makes nothing.
@@ -75,7 +79,10 @@ type Dir interface {
 // for Rewrite, which runs clean uses.
 type Audit interface {
 	// Appender opens the log for the lines of one invocation of the run
-	// runID. The caller holds the Dir's lock.
+	// runID, or for one line, such as a refusal's, that starts no run. It
+	// takes no lock: others may be appending at the same time, and a
+	// Rewrite that runs meanwhile must not lose a line that isn't of a run it
+	// removes.
 	Appender(ctx context.Context, runID string) (Appender, error)
 	// Read calls fn with each line, oldest first, until fn returns false. It
 	// returns ErrNotExist for a log never written. A line has no limit on its
@@ -88,6 +95,19 @@ type Audit interface {
 	// removes it when none is left, and reports whether any is. The caller
 	// holds the Dir's lock.
 	Rewrite(ctx context.Context, keep func(line []byte) bool) (left bool, err error)
+}
+
+// A Lease is a lock that is held. A lock that ends with the process that
+// holds it, as a file lock does, can't be lost; one in a shared store, that a
+// crashed holder can't give back, is a lease with an expiry that its holder
+// renews, and that another run may take over once it has lapsed.
+type Lease interface {
+	io.Closer
+	// Lost is closed when the lock is lost while held: the lease couldn't be
+	// renewed, or another run took it over. The run stops starting steps and
+	// cancels the one in progress. It may be nil, for a lock that can't be
+	// lost.
+	Lost() <-chan struct{}
 }
 
 // An Appender adds lines to an audit log.

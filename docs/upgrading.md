@@ -23,7 +23,7 @@ a `store.Dir`, and the engine and the cli reach state, lock and history only thr
 used so far is its local implementation, `store.Local(base)`, unchanged in layout and behaviour: `--state-dir`, the lock
 file, `state.json` and `audit.jsonl` are as they were, and a tool that doesn't use the new API changes nothing. The engine
 takes a `store.Dir` as `Options.Dir`, which replaces `StatePath` and `AuditPath` when set; both still work, as
-`store.Files(statePath, auditPath)`. `engine.ErrLocked` is `store.ErrLocked`. `engine.ChangesOf` takes a `store.Audit` and a
+`store.Files(statePath, auditPath)`. `engine.ErrLocked` is `store.ErrLocked`. A store whose lock can be lost (a lease in a shared store) says so through `store.Lease`, and the run stops with the new `engine.ErrLockLost` (exit code 4, as for another run in progress). `engine.ChangesOf` takes a `store.Audit` and a
 context instead of a path (it is new since the last release).
 
 **Needs:** a program that calls `engine.LockState` and uses the `*os.File` it returned: it now returns an `io.Closer`. Closing
