@@ -73,10 +73,10 @@ func lock(path string) (*os.File, error) {
 		if err != nil {
 			// Make the directory, and say why when it can't be made: a state
 			// directory that is read-only or a file is what a person has to fix.
-			if mkerr := os.MkdirAll(filepath.Dir(path), 0o700); mkerr != nil {
-				return nil, mkerr
-			}
-			if errors.Is(err, fs.ErrNotExist) {
+			if _, serr := os.Stat(filepath.Dir(path)); serr != nil {
+				if mkerr := os.MkdirAll(filepath.Dir(path), 0o700); mkerr != nil {
+					return nil, mkerr
+				}
 				continue
 			}
 			return nil, fmt.Errorf("open lock: %w", err)
