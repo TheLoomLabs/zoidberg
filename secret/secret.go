@@ -208,7 +208,10 @@ func (l *Local) vault(ctx context.Context, ref string) (string, error) {
 		case strings.Contains(msg, "not present in secret"):
 			return "", errors.New("the secret has no field " + strconv.Quote(field))
 		case strings.Contains(msg, "No value found"):
-			return "", errors.New("Vault has no secret at that path")
+			return "", errors.New("Vault has no secret at that path" + dataHint(path))
+		case strings.Contains(msg, "No data found"):
+			// KV version 2: the secret was deleted (vault kv delete).
+			return "", errors.New("Vault has no data at that path: the secret may have been deleted" + dataHint(path))
 		case strings.Contains(msg, "invalid token"), strings.Contains(msg, "token is expired"), strings.Contains(msg, "missing client token"):
 			return "", errors.New("Vault doesn't accept your login, which may have expired: run vault login")
 		case strings.Contains(msg, "permission denied"):
@@ -216,6 +219,15 @@ func (l *Local) vault(ctx context.Context, ref string) (string, error) {
 		}
 	}
 	return string(out), err
+}
+
+// dataHint says what to do when the path has data/ after the mount, the form
+// of Vault's API and of policies, which vault kv get doesn't take.
+func dataHint(path string) string {
+	if _, rest, _ := strings.Cut(path, "/"); rest == "data" || strings.HasPrefix(rest, "data/") {
+		return "; write the path as vault kv get takes it, without data/ (vault:secret/app/db#field, not vault:secret/data/app/db#field)"
+	}
+	return ""
 }
 
 // run runs a command and returns its output, which holds the secret, so it

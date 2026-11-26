@@ -777,8 +777,11 @@ A `vault:` reference is `vault:mount/path#field`: the path as `vault kv get` tak
 and the name of one field. `vault:secret/pgops/admin#password` is what
 `vault kv get -field=password secret/pgops/admin` prints. It works for a KV version 2 mount
 (`secret/` in a dev server) and for version 1; write the path without `data/`, which the CLI adds
-for version 2. A path that starts with `-`, a space in the path, or a control character anywhere is
-refused. Other engines (database, AWS, transit) aren't covered, only KV.
+for version 2. A path that starts with `-` or `/`, ends with `/`, has `//` or a space in it, or a control
+character anywhere is refused. Writing the path with `data/` after the mount (the API form, which
+policies use) finds no secret; the error says to leave it out. The field must hold a string or a
+number: Vault prints an object as `map[...]`, which would be used as the secret. A secret deleted
+with `vault kv delete` is reported as deleted. Other engines (database, AWS, transit) aren't covered, only KV.
 
 zoidberg runs the `vault` CLI and adds nothing of its own, so Vault's own settings apply:
 `VAULT_ADDR`, `VAULT_NAMESPACE`, the TLS variables, and the login, whether from `vault login`

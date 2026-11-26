@@ -19,6 +19,8 @@ func TestVaultReal(t *testing.T) {
 	put := func(path, json string) { t.Helper(); srv.Run(t, root, json, "kv", "put", path, "-") }
 
 	put("secret/app/db", `{"password":"pa ss","empty":"","odd":" q\"u'o$te\\`+"`"+` #\n two lines\n ünï 🙂 ","api key":"k"}`)
+	put("secret/gone", `{"password":"x"}`)
+	srv.Run(t, root, "", "kv", "delete", "secret/gone")
 	srv.Run(t, root, "", "secrets", "enable", "-path=legacy", "-version=1", "kv")
 	put("legacy/app/db", `{"password":"from v1"}`)
 	put("secret/other", `{"password":"not for you"}`)
@@ -61,6 +63,8 @@ func TestVaultReal(t *testing.T) {
 		for _, tt := range []struct{ name, token, ref, want string }{
 			{"missing field", root, "vault:secret/app/db#nope", `the secret has no field "nope"`},
 			{"empty field", root, "vault:secret/app/db#empty", "the secret is empty"},
+			{"API form of the path", root, "vault:secret/data/app/db#password", "without data/"},
+			{"deleted secret", root, "vault:secret/gone#password", "may have been deleted"},
 			{"missing path", root, "vault:secret/nowhere#password", "Vault has no secret at that path"},
 			{"no login", "", "vault:secret/app/db#password", "you may not be logged in"},
 			{"bad token", "hvs.not-a-token", "vault:secret/app/db#password", "Vault doesn't accept your login"},
