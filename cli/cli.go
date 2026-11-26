@@ -441,24 +441,6 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 	if o.plan != "" && resume {
 		return withCode(ExitUsage, errors.New("--plan makes a plan from a dry run; it can't be used with --resume"))
 	}
-	if o.apply != nil {
-		switch word, text := o.apply.status(now()); {
-		case word == "approved" && !resume:
-		case word == "approved":
-			return refused("plan %s was never applied, so there is nothing to resume; apply it without --resume", o.apply.id())
-		case word == "started" && resume:
-		case word == "started":
-			// Refused once the history is known: a started run that was undone
-			// can't be continued.
-			startedRefusal = fmt.Sprintf("plan %s was %s; continue that run with: %s apply %s --resume", o.apply.id(), text, g.tool, shellQuote(o.planPath))
-		case word == "expired" && o.apply.Started != nil:
-			return refused("plan %s %s: the remaining steps need a new plan and a new approval", o.apply.id(), text)
-		case word == "waiting":
-			return refused("plan %s is not approved yet: someone other than %s approves it with: %s plan approve %s", o.apply.id(), o.apply.PlannedBy, g.tool, shellQuote(o.planPath))
-		default:
-			return refused("plan %s is %s; make a new plan", o.apply.id(), text)
-		}
-	}
 	if allowChanged && !resume {
 		return withCode(ExitUsage, errors.New("--allow-changed only applies with --resume"))
 	}
@@ -496,10 +478,9 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 		}
 	}
 	var values, run Values
+	var planErr error // what planValues refused, said once the rules have had their say
 	if o.apply != nil {
-		if values, run, err = planValues(name, act.Params, tgt, o.apply); err != nil {
-			return err
-		}
+		values, run, planErr = planValues(name, act.Params, tgt, o.apply)
 	} else if values, run, err = actionValues(name, act.Params, tgt, flagValues); err != nil {
 		return withCode(ExitUsage, err)
 	}
@@ -519,6 +500,29 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 			}, env.Prompt)
 			return withCode(ExitNotAllowed, errors.New(why+refusalNotes(tgt, rule)))
 		}
+	}
+	// The state of an applied plan, and whether its values still hold: said
+	// only to someone the rules let run it.
+	if o.apply != nil {
+		switch word, text := o.apply.status(now()); {
+		case word == "approved" && !resume:
+		case word == "approved":
+			return refused("plan %s was never applied, so there is nothing to resume; apply it without --resume", o.apply.id())
+		case word == "started" && resume:
+		case word == "started":
+			// Refused once the history is known: a started run that was undone
+			// can't be continued.
+			startedRefusal = fmt.Sprintf("plan %s was %s; continue that run with: %s apply %s --resume", o.apply.id(), text, g.tool, shellQuote(o.planPath))
+		case word == "expired" && o.apply.Started != nil:
+			return refused("plan %s %s: the remaining steps need a new plan and a new approval", o.apply.id(), text)
+		case word == "waiting":
+			return refused("plan %s is not approved yet: someone other than %s approves it with: %s plan approve %s", o.apply.id(), o.apply.PlannedBy, g.tool, shellQuote(o.planPath))
+		default:
+			return refused("plan %s is %s; make a new plan", o.apply.id(), text)
+		}
+	}
+	if planErr != nil {
+		return planErr
 	}
 	if tgt != nil && tgt.RequirePlan && !dryRun && o.apply == nil {
 		return refused("target %s needs an approved plan: make one with the same values and --plan FILE, have someone else approve it with %s plan approve FILE, then run %s apply FILE", tgt.name, g.tool, g.tool)

@@ -532,3 +532,61 @@ func TestRulesDocsExample(t *testing.T) {
 		t.Errorf("flow:\n%s", flow)
 	}
 }
+
+// The rules speak before the state of a plan does: someone who may not run
+// the action isn't told whether the plan is approved or ever applied, and
+// the attempt is recorded.
+func TestRulesBeforeThePlanState(t *testing.T) {
+	people(t, teamPeople)
+	pt := newPlanTool()
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	cfg := writeConfig(t, `{"targets": {"prod": {"settings": {"host": "db"}, "rules": {"run": [{"users": ["alice", "bob"]}]}}}}`)
+	state, plan := t.TempDir(), filepath.Join(t.TempDir(), "p.plan")
+	do := func(who string, args ...string) (string, error) {
+		t.Helper()
+		as(t, who)
+		out, errOut, err := execute(t.Context(), state, pt.systems(), strings.NewReader(""), append([]string{"--config", cfg, "--target", "prod"}, args...)...)
+		return out + errOut, err
+	}
+	if out, err := do("alice", "s", "r", "ship", "--plan", plan); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	// Not approved yet: the person the rules allow hears that (exit 8), carol
+	// hears that she may not (exit 9).
+	if _, err := do("bob", "apply", plan); ExitCode(err) != ExitPlanRefused {
+		t.Errorf("bob, unapproved: exit %d, %v", ExitCode(err), err)
+	}
+	if _, err := do("carol", "apply", plan); ExitCode(err) != ExitNotAllowed {
+		t.Errorf("carol, unapproved: exit %d, %v", ExitCode(err), err)
+	}
+	if out, err := do("bob", "plan", "approve", plan); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	// Approved and never applied: --resume has nothing to continue (exit 8)
+	// for bob, and is not allowed (exit 9) for carol.
+	if _, err := do("bob", "apply", plan, "--resume"); ExitCode(err) != ExitPlanRefused {
+		t.Errorf("bob, nothing to resume: exit %d, %v", ExitCode(err), err)
+	}
+	if _, err := do("carol", "apply", plan, "--resume"); ExitCode(err) != ExitNotAllowed {
+		t.Errorf("carol, nothing to resume: exit %d, %v", ExitCode(err), err)
+	}
+	var data []byte
+	filepath.WalkDir(state, func(path string, d os.DirEntry, err error) error {
+		if err == nil && d.Name() == "audit.jsonl" {
+			b, _ := os.ReadFile(path)
+			data = append(data, b...)
+		}
+		return nil
+	})
+	if n := strings.Count(string(data), `"run":"refused"`); n != 2 || !strings.Contains(string(data), "carol tried to resume the apply of plan") || !strings.Contains(string(data), "carol tried to apply plan") {
+		t.Errorf("%d refusals recorded:\n%s", n, data)
+	}
+	// A plan whose target values changed: carol still hears about the rules only.
+	cfg = writeConfig(t, `{"targets": {"prod": {"settings": {"host": "elsewhere"}, "rules": {"run": [{"users": ["alice", "bob"]}]}}}}`)
+	if _, err := do("carol", "apply", plan); ExitCode(err) != ExitNotAllowed {
+		t.Errorf("carol, values changed: exit %d, %v", ExitCode(err), err)
+	}
+	if _, err := do("bob", "apply", plan); ExitCode(err) != ExitPlanRefused {
+		t.Errorf("bob, values changed: exit %d, %v", ExitCode(err), err)
+	}
+}

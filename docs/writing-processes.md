@@ -1179,10 +1179,17 @@ know is a **warning**, not an error, because a targets file is often shared by m
 different people: `config show` prints it, and so does a refusal. A typo in a name then shows up
 where it locks someone out.
 
+Rules apply to a run against a target, as `require_plan`, `require_reason` and `windows` do. A run
+without `--target` (and with no default target) isn't covered by any target's rules, whatever flags
+or environment variables it is given instead, such as a connection string in `PGOPS_DSN`. So give
+operators targets, not raw connection strings, and keep the production credentials behind the
+target's secret references (a [Vault](#secrets-in-vault) path whose policy only the right people
+can read), so that the rules and the credentials say the same thing.
+
 **What this is, and isn't.** The names come from the operating system and the targets file is a
 file on the machine, so this is a guard rail and an audit on machines the team trusts, like
 approved plans: it stops mistakes and leaves a record of who tried. It isn't access control.
-Anyone who can edit the targets file, or run the tool as another user, or run the steps' commands
+`runs clean` isn't held to the rules and removes audit logs, the refusals in them included. Anyone who can edit the targets file, or run the tool as another user, or run the steps' commands
 themselves, is not stopped.
 
 **Linux builds without cgo.** Names and groups are read with Go's `os/user`. A tool built with
