@@ -84,17 +84,19 @@ var (
 // action paths. A user or group the machine doesn't know isn't an error,
 // because the file may be shared by machines with different people: it is a
 // warning, which the second result lists.
-func (r *rules) check(actions map[string][]Param) (warnings []string, err error) {
+func (r *rules) check(actions map[string][]Param) (warnings map[string][]string, err error) {
 	if r == nil {
 		return nil, nil
 	}
-	seen := map[string]bool{}
-	note := func(users, groups []string) {
+	warnings = map[string][]string{}
+	// note records, under the rule, the names the machine doesn't know.
+	note := func(rule string, users, groups []string) {
+		seen := map[string]bool{}
 		for _, u := range users {
 			if !seen["u:"+u] {
 				seen["u:"+u] = true
 				if _, err := lookupUser(u); err != nil {
-					warnings = append(warnings, fmt.Sprintf("user %s isn't known on this machine, so it matches nobody here", u))
+					warnings[rule] = append(warnings[rule], fmt.Sprintf("user %s isn't known on this machine, so it matches nobody here", u))
 				}
 			}
 		}
@@ -102,7 +104,7 @@ func (r *rules) check(actions map[string][]Param) (warnings []string, err error)
 			if !seen["g:"+g] {
 				seen["g:"+g] = true
 				if _, err := lookupGroup(g); err != nil {
-					warnings = append(warnings, fmt.Sprintf("group %s isn't known on this machine, so it matches nobody here", g))
+					warnings[rule] = append(warnings[rule], fmt.Sprintf("group %s isn't known on this machine, so it matches nobody here", g))
 				}
 			}
 		}
@@ -123,18 +125,18 @@ func (r *rules) check(actions map[string][]Param) (warnings []string, err error)
 				return nil, fmt.Errorf("%s: no action starts with %q, so this grant would never apply; actions are written as the command path, such as \"postgres role create\"", where, a)
 			}
 		}
-		note(g.Users, g.Groups)
+		note("run", g.Users, g.Groups)
 	}
-	for name, w := range map[string]*who{"rules.approve": r.Approve, "rules.override_window": r.OverrideWindow} {
+	for _, rule := range []string{"approve", "override_window"} {
+		w := map[string]*who{"approve": r.Approve, "override_window": r.OverrideWindow}[rule]
 		if w == nil {
 			continue
 		}
-		if err := checkNames(name, w.Users, w.Groups); err != nil {
+		if err := checkNames("rules."+rule, w.Users, w.Groups); err != nil {
 			return nil, err
 		}
-		note(w.Users, w.Groups)
+		note(rule, w.Users, w.Groups)
 	}
-	slices.Sort(warnings)
 	return warnings, nil
 }
 
@@ -330,22 +332,24 @@ func writeRefusal(path string, line auditLine) error {
 // doing what o asks, or "": run the action, and for a revert or an applied
 // plan the same, since each is a run of it; --outside-window too, when the
 // window is closed; and an apply needs its approver to still be one.
-func runRefusal(t *target, action string, o *runOpts, resume, outsideWindow bool) string {
+// The second result is the rule that stopped them, "run", "approve" or
+// "override_window".
+func runRefusal(t *target, action string, o *runOpts, resume, outsideWindow bool) (why, rule string) {
 	me := whoAmI()
 	if why := me.run(t, action); why != "" {
-		return why
+		return why, "run"
 	}
 	if outsideWindow {
 		if open, _, _ := t.windowOpen(now()); !open {
 			if why := me.override(t); why != "" {
-				return why
+				return why, "override_window"
 			}
 		}
 	}
 	if o.apply != nil && o.apply.Approved != nil {
-		return me.approvedBy(t, o.apply.Approved.By)
+		return me.approvedBy(t, o.apply.Approved.By), "approve"
 	}
-	return ""
+	return "", ""
 }
 
 // runVerb says what a run of o is, for the audit.
@@ -367,11 +371,21 @@ func runVerb(o *runOpts, resume bool) string {
 	return "run"
 }
 
-// refusalNotes adds what is wrong with the target's rules themselves, which
-// may be why someone is refused.
-func refusalNotes(t *target) string {
-	if len(t.warnings) == 0 {
+// refusalNotes adds what is wrong with the names in the rule that refused,
+// which may be why someone is.
+func refusalNotes(t *target, rule string) string {
+	if len(t.warnings[rule]) == 0 {
 		return ""
 	}
-	return "; note: " + strings.Join(t.warnings, "; ")
+	return "; note: " + strings.Join(t.warnings[rule], "; ")
+}
+
+// allWarnings lists the target's warnings once each, sorted.
+func (t *target) allWarnings() []string {
+	var all []string
+	for _, ws := range t.warnings {
+		all = append(all, ws...)
+	}
+	slices.Sort(all)
+	return slices.Compact(all)
 }

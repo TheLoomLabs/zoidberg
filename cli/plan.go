@@ -522,5 +522,5 @@ func approvalRefusal(cmd *cobra.Command, g *globals, p *planFile) error {
 			Error: fmt.Sprintf("%s tried to approve plan %s of %s: %s", operator(), p.id(), p.Action, why),
 		}, cmd.ErrOrStderr())
 	}
-	return withCode(ExitNotAllowed, errors.New(why+refusalNotes(tgt)))
+	return withCode(ExitNotAllowed, errors.New(why+refusalNotes(tgt, "approve")))
 }

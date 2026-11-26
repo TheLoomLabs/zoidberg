@@ -511,13 +511,13 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 	if !dryRun && tgt != nil && tgt.Rules != nil {
 		// Before anything else that could start or change something: the
 		// target's rules on who may do this.
-		if why := runRefusal(tgt, strings.Join(path, " "), o, resume, outsideWindow); why != "" {
+		if why, rule := runRefusal(tgt, strings.Join(path, " "), o, resume, outsideWindow); why != "" {
 			tried := runVerb(o, resume)
 			recordRefusal(filepath.Join(dir, "audit.jsonl"), auditLine{
 				User: operator(), Target: tgt.name, Params: values, Reason: reason, Resume: resume, Reverts: o.revert,
 				Error: fmt.Sprintf("%s tried to %s %s: %s", operator(), tried, strings.Join(path, " "), why),
 			}, env.Prompt)
-			return withCode(ExitNotAllowed, errors.New(why+refusalNotes(tgt)))
+			return withCode(ExitNotAllowed, errors.New(why+refusalNotes(tgt, rule)))
 		}
 	}
 	if tgt != nil && tgt.RequirePlan && !dryRun && o.apply == nil {
@@ -940,7 +940,7 @@ func configCmd(g *globals, sys System) *cobra.Command {
 				for _, line := range t.Rules.show() {
 					fmt.Fprintf(out, "    rule, %s\n", printable.Line(line))
 				}
-				for _, w := range t.warnings {
+				for _, w := range t.allWarnings() {
 					fmt.Fprintf(cmd.ErrOrStderr(), "warning: target %s: %s\n", name, printable.Line(w))
 				}
 			}

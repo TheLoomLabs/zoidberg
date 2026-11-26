@@ -452,8 +452,20 @@ func TestRulesInTheFile(t *testing.T) {
 		t.Errorf("a name warned about twice:\n%s", errOut)
 	}
 	_, _, err = rulesRun(t, rt, state, cfg, "carol", "s", "r", "ship")
-	if ExitCode(err) != ExitNotAllowed || !strings.Contains(err.Error(), "; note: group ghosts isn't known on this machine") {
+	if ExitCode(err) != ExitNotAllowed || !strings.Contains(err.Error(), "; note: ") || !strings.Contains(err.Error(), "group ghosts isn't known on this machine") {
 		t.Errorf("refusal: %v", err)
+	}
+	// The note is about the rule that refused: a window override refused
+	// doesn't carry the run rule's unknown names, and the other way round.
+	cfg = writeConfig(t, `{"targets": {"prod": {"windows": `+berlinNights+`, "rules": {"run": [{"groups": ["ghosts"]}, {"users": ["bob"]}], "override_window": {"users": ["zed"]}}}}}`)
+	setClock(t, utcTime("2026-03-02 11:00"), "UTC")
+	_, _, err = rulesRun(t, rt, state, cfg, "bob", "s", "r", "ship", "--outside-window", "--reason", "x")
+	if ExitCode(err) != ExitNotAllowed || strings.Contains(err.Error(), "ghosts") || !strings.Contains(err.Error(), "; note: user zed isn't known") {
+		t.Errorf("override refusal: %v", err)
+	}
+	_, _, err = rulesRun(t, rt, state, cfg, "carol", "s", "r", "ship")
+	if ExitCode(err) != ExitNotAllowed || strings.Contains(err.Error(), "zed") || !strings.Contains(err.Error(), "; note: group ghosts isn't known") {
+		t.Errorf("run refusal: %v", err)
 	}
 	// Known names: no warning.
 	cfg = writeConfig(t, `{"targets": {"prod": {"rules": {"run": [{"users": ["alice"], "groups": ["dba"]}]}}}}`)

@@ -1183,7 +1183,23 @@ where it locks someone out.
 file on the machine, so this is a guard rail and an audit on machines the team trusts, like
 approved plans: it stops mistakes and leaves a record of who tried. It isn't access control.
 Anyone who can edit the targets file, or run the tool as another user, or run the steps' commands
-themselves, is not stopped. Real access control is the systems' own credentials: the database's
+themselves, is not stopped.
+
+**Linux builds without cgo.** Names and groups are read with Go's `os/user`. A tool built with
+`CGO_ENABLED=0` on Linux reads only `/etc/passwd` and `/etc/group`, so:
+
+- Groups that come from a directory service (LDAP, SSSD) aren't seen: a grant by group refuses
+  those people, and `approve` and `override_window` too.
+- When the user's uid isn't in `/etc/passwd`, the name falls back to `$USER`, which anyone can set,
+  so on such a machine the name is whatever the person says it is.
+
+macOS is not affected: Go reads its accounts and groups without cgo. The release setup that
+`zoidberg init` writes (`.goreleaser.yaml`) builds the tool for Linux and macOS with
+`CGO_ENABLED=0`, so a Linux release has these limits. A team whose Linux users come from a directory
+service should either grant by user name (a name in `users` needs no group lookup), or build the
+Linux tool with cgo: remove `CGO_ENABLED=0` from the Linux build, build each architecture on a
+machine of its own, and expect the binary to depend on that machine's C library. Either way the
+name is the operating system's word, and the check a guard rail. Real access control is the systems' own credentials: the database's
 roles, the cloud's policies, and a [Vault](#secrets-in-vault) policy per path, which decide what
 a person can actually reach.
 

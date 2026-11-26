@@ -70,7 +70,7 @@ type target struct {
 	// override its window. Without them anyone may, as before.
 	Rules *rules `json:"rules"`
 	// warnings are what the rules' check found that isn't an error.
-	warnings []string
+	warnings map[string][]string
 }
 
 // targetName is what a target may be called. It names a state directory,
