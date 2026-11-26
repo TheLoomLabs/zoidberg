@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -16,7 +17,7 @@ import (
 
 func TestIsRef(t *testing.T) {
 	for s, want := range map[string]bool{
-		"env:X": true, "keychain:a/b": true, "op://v/i/f": true,
+		"env:X": true, "keychain:a/b": true, "op://v/i/f": true, "vault:secret/a#f": true,
 		"postgres://u@h/db": false, "host=h": false, "hunter2": false, "": false, "ENV:X": false, "op:/v/i/f": false,
 	} {
 		if IsRef(s) != want {
@@ -53,7 +54,7 @@ func TestEnvReal(t *testing.T) {
 }
 
 func TestNotARef(t *testing.T) {
-	for _, ref := range []string{"hunter2", "", "envy", "vault:x", "op:/x/y/z"} {
+	for _, ref := range []string{"hunter2", "", "envy", "op:/x/y/z"} {
 		_, err := (&Local{}).Resolve(t.Context(), ref)
 		if !matches(err, "not a secret reference") {
 			t.Errorf("Resolve(%q): err = %v", ref, err)
@@ -182,7 +183,7 @@ func TestFailureHidesOutput(t *testing.T) {
 	fake := &shell.Fake{Func: func([]string) ([]byte, []byte, error) {
 		return []byte("s3cret"), []byte("failed"), &shell.ExitError{Code: 2, Stderr: []byte("failed")}
 	}}
-	for _, ref := range []string{"keychain:a/b", "op://v/i/f"} {
+	for _, ref := range []string{"keychain:a/b", "op://v/i/f", "vault:secret/a#f"} {
 		_, err := (&Local{Exec: fake}).Resolve(t.Context(), ref)
 		if err == nil || strings.Contains(fmt.Sprint(err), "s3cret") {
 			t.Errorf("%s: err = %v", ref, err)
@@ -266,4 +267,115 @@ func setGOOS(t *testing.T, os string) {
 	old := goos
 	goos = os
 	t.Cleanup(func() { goos = old })
+}
+
+func TestVaultRefs(t *testing.T) {
+	for _, ref := range []string{
+		"vault:", "vault:secret", "vault:secret/app", "vault:secret/app#", "vault:#password", "vault:/app/db#f",
+		"vault:secret//db#f", "vault:secret/db/#f", "vault:-version/x#f", "vault:secret/a b#f", "vault:secret/a\tb#f", "vault:secret/a\nb#f",
+	} {
+		fake := &shell.Fake{}
+		_, err := (&Local{Exec: fake}).Resolve(t.Context(), ref)
+		if !matches(err, "use vault:mount/path#field") {
+			t.Errorf("Resolve(%q): err = %v", ref, err)
+		}
+		checkCalls(t, fake, nil)
+	}
+}
+
+func TestVault(t *testing.T) {
+	argv := func(field, path string) []string { return []string{"vault", "kv", "get", "-field=" + field, path} }
+	tests := []struct {
+		name     string
+		ref      string
+		out      string
+		err      error
+		want     string
+		wantErr  string
+		wantArgv []string
+	}{
+		{name: "found", ref: "vault:secret/app/db#password", out: "pa ss", want: "pa ss", wantArgv: argv("password", "secret/app/db")},
+		{name: "odd characters", ref: "vault:kv/team/x#api key", out: " p\"a'ss\\$`#\n é 🙂 \n", want: " p\"a'ss\\$`#\n é 🙂 \n", wantArgv: argv("api key", "kv/team/x")},
+		{name: "hash in the field", ref: "vault:secret/app#a#b", out: "x", want: "x", wantArgv: argv("a#b", "secret/app")},
+		{name: "empty", ref: "vault:secret/app/db#password", wantErr: "vault:secret/app/db#password: the secret is empty", wantArgv: argv("password", "secret/app/db")},
+		{name: "missing field", ref: "vault:secret/app/db#nope", wantErr: `the secret has no field "nope"`, wantArgv: argv("nope", "secret/app/db"),
+			err: &shell.ExitError{Code: 1, Stderr: []byte("Field \"nope\" not present in secret\n")}},
+		{name: "no secret", ref: "vault:secret/app/db#password", wantErr: "Vault has no secret at that path", wantArgv: argv("password", "secret/app/db"),
+			err: &shell.ExitError{Code: 2, Stderr: []byte("No value found at secret/data/app/db\n")}},
+		{name: "denied", ref: "vault:secret/app/db#password", wantErr: "Vault denied access", wantArgv: argv("password", "secret/app/db"),
+			err: &shell.ExitError{Code: 2, Stderr: []byte("Error reading secret/data/app/db: Error making API request.\n\nCode: 403. Errors:\n\n* 1 error occurred:\n\t* permission denied\n")}},
+		{name: "not logged in", ref: "vault:secret/app/db#password", wantErr: "Vault doesn't accept your login", wantArgv: argv("password", "secret/app/db"),
+			err: &shell.ExitError{Code: 2, Stderr: []byte("Error reading secret/data/app/db: missing client token\n")}},
+		{name: "expired", ref: "vault:secret/app/db#password", wantErr: "run vault login", wantArgv: argv("password", "secret/app/db"),
+			err: &shell.ExitError{Code: 2, Stderr: []byte("* invalid token\n")}},
+		{name: "other failure", ref: "vault:secret/app/db#password", wantErr: "connection refused", wantArgv: argv("password", "secret/app/db"),
+			err: &shell.ExitError{Code: 2, Stderr: []byte("dial tcp 127.0.0.1:8200: connection refused")}},
+		{name: "vault missing", ref: "vault:secret/app/db#password", wantErr: "vault:secret/app/db#password: the Vault CLI (vault) is not installed", wantArgv: argv("password", "secret/app/db"),
+			err: &exec.Error{Name: "vault", Err: exec.ErrNotFound}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fake := &shell.Fake{Func: func([]string) ([]byte, []byte, error) { return []byte(tt.out), nil, tt.err }}
+			got, err := (&Local{Exec: fake}).Resolve(t.Context(), tt.ref)
+			if got != tt.want || !matches(err, tt.wantErr) {
+				t.Errorf("got %q, %v; want %q, %q", got, err, tt.want, tt.wantErr)
+			}
+			checkCalls(t, fake, tt.wantArgv)
+		})
+	}
+}
+
+// TestVaultFakeCLI runs a stand-in for the vault CLI found on PATH, the way
+// the real one is, and checks what it is given and that its failures keep
+// the secret and the token out of the error.
+func TestVaultFakeCLI(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script")
+	}
+	dir := t.TempDir()
+	script := `#!/bin/sh
+# argv: kv get -field=FIELD PATH
+[ "$1 $2" = "kv get" ] || { echo "unexpected: $*" >&2; exit 9; }
+case "$4" in
+  secret/app/db) ;;
+  secret/denied) echo "Error reading secret/data/denied: Code: 403. Errors: * permission denied" >&2; echo "s3cret-stdout"; exit 2 ;;
+  *) echo "No value found at $4" >&2; exit 2 ;;
+esac
+case "$3" in
+  -field=password) printf '%s' "$FAKE_VAULT_VALUE" ;;
+  *) echo "Field \"${3#-field=}\" not present in secret" >&2; exit 1 ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(dir, "vault"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	l := &Local{}
+	ctx := t.Context()
+
+	for _, value := range []string{"plain", " lead and trail ", "two\nlines\n", `q"u'o$te\` + "`", "ünï 🙂"} {
+		t.Setenv("FAKE_VAULT_VALUE", value)
+		if got, err := l.Resolve(ctx, "vault:secret/app/db#password"); err != nil || got != value {
+			t.Errorf("%q: got %q, %v", value, got, err)
+		}
+	}
+	t.Setenv("FAKE_VAULT_VALUE", "s3cret-value")
+	for ref, want := range map[string]string{
+		"vault:secret/app/db#user":    `the secret has no field "user"`,
+		"vault:secret/other#password": "Vault has no secret at that path",
+		"vault:secret/denied#x":       "Vault denied access",
+	} {
+		got, err := l.Resolve(ctx, ref)
+		if got != "" || !matches(err, want) {
+			t.Errorf("%s: got %q, %v; want %q", ref, got, err, want)
+		}
+		if err != nil && strings.Contains(err.Error(), "s3cret") {
+			t.Errorf("%s: the error shows a secret: %v", ref, err)
+		}
+	}
+
+	t.Setenv("PATH", t.TempDir())
+	if _, err := l.Resolve(ctx, "vault:secret/app/db#password"); !matches(err, "the Vault CLI (vault) is not installed") {
+		t.Errorf("no vault on PATH: err = %v", err)
+	}
 }

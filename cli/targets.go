@@ -162,7 +162,7 @@ func (c *config) check(params map[string]bool) error {
 		t.name = name
 		if t.Webhook != "" && !secret.IsRef(t.Webhook) {
 			// Don't show it: the URL is the secret.
-			return fmt.Errorf("target %s: webhook is not a reference such as env:NAME, keychain:item or op://vault/item/field; the URL is a secret, so put it there, not in this file", name)
+			return fmt.Errorf("target %s: webhook is not a reference such as env:NAME, keychain:item, op://vault/item/field or vault:mount/path#field; the URL is a secret, so put it there, not in this file", name)
 		}
 		if t.PlanExpiresAfter != "" {
 			d, err := time.ParseDuration(t.PlanExpiresAfter)
@@ -195,7 +195,7 @@ func (c *config) check(params map[string]bool) error {
 			}
 			if !secret.IsRef(ref) {
 				// Don't show it: it may be the secret itself.
-				return fmt.Errorf("target %s: secret %s is not a reference such as env:NAME, keychain:item or op://vault/item/field; put the secret there, not in this file", name, key)
+				return fmt.Errorf("target %s: secret %s is not a reference such as env:NAME, keychain:item, op://vault/item/field or vault:mount/path#field; put the secret there, not in this file", name, key)
 			}
 		}
 	}

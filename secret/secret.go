@@ -5,6 +5,8 @@
 //	env:PGOPS_PASSWORD            the environment variable PGOPS_PASSWORD
 //	keychain:pgops/admin          the macOS Keychain item with service pgops, account admin
 //	op://Ops/pg-admin/password    a 1Password secret reference, read with the op CLI
+//	vault:secret/pgops/admin#password
+//	                              a field of a HashiCorp Vault KV secret, read with the vault CLI
 //
 // Resolve a reference in a step's Check or Apply, not when the action is
 // registered or built, so `docs`, `--help` and `config show` never prompt for
@@ -21,7 +23,9 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/TheLoomLabs/zoidberg/shell"
 )
@@ -32,9 +36,9 @@ type Resolver interface {
 }
 
 // IsRef reports whether s starts with a scheme Local resolves: env:,
-// keychain: or op://.
+// keychain:, op:// or vault:.
 func IsRef(s string) bool {
-	for _, scheme := range []string{"env:", "keychain:", "op://"} {
+	for _, scheme := range []string{"env:", "keychain:", "op://", "vault:"} {
 		if strings.HasPrefix(s, scheme) {
 			return true
 		}
@@ -43,12 +47,13 @@ func IsRef(s string) bool {
 }
 
 // Local resolves references on this machine: from the environment, the
-// macOS Keychain (/usr/bin/security) and the 1Password CLI (op).
+// macOS Keychain (/usr/bin/security), the 1Password CLI (op) and the HashiCorp
+// Vault CLI (vault).
 //
 // An empty secret is an error, from every source: it is almost always a
 // variable or item that wasn't filled in.
 type Local struct {
-	// Exec runs security and op. Nil means shell.Exec{}.
+	// Exec runs security, op and vault. Nil means shell.Exec{}.
 	Exec shell.Executor
 	// LookupEnv reads env: references. Nil means os.LookupEnv.
 	LookupEnv func(string) (string, bool)
@@ -74,10 +79,12 @@ func (l *Local) Resolve(ctx context.Context, ref string) (string, error) {
 		value, err = l.keychain(ctx, strings.TrimPrefix(ref, "keychain:"))
 	case strings.HasPrefix(ref, "op://"):
 		value, err = l.onePassword(ctx, ref)
+	case strings.HasPrefix(ref, "vault:"):
+		value, err = l.vault(ctx, strings.TrimPrefix(ref, "vault:"))
 	default:
 		// Don't quote it: a secret passed by mistake must not end up in
 		// the error.
-		return "", errors.New("not a secret reference: use env:NAME, keychain:service/account or op://vault/item/field")
+		return "", errors.New("not a secret reference: use env:NAME, keychain:service/account, op://vault/item/field or vault:mount/path#field")
 	}
 	switch {
 	case err != nil:
@@ -168,6 +175,45 @@ func (l *Local) onePassword(ctx context.Context, ref string) (string, error) {
 	out, _, err := l.run(ctx, "op", "read", "--no-newline", ref)
 	if errors.Is(err, exec.ErrNotFound) {
 		return "", errors.New("the 1Password CLI (op) is not installed")
+	}
+	return string(out), err
+}
+
+// vault reads one field of a KV secret with `vault kv get -field`, so Vault's
+// own login (token helper, VAULT_TOKEN), VAULT_ADDR, VAULT_NAMESPACE and TLS
+// settings apply. ref is mount/path#field, the path as `vault kv get` takes
+// it, which works for KV version 1 and version 2 alike (the CLI adds data/
+// for version 2).
+func (l *Local) vault(ctx context.Context, ref string) (string, error) {
+	path, field, ok := strings.Cut(ref, "#")
+	mount, _, hasPath := strings.Cut(path, "/")
+	switch {
+	case !ok || !hasPath || mount == "" || field == "",
+		strings.HasPrefix(path, "-") || strings.HasPrefix(path, "/") || strings.HasSuffix(path, "/") || strings.Contains(path, "//"),
+		strings.ContainsFunc(ref, unicode.IsControl), strings.ContainsAny(path, " \t"):
+		return "", errors.New("use vault:mount/path#field, such as vault:secret/app/db#password")
+	}
+	out, _, err := l.run(ctx, "vault", "kv", "get", "-field="+field, path)
+	if errors.Is(err, exec.ErrNotFound) {
+		return "", errors.New("the Vault CLI (vault) is not installed")
+	}
+	if exit, ok := errors.AsType[*shell.ExitError](err); ok {
+		// Say what went wrong in our words for the common cases. Vault's
+		// own text names the request URL and quotes the field, never the
+		// secret or the token, but it is long. Without a token Vault says
+		// "permission denied", the same as for a policy that forbids the
+		// path, so that message names both.
+		msg := string(exit.Stderr)
+		switch {
+		case strings.Contains(msg, "not present in secret"):
+			return "", errors.New("the secret has no field " + strconv.Quote(field))
+		case strings.Contains(msg, "No value found"):
+			return "", errors.New("Vault has no secret at that path")
+		case strings.Contains(msg, "invalid token"), strings.Contains(msg, "token is expired"), strings.Contains(msg, "missing client token"):
+			return "", errors.New("Vault doesn't accept your login, which may have expired: run vault login")
+		case strings.Contains(msg, "permission denied"):
+			return "", errors.New("Vault denied access: you may not be logged in (run vault login), or your token's policy doesn't allow reading that path")
+		}
 	}
 	return string(out), err
 }

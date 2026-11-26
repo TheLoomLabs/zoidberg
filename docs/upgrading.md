@@ -18,6 +18,12 @@ listed below.
 
 ## Unreleased
 
+**New:** a fourth kind of secret reference, `vault:mount/path#field` (for example
+`vault:secret/pgops/admin#password`), read with the HashiCorp Vault CLI (`vault kv get -field`), so Vault's own
+login, `VAULT_ADDR` and namespace settings apply. It is accepted everywhere a reference is: the targets file,
+parameters and executors. Nothing changes for a tool that doesn't use one; `secret.IsRef` now says yes to
+`vault:`. See [Secrets in Vault](writing-processes.md#secrets-in-vault).
+
 **Changed:** when a `mysqlexec` statement is cancelled (a step's timeout, Ctrl-C), the call now returns once the
 server has ended the statement, as `mssqlexec` and `sqlexec` already did, not as soon as `KILL QUERY` was sent. That
 takes a few milliseconds more, at most 5 seconds; if the server hasn't ended it by then, the error says the

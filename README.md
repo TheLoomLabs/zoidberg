@@ -116,9 +116,10 @@ The idea comes from Maximos Nikiforakis's post
   keep it current. See [`examples/postgres/DOCS.md`](examples/postgres/DOCS.md) and
   [the guide](docs/writing-processes.md#documenting-an-action).
 - **Secret references.** `secret.Local` resolves `env:NAME`, `keychain:service/account`
-  (macOS Keychain) and `op://vault/item/field` (1Password CLI) to the secret they name. Resolve
-  them in a step's `Check` or `Apply`, so `docs`, `--help` and `config show` never prompt for
-  Keychain or 1Password access, and keep the value out of errors, output and state.
+  (macOS Keychain), `op://vault/item/field` (1Password CLI) and `vault:mount/path#field`
+  (HashiCorp Vault CLI) to the secret they name. Resolve them in a step's `Check` or `Apply`, so
+  `docs`, `--help` and `config show` never prompt for Keychain, 1Password or Vault access, and
+  keep the value out of errors, output and state.
 
 State and the audit log live in `<state-dir>/<system>/<resource>/<action>/` as `state.json`
 and `audit.jsonl`. The state directory defaults to `$XDG_STATE_HOME/<tool>`, or
@@ -1294,8 +1295,8 @@ applied     grant-role
 
 Without a target, pgops connects with `PGOPS_DSN`. `PGOPS_DSN` and `PGOPS_PASSWORD` are always
 used as they are. To keep either secret somewhere else, set `PGOPS_DSN_REF` or
-`PGOPS_PASSWORD_REF` instead, to a secret reference (`env:NAME`, `keychain:service/account` or
-`op://vault/item/field`); setting both a variable and its `_REF` is an error. To keep a new
+`PGOPS_PASSWORD_REF` instead, to a secret reference (`env:NAME`, `keychain:service/account`,
+`op://vault/item/field` or `vault:mount/path#field`); setting both a variable and its `_REF` is an error. To keep a new
 user's password in the macOS Keychain, store it once, with Keychain Access or with
 `security add-generic-password -s pgops -a alice -w` (`-w` given last makes `security` ask for
 the password), then refer to it:
@@ -1389,7 +1390,8 @@ go test -tags integration ./...
   SIGPIPE. Redirect a service's output, for example to a log file.
 - **Secrets.** `Config` is for non-secret settings only; resolve secrets from references in
   steps. `op://` references need the 1Password CLI (`op`), and have only been tested against
-  a stand-in for it so far.
+  a stand-in for it so far. `vault:` references need the Vault CLI (`vault`) and are tested
+  against a real Vault dev server.
 
 ## Status
 

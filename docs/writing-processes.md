@@ -755,9 +755,10 @@ value:
 | `env:GUIDE_UPLOAD_TOKEN` | the environment variable `GUIDE_UPLOAD_TOKEN` |
 | `keychain:pgops/admin` | the macOS Keychain item with service `pgops`, account `admin` |
 | `op://Ops/pg-admin/password` | a 1Password item, read with the `op` CLI |
+| `vault:secret/pgops/admin#password` | the field `password` of the HashiCorp Vault secret at `secret/pgops/admin`, read with the `vault` CLI |
 
 - **Resolve in `Check` or `Apply`**, never when the action is registered or built, so `docs`,
-  `--help` and `config show` never ask for Keychain or 1Password access.
+  `--help` and `config show` never ask for Keychain, 1Password or Vault access.
 - **Resolve only when you need the value.** The PostgreSQL example's `createUser` step reads the
   new user's password in `Apply` only, so a dry run, or a resume past it, doesn't need one.
 - **Keep the value out of everything the run records.** A reference may appear in errors,
@@ -765,10 +766,45 @@ value:
   them: script steps take `Secrets`, HTTP steps `SecretHeaders`, `SecretRefs` and `OAuth2`,
   SSH clients a `PassphraseRef`. A Go step that resolves a secret itself must keep it out of
   its errors and output.
-- **`secret.Local`** resolves all three kinds and is what steps use when you don't set a
+- **`secret.Local`** resolves all four kinds and is what steps use when you don't set a
   resolver. Tests pass a `secret.Fake` instead, a map from reference to value (see [Testing a
   process](#testing-a-process)).
 - `Config` on a system is shown by `config show`: put only non-secret settings there.
+
+### Secrets in Vault
+
+A `vault:` reference is `vault:mount/path#field`: the path as `vault kv get` takes it, then `#`
+and the name of one field. `vault:secret/pgops/admin#password` is what
+`vault kv get -field=password secret/pgops/admin` prints. It works for a KV version 2 mount
+(`secret/` in a dev server) and for version 1; write the path without `data/`, which the CLI adds
+for version 2. A path that starts with `-`, a space in the path, or a control character anywhere is
+refused. Other engines (database, AWS, transit) aren't covered, only KV.
+
+zoidberg runs the `vault` CLI and adds nothing of its own, so Vault's own settings apply:
+`VAULT_ADDR`, `VAULT_NAMESPACE`, the TLS variables, and the login, whether from `vault login`
+(the token helper's file, `~/.vault-token`) or `VAULT_TOKEN`. The value is read from the CLI's
+output exactly, with no trailing newline added or removed. Like every secret it is kept out of
+errors, output, the audit log and plans. The errors that name Vault's answer say so in plain
+words: no CLI (`the Vault CLI (vault) is not installed`), a path with no secret, a secret with no
+such field, a login Vault doesn't accept (expired or wrong), and access denied. Vault answers a
+missing login and a path the policy forbids in the same words, so that error names both.
+
+A dry run or a plan resolves `vault:` references when a step's check needs them, as it does for
+`op://` and `keychain:`, so an operator who plans needs a login that can read them.
+
+To set it up for a team, give the people who run the tool one policy that lets them read only the
+paths the tool needs, and have each of them log in as usual. For `secret/pgops/*` on a KV version 2
+mount that is:
+
+```hcl
+path "secret/data/pgops/*" {
+  capabilities = ["read"]
+}
+```
+
+(The policy names the API path, with `data/`; the reference doesn't.) Keep one path per
+environment, such as `secret/pgops/prod` and `secret/pgops/staging`, and give each target its
+own reference in the targets file, so a policy per path decides who can reach prod.
 
 ## Targets
 

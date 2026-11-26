@@ -173,7 +173,7 @@ func TestBadConfig(t *testing.T) {
 		{"no-scheme password", `{"targets": {"prod": {"settings": {"host": "u:hunter2@db"}}}}`,
 			"target prod: setting host holds a password"},
 		{"secret value", `{"targets": {"prod": {"secrets": {"dsn": "postgres://u:hunter2@db/x"}}}}`,
-			"target prod: secret dsn is not a reference such as env:NAME, keychain:item or op://vault/item/field; put the secret there, not in this file"},
+			"target prod: secret dsn is not a reference such as env:NAME, keychain:item, op://vault/item/field or vault:mount/path#field; put the secret there, not in this file"},
 		{"both", `{"targets": {"prod": {"settings": {"dsn": "x"}, "secrets": {"dsn": "env:X"}}}}`, "target prod: dsn is both a setting and a secret"},
 		{"bad name", `{"targets": {"../prod": {}}}`, `target "../prod": use lowercase letters, digits and '-', starting with a letter or digit`},
 		{"uppercase name", `{"targets": {"Prod": {}}}`, `target "Prod": use lowercase letters, digits and '-', starting with a letter or digit`},
