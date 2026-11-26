@@ -383,6 +383,8 @@ type runOpts struct {
 	revert string
 	// undoOnFailure undoes the steps a run changed when a step of it fails.
 	undoOnFailure bool
+	// unlock breaks the lock held on the action and target, and starts no run.
+	unlock bool
 }
 
 // runAction runs an action, or checks it with a dry run, as o says: the code
@@ -451,6 +453,14 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 	if o.undoOnFailure && (dryRun || o.revert != "") {
 		return withCode(ExitUsage, errors.New("--undo-on-failure only applies to a run that changes something: not with --dry-run, --plan or --revert"))
 	}
+	if o.unlock {
+		if dryRun || resume || allowChanged || outsideWindow || o.revert != "" || o.undoOnFailure || o.apply != nil {
+			return withCode(ExitUsage, errors.New("--unlock stands alone: it breaks the lock held on this action and target and starts no run, so give it only the target, the action's values and --reason"))
+		}
+		if strings.TrimSpace(reason) == "" {
+			return withCode(ExitUsage, errors.New("--unlock needs --reason, saying why the lock is broken, such as --reason \"CHG-1234 the machine that ran it is gone\""))
+		}
+	}
 	reason = strings.TrimSpace(reason)
 	given := reason // what the person said, for --outside-window
 	if reason == "" && o.apply != nil {
@@ -485,7 +495,7 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 	} else if values, run, err = actionValues(name, act.Params, tgt, flagValues); err != nil {
 		return withCode(ExitUsage, err)
 	}
-	st, err := g.openStore()
+	st, err := g.openStore(cmd.Context())
 	if err != nil {
 		return withCode(ExitUsage, err)
 	}
@@ -501,6 +511,9 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 			}, env.Prompt)
 			return withCode(ExitNotAllowed, errors.New(why+refusalNotes(tgt, rule)))
 		}
+	}
+	if o.unlock {
+		return unlockAction(cmd, dir, path, tgt, values, reason)
 	}
 	// The state of an applied plan, and whether its values still hold: said
 	// only to someone the rules let run it.
@@ -746,7 +759,7 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 func actionCmd(g *globals, path []string, act Action) *cobra.Command {
 	var dryRun, resume, yes, allowChanged, nonInteractive, exitCode, outsideWindow bool
 	var output, reason, planFile, revertRun string
-	var undoOnFailure bool
+	var undoOnFailure, unlock bool
 	flagValues := make(map[string]*paramValue, len(act.Params))
 	cmd := &cobra.Command{
 		Use:     act.Name,
@@ -759,7 +772,7 @@ func actionCmd(g *globals, path []string, act Action) *cobra.Command {
 			}
 			return runAction(cmd, g, path, act, &runOpts{
 				dryRun: dryRun, resume: resume, yes: yes, allowChanged: allowChanged, nonInteractive: nonInteractive,
-				exitCode: exitCode, outsideWindow: outsideWindow, output: output, reason: reason, flagValues: flagValues, plan: planFile, revert: revertRun, undoOnFailure: undoOnFailure,
+				exitCode: exitCode, outsideWindow: outsideWindow, output: output, reason: reason, flagValues: flagValues, plan: planFile, revert: revertRun, undoOnFailure: undoOnFailure, unlock: unlock,
 			})
 		},
 	}
@@ -777,6 +790,7 @@ func actionCmd(g *globals, path []string, act Action) *cobra.Command {
 	f.StringVar(&revertRun, "revert", "", "undo what this run changed, in reverse order: `RUN` is an ID from `runs`, or the start of one; give the target and the values the run had. With --dry-run it shows what would be undone"+
 		"; with --resume it continues that revert; with --plan it saves the revert as a plan")
 	f.BoolVar(&undoOnFailure, "undo-on-failure", false, "when a step fails, undo the steps this run changed, in reverse order, with the undo each step declares, as --revert does; off by default, since a half-done change is often better fixed forward with --resume")
+	f.BoolVar(&unlock, "unlock", false, "break the lock held on this action and target, for a run that crashed or a machine that is gone, in a store that is shared; starts no run, needs --reason, and the history records who broke whose lock")
 	f.StringVar(&reason, "reason", "", `why you run it, such as "CHG-1234 rotate the keys"; the audit log, runs and the target's webhook record it`)
 	for _, p := range act.Params {
 		usage := p.Usage
@@ -839,7 +853,7 @@ func examples(command string, exs []Example, indent string) string {
 
 // sharedFlags are the flags every action takes, which a parameter can't be
 // named.
-var sharedFlags = []string{"dry-run", "explain", "resume", "yes", "allow-changed", "non-interactive", "output", "exit-code", "reason", "outside-window", "plan", "revert", "undo-on-failure", "state-dir", "config", "target", "help"}
+var sharedFlags = []string{"dry-run", "explain", "resume", "yes", "allow-changed", "non-interactive", "output", "exit-code", "reason", "outside-window", "plan", "revert", "undo-on-failure", "unlock", "state-dir", "config", "target", "help"}
 
 // maxReason bounds --reason: a line, such as a ticket and a few words.
 const maxReason = 500

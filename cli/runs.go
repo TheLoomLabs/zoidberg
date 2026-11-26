@@ -358,6 +358,10 @@ func (r *runInfo) finish() {
 			// Stopped by the target's rules before a run began.
 			ended, failed = true, false
 			r.Result, r.Error, r.User, r.Reason = "refused", l.Error, l.User, l.Reason
+		case l.Run == "unlocked":
+			// A lock that someone broke: not a run, but the history keeps it.
+			ended, failed = true, false
+			r.Result, r.Error, r.User, r.Reason = "unlocked", l.Error, l.User, l.Reason
 		case l.Result == "failed" || l.Result == "refused":
 			failed, r.FailedStep, r.Error = true, l.Step, l.Error
 		}
@@ -601,7 +605,7 @@ func loadRuns(ctx context.Context, g *globals, output string, q runQuery, warn i
 	if output != "text" && output != "json" {
 		return nil, withCode(ExitUsage, fmt.Errorf("--output must be text or json, not %q", output))
 	}
-	st, err := g.openStore()
+	st, err := g.openStore(ctx)
 	if err != nil {
 		return nil, withCode(ExitUsage, err)
 	}

@@ -15,6 +15,7 @@ Every action checks each step before changing anything, and takes these flags:
 | `--output json` | Write the run to stdout as JSON events, one per line. |
 | `--plan FILE` | Do a dry run and save what would happen to FILE, as a plan for someone else to approve (`plan approve`) and carry out (`apply`). |
 | `--revert RUN` | Undo what a run changed, in reverse order, with each step's declared undo (`engine.Undo`): RUN is an ID from `runs`, or the start of one, and the target and values are the run's. With `--dry-run` it shows what would be undone, with `--resume` it continues that revert, and with `--plan FILE` it is planned like any change. |
+| `--unlock` | Break the lock held on this action and target, for a run that crashed or a machine that is gone, in a store that several machines share. It starts no run, needs `--reason`, and the history records who broke whose lock. A local state directory has nothing to unlock. |
 | `--undo-on-failure` | When a step fails, undo the steps this run changed, in reverse order, as `--revert` does. Off by default: a half-done change is often better fixed forward with `--resume`, which a run that was undone can't do. |
 | `--outside-window` | Run although the target's maintenance window is closed. It needs `--reason`; the audit log, `runs`, the webhook and the change record say so. |
 | `--target NAME` | Run against a target from `$XDG_CONFIG_HOME/greet/targets.json`: its settings and secret references give the parameters of the same name their values. Runs against different targets keep separate state. |

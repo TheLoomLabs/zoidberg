@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/TheLoomLabs/zoidberg/internal/printable"
+	"github.com/TheLoomLabs/zoidberg/internal/who"
 )
 
 // Manual is a step a person does by hand. The run prints Instruction and
@@ -259,6 +260,9 @@ func plan(ctx context.Context, env *Env, rest []Step) string {
 // Operator names the OS user running the program, as the audit log
 // records who started a run and who answered a question.
 func Operator() string {
+	if who.As != nil {
+		return who.As()
+	}
 	if u, err := user.Current(); err == nil && u.Username != "" {
 		return u.Username
 	}

@@ -57,7 +57,7 @@ A directory that can't be cleaned is reported, and the exit code is 1.`,
 				cutoff = time.Now().Add(-age)
 			}
 			ctx := cmd.Context()
-			st, err := g.openStore()
+			st, err := g.openStore(ctx)
 			if err != nil {
 				return withCode(ExitUsage, err)
 			}

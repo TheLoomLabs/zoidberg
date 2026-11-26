@@ -1,20 +1,84 @@
 package cli
 
 import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
 	"path"
 	"strings"
+
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 
 	"github.com/TheLoomLabs/zoidberg/store"
 )
 
 // openStore is where this tool keeps its state, locks and run history: the
-// state directory, or --state-dir.
-func (g *globals) openStore() (store.Store, error) {
+// store the targets file names in "state", unless --state-dir is given, and
+// otherwise the state directory.
+func (g *globals) openStore(ctx context.Context) (store.Store, error) {
+	if *g.stateDir == "" {
+		kind, settings, err := g.stateSetting()
+		if err != nil {
+			return nil, err
+		}
+		if kind != "" {
+			who := fmt.Sprintf("%s@%s (process %d)", operator(), hostName(), os.Getpid())
+			st, err := store.Open(ctx, kind, settings, who)
+			if err != nil {
+				return nil, fmt.Errorf("state.%s: %w", kind, err)
+			}
+			return st, nil
+		}
+	}
 	base, err := defaultStateDir(g.tool, *g.stateDir)
 	if err != nil {
 		return nil, err
 	}
 	return newStore(base), nil
+}
+
+func hostName() string {
+	h, err := os.Hostname()
+	if err != nil || h == "" {
+		return "unknown"
+	}
+	return h
+}
+
+// stateSetting is the kind of store the targets file asks for and its
+// settings, or none. It reads only the "state" member, so that a command that
+// doesn't need the rest of the file doesn't fail on it; a file that can't be
+// read at all fails here too, since carrying on with a local directory would
+// split a team's runs without a word.
+func (g *globals) stateSetting() (kind string, settings []byte, err error) {
+	path, _, err := configPath(g.tool, *g.config)
+	if err != nil {
+		return "", nil, err
+	}
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil, nil
+	}
+	if err != nil {
+		return "", nil, err
+	}
+	var c struct {
+		State map[string]jsontext.Value `json:"state"`
+	}
+	if err := json.Unmarshal(data, &c); err != nil {
+		return "", nil, fmt.Errorf("%s: %w", homeRelative(path), err)
+	}
+	switch len(c.State) {
+	case 0:
+		return "", nil, nil
+	case 1:
+		for kind, v := range c.State {
+			return kind, []byte(v), nil
+		}
+	}
+	return "", nil, fmt.Errorf("%s: state: name one store", homeRelative(path))
 }
 
 // newStore makes the store for the state directory base; a test replaces it.

@@ -230,7 +230,7 @@ a --yes passed the step, and the report says so.`,
 			if !from.IsZero() && !from.Before(to) {
 				return withCode(ExitUsage, fmt.Errorf("--since %s is not before --until %s", since, until))
 			}
-			st, err := g.openStore()
+			st, err := g.openStore(cmd.Context())
 			if err != nil {
 				return withCode(ExitUsage, err)
 			}

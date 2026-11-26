@@ -352,6 +352,8 @@ func runRefusal(t *target, action string, o *runOpts, resume, outsideWindow bool
 // runVerb says what a run of o is, for the audit.
 func runVerb(o *runOpts, resume bool) string {
 	switch {
+	case o.unlock:
+		return "unlock"
 	case o.apply != nil && resume:
 		return "resume the apply of plan " + o.apply.id() + " of"
 	case o.apply != nil:

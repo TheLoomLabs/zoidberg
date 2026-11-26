@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 
 	"github.com/TheLoomLabs/zoidberg/secret"
@@ -38,6 +39,11 @@ type config struct {
 	missing bool
 	Default string             `json:"default"`
 	Targets map[string]*target `json:"targets"`
+	// State says where the tool keeps its state, locks and run history when
+	// that isn't the state directory: one store by kind, such as
+	// {"s3": {"bucket": "team-state", "prefix": "ops"}}. The tool must be
+	// built with that kind of store.
+	State map[string]jsontext.Value `json:"state"`
 }
 
 // target is one environment the tool's actions run against.
@@ -157,6 +163,9 @@ func loadConfig(g *globals) (*config, error) {
 // parameter, which would leave the parameter at its default, a secret
 // that isn't a reference, or a setting that holds a password.
 func (c *config) check(params map[string]bool, actions map[string][]Param) error {
+	if len(c.State) > 1 {
+		return fmt.Errorf("state: name one store, not %s", strings.Join(slices.Sorted(maps.Keys(c.State)), " and "))
+	}
 	for name, t := range c.Targets {
 		switch {
 		case !targetName.MatchString(name):

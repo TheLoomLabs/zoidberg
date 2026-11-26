@@ -506,7 +506,7 @@ func approvalRefusal(cmd *cobra.Command, g *globals, p *planFile) error {
 	if why == "" {
 		return nil
 	}
-	if st, err := g.openStore(); err == nil {
+	if st, err := g.openStore(cmd.Context()); err == nil {
 		recordRefusal(cmd.Context(), st.Dir(actionKey(strings.Fields(p.Action), tgt, nil)), auditLine{
 			User: operator(), Target: tgt.name, Reason: p.Reason,
 			Error: fmt.Sprintf("%s tried to approve plan %s of %s: %s", operator(), p.id(), p.Action, why),

@@ -138,7 +138,7 @@ run is in progress can't be checked, because its steps are half done.`,
 			if err != nil {
 				return withCode(ExitUsage, err)
 			}
-			st, err := g.openStore()
+			st, err := g.openStore(cmd.Context())
 			if err != nil {
 				return withCode(ExitUsage, err)
 			}
