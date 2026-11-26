@@ -2,6 +2,7 @@ package secret
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -283,38 +284,67 @@ func TestVaultRefs(t *testing.T) {
 	}
 }
 
+// kv2 and kv1 are what vault kv get -format=json prints for a secret.
+func kv2(t *testing.T, fields map[string]any) string {
+	t.Helper()
+	b, err := json.Marshal(map[string]any{"data": map[string]any{"data": fields, "metadata": map[string]any{"version": 3}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func kv1(t *testing.T, fields map[string]any) string {
+	t.Helper()
+	b, err := json.Marshal(map[string]any{"data": fields})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
 func TestVault(t *testing.T) {
-	argv := func(field, path string) []string { return []string{"vault", "kv", "get", "-field=" + field, path} }
+	argv := func(path string) []string { return []string{"vault", "kv", "get", "-format=json", path} }
+	const odd = " p\"a'ss\\$`#\n é 🙂 \n"
 	tests := []struct {
-		name     string
-		ref      string
-		out      string
-		err      error
-		want     string
-		wantErr  string
-		wantArgv []string
+		name    string
+		ref     string
+		out     string
+		err     error
+		want    string
+		wantErr string
 	}{
-		{name: "found", ref: "vault:secret/app/db#password", out: "pa ss", want: "pa ss", wantArgv: argv("password", "secret/app/db")},
-		{name: "odd characters", ref: "vault:kv/team/x#api key", out: " p\"a'ss\\$`#\n é 🙂 \n", want: " p\"a'ss\\$`#\n é 🙂 \n", wantArgv: argv("api key", "kv/team/x")},
-		{name: "hash in the field", ref: "vault:secret/app#a#b", out: "x", want: "x", wantArgv: argv("a#b", "secret/app")},
-		{name: "empty", ref: "vault:secret/app/db#password", wantErr: "vault:secret/app/db#password: the secret is empty", wantArgv: argv("password", "secret/app/db")},
-		{name: "missing field", ref: "vault:secret/app/db#nope", wantErr: `the secret has no field "nope"`, wantArgv: argv("nope", "secret/app/db"),
-			err: &shell.ExitError{Code: 1, Stderr: []byte("Field \"nope\" not present in secret\n")}},
-		{name: "no secret", ref: "vault:secret/app/db#password", wantErr: "Vault has no secret at that path", wantArgv: argv("password", "secret/app/db"),
+		{name: "found", ref: "vault:secret/app/db#password", out: kv2(t, map[string]any{"password": "pa ss", "user": "u"}), want: "pa ss"},
+		{name: "KV version 1", ref: "vault:legacy/app/db#password", out: kv1(t, map[string]any{"password": "pa ss"}), want: "pa ss"},
+		{name: "odd characters", ref: "vault:kv/team/x#api key", out: kv2(t, map[string]any{"api key": odd}), want: odd},
+		{name: "hash in the field", ref: "vault:secret/app#a#b", out: kv2(t, map[string]any{"a#b": "x"}), want: "x"},
+		{name: "a field called data", ref: "vault:secret/app#data", out: kv2(t, map[string]any{"data": "d"}), want: "d"},
+		{name: "version 1 with data and metadata fields", ref: "vault:legacy/app#password", out: kv1(t, map[string]any{"data": "d", "metadata": "m", "password": "p"}), want: "p"},
+		{name: "a number", ref: "vault:secret/app/db#port", out: kv2(t, map[string]any{"port": 5432}), want: "5432"},
+		{name: "empty", ref: "vault:secret/app/db#password", out: kv2(t, map[string]any{"password": ""}), wantErr: "vault:secret/app/db#password: the secret is empty"},
+		{name: "deleted, in the output", ref: "vault:secret/gone#password", out: `{"data":{"data":null,"metadata":{"version":2,"deletion_time":"2026-11-26T09:00:00Z"}}}`, wantErr: "the secret may have been deleted"},
+		{name: "missing field", ref: "vault:secret/app/db#nope", out: kv2(t, map[string]any{"password": "p"}), wantErr: `the secret has no field "nope"`},
+		{name: "an object", ref: "vault:secret/app/db#conn", out: kv2(t, map[string]any{"conn": map[string]any{"user": "u", "password": "s3cr3t"}}), wantErr: `the field "conn" isn't a string or a number`},
+		{name: "a list", ref: "vault:secret/app/db#l", out: kv2(t, map[string]any{"l": []string{"s3cr3t"}}), wantErr: "isn't a string or a number"},
+		{name: "true", ref: "vault:secret/app/db#b", out: kv2(t, map[string]any{"b": true}), wantErr: "isn't a string or a number"},
+		{name: "null", ref: "vault:secret/app/db#n", out: kv2(t, map[string]any{"n": nil}), wantErr: "isn't a string or a number"},
+		{name: "not JSON", ref: "vault:secret/app/db#password", out: "s3cr3t", wantErr: "can't read the output of vault kv get"},
+		{name: "no data", ref: "vault:secret/app/db#password", out: `{"warnings":["s3cr3t"]}`, wantErr: "can't read the output of vault kv get"},
+		{name: "no secret", ref: "vault:secret/app/db#password", wantErr: "Vault has no secret at that path",
 			err: &shell.ExitError{Code: 2, Stderr: []byte("No value found at secret/data/app/db\n")}},
-		{name: "no secret, API form", ref: "vault:secret/data/app/db#password", wantErr: "without data/", wantArgv: argv("password", "secret/data/app/db"),
+		{name: "no secret, API form", ref: "vault:secret/data/app/db#password", wantErr: "without data/",
 			err: &shell.ExitError{Code: 2, Stderr: []byte("No value found at secret/data/data/app/db\n")}},
-		{name: "deleted", ref: "vault:secret/gone#password", wantErr: "the secret may have been deleted", wantArgv: argv("password", "secret/gone"),
+		{name: "deleted", ref: "vault:secret/gone#password", wantErr: "the secret may have been deleted",
 			err: &shell.ExitError{Code: 2, Stderr: []byte("No data found at secret/data/gone\n")}},
-		{name: "denied", ref: "vault:secret/app/db#password", wantErr: "Vault denied access", wantArgv: argv("password", "secret/app/db"),
+		{name: "denied", ref: "vault:secret/app/db#password", wantErr: "Vault denied access",
 			err: &shell.ExitError{Code: 2, Stderr: []byte("Error reading secret/data/app/db: Error making API request.\n\nCode: 403. Errors:\n\n* 1 error occurred:\n\t* permission denied\n")}},
-		{name: "not logged in", ref: "vault:secret/app/db#password", wantErr: "Vault doesn't accept your login", wantArgv: argv("password", "secret/app/db"),
+		{name: "not logged in", ref: "vault:secret/app/db#password", wantErr: "Vault doesn't accept your login",
 			err: &shell.ExitError{Code: 2, Stderr: []byte("Error reading secret/data/app/db: missing client token\n")}},
-		{name: "expired", ref: "vault:secret/app/db#password", wantErr: "run vault login", wantArgv: argv("password", "secret/app/db"),
+		{name: "expired", ref: "vault:secret/app/db#password", wantErr: "run vault login",
 			err: &shell.ExitError{Code: 2, Stderr: []byte("* invalid token\n")}},
-		{name: "other failure", ref: "vault:secret/app/db#password", wantErr: "connection refused", wantArgv: argv("password", "secret/app/db"),
+		{name: "other failure", ref: "vault:secret/app/db#password", wantErr: "connection refused",
 			err: &shell.ExitError{Code: 2, Stderr: []byte("dial tcp 127.0.0.1:8200: connection refused")}},
-		{name: "vault missing", ref: "vault:secret/app/db#password", wantErr: "vault:secret/app/db#password: the Vault CLI (vault) is not installed", wantArgv: argv("password", "secret/app/db"),
+		{name: "vault missing", ref: "vault:secret/app/db#password", wantErr: "vault:secret/app/db#password: the Vault CLI (vault) is not installed",
 			err: &exec.Error{Name: "vault", Err: exec.ErrNotFound}},
 	}
 	for _, tt := range tests {
@@ -324,7 +354,11 @@ func TestVault(t *testing.T) {
 			if got != tt.want || !matches(err, tt.wantErr) {
 				t.Errorf("got %q, %v; want %q, %q", got, err, tt.want, tt.wantErr)
 			}
-			checkCalls(t, fake, tt.wantArgv)
+			if err != nil && strings.Contains(err.Error(), "s3cr3t") {
+				t.Errorf("the error shows the secret: %v", err)
+			}
+			path, _, _ := strings.Cut(strings.TrimPrefix(tt.ref, "vault:"), "#")
+			checkCalls(t, fake, argv(path))
 		})
 	}
 }
@@ -338,16 +372,12 @@ func TestVaultFakeCLI(t *testing.T) {
 	}
 	dir := t.TempDir()
 	script := `#!/bin/sh
-# argv: kv get -field=FIELD PATH
-[ "$1 $2" = "kv get" ] || { echo "unexpected: $*" >&2; exit 9; }
+# argv: kv get -format=json PATH
+[ "$1 $2 $3" = "kv get -format=json" ] || { echo "unexpected: $*" >&2; exit 9; }
 case "$4" in
-  secret/app/db) ;;
+  secret/app/db) printf '%s' "$FAKE_VAULT_JSON" ;;
   secret/denied) echo "Error reading secret/data/denied: Code: 403. Errors: * permission denied" >&2; echo "s3cret-stdout"; exit 2 ;;
   *) echo "No value found at $4" >&2; exit 2 ;;
-esac
-case "$3" in
-  -field=password) printf '%s' "$FAKE_VAULT_VALUE" ;;
-  *) echo "Field \"${3#-field=}\" not present in secret" >&2; exit 1 ;;
 esac
 `
 	if err := os.WriteFile(filepath.Join(dir, "vault"), []byte(script), 0o755); err != nil {
@@ -358,12 +388,12 @@ esac
 	ctx := t.Context()
 
 	for _, value := range []string{"plain", " lead and trail ", "two\nlines\n", `q"u'o$te\` + "`", "ünï 🙂"} {
-		t.Setenv("FAKE_VAULT_VALUE", value)
+		t.Setenv("FAKE_VAULT_JSON", kv2(t, map[string]any{"password": value}))
 		if got, err := l.Resolve(ctx, "vault:secret/app/db#password"); err != nil || got != value {
 			t.Errorf("%q: got %q, %v", value, got, err)
 		}
 	}
-	t.Setenv("FAKE_VAULT_VALUE", "s3cret-value")
+	t.Setenv("FAKE_VAULT_JSON", kv2(t, map[string]any{"password": "s3cret-value"}))
 	for ref, want := range map[string]string{
 		"vault:secret/app/db#user":    `the secret has no field "user"`,
 		"vault:secret/other#password": "Vault has no secret at that path",

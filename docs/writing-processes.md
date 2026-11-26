@@ -780,13 +780,16 @@ and the name of one field. `vault:secret/pgops/admin#password` is what
 for version 2. A path that starts with `-` or `/`, ends with `/`, has `//` or a space in it, or a control
 character anywhere is refused. Writing the path with `data/` after the mount (the API form, which
 policies use) finds no secret; the error says to leave it out. The field must hold a string or a
-number: Vault prints an object as `map[...]`, which would be used as the secret. A secret deleted
+number: a field that holds an object, a list, `true`, `false` or `null` is refused, not used as
+the secret in whatever form the CLI prints it. A secret deleted
 with `vault kv delete` is reported as deleted. Other engines (database, AWS, transit) aren't covered, only KV.
 
 zoidberg runs the `vault` CLI and adds nothing of its own, so Vault's own settings apply:
 `VAULT_ADDR`, `VAULT_NAMESPACE`, the TLS variables, and the login, whether from `vault login`
-(the token helper's file, `~/.vault-token`) or `VAULT_TOKEN`. The value is read from the CLI's
-output exactly, with no trailing newline added or removed. Like every secret it is kept out of
+(the token helper's file, `~/.vault-token`) or `VAULT_TOKEN`. The call asks for JSON itself
+(`vault kv get -format=json`), so a `VAULT_FORMAT` in your shell changes nothing, and the value is
+taken from the JSON exactly, with no newline added or removed and control characters kept.
+`VAULT_WRAP_TTL` makes a read fail, because the CLI then returns a wrapping token, not the secret. Like every secret it is kept out of
 errors, output, the audit log and plans. The errors that name Vault's answer say so in plain
 words: no CLI (`the Vault CLI (vault) is not installed`), a path with no secret, a secret with no
 such field, a login Vault doesn't accept (expired or wrong), and access denied. Vault answers a

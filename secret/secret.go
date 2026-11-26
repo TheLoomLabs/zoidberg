@@ -16,8 +16,10 @@
 package secret
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -179,7 +181,7 @@ func (l *Local) onePassword(ctx context.Context, ref string) (string, error) {
 	return string(out), err
 }
 
-// vault reads one field of a KV secret with `vault kv get -field`, so Vault's
+// vault reads one field of a KV secret with `vault kv get -format=json`, so Vault's
 // own login (token helper, VAULT_TOKEN), VAULT_ADDR, VAULT_NAMESPACE and TLS
 // settings apply. ref is mount/path#field, the path as `vault kv get` takes
 // it, which works for KV version 1 and version 2 alike (the CLI adds data/
@@ -193,7 +195,7 @@ func (l *Local) vault(ctx context.Context, ref string) (string, error) {
 		strings.ContainsFunc(ref, unicode.IsControl), strings.ContainsAny(path, " \t"):
 		return "", errors.New("use vault:mount/path#field, such as vault:secret/app/db#password")
 	}
-	out, _, err := l.run(ctx, "vault", "kv", "get", "-field="+field, path)
+	out, _, err := l.run(ctx, "vault", "kv", "get", "-format=json", path)
 	if errors.Is(err, exec.ErrNotFound) {
 		return "", errors.New("the Vault CLI (vault) is not installed")
 	}
@@ -205,8 +207,6 @@ func (l *Local) vault(ctx context.Context, ref string) (string, error) {
 		// path, so that message names both.
 		msg := string(exit.Stderr)
 		switch {
-		case strings.Contains(msg, "not present in secret"):
-			return "", errors.New("the secret has no field " + strconv.Quote(field))
 		case strings.Contains(msg, "No value found"):
 			return "", errors.New("Vault has no secret at that path" + dataHint(path))
 		case strings.Contains(msg, "No data found"):
@@ -218,7 +218,56 @@ func (l *Local) vault(ctx context.Context, ref string) (string, error) {
 			return "", errors.New("Vault denied access: you may not be logged in (run vault login), or your token's policy doesn't allow reading that path")
 		}
 	}
-	return string(out), err
+	if err != nil {
+		return "", err
+	}
+	return vaultField(out, field)
+}
+
+// vaultField finds one field in the JSON of vault kv get. The whole secret is
+// in out, so nothing from it goes into an error. The field must be a string
+// or a number: an object or list would otherwise be used as the secret in
+// whatever form the CLI prints it.
+func vaultField(out []byte, field string) (string, error) {
+	var doc struct {
+		Data map[string]json.RawMessage `json:"data"`
+	}
+	if err := json.Unmarshal(out, &doc); err != nil || doc.Data == nil {
+		return "", errors.New("can't read the output of vault kv get")
+	}
+	fields := doc.Data
+	// KV version 2 wraps the secret: {"data": {"data": {...}, "metadata": {...}}}.
+	if inner, ok := fields["data"]; ok {
+		var meta struct {
+			Version json.RawMessage `json:"version"`
+		}
+		if json.Unmarshal(fields["metadata"], &meta) == nil && meta.Version != nil {
+			if bytes.Equal(bytes.TrimSpace(inner), []byte("null")) {
+				// vault kv delete leaves the version's metadata and no data.
+				return "", errors.New("Vault has no data at that path: the secret may have been deleted")
+			}
+			fields = nil
+			if err := json.Unmarshal(inner, &fields); err != nil {
+				return "", errors.New("can't read the output of vault kv get")
+			}
+		}
+	}
+	raw, ok := fields[field]
+	if !ok {
+		return "", errors.New("the secret has no field " + strconv.Quote(field))
+	}
+	raw = bytes.TrimSpace(raw)
+	if len(raw) > 0 && raw[0] == '"' {
+		var str string
+		if err := json.Unmarshal(raw, &str); err != nil {
+			return "", errors.New("can't read the output of vault kv get")
+		}
+		return str, nil
+	}
+	if len(raw) > 0 && (raw[0] == '-' || raw[0] >= '0' && raw[0] <= '9') {
+		return string(raw), nil // a number, as Vault has it
+	}
+	return "", fmt.Errorf("the field %s isn't a string or a number (it holds an object, a list, true, false or null)", strconv.Quote(field))
 }
 
 // dataHint says what to do when the path has data/ after the mount, the form

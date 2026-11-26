@@ -18,7 +18,7 @@ func TestVaultReal(t *testing.T) {
 	root := vaulttest.RootToken
 	put := func(path, json string) { t.Helper(); srv.Run(t, root, json, "kv", "put", path, "-") }
 
-	put("secret/app/db", `{"password":"pa ss","empty":"","odd":" q\"u'o$te\\`+"`"+` #\n two lines\n ünï 🙂 ","api key":"k"}`)
+	put("secret/app/db", `{"password":"pa ss","empty":"","odd":" q\"u'o$te\\`+"`"+` #\n two lines\n ünï 🙂 ","api key":"k","port":5432,"data":"d","conn":{"user":"u","password":"s3cr3t"}}`)
 	put("secret/gone", `{"password":"x"}`)
 	srv.Run(t, root, "", "kv", "delete", "secret/gone")
 	srv.Run(t, root, "", "secrets", "enable", "-path=legacy", "-version=1", "kv")
@@ -42,10 +42,33 @@ func TestVaultReal(t *testing.T) {
 			"vault:secret/app/db#password": "pa ss",
 			"vault:legacy/app/db#password": "from v1",
 			"vault:secret/app/db#api key":  "k",
+			"vault:secret/app/db#port":     "5432",
+			"vault:secret/app/db#data":     "d",
 			"vault:secret/app/db#odd":      " q\"u'o$te\\` #\n two lines\n ünï 🙂 ",
 		} {
 			if got, err := l.Resolve(t.Context(), ref); err != nil || got != want {
 				t.Errorf("%s: got %q, %v; want %q", ref, got, err, want)
+			}
+		}
+	})
+	// A person's own output settings must not change the value: the call asks
+	// for JSON itself, whatever VAULT_FORMAT says.
+	t.Run("VAULT_FORMAT", func(t *testing.T) {
+		put("secret/fmt", `{"sp":"  x  ","esc":"a\u001b[31mred","n":12345}`)
+		for _, format := range []string{"json", "yaml", "table", "raw", "pretty"} {
+			setEnv(root)
+			t.Setenv("VAULT_FORMAT", format)
+			for ref, want := range map[string]string{
+				"vault:secret/fmt#sp":  "  x  ",
+				"vault:secret/fmt#esc": "a\x1b[31mred",
+				"vault:secret/fmt#n":   "12345",
+			} {
+				if got, err := l.Resolve(t.Context(), ref); err != nil || got != want {
+					t.Errorf("VAULT_FORMAT=%s %s: got %q, %v; want %q", format, ref, got, err, want)
+				}
+			}
+			if _, err := l.Resolve(t.Context(), "vault:secret/fmt#nosuch"); !matches(err, `the secret has no field "nosuch"`) {
+				t.Errorf("VAULT_FORMAT=%s: err = %v", format, err)
 			}
 		}
 	})
@@ -62,6 +85,7 @@ func TestVaultReal(t *testing.T) {
 	t.Run("failures", func(t *testing.T) {
 		for _, tt := range []struct{ name, token, ref, want string }{
 			{"missing field", root, "vault:secret/app/db#nope", `the secret has no field "nope"`},
+			{"an object", root, "vault:secret/app/db#conn", `the field "conn" isn't a string or a number`},
 			{"empty field", root, "vault:secret/app/db#empty", "the secret is empty"},
 			{"API form of the path", root, "vault:secret/data/app/db#password", "without data/"},
 			{"deleted secret", root, "vault:secret/gone#password", "may have been deleted"},
@@ -75,7 +99,7 @@ func TestVaultReal(t *testing.T) {
 				if got != "" || !matches(err, tt.want) {
 					t.Errorf("got %q, %v; want %q", got, err, tt.want)
 				}
-				if err != nil && (strings.Contains(err.Error(), "pa ss") || strings.Contains(err.Error(), limited) || strings.Contains(err.Error(), root)) {
+				if err != nil && (strings.Contains(err.Error(), "pa ss") || strings.Contains(err.Error(), "s3cr3t") || strings.Contains(err.Error(), limited) || strings.Contains(err.Error(), root)) {
 					t.Errorf("the error shows a secret or a token: %v", err)
 				}
 			})
