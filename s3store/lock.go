@@ -15,6 +15,23 @@ import (
 	"github.com/TheLoomLabs/zoidberg/store"
 )
 
+// How a lease keeps two runs apart, in numbers (TTL 2 minutes, Renew 30 s, Grace 30 s):
+//
+//   - The holder renews every Renew, by writing the lock object again, so the
+//     server stamps it with its own time. A renewal's request ends, at the
+//     latest, TTL/2 after the last one that succeeded began.
+//   - The holder stops, with store.ErrLost, when its last successful renewal
+//     began more than TTL/2 ago, whatever its renewals are doing, and nothing
+//     it writes after that lands. It measures that on both its monotonic
+//     clock and its wall clock, so a machine that slept notices too.
+//   - Another run takes the lease over only when the lock object is older
+//     than TTL+Grace by the server's clock (the Date of the answer, minus
+//     the object's Last-Modified), so a wrong clock on any machine changes
+//     nothing. The holder has stopped TTL/2+Grace before that, and Last-Modified
+//     counts whole seconds, which is under a second of that.
+//   - A holder that is suspended and wakes up after another took over, before
+//     it notices, is refused by the state's version (see wrapState).
+
 // dir is one action's objects, under base ("prefix/key/").
 type dir struct {
 	s    *s3Store
@@ -24,12 +41,14 @@ type dir struct {
 
 func (d *dir) String() string { return "s3://" + d.s.bucket + "/" + d.base }
 
-// lockRecord is what the lock object says.
+// lockRecord is what the lock object says. Seq changes with each renewal, so
+// that the object's version does: a renewal that arrives late can't pass for
+// the version a taker saw, nor a taker for the version a renewal saw.
 type lockRecord struct {
-	Who     string    `json:"who"`
-	Token   string    `json:"token"`
-	Since   time.Time `json:"since"`
-	Expires time.Time `json:"expires"`
+	Who   string    `json:"who"`
+	Token string    `json:"token"`
+	Since time.Time `json:"since"`
+	Seq   int       `json:"seq"`
 }
 
 func (r lockRecord) String() string {
@@ -42,65 +61,59 @@ func token() string {
 	return hex.EncodeToString(b)
 }
 
-// grace is how long past its expiry a lease is still respected, for a holder
-// whose renewal is a little late, and for clocks a little apart.
-func (s *s3Store) grace() time.Duration { return min(s.ttl/4, 30*time.Second) }
-
 func (d *dir) lockKey() string  { return d.base + "lock" }
 func (d *dir) stateKey() string { return d.base + "state.json" }
 
-func (d *dir) readLock(ctx context.Context) (rec lockRecord, etag string, err error) {
-	data, etag, err := d.s.get(ctx, d.lockKey())
+// readLock reads the lock object: who holds it, its version, and how old it
+// is by the server's clock.
+func (d *dir) readLock(ctx context.Context) (rec lockRecord, o object, err error) {
+	o, err = d.s.getObject(ctx, d.lockKey())
 	if err != nil {
-		return rec, "", err
+		return rec, o, err
 	}
-	if err := json.Unmarshal(data, &rec); err != nil {
-		return rec, etag, fmt.Errorf("the lock %s is unreadable (%v); unlock it if nobody holds it", d, err)
+	if err := json.Unmarshal(o.data, &rec); err != nil {
+		return rec, o, fmt.Errorf("the lock %s is unreadable (%v); unlock it if nobody holds it", d, err)
 	}
-	return rec, etag, nil
+	return rec, o, nil
 }
 
-func (d *dir) writeLock(ctx context.Context, rec lockRecord, etag string, create bool) (string, error) {
-	data, err := json.Marshal(rec)
-	if err != nil {
-		return "", err
-	}
-	return d.s.put(ctx, d.lockKey(), data, etag, create)
+func (d *dir) heldBy(rec lockRecord, o object) error {
+	return fmt.Errorf("%w: %s holds %s, renewed %s ago", store.ErrLocked, rec, d, o.age().Round(time.Second))
 }
 
-func (d *dir) heldBy(rec lockRecord) error {
-	return fmt.Errorf("%w: %s holds %s until %s", store.ErrLocked, rec, d, rec.Expires.Local().Format(time.TimeOnly))
-}
+// lapsed says whether a lock object is old enough to take over.
+func (s *s3Store) lapsed(o object) bool { return o.age() > s.ttl+s.grace }
 
 // Lock takes the lease: it creates the lock object, or takes over one that
 // lapsed. Only one of any number of runs can win either write.
 func (d *dir) Lock(ctx context.Context) (store.Lease, error) {
 	s := d.s
-	rec := lockRecord{Who: s.who, Token: token(), Since: time.Now().UTC()}
+	rec := lockRecord{Who: s.who, Token: token(), Since: localNow().UTC()}
+	body := func() []byte { b, _ := json.Marshal(rec); return b }
 	for range 5 {
-		rec.Expires = time.Now().UTC().Add(s.ttl)
-		etag, err := d.writeLock(ctx, rec, "", true)
+		start := time.Now()
+		etag, err := s.putOwn(ctx, d.lockKey(), body(), "", true)
 		if err == nil {
-			return d.acquired(ctx, rec, etag, false)
+			return d.acquired(ctx, rec, etag, start)
 		}
 		if !isConflict(err) {
 			return nil, fmt.Errorf("lock %s: %w", d, err)
 		}
-		cur, curETag, err := d.readLock(ctx)
+		cur, o, err := d.readLock(ctx)
 		if errors.Is(err, store.ErrNotExist) {
 			continue // let go just now
 		}
 		if err != nil {
 			return nil, err
 		}
-		if time.Now().Before(cur.Expires.Add(s.grace())) {
-			return nil, d.heldBy(cur)
+		if !s.lapsed(o) {
+			return nil, d.heldBy(cur, o)
 		}
 		// The holder stopped renewing: take over, if no one else just did.
-		rec.Expires = time.Now().UTC().Add(s.ttl)
-		etag, err = d.writeLock(ctx, rec, curETag, false)
+		start = time.Now()
+		etag, err = s.putOwn(ctx, d.lockKey(), body(), o.etag, false)
 		if err == nil {
-			return d.acquired(ctx, rec, etag, true)
+			return d.acquired(ctx, rec, etag, start)
 		}
 		if !isConflict(err) {
 			return nil, fmt.Errorf("lock %s: %w", d, err)
@@ -111,23 +124,26 @@ func (d *dir) Lock(ctx context.Context) (store.Lease, error) {
 
 // Held says whether a lease that hasn't lapsed is on the Dir.
 func (d *dir) Held(ctx context.Context) error {
-	rec, _, err := d.readLock(ctx)
+	rec, o, err := d.readLock(ctx)
 	if errors.Is(err, store.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	if time.Now().Before(rec.Expires.Add(d.s.grace())) {
-		return d.heldBy(rec)
+	if !d.s.lapsed(o) {
+		return d.heldBy(rec, o)
 	}
 	return nil
 }
 
-// The state object is a line that says which lease wrote it, then the state.
-// A lease that takes the lock over writes it again under its own name, which
-// changes the object's version even when the state is the same, and that
-// is what refuses the old holder's writes.
+// The state object is a line that says which lease wrote it, then the state,
+// which may be empty. A lease that takes the lock writes it again under its own
+// name as soon as it has the lock, which changes the object's version even
+// when the state is the same, and that is what refuses a holder that was only
+// slow or asleep. The object always exists once a Dir has been locked, so there
+// is no first write that a stale holder could make; removing the state writes
+// it empty.
 func wrapState(token string, data []byte) []byte {
 	return append([]byte(`{"lease":"`+token+`"}`+"\n"), data...)
 }
@@ -145,33 +161,37 @@ func (d *dir) LoadState(ctx context.Context) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return unwrapState(obj)
+	data, err := unwrapState(obj)
+	if err == nil && len(data) == 0 {
+		return nil, store.ErrNotExist
+	}
+	return data, err
 }
 
-// acquired starts the lease's renewals. It first notes the version of the
-// state: its writes are conditional on it. After a takeover it writes the
-// state again, which changes its version, so a holder that is only slow can no
-// longer write over this one.
-func (d *dir) acquired(ctx context.Context, rec lockRecord, etag string, tookOver bool) (store.Lease, error) {
-	l := &lease{d: d, token: rec.Token, rec: rec, etag: etag, lost: make(chan struct{}), stop: make(chan struct{}), done: make(chan struct{}), validUntil: rec.Expires}
-	var err error
-	if tookOver {
-		var obj, data []byte
-		obj, l.stateETag, err = d.s.get(ctx, d.stateKey())
-		switch {
-		case errors.Is(err, store.ErrNotExist):
-			l.stateETag, err = "", nil
-		case err == nil:
-			if data, err = unwrapState(obj); err == nil {
-				l.stateETag, err = d.s.put(ctx, d.stateKey(), wrapState(rec.Token, data), l.stateETag, false)
-			}
+// acquired fences whoever held the lock before, then starts the renewals.
+func (d *dir) acquired(ctx context.Context, rec lockRecord, etag string, start time.Time) (store.Lease, error) {
+	l := &lease{d: d, token: rec.Token, rec: rec, etag: etag, lost: make(chan struct{}), stop: make(chan struct{}), done: make(chan struct{})}
+	l.setDeadline(start)
+	l.timer = time.AfterFunc(l.margin()-time.Since(start), l.lose)
+	obj, err := d.s.getObject(ctx, d.stateKey())
+	switch {
+	case errors.Is(err, store.ErrNotExist):
+		l.stateETag, err = d.s.putOwn(ctx, d.stateKey(), wrapState(l.token, nil), "", true)
+	case err == nil:
+		var data []byte
+		if data, err = unwrapState(obj.data); err == nil {
+			l.stateETag, err = d.s.putOwn(ctx, d.stateKey(), wrapState(l.token, data), obj.etag, false)
 		}
-	} else {
-		l.stateETag, err = d.s.head(ctx, d.stateKey())
+	}
+	if isConflict(err) {
+		err = fmt.Errorf("%w: the state of %s changed while it was being taken", store.ErrLocked, d)
+	} else if err != nil {
+		err = fmt.Errorf("lock %s: %w", d, err)
 	}
 	if err != nil {
+		l.timer.Stop()
 		d.s.del(context.WithoutCancel(ctx), d.lockKey(), etag)
-		return nil, fmt.Errorf("lock %s: %w", d, err)
+		return nil, err
 	}
 	go l.renewLoop()
 	return l, nil
@@ -184,35 +204,60 @@ type lease struct {
 	lost  chan struct{}
 	stop  chan struct{}
 	done  chan struct{}
+	timer *time.Timer // loses the lease when its last renewal is too old
 
 	lostOnce, closeOnce, stopOnce sync.Once
 
-	mu         sync.Mutex // guards rec, etag and validUntil: the renewals
-	rec        lockRecord
-	etag       string // of the lock object
-	validUntil time.Time
+	mu      sync.Mutex // guards rec, etag and the deadlines: the renewals
+	rec     lockRecord
+	etag    string // of the lock object
+	monoEnd time.Time
+	wallEnd time.Time // the same instant on the wall clock, which a sleep moves
 
 	smu       sync.Mutex // guards stateETag, so a slow write doesn't hold up a renewal
-	stateETag string     // of the state, "" when there is none
+	stateETag string     // of the state
 }
 
 func (l *lease) Lost() <-chan struct{} { return l.lost }
 
+// margin is how long a lease is good for after a renewal began: half its TTL.
+func (l *lease) margin() time.Duration { return l.d.s.ttl / 2 }
+
+// setDeadline notes a renewal that began at start and succeeded.
+func (l *lease) setDeadline(start time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.monoEnd = start.Add(l.margin())
+	l.wallEnd = start.Round(0).Add(l.margin())
+}
+
+func (l *lease) deadline() (mono, wall time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.monoEnd, l.wallEnd
+}
+
 // lose notes that the lock is lost: the run stops, and nothing more is written.
 func (l *lease) lose() { l.lostOnce.Do(func() { close(l.lost) }) }
 
+// check fails with store.ErrLost when the lease is lost, or too old to trust.
 func (l *lease) check() error {
 	select {
 	case <-l.lost:
 		return store.ErrLost
 	default:
-		return nil
 	}
+	mono, wall := l.deadline()
+	if now := time.Now(); now.After(mono) || now.Round(0).After(wall) {
+		l.lose()
+		return store.ErrLost
+	}
+	return nil
 }
 
-// renewLoop extends the lease every Renew. A renewal refused means someone
-// else holds the lock; renewals that can't reach the store leave the lease
-// to lapse, which is when it is lost.
+// renewLoop writes the lock object again every Renew. A renewal that finds
+// another holder's lock loses the lease; one that can't be done leaves
+// it to run out, which the timer notices whatever the request is doing.
 func (l *lease) renewLoop() {
 	defer close(l.done)
 	t := time.NewTicker(l.d.s.renew)
@@ -221,31 +266,30 @@ func (l *lease) renewLoop() {
 		select {
 		case <-l.stop:
 			return
+		case <-l.lost:
+			return
 		case <-t.C:
 		}
+		start := time.Now()
+		mono, _ := l.deadline()
 		l.mu.Lock()
 		rec, etag := l.rec, l.etag
 		l.mu.Unlock()
-		rec.Expires = time.Now().UTC().Add(l.d.s.ttl)
-		ctx, cancel := context.WithTimeout(context.Background(), l.d.s.ttl)
-		newETag, err := l.d.writeLock(ctx, rec, etag, false)
+		rec.Seq++
+		ctx, cancel := context.WithDeadline(context.Background(), mono)
+		body, _ := json.Marshal(rec)
+		newETag, err := l.d.s.putOwn(ctx, l.d.lockKey(), body, etag, false)
 		cancel()
 		switch {
 		case err == nil:
+			l.setDeadline(start)
 			l.mu.Lock()
-			l.rec, l.etag, l.validUntil = rec, newETag, rec.Expires
+			l.rec, l.etag = rec, newETag
 			l.mu.Unlock()
+			l.timer.Reset(l.margin() - time.Since(start))
 		case isConflict(err):
 			l.lose()
 			return
-		default:
-			l.mu.Lock()
-			lapsed := time.Now().After(l.validUntil)
-			l.mu.Unlock()
-			if lapsed {
-				l.lose()
-				return
-			}
 		}
 	}
 }
@@ -276,6 +320,7 @@ func (l *lease) verify(ctx context.Context) error {
 func (l *lease) Close() error {
 	l.closeOnce.Do(func() {
 		l.stopRenewing()
+		l.timer.Stop()
 		if l.check() == nil {
 			l.mu.Lock()
 			etag := l.etag
@@ -288,15 +333,15 @@ func (l *lease) Close() error {
 	return nil
 }
 
-// SaveState writes the state if no one has written it since this lease last
-// did: a lease whose lock was taken over finds the state changed.
-func (l *lease) SaveState(ctx context.Context, data []byte) error {
+// write replaces the state with data (none, for no state) if no one has
+// written it since this lease last did.
+func (l *lease) write(ctx context.Context, data []byte) error {
 	if err := l.check(); err != nil {
 		return err
 	}
 	l.smu.Lock()
 	defer l.smu.Unlock()
-	etag, err := l.d.s.put(ctx, l.d.stateKey(), wrapState(l.token, data), l.stateETag, l.stateETag == "")
+	etag, err := l.d.s.putOwn(ctx, l.d.stateKey(), wrapState(l.token, data), l.stateETag, false)
 	if isConflict(err) {
 		l.lose()
 		return store.ErrLost
@@ -308,26 +353,9 @@ func (l *lease) SaveState(ctx context.Context, data []byte) error {
 	return nil
 }
 
-func (l *lease) RemoveState(ctx context.Context) error {
-	if err := l.check(); err != nil {
-		return err
-	}
-	l.smu.Lock()
-	defer l.smu.Unlock()
-	if l.stateETag == "" {
-		return nil
-	}
-	err := l.d.s.del(ctx, l.d.stateKey(), l.stateETag)
-	if isConflict(err) {
-		l.lose()
-		return store.ErrLost
-	}
-	if err != nil && !isNotFound(err) {
-		return err
-	}
-	l.stateETag = ""
-	return nil
-}
+func (l *lease) SaveState(ctx context.Context, data []byte) error { return l.write(ctx, data) }
+
+func (l *lease) RemoveState(ctx context.Context) error { return l.write(ctx, nil) }
 
 // Tidy does nothing: a bucket has no directories to leave behind.
 func (l *lease) Tidy(context.Context) {}

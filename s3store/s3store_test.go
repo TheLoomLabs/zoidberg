@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -19,20 +20,23 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/credentials"
 
+	"encoding/json/v2"
+
 	"github.com/TheLoomLabs/zoidberg/internal/versitytest"
 	"github.com/TheLoomLabs/zoidberg/store"
 )
 
 const (
-	testTTL   = 1500 * time.Millisecond
-	testRenew = 250 * time.Millisecond
+	testTTL   = 2 * time.Second
+	testRenew = 400 * time.Millisecond
+	testGrace = 400 * time.Millisecond
 )
 
 func testConfig(endpoint, bucket string) Config {
 	return Config{
 		Bucket: bucket, Prefix: "team/state", Endpoint: endpoint, PathStyle: true, Region: "us-east-1",
 		Credentials: credentials.NewStaticCredentialsProvider(versitytest.AccessKey, versitytest.SecretKey, ""),
-		TTL:         testTTL, Renew: testRenew,
+		TTL:         testTTL, Renew: testRenew, Grace: testGrace,
 	}
 }
 
@@ -180,8 +184,8 @@ func TestCrashedHolder(t *testing.T) {
 		t.Fatalf("never taken over: %v", err)
 	}
 	defer l.Close()
-	if took := time.Since(killed); took < testTTL-testRenew {
-		t.Errorf("taken over after %v, before the lease could have lapsed", took)
+	if took := time.Since(killed); took < testTTL/2-testRenew {
+		t.Errorf("taken over after %v, before the dead holder's lease could have run out", took)
 	}
 	if got, err := d.LoadState(t.Context()); err != nil || string(got) != `{"run_id":"crashing"}` {
 		t.Errorf("state = %s, %v", got, err)
@@ -267,9 +271,7 @@ func TestStaleHolderIsFenced(t *testing.T) {
 	if err := old.SaveState(t.Context(), []byte(`{"run_id":"old","n":1}`)); err != nil {
 		t.Fatal(err)
 	}
-	// Asleep: its renewals stop, and the lease lapses.
-	o := old.(*lease)
-	o.stopRenewing()
+	asleep(old)
 	var cur store.Lease
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
 		if cur, err = bob.Dir(key).Lock(t.Context()); err == nil {
@@ -312,14 +314,24 @@ func TestStaleHolderIsFenced(t *testing.T) {
 	}
 }
 
+// asleep makes a lease behave as one whose process is suspended: nothing
+// renews it, and it doesn't notice that time passes, as before it wakes.
+func asleep(l store.Lease) {
+	o := l.(*lease)
+	o.stopRenewing()
+	o.timer.Stop()
+	o.mu.Lock()
+	o.monoEnd, o.wallEnd = time.Now().Add(time.Hour), time.Now().Add(time.Hour)
+	o.mu.Unlock()
+}
+
 // A takeover when the state was never written: the old holder's first save
-// can't land over the new one's either.
+// can't land over the new one's either, whichever of them saves first.
 func TestFencedWithNoStateYet(t *testing.T) {
 	srv, bucket := setup(t)
 	alice, bob := machine(t, srv, bucket, "alice"), machine(t, srv, bucket, "bob")
 	old, _ := alice.Dir("s/r/a").Lock(t.Context())
-	o := old.(*lease)
-	o.stopRenewing()
+	asleep(old)
 	var cur store.Lease
 	var err error
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
@@ -331,14 +343,31 @@ func TestFencedWithNoStateYet(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer cur.Close()
-	if err := cur.SaveState(t.Context(), []byte(`{"run_id":"new"}`)); err != nil {
-		t.Fatal(err)
-	}
+	// The stale holder saves first, before the new one has saved anything.
 	if err := old.SaveState(t.Context(), []byte(`{"run_id":"old"}`)); !errors.Is(err, store.ErrLost) {
 		t.Errorf("a stale first save: %v", err)
 	}
+	if err := cur.SaveState(t.Context(), []byte(`{"run_id":"new"}`)); err != nil {
+		t.Fatalf("the new holder's save: %v", err)
+	}
+	if err := old.SaveState(t.Context(), []byte(`{"run_id":"old"}`)); !errors.Is(err, store.ErrLost) {
+		t.Errorf("a stale save: %v", err)
+	}
 	if got, _ := bob.Dir("s/r/a").LoadState(t.Context()); string(got) != `{"run_id":"new"}` {
 		t.Errorf("state = %s", got)
+	}
+	// A removed state is fenced too: nothing is ever absent for a stale write to create.
+	if err := cur.RemoveState(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bob.Dir("s/r/a").LoadState(t.Context()); !errors.Is(err, store.ErrNotExist) {
+		t.Errorf("after RemoveState: %v", err)
+	}
+	if err := old.SaveState(t.Context(), []byte(`{"run_id":"old"}`)); !errors.Is(err, store.ErrLost) {
+		t.Errorf("a stale save after a remove: %v", err)
+	}
+	if _, err := bob.Dir("s/r/a").LoadState(t.Context()); !errors.Is(err, store.ErrNotExist) {
+		t.Errorf("the stale save landed: %v", err)
 	}
 }
 
@@ -354,7 +383,8 @@ func TestLeaseLostWhenTakenOver(t *testing.T) {
 	defer l.Close()
 	d := alice.Dir("s/r/a").(*dir)
 	// unlock by hand: overwrite the lock with another holder's, whatever its version
-	if _, err := d.writeLock(t.Context(), lockRecord{Who: "bob", Token: "x", Since: time.Now(), Expires: time.Now().Add(time.Hour)}, "", false); err != nil {
+	body, _ := json.Marshal(lockRecord{Who: "bob", Token: "x", Since: time.Now()})
+	if _, err := d.s.put(t.Context(), d.lockKey(), body, "", false); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -386,15 +416,19 @@ func TestLeaseLostWhenTheStoreIsUnreachable(t *testing.T) {
 	}
 	defer l.Close()
 	down.Store(true)
+	began := time.Now()
+	// Lost TTL/2 after the last renewal began, which was at most one
+	// renewal ago: not at TTL.
 	select {
 	case <-l.Lost():
-		t.Fatal("lost at once")
-	case <-time.After(testRenew * 2):
+		if took := time.Since(began); took > testTTL/2+testRenew {
+			t.Errorf("lost after %v", took)
+		}
+	case <-time.After(testTTL):
+		t.Fatal("not lost within the TTL")
 	}
-	select {
-	case <-l.Lost():
-	case <-time.After(testTTL + 3*time.Second):
-		t.Fatal("never lost")
+	if err := l.SaveState(t.Context(), []byte("{}")); !errors.Is(err, store.ErrLost) {
+		t.Errorf("a save after the loss: %v", err)
 	}
 }
 
@@ -539,5 +573,202 @@ func TestNoSuchBucket(t *testing.T) {
 	}
 	if _, err := New(t.Context(), Config{}); err == nil {
 		t.Error("no bucket")
+	}
+}
+
+// A renewal that hangs can't keep a holder going past its margin: it stops
+// at TTL/2 after its last good renewal, and another run can only take the lock
+// over after TTL plus the grace, so they never both run.
+func TestHungRenewalDoesNotOverlap(t *testing.T) {
+	srv, bucket := setup(t)
+	var hang atomic.Bool
+	c := testConfig(srv.Endpoint, bucket)
+	c.Who = "alice"
+	c.HTTPClient = &http.Client{Transport: roundTripper(func(r *http.Request) (*http.Response, error) {
+		if hang.Load() && r.Method == http.MethodPut && strings.HasSuffix(r.URL.Path, "/lock") {
+			<-r.Context().Done()
+			return nil, r.Context().Err()
+		}
+		return http.DefaultTransport.RoundTrip(r)
+	})}
+	alice, err := New(t.Context(), c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bob := machine(t, srv, bucket, "bob")
+	l, err := alice.Dir("s/r/a").Lock(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(testRenew + testRenew/2) // one good renewal
+	hang.Store(true)
+	var lostAt atomic.Int64
+	go func() { <-l.Lost(); lostAt.Store(time.Now().UnixNano()) }()
+	var took store.Lease
+	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		if took, err = bob.Dir("s/r/a").Lock(t.Context()); err == nil {
+			break
+		}
+	}
+	if err != nil {
+		t.Fatalf("bob never took over: %v", err)
+	}
+	defer took.Close()
+	takenAt := time.Now()
+	la := lostAt.Load()
+	if la == 0 || time.Unix(0, la).After(takenAt) {
+		t.Errorf("alice stopped at %v, bob took over at %v: they overlapped", time.Unix(0, la), takenAt)
+	}
+	if err := l.SaveState(t.Context(), []byte(`{"run_id":"old"}`)); !errors.Is(err, store.ErrLost) {
+		t.Errorf("alice's save: %v", err)
+	}
+}
+
+// What a machine's own clock says changes nothing: the age of a lock is the
+// server's.
+func TestWrongClocksChangeNothing(t *testing.T) {
+	srv, bucket := setup(t)
+	alice, bob := machine(t, srv, bucket, "alice"), machine(t, srv, bucket, "bob")
+	key := "s/r/a"
+	l, err := alice.Dir(key).Lock(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	lock, err := alice.(*s3Store).getObject(t.Context(), alice.Dir(key).(*dir).lockKey())
+	if err != nil || lock.serverAt.IsZero() {
+		t.Fatalf("the server sends no time: %+v, %v", lock, err)
+	}
+	// Bob's clock is an hour ahead: a lock judged by it would be long expired.
+	t.Cleanup(func() { localNow = time.Now })
+	localNow = func() time.Time { return time.Now().Add(time.Hour) }
+	if _, err := bob.Dir(key).Lock(t.Context()); !errors.Is(err, store.ErrLocked) {
+		t.Errorf("a clock an hour ahead took a live lock: %v", err)
+	}
+	if err := bob.Dir(key).Held(t.Context()); !errors.Is(err, store.ErrLocked) {
+		t.Errorf("Held with a clock an hour ahead: %v", err)
+	}
+	// And one an hour behind doesn't keep a dead lock alive.
+	localNow = func() time.Time { return time.Now().Add(-time.Hour) }
+	asleep(l)
+	slept := time.Now()
+	var got store.Lease
+	for time.Since(slept) < 15*time.Second {
+		if got, err = bob.Dir(key).Lock(t.Context()); err == nil {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if err != nil {
+		t.Fatalf("a clock an hour behind never took over: %v", err)
+	}
+	got.Close()
+	if took := time.Since(slept); took > testTTL+testGrace+3*time.Second {
+		t.Errorf("taken over after %v", took)
+	}
+}
+
+// A write that lands while its answer is lost is not a conflict with
+// ourselves: the SDK retries it, the retry finds the object changed, and the
+// holder reads it to see whose it is.
+func TestLostAnswerIsNotALostLease(t *testing.T) {
+	srv, bucket := setup(t)
+	var drop atomic.Bool
+	var suffix atomic.Value
+	suffix.Store("")
+	c := testConfig(srv.Endpoint, bucket)
+	c.HTTPClient = &http.Client{Transport: roundTripper(func(r *http.Request) (*http.Response, error) {
+		if r.Method == http.MethodPut && strings.HasSuffix(r.URL.Path, suffix.Load().(string)) && drop.CompareAndSwap(true, false) {
+			resp, err := http.DefaultTransport.RoundTrip(r) // it lands
+			if err == nil {
+				resp.Body.Close()
+			}
+			return nil, &net.OpError{Op: "read", Net: "tcp", Err: syscall.ECONNRESET}
+		}
+		return http.DefaultTransport.RoundTrip(r)
+	})}
+	st, err := New(t.Context(), c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	arm := func(key string) { suffix.Store(key); drop.Store(true) }
+
+	// The lock's creation.
+	arm("/lock")
+	l, err := st.Dir("s/r/a").Lock(t.Context())
+	if err != nil {
+		t.Fatalf("a lock whose creation answer was lost: %v", err)
+	}
+	defer l.Close()
+	if drop.Load() {
+		t.Fatal("nothing was dropped")
+	}
+	// A save.
+	arm("/state.json")
+	if err := l.SaveState(t.Context(), []byte(`{"run_id":"r"}`)); err != nil {
+		t.Fatalf("a save whose answer was lost: %v", err)
+	}
+	if err := l.SaveState(t.Context(), []byte(`{"run_id":"r","n":2}`)); err != nil {
+		t.Fatalf("the next save: %v", err)
+	}
+	if got, _ := st.Dir("s/r/a").LoadState(t.Context()); string(got) != `{"run_id":"r","n":2}` {
+		t.Errorf("state = %s", got)
+	}
+	// Renewals, each with a lost answer, for longer than the lease's margin.
+	end := time.Now().Add(testTTL)
+	for time.Now().Before(end) {
+		arm("/lock")
+		time.Sleep(testRenew / 2)
+	}
+	select {
+	case <-l.Lost():
+		t.Fatal("a renewal whose answer was lost lost the lease")
+	default:
+	}
+	if err := l.SaveState(t.Context(), []byte(`{"run_id":"r","n":3}`)); err != nil {
+		t.Errorf("after the renewals: %v", err)
+	}
+	// But a holder that really was replaced still loses.
+	body, _ := json.Marshal(lockRecord{Who: "bob", Token: "x", Since: time.Now()})
+	d := st.Dir("s/r/a").(*dir)
+	if _, err := d.s.put(t.Context(), d.lockKey(), body, "", false); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-l.Lost():
+	case <-time.After(5 * testRenew):
+		t.Fatal("a holder that was replaced did not lose the lease")
+	}
+}
+
+// A renewal slower than the margin allows is refused when the store is set up.
+func TestRenewMustBeWellInsideTheTTL(t *testing.T) {
+	srv, bucket := setup(t)
+	c := testConfig(srv.Endpoint, bucket)
+	c.Renew = c.TTL / 2
+	if _, err := New(t.Context(), c); err == nil || !strings.Contains(err.Error(), "too seldom") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+// A renewal changes the lock object's version, or a taker that read the lock
+// before a late renewal would still pass its If-Match.
+func TestRenewalChangesTheVersion(t *testing.T) {
+	srv, bucket := setup(t)
+	st := machine(t, srv, bucket, "alice")
+	d := st.Dir("s/r/a").(*dir)
+	l, err := d.Lock(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	_, first, err := d.readLock(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(testRenew * 3 / 2)
+	_, second, err := d.readLock(t.Context())
+	if err != nil || second.etag == first.etag {
+		t.Errorf("version %s then %s, %v", first.etag, second.etag, err)
 	}
 }

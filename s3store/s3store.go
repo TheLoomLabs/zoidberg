@@ -17,19 +17,21 @@
 // when the run dies. The date in a name lets the runs command read the newest
 // days first and stop, instead of listing a whole history.
 //
-// The lock is a lease. It is made with a conditional write that only one of
-// any number of runs can win, and its holder renews it every [Config.Renew].
-// A holder that dies stops renewing, and once the lease has lapsed another run
-// takes it over with a conditional write on the lapsed lease's version. State
-// is written conditional on the version the holder last saw, and a run that
-// takes a lock over writes the state again at once, so a holder that was only
-// slow, or asleep, finds its writes refused (store.ErrLost) instead of
-// landing over the new holder's. What the sleeping holder can still do is
-// bounded by the lease's lifetime; the guide says so.
+// The lock is a lease, made with a conditional write that only one of any
+// number of runs can win. Its holder renews it by writing it again, every
+// [Config.Renew] (30 seconds), and stops, ending the run, when its last renewal
+// began more than half the [Config.TTL] (2 minutes, so a minute) ago, however
+// its renewals are going. A holder that dies stops renewing. Another run takes
+// a lease over only when the lock object is older than TTL plus [Config.Grace]
+// (30 seconds), by the server's clock, so no machine's clock matters, with a
+// conditional write on the version it saw. State is written on the version the
+// holder last saw, and a run that takes the lock writes it again at once, so a
+// holder that was only slow, or asleep, finds its writes refused (store.ErrLost)
+// instead of landing over the new holder's. A machine that sleeps longer than the
+// minute ends its run, and --resume continues it.
 //
 // Credentials come from the AWS SDK's default chain, unless [Config] gives
-// them. The lease is judged by each machine's own clock, so machines must keep
-// time within a few seconds of each other.
+// them.
 package s3store
 
 import (
@@ -48,6 +50,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/smithy-go"
+	"github.com/aws/smithy-go/middleware"
 	smithyhttp "github.com/aws/smithy-go/transport/http"
 
 	"github.com/TheLoomLabs/zoidberg/store"
@@ -65,9 +68,11 @@ type Config struct {
 	PathStyle bool
 	// Credentials, when set, replace the SDK's default chain.
 	Credentials aws.CredentialsProvider
-	// TTL is how long a lease lasts without being renewed (2 minutes), and
-	// Renew how often its holder renews it (30 seconds).
-	TTL, Renew time.Duration
+	// TTL is the lease's lifetime (2 minutes), Renew how often its holder
+	// renews it (30 seconds, and at most TTL/4), and Grace the time past the
+	// TTL that others wait for the server's clock before taking a lease
+	// over (30 seconds), for the little that a renewal can be late.
+	TTL, Renew, Grace time.Duration
 	// HTTPClient, when set, makes the requests: for a proxy, or a test.
 	HTTPClient *http.Client
 	// Who names the holder of a lock for the people it keeps out: by default
@@ -106,7 +111,7 @@ func New(ctx context.Context, c Config) (store.Store, error) {
 		o.RequestChecksumCalculation = aws.RequestChecksumCalculationWhenRequired
 		o.ResponseChecksumValidation = aws.ResponseChecksumValidationWhenRequired
 	})
-	s := &s3Store{c: client, bucket: c.Bucket, ttl: c.TTL, renew: c.Renew, who: c.Who}
+	s := &s3Store{c: client, bucket: c.Bucket, ttl: c.TTL, renew: c.Renew, grace: c.Grace, who: c.Who}
 	if p := strings.Trim(c.Prefix, "/"); p != "" {
 		s.prefix = p + "/"
 	}
@@ -114,7 +119,13 @@ func New(ctx context.Context, c Config) (store.Store, error) {
 		s.ttl = 2 * time.Minute
 	}
 	if s.renew <= 0 {
-		s.renew = 30 * time.Second
+		s.renew = min(30*time.Second, s.ttl/4)
+	}
+	if s.grace <= 0 {
+		s.grace = 30 * time.Second
+	}
+	if s.renew*4 > s.ttl {
+		return nil, fmt.Errorf("s3store: renewing every %v is too seldom for a lease of %v: it must be at most a quarter of it", s.renew, s.ttl)
 	}
 	if s.who == "" {
 		host, _ := os.Hostname()
@@ -136,6 +147,7 @@ type s3Store struct {
 	prefix string // empty, or ends in "/"
 	ttl    time.Duration
 	renew  time.Duration
+	grace  time.Duration
 	who    string
 }
 
@@ -228,18 +240,80 @@ func (s *s3Store) put(ctx context.Context, key string, data []byte, etag string,
 	return aws.ToString(out.ETag), nil
 }
 
-// get reads an object, or fails with store.ErrNotExist.
-func (s *s3Store) get(ctx context.Context, key string) (data []byte, etag string, err error) {
-	out, err := s.c.GetObject(ctx, &s3.GetObjectInput{Bucket: &s.bucket, Key: &key})
+// An object that was read, with the server's own time for it: when it was
+// last written, and what the time was when it was read. Their difference is
+// its age by the server's clock, which no machine's wrong clock can change.
+type object struct {
+	data     []byte
+	etag     string
+	modified time.Time
+	serverAt time.Time
+}
+
+func (o object) age() time.Duration {
+	if o.serverAt.IsZero() {
+		return localNow().Sub(o.modified) // a server that sends no Date
+	}
+	return o.serverAt.Sub(o.modified)
+}
+
+// localNow is this machine's clock, which only a server that sends no time makes
+// anything depend on; a test moves it.
+var localNow = time.Now
+
+// serverDate stores the Date a response carries in dst.
+func serverDate(dst *time.Time) func(*s3.Options) {
+	return func(o *s3.Options) {
+		o.APIOptions = append(o.APIOptions, func(stack *middleware.Stack) error {
+			return stack.Deserialize.Add(middleware.DeserializeMiddlewareFunc("serverDate",
+				func(ctx context.Context, in middleware.DeserializeInput, next middleware.DeserializeHandler) (middleware.DeserializeOutput, middleware.Metadata, error) {
+					out, md, err := next.HandleDeserialize(ctx, in)
+					if resp, ok := out.RawResponse.(*smithyhttp.Response); ok {
+						if t, perr := http.ParseTime(resp.Header.Get("Date")); perr == nil {
+							*dst = t
+						}
+					}
+					return out, md, err
+				}), middleware.Before)
+		})
+	}
+}
+
+// getObject reads an object, or fails with store.ErrNotExist.
+func (s *s3Store) getObject(ctx context.Context, key string) (object, error) {
+	var o object
+	out, err := s.c.GetObject(ctx, &s3.GetObjectInput{Bucket: &s.bucket, Key: &key}, serverDate(&o.serverAt))
 	if err != nil {
 		if isNotFound(err) {
-			return nil, "", store.ErrNotExist
+			return o, store.ErrNotExist
 		}
-		return nil, "", err
+		return o, err
 	}
 	defer out.Body.Close()
-	data, err = io.ReadAll(out.Body)
-	return data, aws.ToString(out.ETag), err
+	o.data, err = io.ReadAll(out.Body)
+	o.etag, o.modified = aws.ToString(out.ETag), aws.ToTime(out.LastModified)
+	return o, err
+}
+
+// get reads an object, or fails with store.ErrNotExist.
+func (s *s3Store) get(ctx context.Context, key string) (data []byte, etag string, err error) {
+	o, err := s.getObject(ctx, key)
+	return o.data, o.etag, err
+}
+
+// putOwn is put for a write that may be retried after its first try landed
+// and its answer was lost: the retry then fails the condition, because the
+// object is the one it wrote. So a conflict is only one when the object isn't
+// what was written.
+func (s *s3Store) putOwn(ctx context.Context, key string, data []byte, etag string, mustNotExist bool) (string, error) {
+	got, err := s.put(ctx, key, data, etag, mustNotExist)
+	if !isConflict(err) {
+		return got, err
+	}
+	if cur, gerr := s.getObject(ctx, key); gerr == nil && bytes.Equal(cur.data, data) {
+		return cur.etag, nil
+	}
+	return "", err
 }
 
 // head is the version of an object, "" if there is none.
