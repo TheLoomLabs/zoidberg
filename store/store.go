@@ -26,8 +26,8 @@
 //   - The audit lines of one Appender stay in the order they were appended.
 //     Appenders of one Dir may be open at once, a run's and the one that
 //     records a refusal, which takes no lock because it starts no run, and
-//     none of their lines may be lost or torn. Only Rewrite and Tidy need
-//     the Dir's lock.
+//     none of their lines may be lost or torn. Rewriting the log, which runs
+//     clean does, and Tidy need the lease.
 //   - A lock may be lost while it is held (a store with leases): the Lease
 //     says so through Lost, and the run stops.
 package store
@@ -79,12 +79,12 @@ type Dir interface {
 }
 
 // An Audit is a Dir's audit log: JSON lines, never changed once written, but
-// for Rewrite, which runs clean uses.
+// by a Lease's RewriteAudit, which runs clean uses.
 type Audit interface {
 	// Appender opens the log for the lines of one invocation of the run
 	// runID, or for one line, such as a refusal's, that starts no run. It
 	// takes no lock: others may be appending at the same time, and a
-	// Rewrite that runs meanwhile must not lose a line that isn't of a run it
+	// RewriteAudit that runs meanwhile must not lose a line that isn't of a run it
 	// removes.
 	Appender(ctx context.Context, runID string) (Appender, error)
 	// Read calls fn with each line, oldest first, until fn returns false. It
@@ -115,7 +115,10 @@ type Lease interface {
 	RemoveState(ctx context.Context) error
 	// RewriteAudit replaces the audit log with its lines for which keep is
 	// true, or removes it when none is left, and reports whether any is. A line
-	// that is appended meanwhile, which takes no lock, must not be lost.
+	// that is appended meanwhile, which takes no lock, must not be lost by a
+	// shared store, which rewrites only the objects of what it drops. The local
+	// file is read and replaced whole, so it can lose a line appended in that
+	// instant, as it always could.
 	RewriteAudit(ctx context.Context, keep func(line []byte) bool) (left bool, err error)
 	// Tidy removes what is left of the Dir, and of its parents up to the
 	// action's, when it holds no state and no audit log.

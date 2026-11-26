@@ -55,6 +55,11 @@ jobs:
         with:
           path: ~/.cache/zoidberg/vault
           key: vault-${{ runner.os }}-${{ hashFiles('internal/vaulttest/vaulttest.go') }}
+      # The versitygw binary the integration tests download (internal/versitytest).
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/zoidberg/versitygw
+          key: versitygw-${{ runner.os }}-${{ hashFiles('internal/versitytest/versitytest.go') }}
       # MySQL needs libaio.so.1; Ubuntu 24.04 ships it as libaio.so.1t64.
       - name: libaio for MySQL
         run: |

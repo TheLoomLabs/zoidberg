@@ -1,0 +1,210 @@
+package s3store
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/TheLoomLabs/zoidberg/store"
+)
+
+func (d *dir) Audit() store.Audit { return audit{d} }
+
+type audit struct{ d *dir }
+
+func (a audit) root() string { return a.d.base + "audit/" }
+
+// safe keeps a run ID fit for an object name.
+func safe(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if b.Len() == 40 {
+			break
+		}
+		if r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r == '-' {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// Appender starts an object of its own, named for the day, the time and the
+// run, so objects of different invocations sort in the order they started
+// and never meet. Each line is kept by writing the whole object again, which
+// is small: the lines of one invocation.
+func (a audit) Appender(ctx context.Context, runID string) (store.Appender, error) {
+	t := time.Now().UTC()
+	key := fmt.Sprintf("%s%s/%s-%s-%s.jsonl", a.root(), t.Format("2006/01/02"), t.Format("150405.000000000"), safe(runID), token()[:6])
+	// A run that is stopped by a signal still writes its last lines.
+	return &appender{s: a.d.s, key: key, ctx: context.WithoutCancel(ctx)}, nil
+}
+
+type appender struct {
+	s   *s3Store
+	key string
+	ctx context.Context
+	buf []byte
+}
+
+func (ap *appender) Append(line []byte) error {
+	ap.buf = append(append(ap.buf, line...), '\n')
+	ctx, cancel := context.WithTimeout(ap.ctx, time.Minute)
+	defer cancel()
+	_, err := ap.s.put(ctx, ap.key, ap.buf, "", false)
+	return err
+}
+
+func (ap *appender) Close() error { return nil }
+
+// lines calls fn with the lines of one object, first to last or last to first.
+func lines(data []byte, where string, reverse bool, fn func(store.Line) bool) bool {
+	var all [][]byte
+	for l := range bytes.SplitSeq(data, []byte("\n")) {
+		if len(bytes.TrimSpace(l)) > 0 {
+			all = append(all, append([]byte(nil), bytes.TrimRight(l, "\r")...))
+		}
+	}
+	if reverse {
+		slices.Reverse(all)
+	}
+	for _, l := range all {
+		if !fn(store.Line{Data: l, Where: func() string { return where }}) {
+			return false
+		}
+	}
+	return true
+}
+
+func (a audit) where(key string) string { return "s3://" + a.d.s.bucket + "/" + key }
+
+// Read reads every object in the order of their names, which is the order
+// the invocations started in.
+func (a audit) Read(ctx context.Context, fn func(store.Line) bool) error {
+	var keys []string
+	if err := a.d.s.objects(ctx, a.root(), func(key, _ string) bool { keys = append(keys, key); return true }); err != nil {
+		return err
+	}
+	if len(keys) == 0 {
+		return store.ErrNotExist
+	}
+	for _, key := range keys {
+		data, _, err := a.d.s.get(ctx, key)
+		if err == store.ErrNotExist {
+			continue // cleaned since it was listed
+		}
+		if err != nil {
+			return err
+		}
+		if !lines(data, a.where(key), false, fn) {
+			return nil
+		}
+	}
+	return nil
+}
+
+// ReadBackward reads the newest day first, and no more days than it must.
+func (a audit) ReadBackward(ctx context.Context, fn func(store.Line) bool) error {
+	found := false
+	stopped := false
+	var days func(prefix string, depth int) error
+	days = func(prefix string, depth int) error {
+		if depth == 3 { // a day: its objects, newest last
+			var keys []string
+			if err := a.d.s.objects(ctx, prefix, func(key, _ string) bool { keys = append(keys, key); return true }); err != nil {
+				return err
+			}
+			for _, key := range slices.Backward(keys) {
+				data, _, err := a.d.s.get(ctx, key)
+				if err == store.ErrNotExist {
+					continue
+				}
+				if err != nil {
+					return err
+				}
+				found = true
+				if !lines(data, a.where(key), true, fn) {
+					stopped = true
+					return nil
+				}
+			}
+			return nil
+		}
+		subs, err := a.d.s.prefixes(ctx, prefix)
+		if err != nil {
+			return err
+		}
+		for _, p := range slices.Backward(subs) {
+			if err := days(p, depth+1); err != nil || stopped {
+				return err
+			}
+		}
+		return nil
+	}
+	if err := days(a.root(), 0); err != nil {
+		return err
+	}
+	if !found {
+		return store.ErrNotExist
+	}
+	return nil
+}
+
+// RewriteAudit drops lines from the objects that hold them. An object is
+// written by one invocation, which isn't running while the lock is held, so
+// each is changed or deleted on the version that was read, and a line
+// appended meanwhile, which is in an object of its own, is never touched.
+func (l *lease) RewriteAudit(ctx context.Context, keep func([]byte) bool) (left bool, err error) {
+	if err := l.verify(ctx); err != nil {
+		return false, err
+	}
+	a := audit{l.d}
+	type obj struct{ key, etag string }
+	var objs []obj
+	if err := l.d.s.objects(ctx, a.root(), func(key, etag string) bool { objs = append(objs, obj{key, etag}); return true }); err != nil {
+		return false, err
+	}
+	for _, o := range objs {
+		if err := l.check(); err != nil {
+			return left, err
+		}
+		data, etag, err := l.d.s.get(ctx, o.key)
+		if err == store.ErrNotExist {
+			continue
+		}
+		if err != nil {
+			return left, err
+		}
+		var out bytes.Buffer
+		dropped := false
+		for _, line := range bytes.Split(data, []byte("\n")) {
+			if len(bytes.TrimSpace(line)) == 0 {
+				continue
+			}
+			if keep(bytes.TrimRight(line, "\r")) {
+				out.Write(line)
+				out.WriteByte('\n')
+			} else {
+				dropped = true
+			}
+		}
+		switch {
+		case !dropped:
+			left = true
+		case out.Len() == 0:
+			err = l.d.s.del(ctx, o.key, etag)
+		default:
+			left = true
+			_, err = l.d.s.put(ctx, o.key, out.Bytes(), etag, false)
+		}
+		if isConflict(err) {
+			return left, fmt.Errorf("%s changed while it was cleaned; try again", o.key)
+		}
+		if err != nil {
+			return left, err
+		}
+	}
+	return left, nil
+}

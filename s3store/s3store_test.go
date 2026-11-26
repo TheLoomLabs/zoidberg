@@ -1,0 +1,543 @@
+//go:build integration
+
+package s3store
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"os/exec"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/credentials"
+
+	"github.com/TheLoomLabs/zoidberg/internal/versitytest"
+	"github.com/TheLoomLabs/zoidberg/store"
+)
+
+const (
+	testTTL   = 1500 * time.Millisecond
+	testRenew = 250 * time.Millisecond
+)
+
+func testConfig(endpoint, bucket string) Config {
+	return Config{
+		Bucket: bucket, Prefix: "team/state", Endpoint: endpoint, PathStyle: true, Region: "us-east-1",
+		Credentials: credentials.NewStaticCredentialsProvider(versitytest.AccessKey, versitytest.SecretKey, ""),
+		TTL:         testTTL, Renew: testRenew,
+	}
+}
+
+// machine is a store of its own, as another computer would have.
+func machine(t testing.TB, srv *versitytest.Server, bucket, who string) store.Store {
+	t.Helper()
+	c := testConfig(srv.Endpoint, bucket)
+	c.Who = who
+	st, err := New(t.Context(), c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
+
+func setup(t testing.TB) (*versitytest.Server, string) {
+	srv := versitytest.Start(t)
+	return srv, srv.Bucket(t, "zoidberg-test")
+}
+
+// TestMain lets the tests start themselves as the processes that race for a
+// lock.
+func TestMain(m *testing.M) {
+	if os.Getenv("S3STORE_HELPER") != "" {
+		helper()
+		return
+	}
+	os.Exit(m.Run())
+}
+
+// helper takes the lock at the time it is told to, says whether it got it,
+// and holds it until it is killed or told to stop.
+func helper() {
+	c := testConfig(os.Getenv("S3STORE_ENDPOINT"), os.Getenv("S3STORE_BUCKET"))
+	c.Who = os.Getenv("S3STORE_HELPER")
+	st, err := New(context.Background(), c)
+	if err != nil {
+		fmt.Println("ERROR", err)
+		return
+	}
+	var at int64
+	fmt.Sscan(os.Getenv("S3STORE_AT"), &at)
+	time.Sleep(time.Until(time.Unix(0, at)))
+	l, err := st.Dir("s/r/a/target-prod").Lock(context.Background())
+	switch {
+	case errors.Is(err, store.ErrLocked):
+		fmt.Println("LOCKED", err)
+		return
+	case err != nil:
+		fmt.Println("ERROR", err)
+		return
+	}
+	if err := l.SaveState(context.Background(), []byte(`{"run_id":"`+c.Who+`"}`)); err != nil {
+		fmt.Println("ERROR", err)
+		return
+	}
+	fmt.Println("WON")
+	if os.Getenv("S3STORE_HOLD") == "forever" {
+		select {}
+	}
+	time.Sleep(500 * time.Millisecond)
+	l.Close()
+}
+
+func spawn(t testing.TB, srv *versitytest.Server, bucket, who string, at time.Time, hold string) (*exec.Cmd, *bufio.Scanner) {
+	t.Helper()
+	cmd := exec.Command(os.Args[0], "-test.run=NONE")
+	cmd.Env = append(os.Environ(), "S3STORE_HELPER="+who, "S3STORE_ENDPOINT="+srv.Endpoint, "S3STORE_BUCKET="+bucket,
+		fmt.Sprint("S3STORE_AT=", at.UnixNano()), "S3STORE_HOLD="+hold)
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd.Stderr = os.Stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
+	return cmd, bufio.NewScanner(out)
+}
+
+// Six processes ask for the same lock at the same instant: one gets it.
+func TestProcessesRaceForTheLock(t *testing.T) {
+	srv, bucket := setup(t)
+	at := time.Now().Add(2 * time.Second)
+	var scans []*bufio.Scanner
+	var cmds []*exec.Cmd
+	for i := range 6 {
+		cmd, sc := spawn(t, srv, bucket, fmt.Sprintf("p%d", i), at, "")
+		cmds, scans = append(cmds, cmd), append(scans, sc)
+	}
+	won, locked := 0, 0
+	for _, sc := range scans {
+		if !sc.Scan() {
+			t.Fatalf("a process said nothing: %v", sc.Err())
+		}
+		switch line := sc.Text(); {
+		case line == "WON":
+			won++
+		case strings.HasPrefix(line, "LOCKED"):
+			locked++
+			if !strings.Contains(line, "holds") {
+				t.Errorf("the refusal doesn't say who holds it: %s", line)
+			}
+		default:
+			t.Errorf("unexpected: %s", line)
+		}
+	}
+	for _, c := range cmds {
+		c.Wait()
+	}
+	if won != 1 || locked != 5 {
+		t.Errorf("%d won, %d refused, want 1 and 5", won, locked)
+	}
+}
+
+// A holder that is killed leaves its lock, which blocks others until the
+// lease lapses; then another takes over and finds the state the dead one saved.
+func TestCrashedHolder(t *testing.T) {
+	srv, bucket := setup(t)
+	cmd, sc := spawn(t, srv, bucket, "crashing", time.Now(), "forever")
+	if !sc.Scan() || sc.Text() != "WON" {
+		t.Fatalf("the holder: %q %v", sc.Text(), sc.Err())
+	}
+	cmd.Process.Signal(syscall.SIGKILL)
+	cmd.Wait()
+	killed := time.Now()
+
+	d := machine(t, srv, bucket, "alice").Dir("s/r/a/target-prod")
+	if _, err := d.Lock(t.Context()); !errors.Is(err, store.ErrLocked) || !strings.Contains(err.Error(), "crashing") {
+		t.Fatalf("right after the crash: %v", err)
+	}
+	if err := d.Held(t.Context()); !errors.Is(err, store.ErrLocked) {
+		t.Errorf("Held: %v", err)
+	}
+	var l store.Lease
+	var err error
+	for time.Since(killed) < 10*time.Second {
+		if l, err = d.Lock(t.Context()); err == nil {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if err != nil {
+		t.Fatalf("never taken over: %v", err)
+	}
+	defer l.Close()
+	if took := time.Since(killed); took < testTTL-testRenew {
+		t.Errorf("taken over after %v, before the lease could have lapsed", took)
+	}
+	if got, err := d.LoadState(t.Context()); err != nil || string(got) != `{"run_id":"crashing"}` {
+		t.Errorf("state = %s, %v", got, err)
+	}
+	if err := l.SaveState(t.Context(), []byte(`{"run_id":"alice"}`)); err != nil {
+		t.Error(err)
+	}
+}
+
+// Another machine sees the state, the runs and the lock.
+func TestSharedBetweenMachines(t *testing.T) {
+	srv, bucket := setup(t)
+	alice, bob := machine(t, srv, bucket, "alice"), machine(t, srv, bucket, "bob")
+	key := "s/r/a/target-prod/host-db"
+	da, db := alice.Dir(key), bob.Dir(key)
+	if _, err := db.LoadState(t.Context()); !errors.Is(err, store.ErrNotExist) {
+		t.Fatalf("no state yet: %v", err)
+	}
+	la, err := da.Lock(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Held(t.Context()); !errors.Is(err, store.ErrLocked) || !strings.Contains(err.Error(), "alice") {
+		t.Errorf("bob sees: %v", err)
+	}
+	if _, err := db.Lock(t.Context()); !errors.Is(err, store.ErrLocked) {
+		t.Errorf("bob locks: %v", err)
+	}
+	if err := la.SaveState(t.Context(), []byte(`{"run_id":"r1"}`)); err != nil {
+		t.Fatal(err)
+	}
+	ap, _ := da.Audit().Appender(t.Context(), "r1")
+	ap.Append([]byte(`{"run_id":"r1","run":"start"}`))
+	ap.Append([]byte(`{"run_id":"r1","step":"a"}`))
+	ap.Close()
+	la.Close()
+	// Bob resumes: the lock is free, the state and the lines are Alice's.
+	lb, err := db.Lock(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lb.Close()
+	if got, err := db.LoadState(t.Context()); err != nil || string(got) != `{"run_id":"r1"}` {
+		t.Errorf("state = %s, %v", got, err)
+	}
+	if got := readAll(t, bob.Dir(key).Audit()); len(got) != 2 || !strings.Contains(got[1], `"step":"a"`) {
+		t.Errorf("lines = %v", got)
+	}
+	if err := lb.SaveState(t.Context(), []byte(`{"run_id":"r1","completed":["a"]}`)); err != nil {
+		t.Error(err)
+	}
+	keys, err := bob.Keys(t.Context(), func(err error) { t.Error(err) })
+	if err != nil || len(keys) != 1 || keys[0] != key {
+		t.Errorf("Keys = %v, %v", keys, err)
+	}
+	if _, err := bob.Dir("s/r/other").Audit().Appender(t.Context(), "r9"); err != nil {
+		t.Fatal(err)
+	}
+	if err := bob.Dir("s/r/none").Audit().Read(t.Context(), func(store.Line) bool { return true }); !errors.Is(err, store.ErrNotExist) {
+		t.Errorf("no log: %v", err)
+	}
+}
+
+func readAll(t testing.TB, a store.Audit) []string {
+	t.Helper()
+	var out []string
+	if err := a.Read(t.Context(), func(l store.Line) bool { out = append(out, string(l.Data)); return true }); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// A holder that is slow, or asleep, past its lease finds its writes refused,
+// and the new holder's state stands.
+func TestStaleHolderIsFenced(t *testing.T) {
+	srv, bucket := setup(t)
+	alice, bob := machine(t, srv, bucket, "alice"), machine(t, srv, bucket, "bob")
+	key := "s/r/a/target-prod"
+	old, err := alice.Dir(key).Lock(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := old.SaveState(t.Context(), []byte(`{"run_id":"old","n":1}`)); err != nil {
+		t.Fatal(err)
+	}
+	// Asleep: its renewals stop, and the lease lapses.
+	o := old.(*lease)
+	o.stopRenewing()
+	var cur store.Lease
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+		if cur, err = bob.Dir(key).Lock(t.Context()); err == nil {
+			break
+		}
+	}
+	if err != nil {
+		t.Fatalf("bob never took over: %v", err)
+	}
+	defer cur.Close()
+	// The old holder wakes before the new one has saved anything: refused,
+	// so the new holder's own first save still goes through.
+	if err := old.SaveState(t.Context(), []byte(`{"run_id":"old","n":2}`)); !errors.Is(err, store.ErrLost) {
+		t.Errorf("a stale save after the takeover: %v, want ErrLost", err)
+	}
+	if err := cur.SaveState(t.Context(), []byte(`{"run_id":"new"}`)); err != nil {
+		t.Fatalf("the new holder's save: %v", err)
+	}
+	if err := old.SaveState(t.Context(), []byte(`{"run_id":"old","n":3}`)); !errors.Is(err, store.ErrLost) {
+		t.Errorf("a stale save: %v, want ErrLost", err)
+	}
+	select {
+	case <-old.Lost():
+	default:
+		t.Error("the lease isn't marked lost")
+	}
+	if err := old.RemoveState(t.Context()); !errors.Is(err, store.ErrLost) {
+		t.Errorf("a stale remove: %v", err)
+	}
+	if _, err := old.RewriteAudit(t.Context(), func([]byte) bool { return false }); !errors.Is(err, store.ErrLost) {
+		t.Errorf("a stale rewrite: %v", err)
+	}
+	if got, _ := bob.Dir(key).LoadState(t.Context()); string(got) != `{"run_id":"new"}` {
+		t.Errorf("state = %s", got)
+	}
+	// Closing it doesn't release the lock that is bob's now.
+	old.Close()
+	if _, err := alice.Dir(key).Lock(t.Context()); !errors.Is(err, store.ErrLocked) {
+		t.Errorf("the old holder's Close let go of bob's lock: %v", err)
+	}
+}
+
+// A takeover when the state was never written: the old holder's first save
+// can't land over the new one's either.
+func TestFencedWithNoStateYet(t *testing.T) {
+	srv, bucket := setup(t)
+	alice, bob := machine(t, srv, bucket, "alice"), machine(t, srv, bucket, "bob")
+	old, _ := alice.Dir("s/r/a").Lock(t.Context())
+	o := old.(*lease)
+	o.stopRenewing()
+	var cur store.Lease
+	var err error
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+		if cur, err = bob.Dir("s/r/a").Lock(t.Context()); err == nil {
+			break
+		}
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cur.Close()
+	if err := cur.SaveState(t.Context(), []byte(`{"run_id":"new"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := old.SaveState(t.Context(), []byte(`{"run_id":"old"}`)); !errors.Is(err, store.ErrLost) {
+		t.Errorf("a stale first save: %v", err)
+	}
+	if got, _ := bob.Dir("s/r/a").LoadState(t.Context()); string(got) != `{"run_id":"new"}` {
+		t.Errorf("state = %s", got)
+	}
+}
+
+// A lease whose lock object someone else replaced is lost at its next
+// renewal, which stops the run.
+func TestLeaseLostWhenTakenOver(t *testing.T) {
+	srv, bucket := setup(t)
+	alice := machine(t, srv, bucket, "alice")
+	l, err := alice.Dir("s/r/a").Lock(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	d := alice.Dir("s/r/a").(*dir)
+	// unlock by hand: overwrite the lock with another holder's, whatever its version
+	if _, err := d.writeLock(t.Context(), lockRecord{Who: "bob", Token: "x", Since: time.Now(), Expires: time.Now().Add(time.Hour)}, "", false); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-l.Lost():
+	case <-time.After(5 * testRenew):
+		t.Fatal("the lease was not lost within a renewal or two")
+	}
+}
+
+// A lease that can't be renewed because the store can't be reached is lost
+// when it lapses, not before.
+func TestLeaseLostWhenTheStoreIsUnreachable(t *testing.T) {
+	srv, bucket := setup(t)
+	var down atomic.Bool
+	c := testConfig(srv.Endpoint, bucket)
+	c.HTTPClient = &http.Client{Transport: roundTripper(func(r *http.Request) (*http.Response, error) {
+		if down.Load() {
+			return nil, errors.New("network is down")
+		}
+		return http.DefaultTransport.RoundTrip(r)
+	})}
+	st, err := New(t.Context(), c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := st.Dir("s/r/a").Lock(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	down.Store(true)
+	select {
+	case <-l.Lost():
+		t.Fatal("lost at once")
+	case <-time.After(testRenew * 2):
+	}
+	select {
+	case <-l.Lost():
+	case <-time.After(testTTL + 3*time.Second):
+		t.Fatal("never lost")
+	}
+}
+
+type roundTripper func(*http.Request) (*http.Response, error)
+
+func (f roundTripper) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// The newest runs of a long history are read without reading the history.
+func TestReadBackwardStopsEarly(t *testing.T) {
+	srv, bucket := setup(t)
+	var requests, gets atomic.Int64
+	c := testConfig(srv.Endpoint, bucket)
+	c.HTTPClient = &http.Client{Transport: roundTripper(func(r *http.Request) (*http.Response, error) {
+		if r.Method == http.MethodGet && r.URL.Query().Get("list-type") == "" {
+			gets.Add(1)
+		}
+		requests.Add(1)
+		return http.DefaultTransport.RoundTrip(r)
+	})}
+	st, err := New(t.Context(), c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := st.Dir("s/r/a/target-prod").(*dir)
+	// 60 days of 8 invocations each.
+	day := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 8)
+	for i := range 60 {
+		for j := range 8 {
+			wg.Add(1)
+			sem <- struct{}{}
+			go func() {
+				defer wg.Done()
+				defer func() { <-sem }()
+				at := day.AddDate(0, 0, i).Add(time.Duration(j) * time.Hour)
+				key := fmt.Sprintf("%saudit/%s/%s-run%d-%d-x.jsonl", d.base, at.Format("2006/01/02"), at.Format("150405.000000000"), i, j)
+				line := fmt.Sprintf(`{"run_id":"run%d-%d","n":1}`+"\n"+`{"run_id":"run%d-%d","n":2}`+"\n", i, j, i, j)
+				if _, err := st.(*s3Store).put(t.Context(), key, []byte(line), "", false); err != nil {
+					t.Error(err)
+				}
+			}()
+		}
+	}
+	wg.Wait()
+	requests.Store(0)
+	gets.Store(0)
+	var first []string
+	err = d.Audit().ReadBackward(t.Context(), func(l store.Line) bool {
+		first = append(first, string(l.Data))
+		return len(first) < 3
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{`{"run_id":"run59-7","n":2}`, `{"run_id":"run59-7","n":1}`, `{"run_id":"run59-6","n":2}`}; !equal(first, want) {
+		t.Errorf("newest first: %v, want %v", first, want)
+	}
+	// 480 objects, and three lines read: a few lists and two objects.
+	if requests.Load() > 8 || gets.Load() > 2 {
+		t.Errorf("%d requests, %d object reads for the newest lines of 480 objects", requests.Load(), gets.Load())
+	}
+	// Read sees everything, oldest first.
+	n := 0
+	var firstLine string
+	d.Audit().Read(t.Context(), func(l store.Line) bool {
+		if n == 0 {
+			firstLine = string(l.Data)
+		}
+		n++
+		return true
+	})
+	if n != 960 || firstLine != `{"run_id":"run0-0","n":1}` {
+		t.Errorf("Read: %d lines, first %s", n, firstLine)
+	}
+}
+
+func equal(a, b []string) bool {
+	return len(a) == len(b) && strings.Join(a, "\n") == strings.Join(b, "\n")
+}
+
+// runs clean drops the lines of some runs and leaves the others, including a
+// line another invocation wrote meanwhile.
+func TestRewriteAudit(t *testing.T) {
+	srv, bucket := setup(t)
+	st := machine(t, srv, bucket, "alice")
+	d := st.Dir("s/r/a/target-prod")
+	for _, run := range []string{"r1", "r2"} {
+		ap, _ := d.Audit().Appender(t.Context(), run)
+		ap.Append([]byte(`{"run_id":"` + run + `","n":1}`))
+		ap.Append([]byte(`{"run_id":"` + run + `","n":2}`))
+		ap.Close()
+		time.Sleep(2 * time.Millisecond)
+	}
+	big := `{"run_id":"r2","error":"` + strings.Repeat("x", 3<<20) + `"}`
+	ap, _ := d.Audit().Appender(t.Context(), "r2")
+	ap.Append([]byte(big))
+	l, err := d.Lock(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	drop := func(r string) func([]byte) bool {
+		return func(line []byte) bool { return !strings.Contains(string(line), `"`+r+`"`) }
+	}
+	left, err := l.RewriteAudit(t.Context(), drop("r1"))
+	if err != nil || !left {
+		t.Fatalf("drop r1: %v, %v", left, err)
+	}
+	// Another invocation appends while the lock is held, as a refusal does.
+	ap2, _ := d.Audit().Appender(t.Context(), "r3")
+	ap2.Append([]byte(`{"run_id":"r3","run":"refused"}`))
+	got := readAll(t, d.Audit())
+	if len(got) != 4 || strings.Contains(strings.Join(got, ""), `"r1"`) || len(got[2]) != len(big) {
+		t.Errorf("after dropping r1: %d lines", len(got))
+	}
+	left, err = l.RewriteAudit(t.Context(), drop("r2"))
+	if err != nil || !left {
+		t.Fatalf("drop r2: %v, %v", left, err)
+	}
+	if got := readAll(t, d.Audit()); len(got) != 1 || !strings.Contains(got[0], "r3") {
+		t.Errorf("after dropping r2: %v", got)
+	}
+	left, err = l.RewriteAudit(t.Context(), func([]byte) bool { return false })
+	if err != nil || left {
+		t.Fatalf("drop all: %v, %v", left, err)
+	}
+	if err := d.Audit().Read(t.Context(), func(store.Line) bool { return true }); !errors.Is(err, store.ErrNotExist) {
+		t.Errorf("an emptied log: %v", err)
+	}
+	if err := l.RemoveState(t.Context()); err != nil {
+		t.Errorf("removing no state: %v", err)
+	}
+}
+
+// A bucket that isn't there is said at once.
+func TestNoSuchBucket(t *testing.T) {
+	srv, _ := setup(t)
+	c := testConfig(srv.Endpoint, "nope")
+	if _, err := New(t.Context(), c); err == nil || !strings.Contains(err.Error(), `bucket "nope"`) {
+		t.Errorf("err = %v", err)
+	}
+	if _, err := New(t.Context(), Config{}); err == nil {
+		t.Error("no bucket")
+	}
+}
