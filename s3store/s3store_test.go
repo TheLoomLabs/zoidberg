@@ -1092,6 +1092,7 @@ func TestCtrlCCutsAWaitingLine(t *testing.T) {
 	}
 	// Without Ctrl-C it keeps its time: a slow answer is not given up early.
 	frozen.Store(false)
+	time.Sleep(3 * failedTimeout) // the few seconds of that shutdown are over
 	ap2, _ := st.Dir("s/r/b").Audit().Appender(t.Context(), "run")
 	if err := ap2.Append([]byte("{}")); err != nil {
 		t.Errorf("a healthy line: %v", err)

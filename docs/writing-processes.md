@@ -2770,10 +2770,13 @@ number of runs can win. Its holder renews it every 30 seconds. With the defaults
   that sleeps for more than the minute ends its run, as a holder that lost its network does.
 
 **When the store stops answering**, a run ends a few seconds after it has to: the lock is lost
-after a minute without a renewal, as above; the history lines still to be written then wait three
-seconds each, not a minute, and the tool says on stderr which lines couldn't be written
-(`runs` then lists the run as `unfinished`, or `failed` without its end); Ctrl-C ends the tool
-within a few seconds whatever the store does, writing what it can in that time. A store that
+after a minute without a renewal, as above; the history lines still to be written, and the release of the lock, then
+share three seconds, not a minute each, and the tool says on stderr which lines couldn't be
+written (`runs` then lists the run as `unfinished`, or `failed` without its end); Ctrl-C ends
+the tool within about three seconds whatever the store does, writing what it can in that time.
+That holds for a tool that gets the signal: one started with SIGINT ignored, as a shell does
+for a background job (`tool &`) and `nohup` does for hangups, ignores Ctrl-C and ends as it
+would without it. A store that
 accepts the connection and never answers is said at the first request: "the store didn't answer
 within 30s".
 

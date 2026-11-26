@@ -64,7 +64,7 @@ func (ap *appender) Append(line []byte) error {
 	ap.buf = append(append(ap.buf, line...), '\n')
 	timeout := appendTimeout
 	if ap.s.failing.Load() || ap.run.Err() != nil {
-		timeout = failedTimeout
+		timeout = ap.s.shortWait()
 	}
 	// The request isn't cancelled by the run's context, which a signal cancels,
 	// since a stopped run still says how it ended; but it is given only a few
@@ -75,12 +75,13 @@ func (ap *appender) Append(line []byte) error {
 	deadline := time.Now().Add(timeout)
 	timer := time.AfterFunc(timeout, cancel)
 	defer timer.Stop()
-	defer context.AfterFunc(ap.run, func() { timer.Reset(max(min(failedTimeout, time.Until(deadline)), 0)) })()
+	defer context.AfterFunc(ap.run, func() { timer.Reset(max(min(ap.s.shortWait(), time.Until(deadline)), 0)) })()
 	_, err := ap.s.put(ctx, ap.key, ap.buf, "", false)
 	switch {
 	case err != nil && ctx.Err() != nil:
 		ap.s.failing.Store(true) // the store didn't answer: the lines after this one needn't wait for it
 	case err == nil:
+		ap.s.cutoff.Store(0)
 		ap.s.failing.Store(false) // it did: a program that goes on using the store gets its minute again
 	}
 	return err

@@ -450,7 +450,7 @@ func TestFrozenStoreEndsTheTool(t *testing.T) {
 	}{{"the lock is lost", false, false}, {"Ctrl-C", true, false}, {"Ctrl-C with a history line waiting", true, true}} {
 		t.Run(tt.name, func(t *testing.T) {
 			sh := newShared(t, `{"prod": {}}`)
-			s3store.SetFailureTimeouts(t.Cleanup, time.Minute, 300*time.Millisecond)
+			s3store.SetFailureTimeouts(t.Cleanup, time.Minute, time.Second)
 			frozen := freeze(t)
 			alice := sh.machine("alice")
 			started, release := make(chan struct{}), make(chan struct{})
@@ -486,8 +486,10 @@ func TestFrozenStoreEndsTheTool(t *testing.T) {
 			if tt.waiting {
 				close(release) // its failure line now waits on the frozen store, a minute by the book
 			}
+			var ctrlCAt time.Time
 			if tt.giveUp {
 				time.Sleep(600 * time.Millisecond)
+				ctrlCAt = time.Now()
 				ctrlC()
 			}
 			var r result
@@ -498,6 +500,11 @@ func TestFrozenStoreEndsTheTool(t *testing.T) {
 			}
 			// The lease lost takes TTL/2 (1.5 s), then each line a third of a
 			// second; Ctrl-C needs no wait for the lease.
+			// Everything left to write shares one failedTimeout (a second here):
+			// each line and the lease's release waiting its own would take two.
+			if tt.giveUp && r.took-ctrlCAt.Sub(froze) > 1500*time.Millisecond {
+				t.Errorf("the tool ended %v after Ctrl-C, the store being frozen: the waits add up", r.took-ctrlCAt.Sub(froze))
+			}
 			if r.took > 8*time.Second {
 				t.Errorf("the tool ended %v after the store froze", r.took)
 			}

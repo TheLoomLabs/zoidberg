@@ -172,6 +172,29 @@ type s3Store struct {
 	// failing is set when the store has not answered in time, or a lease was
 	// lost: what is left to write waits only briefly, until a line is written.
 	failing atomic.Bool
+	// cutoff is when the short waits of that shutdown end (unix nanoseconds, 0
+	// for none yet): they share one few seconds, not a few seconds each.
+	cutoff atomic.Int64
+}
+
+// shortWait is how long a write may still wait when the store isn't answering
+// or the run was stopped. The first to ask starts the clock, and every one
+// after it gets what is left of it, so the history lines and the lease's
+// release of a stopped run take failedTimeout together, not each.
+//
+// A window that ended a whole failedTimeout ago is over: a write after that
+// starts a new one, so a store that has come back is tried again.
+func (s *s3Store) shortWait() time.Duration {
+	now := time.Now()
+	for {
+		c := s.cutoff.Load()
+		if c != 0 && now.UnixNano() < c+int64(failedTimeout) {
+			return max(time.Until(time.Unix(0, c)), 0)
+		}
+		if s.cutoff.CompareAndSwap(c, now.Add(failedTimeout).UnixNano()) {
+			return failedTimeout
+		}
+	}
 }
 
 func (s *s3Store) Dir(key string) store.Dir {

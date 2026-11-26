@@ -342,10 +342,16 @@ func (l *lease) Close() error {
 			l.mu.Unlock()
 			// One small object: a store that takes longer than this isn't
 			// answering, and the lease runs out by itself.
-			ctx, cancel := context.WithTimeout(context.Background(), failedTimeout)
+			wait := failedTimeout
+			if l.d.s.failing.Load() {
+				wait = l.d.s.shortWait() // what is left of the lines' few seconds
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), wait)
 			defer cancel()
 			if err := l.d.s.del(ctx, l.d.lockKey(), etag); err != nil && ctx.Err() != nil {
 				l.d.s.failing.Store(true)
+			} else if err == nil {
+				l.d.s.cutoff.Store(0)
 			}
 		}
 	})
