@@ -1,15 +1,11 @@
 package cli
 
 import (
-	"bufio"
-	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"maps"
-	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -22,6 +18,7 @@ import (
 
 	"github.com/TheLoomLabs/zoidberg/engine"
 	"github.com/TheLoomLabs/zoidberg/internal/printable"
+	"github.com/TheLoomLabs/zoidberg/store"
 )
 
 func runsCleanCmd(g *globals) *cobra.Command {
@@ -59,12 +56,13 @@ A directory that can't be cleaned is reported, and the exit code is 1.`,
 				}
 				cutoff = time.Now().Add(-age)
 			}
-			base, err := defaultStateDir(g.tool, *g.stateDir)
+			ctx := cmd.Context()
+			st, err := g.openStore()
 			if err != nil {
 				return withCode(ExitUsage, err)
 			}
 			warn := cmd.ErrOrStderr()
-			runs, err := readRuns(base, runQuery{action: action, target: target}, warn)
+			runs, err := readRuns(ctx, st, runQuery{action: action, target: target}, warn)
 			if err != nil {
 				return err
 			}
@@ -89,7 +87,7 @@ A directory that can't be cleaned is reported, and the exit code is 1.`,
 					byLog[r.log] = append(byLog[r.log], r)
 				}
 				for _, log := range slices.Sorted(maps.Keys(byLog)) {
-					gone, kept, err := cleanLog(base, log, byLog[log], includeResumable)
+					gone, kept, err := cleanLog(ctx, st, log, byLog[log], includeResumable)
 					switch {
 					case errors.Is(err, engine.ErrLocked):
 						inUse += len(byLog[log])
@@ -169,37 +167,31 @@ func plural(n int, word string) string {
 	return strconv.Itoa(n) + " " + word + "s"
 }
 
-// cleanLog removes runs from the audit log at path and its directory's
+// cleanLog removes runs from the audit log at key and its directory's
 // state, and returns the runs removed and how many were kept because
 // --resume could continue them.
 //
 // It holds the directory's lock, which a run holds while it writes, so no
 // run writes the log while it is replaced, and a run started meanwhile
-// fails with engine.ErrLocked, which is what cleanLog returns when a run
-// holds the lock. The log is rewritten to a new file that replaces it, so
-// it is never seen half written. Under the lock the log is read again: the
-// runs it says --resume can continue now are kept unless includeResumable.
-// A directory left with no runs is removed, and its parents up to the
-// action's, if they are empty; so is one whose log another clean removed
-// after this one listed it.
-func cleanLog(base, path string, runs []*runInfo, includeResumable bool) (removed []*runInfo, resumable int, err error) {
-	dir := filepath.Dir(path)
-	statePath := filepath.Join(dir, "state.json")
-	lock, err := engine.LockState(statePath)
+// fails with store.ErrLocked, which is what cleanLog returns when a run
+// holds the lock. The log is replaced whole, so it is never seen half written.
+// Under the lock the log is read again: the runs it says --resume can
+// continue now are kept unless includeResumable. A directory left with no
+// runs is removed, and its parents up to the action's, if they are empty; so
+// is one whose log another clean removed after this one listed it.
+func cleanLog(ctx context.Context, st store.Store, key string, runs []*runInfo, includeResumable bool) (removed []*runInfo, resumable int, err error) {
+	dir := st.Dir(key)
+	lock, err := dir.Lock(ctx)
 	if err != nil {
-		return nil, 0, fmt.Errorf("clean %s: %w", homeRelative(dir), err)
+		return nil, 0, fmt.Errorf("clean %s: %w", homeRelative(key), err)
 	}
 	defer lock.Close()
-	// With the lock held nothing else writes here: a new log a clean was
-	// writing when it was killed is only taking space.
-	removeTemps(dir, "audit.jsonl.tmp")
-	action := filepath.Join(append([]string{base}, runs[0].path...)...)
-	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
-		sweep(dir, action) // another clean was here first
+	if err := dir.Audit().Read(ctx, func(store.Line) bool { return false }); errors.Is(err, store.ErrNotExist) {
+		dir.Tidy(ctx) // another clean was here first
 		return nil, 0, nil
 	}
-	current := stateRunID(dir)
-	now, err := readAudit(auditLog{path: path, action: runs[0].path}, runQuery{}, current, io.Discard)
+	current := stateRunID(ctx, dir)
+	now, err := readAudit(ctx, st, auditLog{key: key, action: runs[0].path}, runQuery{}, current, io.Discard)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -219,119 +211,23 @@ func cleanLog(base, path string, runs []*runInfo, includeResumable bool) (remove
 	if len(drop) == 0 {
 		return nil, resumable, nil
 	}
-	left, err := rewriteAudit(path, drop)
+	// A line that isn't an audit record stays.
+	left, err := dir.Audit().Rewrite(ctx, func(line []byte) bool {
+		var rec struct {
+			RunID string `json:"run_id"`
+		}
+		return json.Unmarshal(line, &rec) != nil || !drop[rec.RunID]
+	})
 	if err != nil {
-		return nil, 0, fmt.Errorf("clean %s: %w", homeRelative(path), err)
+		return nil, 0, fmt.Errorf("clean %s: %w", homeRelative(key), err)
 	}
 	if current != "" && drop[current] {
-		if err := os.Remove(statePath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := dir.RemoveState(ctx); err != nil {
 			return removed, resumable, err
 		}
 	}
 	if !left {
-		sweep(dir, action)
+		dir.Tidy(ctx)
 	}
 	return removed, resumable, nil
-}
-
-// sweep removes the run directory dir, whose lock the caller holds, when it
-// has no audit log and no state left, and then its parents up to the action
-// directory, when they are empty. The lock file goes last: a run that opens
-// it afterwards makes a new one and holds that, and the directory then
-// isn't empty to remove.
-func sweep(dir, action string) {
-	for _, name := range []string{"audit.jsonl", "state.json"} {
-		if _, err := os.Lstat(filepath.Join(dir, name)); !errors.Is(err, fs.ErrNotExist) {
-			return
-		}
-	}
-	removeTemps(dir, "state.json.tmp") // left by a run that crashed
-	os.Remove(filepath.Join(dir, "state.json.lock"))
-	for d := dir; d != action && strings.HasPrefix(d, action); d = filepath.Dir(d) {
-		if os.Remove(d) != nil {
-			break // not empty
-		}
-	}
-}
-
-// removeTemps removes the files in dir whose names start with prefix.
-func removeTemps(dir, prefix string) {
-	entries, _ := os.ReadDir(dir)
-	for _, e := range entries {
-		if strings.HasPrefix(e.Name(), prefix) {
-			os.Remove(filepath.Join(dir, e.Name()))
-		}
-	}
-}
-
-// rewriteAudit replaces the audit log at path with one without the lines of
-// the runs in drop, or removes it when no line is left, and reports whether
-// any is. A line that isn't an audit record stays.
-func rewriteAudit(path string, drop map[string]bool) (left bool, err error) {
-	in, err := os.Open(path)
-	if err != nil {
-		return false, err
-	}
-	defer in.Close()
-	info, err := in.Stat()
-	if err != nil {
-		return false, err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), "audit.jsonl.tmp*")
-	if err != nil {
-		return false, err
-	}
-	defer os.Remove(tmp.Name())
-	defer tmp.Close()
-	w := bufio.NewWriter(tmp)
-	r := bufio.NewReader(in)
-	for {
-		line, rerr := r.ReadBytes('\n')
-		if len(bytes.TrimSpace(line)) > 0 {
-			var rec struct {
-				RunID string `json:"run_id"`
-			}
-			if json.Unmarshal(line, &rec) != nil || !drop[rec.RunID] {
-				left = true
-				if _, err := w.Write(line); err != nil {
-					return false, err
-				}
-			}
-		}
-		if rerr == io.EOF {
-			break
-		}
-		if rerr != nil {
-			return false, rerr
-		}
-	}
-	if !left {
-		return false, os.Remove(path)
-	}
-	if err := w.Flush(); err != nil {
-		return false, err
-	}
-	// The log stays its owner's and group's, so the runs that write it can
-	// go on doing so whoever cleans it.
-	if err := keepOwner(tmp, info); err != nil {
-		return false, err
-	}
-	if err := tmp.Chmod(info.Mode().Perm()); err != nil {
-		return false, err
-	}
-	if err := tmp.Sync(); err != nil {
-		return false, err
-	}
-	if err := tmp.Close(); err != nil {
-		return false, err
-	}
-	if err := os.Rename(tmp.Name(), path); err != nil {
-		return false, err
-	}
-	d, err := os.Open(filepath.Dir(path))
-	if err != nil {
-		return true, err
-	}
-	defer d.Close()
-	return true, d.Sync()
 }

@@ -1,18 +1,16 @@
 package cli
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
-	"io"
-	"os"
 	"slices"
 	"strings"
 
 	"encoding/json/v2"
 
 	"github.com/TheLoomLabs/zoidberg/engine"
+	"github.com/TheLoomLabs/zoidberg/store"
 )
 
 // revert is what a revert of one run needs: its full ID, the steps that
@@ -27,31 +25,22 @@ type revert struct {
 
 // resolveRun gives the ID of the run in an audit log that run is the ID or the
 // start of.
-func resolveRun(auditPath, run string) (string, error) {
-	f, err := os.Open(auditPath)
-	if errors.Is(err, os.ErrNotExist) {
+func resolveRun(ctx context.Context, audit store.Audit, run string) (string, error) {
+	var ids []string
+	err := audit.Read(ctx, func(line store.Line) bool {
+		var l struct {
+			RunID string `json:"run_id"`
+		}
+		if json.Unmarshal(line.Data, &l) == nil && strings.HasPrefix(l.RunID, run) && !slices.Contains(ids, l.RunID) {
+			ids = append(ids, l.RunID)
+		}
+		return true
+	})
+	if errors.Is(err, store.ErrNotExist) {
 		return "", fmt.Errorf("no run %q", run)
 	}
 	if err != nil {
 		return "", err
-	}
-	defer f.Close()
-	var ids []string
-	r := bufio.NewReader(f)
-	for {
-		line, err := r.ReadBytes('\n')
-		var l struct {
-			RunID string `json:"run_id"`
-		}
-		if json.Unmarshal(line, &l) == nil && strings.HasPrefix(l.RunID, run) && !slices.Contains(ids, l.RunID) {
-			ids = append(ids, l.RunID)
-		}
-		if err != nil {
-			if err != io.EOF {
-				return "", err
-			}
-			break
-		}
 	}
 	switch len(ids) {
 	case 0:
@@ -65,12 +54,12 @@ func resolveRun(auditPath, run string) (string, error) {
 // revertOf finds what run changed in the action's audit log and returns the
 // steps that undo it, from the action's own steps. It returns nil steps when
 // the run changed nothing.
-func revertOf(auditPath, run string, steps []engine.Step) (*revert, error) {
-	id, err := resolveRun(auditPath, run)
+func revertOf(ctx context.Context, audit store.Audit, run string, steps []engine.Step) (*revert, error) {
+	id, err := resolveRun(ctx, audit, run)
 	if err != nil {
 		return nil, fmt.Errorf("%w in this action's history for this target and these values (runs lists them)", err)
 	}
-	changes, err := engine.ChangesOf(auditPath, id)
+	changes, err := engine.ChangesOf(ctx, audit, id)
 	if err != nil {
 		return nil, err
 	}
@@ -102,7 +91,7 @@ func notUndone(events []engine.Event) []string {
 // as a revert of it, which runs after the failed run ended and is a run of its
 // own. It returns the failure, with what went wrong undoing it if something did.
 func undoFailedRun(ctx context.Context, env *engine.Env, steps []engine.Step, id string, o engine.Options, failure error, hook func() *webhook) error {
-	rv, err := revertOf(o.AuditPath, id, steps)
+	rv, err := revertOf(ctx, o.Dir.Audit(), id, steps)
 	if err != nil {
 		return errors.Join(failure, fmt.Errorf("couldn't undo it: %w", err))
 	}
@@ -132,25 +121,19 @@ func short(id string) string { return id[:min(8, len(id))] }
 
 // undoneBy gives the run that undid the run with this ID, from the start lines
 // of an audit log, or "" when none did.
-func undoneBy(auditPath, id string) string {
-	f, err := os.Open(auditPath)
-	if err != nil {
-		return ""
-	}
-	defer f.Close()
-	r := bufio.NewReader(f)
-	for {
-		line, err := r.ReadBytes('\n')
+func undoneBy(ctx context.Context, audit store.Audit, id string) string {
+	by := ""
+	audit.Read(ctx, func(line store.Line) bool {
 		var l struct {
 			RunID   string `json:"run_id"`
 			Run     string `json:"run"`
 			Reverts string `json:"reverts"`
 		}
-		if json.Unmarshal(line, &l) == nil && l.Run == "start" && l.Reverts == id {
-			return l.RunID
+		if json.Unmarshal(line.Data, &l) == nil && l.Run == "start" && l.Reverts == id {
+			by = l.RunID
+			return false
 		}
-		if err != nil {
-			return ""
-		}
-	}
+		return true
+	})
+	return by
 }

@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"encoding/json/v2"
+
+	"github.com/TheLoomLabs/zoidberg/store"
 )
 
 // fakeStep is done once applied, or from the start when done is set.
@@ -234,7 +236,7 @@ func TestResumeAfterFailure(t *testing.T) {
 		t.Errorf("resume changed run id: %s -> %s", recs[0].RunID, recs[4].RunID)
 	}
 
-	st, err := loadState(opts.StatePath)
+	st, err := loadState(t.Context(), store.Files(opts.StatePath, ""))
 	if err != nil {
 		t.Fatal(err)
 	}

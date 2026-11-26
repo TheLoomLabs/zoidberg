@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/TheLoomLabs/zoidberg/store"
 )
 
 // runner returns a Runner with state and audit files in a temp dir.
@@ -399,7 +401,7 @@ func TestGateAsksAgainWhenParamsChange(t *testing.T) {
 	}
 
 	// The same values again: the gate passed with them stays passed.
-	st, err := loadState(r.StatePath)
+	st, err := loadState(t.Context(), store.Files(r.StatePath, ""))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -407,7 +409,7 @@ func TestGateAsksAgainWhenParamsChange(t *testing.T) {
 		t.Errorf("gate passed with notice %q, want 60", got)
 	}
 	st.Completed = slices.DeleteFunc(st.Completed, func(s string) bool { return s == "switch" })
-	if err := saveState(r.StatePath, st); err != nil {
+	if err := saveState(t.Context(), store.Files(r.StatePath, ""), st); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.Run(t.Context(), &Env{In: noRead{t}}); err != nil {

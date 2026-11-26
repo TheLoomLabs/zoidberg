@@ -9,14 +9,17 @@
 // Check-before-Applies the rest. The state file is kept after a successful run;
 // the next normal run overwrites it.
 //
-// A non-dry run with a state file holds an exclusive lock on StatePath+".lock"
-// for its whole duration, so a second run of the same process fails fast with
-// ErrLocked instead of interleaving with the first. Locking is unix-only.
+// The state, the lock and the audit log are kept in a [store.Dir], which a
+// Runner gets as Options.Dir, or as the files Options.StatePath and AuditPath
+// name. A non-dry run with state holds the Dir's lock for its whole duration,
+// so a second run of the same process fails fast with ErrLocked instead of
+// interleaving with the first. The local store's lock is an flock, which is
+// unix-only.
 //
-// Every step outcome is appended to an audit log as one JSON line. A run
-// opens the log with O_APPEND and never truncates or rewrites it. Removing
-// old runs from it (as the cli's runs clean does) replaces the log only
-// while holding the state lock, so never while a run writes to it.
+// Every step outcome is appended to the audit log as one JSON line, and the log
+// is never truncated or rewritten by a run. Removing old runs from it (as the
+// cli's runs clean does) replaces the log only while holding the lock, so
+// never while a run writes to it.
 //
 // Dry-run mode (Env.DryRun) calls only Check, prints whether each step would
 // run or be skipped, and writes neither the state file nor the audit log. A
@@ -37,7 +40,6 @@ import (
 	"io"
 	"maps"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -48,6 +50,7 @@ import (
 	"encoding/json/v2"
 
 	"github.com/TheLoomLabs/zoidberg/internal/printable"
+	"github.com/TheLoomLabs/zoidberg/store"
 )
 
 // Step is one idempotent unit of a process.
@@ -129,7 +132,7 @@ var (
 	// ErrNoPreviousRun means Resume was asked for but there is no state file.
 	ErrNoPreviousRun = errors.New("no previous run to resume")
 	// ErrLocked means another run holds the state lock.
-	ErrLocked = errors.New("another run is in progress")
+	ErrLocked = store.ErrLocked
 	// ErrNotApproved means a step in Options.NoChange would have changed
 	// something: the plan the run carries out said it was already done.
 	ErrNotApproved = errors.New("this step would change something the approved plan did not")
@@ -184,12 +187,17 @@ const (
 
 // Options configures a Runner.
 type Options struct {
-	// StatePath is the state file used for resume. Empty disables state.
-	// A run makes its directory if it is missing.
+	// Dir is where the run keeps its state, lock and audit log: a store.Dir,
+	// such as one of the store.Local(base) the cli uses, or of an S3 store. When
+	// it is set, StatePath and AuditPath are not used.
+	Dir store.Dir
+	// StatePath is the state file used for resume, kept as a file with a lock
+	// next to it (StatePath + ".lock"). Empty disables state. A run makes its
+	// directory if it is missing. It is the same as a Dir of store.Files.
 	StatePath string
 	// AuditPath is the append-only JSONL audit log. Empty disables auditing.
 	AuditPath string
-	// Resume continues the run recorded in StatePath.
+	// Resume continues the run recorded in the state.
 	Resume bool
 	// Params are the values this run was started with; every audit line
 	// records them.
@@ -331,16 +339,15 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 		return err
 	}
 
-	if r.StatePath != "" && !env.DryRun {
-		l, err := lock(r.StatePath + ".lock")
+	dir, keepsState, keepsAudit := r.backing()
+	if keepsState && !env.DryRun {
+		// Taking the lock also removes a temporary state file that a run
+		// that crashed mid-write left, which holds a copy of its outputs.
+		l, err := dir.Lock(ctx)
 		if err != nil {
 			return err
 		}
 		defer l.Close()
-		// The lock is held, so no other run is writing: a temporary state
-		// file left here was left by a run that crashed mid-write, and it
-		// holds a copy of that run's outputs.
-		removeStaleTemps(r.StatePath)
 	}
 
 	prompt := env.Prompt
@@ -362,7 +369,7 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 	process := fingerprint(r.Version, r.Steps)
 	st := state{RunID: uuid.New().String(), Completed: []string{}, Params: r.Params, Process: process, Reverts: r.Reverts}
 	if r.Resume {
-		loaded, err := loadState(r.StatePath)
+		loaded, err := loadState(ctx, dir)
 		if err != nil {
 			return err
 		}
@@ -408,14 +415,14 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 		}
 	}
 
-	var audit *os.File
-	if r.AuditPath != "" && !env.DryRun {
-		f, err := os.OpenFile(r.AuditPath, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)
+	var audit store.Appender
+	if keepsAudit && !env.DryRun {
+		a, err := dir.Audit().Appender(ctx, st.RunID)
 		if err != nil {
 			return fmt.Errorf("open audit log: %w", err)
 		}
-		defer f.Close()
-		audit = f
+		defer a.Close()
+		audit = a
 	}
 	// appendAudit adds rec to the audit log, with the run's fields.
 	appendAudit := func(rec auditRecord) error {
@@ -430,7 +437,7 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 		if err != nil {
 			return err
 		}
-		if _, err := audit.Write(append(line, '\n')); err != nil {
+		if err := audit.Append(line); err != nil {
 			return fmt.Errorf("write audit log: %w", err)
 		}
 		return nil
@@ -452,20 +459,20 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 		return write(auditRecord{Step: step, Result: res}, stepErr)
 	}
 	complete := func(step string) error {
-		if r.StatePath == "" || env.DryRun {
+		if !keepsState || env.DryRun {
 			return nil
 		}
 		env.ran[step] = true
 		st.Completed = append(st.Completed, step)
-		if err := saveState(r.StatePath, st); err != nil {
+		if err := saveState(ctx, dir, st); err != nil {
 			return fmt.Errorf("step %q: %w", step, err)
 		}
 		return nil
 	}
 
-	if r.StatePath != "" && !env.DryRun {
+	if keepsState && !env.DryRun {
 		// A fresh run replaces any earlier state; a resumed run rewrites what it loaded.
-		if err := saveState(r.StatePath, st); err != nil {
+		if err := saveState(ctx, dir, st); err != nil {
 			return err
 		}
 	}
@@ -682,11 +689,11 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 			return err
 		}
 	}
-	if r.StatePath != "" && !env.DryRun {
+	if keepsState && !env.DryRun {
 		// Only a resume needs the outputs, and a finished run has nothing to
 		// resume: don't leave them on disk.
 		st.Outputs = nil
-		if err := saveState(r.StatePath, st); err != nil {
+		if err := saveState(ctx, dir, st); err != nil {
 			return err
 		}
 	}
@@ -695,20 +702,33 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 
 // LockState takes the lock that a run with Options.StatePath statePath
 // holds for its whole duration, so a program can change the run's files
-// while no run uses them; the cli's runs clean does. It fails with ErrLocked
-// when a run holds it, after waiting a few tens of milliseconds for a lock
-// that is only taken for an instant. Closing the file releases it. Locking is
-// unix-only.
-func LockState(statePath string) (*os.File, error) { return lock(statePath + ".lock") }
+// while no run uses them. It fails with ErrLocked when a run holds it, after
+// waiting a few tens of milliseconds for a lock that is only taken for an
+// instant. Closing what it returns releases it. Locking is unix-only.
+func LockState(statePath string) (io.Closer, error) {
+	return store.Files(statePath, "").Lock(context.Background())
+}
 
 // LockHeld returns ErrLocked when a run holds the lock of the state at
 // statePath. It takes no lock that a run or a clean can collide with for
 // more than an instant: they wait for it. A state that was never locked is
 // not held, and the lock file is not made.
-func LockHeld(statePath string) error { return lockHeld(statePath + ".lock") }
+func LockHeld(statePath string) error {
+	return store.Files(statePath, "").Held(context.Background())
+}
+
+// backing is where the run keeps its state and audit log: Options.Dir, or the
+// files Options.StatePath and AuditPath name. keepsState and keepsAudit say
+// which it keeps.
+func (r *Runner) backing() (dir store.Dir, keepsState, keepsAudit bool) {
+	if r.Dir != nil {
+		return r.Dir, true, true
+	}
+	return store.Files(r.StatePath, r.AuditPath), r.StatePath != "", r.AuditPath != ""
+}
 
 func (r *Runner) validate() error {
-	if r.Resume && r.StatePath == "" {
+	if _, keepsState, _ := r.backing(); r.Resume && !keepsState {
 		return errors.New("resume needs a state file")
 	}
 	seen := make(map[string]bool, len(r.Steps))
@@ -737,29 +757,27 @@ func (r *Runner) clock() time.Time {
 	return time.Now()
 }
 
-func loadState(path string) (state, error) {
-	data, err := os.ReadFile(path)
+func loadState(ctx context.Context, dir store.Dir) (state, error) {
+	data, err := dir.LoadState(ctx)
 	if errors.Is(err, os.ErrNotExist) {
-		return state{}, fmt.Errorf("%w: %s", ErrNoPreviousRun, path)
+		return state{}, fmt.Errorf("%w: %s", ErrNoPreviousRun, dir)
 	}
 	if err != nil {
 		return state{}, fmt.Errorf("read state: %w", err)
 	}
 	var st state
 	if err := json.Unmarshal(data, &st); err != nil {
-		return state{}, fmt.Errorf("parse state %s: %w", path, err)
+		return state{}, fmt.Errorf("parse state %s: %w", dir, err)
 	}
 	if st.Outputs, err = loadOutputs(st.Saved); err != nil {
-		return state{}, fmt.Errorf("parse state %s: %w", path, err)
+		return state{}, fmt.Errorf("parse state %s: %w", dir, err)
 	}
 	return st, nil
 }
 
-// saveState replaces the state file atomically and durably: the contents are
-// synced before the rename and the directory after it, so a crash or power
-// loss leaves either the old or the new state, never a torn file, and a
-// returned nil means the new state is on disk.
-func saveState(path string, st state) error {
+// saveState replaces the state atomically and durably (see store.Dir): a
+// returned nil means the new state is kept.
+func saveState(ctx context.Context, dir store.Dir, st state) error {
 	st.Saved = saveOutputs(st.Outputs)
 	// Outputs are already encoded to round-trip. Params are recorded for
 	// people only (a resume uses its own), so bytes in them that aren't valid
@@ -768,50 +786,10 @@ func saveState(path string, st state) error {
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp*")
-	if err != nil {
+	if err := dir.SaveState(ctx, data); err != nil {
 		return fmt.Errorf("write state: %w", err)
-	}
-	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return fmt.Errorf("write state: %w", err)
-	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		return fmt.Errorf("write state: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("write state: %w", err)
-	}
-	if err := os.Rename(tmp.Name(), path); err != nil {
-		return fmt.Errorf("write state: %w", err)
-	}
-	// Sync the directory too, so the rename itself survives a power loss.
-	dir, err := os.Open(filepath.Dir(path))
-	if err != nil {
-		return fmt.Errorf("sync state dir: %w", err)
-	}
-	defer dir.Close()
-	if err := dir.Sync(); err != nil {
-		return fmt.Errorf("sync state dir: %w", err)
 	}
 	return nil
-}
-
-// removeStaleTemps deletes temporary state files that a crashed run left
-// next to path. Errors are ignored: a leftover file is only clutter.
-func removeStaleTemps(path string) {
-	dir, prefix := filepath.Dir(path), filepath.Base(path)+".tmp"
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return
-	}
-	for _, e := range entries {
-		if strings.HasPrefix(e.Name(), prefix) {
-			os.Remove(filepath.Join(dir, e.Name()))
-		}
-	}
 }
 
 // Descriptions are cut at maxChangeLines lines of at most maxChangeLine

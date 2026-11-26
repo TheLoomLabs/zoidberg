@@ -1,7 +1,7 @@
 package cli
 
 import (
-	"bufio"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -21,6 +21,7 @@ import (
 
 	"github.com/TheLoomLabs/zoidberg/engine"
 	"github.com/TheLoomLabs/zoidberg/internal/printable"
+	"github.com/TheLoomLabs/zoidberg/store"
 )
 
 // operator is the OS user, which tests replace: who planned, approved and
@@ -413,33 +414,22 @@ checks: it is the plan's own run, and the plan is approved, unedited and not exp
 }
 
 // planRun gives the run that carried out the plan with this ID, from the start
-// lines of an audit log, or "" when none did. It sees this machine's history
-// only: a copy applied elsewhere is not seen until the history is shared.
-func planRun(path, id string) (string, error) {
-	f, err := os.Open(path)
-	if errors.Is(err, os.ErrNotExist) {
+// lines of an audit log, or "" when none did. It sees the history of the store
+// it is given: a copy applied where the store isn't shared is not seen.
+func planRun(ctx context.Context, audit store.Audit, id string) (string, error) {
+	run := ""
+	err := audit.Read(ctx, func(line store.Line) bool {
+		var l auditLine
+		if json.Unmarshal(line.Data, &l) == nil && l.Run == "start" && l.Plan != nil && l.Plan.ID == id {
+			run = l.RunID
+			return false
+		}
+		return true
+	})
+	if errors.Is(err, store.ErrNotExist) {
 		return "", nil
 	}
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
-	// A whole line at a time, whatever its size: a start line holds the
-	// run's values, which have no limit, and a step's error can be huge.
-	r := bufio.NewReader(f)
-	for {
-		line, err := r.ReadBytes('\n')
-		var l auditLine
-		if len(line) > 0 && json.Unmarshal(line, &l) == nil && l.Run == "start" && l.Plan != nil && l.Plan.ID == id {
-			return l.RunID, nil
-		}
-		if err != nil {
-			if err == io.EOF {
-				err = nil
-			}
-			return "", err
-		}
-	}
+	return run, err
 }
 
 // planValues gives an applied plan's values: the plan's, which must be what
@@ -516,8 +506,8 @@ func approvalRefusal(cmd *cobra.Command, g *globals, p *planFile) error {
 	if why == "" {
 		return nil
 	}
-	if base, err := defaultStateDir(g.tool, *g.stateDir); err == nil {
-		recordRefusal(filepath.Join(actionDir(base, strings.Fields(p.Action), tgt, nil), "audit.jsonl"), auditLine{
+	if st, err := g.openStore(); err == nil {
+		recordRefusal(cmd.Context(), st.Dir(actionKey(strings.Fields(p.Action), tgt, nil)), auditLine{
 			User: operator(), Target: tgt.name, Reason: p.Reason,
 			Error: fmt.Sprintf("%s tried to approve plan %s of %s: %s", operator(), p.id(), p.Action, why),
 		}, cmd.ErrOrStderr())

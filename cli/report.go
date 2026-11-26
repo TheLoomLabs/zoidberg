@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"maps"
@@ -14,6 +15,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/TheLoomLabs/zoidberg/internal/printable"
+	"github.com/TheLoomLabs/zoidberg/store"
 )
 
 // stepKey names a step of an action.
@@ -65,7 +67,7 @@ type ReportUser struct {
 // written: the previous step's result, or the run's start line. A resumed
 // run starts with its own line, so the time between an interruption and the
 // resume isn't counted.
-func manualReport(base string, q runQuery, until time.Time, warn io.Writer) ([]ReportRow, error) {
+func manualReport(ctx context.Context, st store.Store, q runQuery, until time.Time, warn io.Writer) ([]ReportRow, error) {
 	stats := map[stepKey]*stepStats{}
 	q.lines = true
 	q.keep = func(r *runInfo) bool {
@@ -102,7 +104,7 @@ func manualReport(base string, q runQuery, until time.Time, warn io.Writer) ([]R
 		}
 		return false // nothing more is needed of the run
 	}
-	if _, err := readRuns(base, q, warn); err != nil {
+	if _, err := readRuns(ctx, st, q, warn); err != nil {
 		return nil, err
 	}
 
@@ -228,11 +230,11 @@ a --yes passed the step, and the report says so.`,
 			if !from.IsZero() && !from.Before(to) {
 				return withCode(ExitUsage, fmt.Errorf("--since %s is not before --until %s", since, until))
 			}
-			base, err := defaultStateDir(g.tool, *g.stateDir)
+			st, err := g.openStore()
 			if err != nil {
 				return withCode(ExitUsage, err)
 			}
-			rows, err := manualReport(base, runQuery{action: action, target: target, since: from}, to, cmd.ErrOrStderr())
+			rows, err := manualReport(cmd.Context(), st, runQuery{action: action, target: target, since: from}, to, cmd.ErrOrStderr())
 			if err != nil {
 				return err
 			}

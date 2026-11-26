@@ -1,12 +1,11 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"os/user"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -14,6 +13,8 @@ import (
 	"uuid"
 
 	"encoding/json/v2"
+
+	"github.com/TheLoomLabs/zoidberg/store"
 )
 
 // rules say who may change things on a target, in the targets file:
@@ -300,16 +301,16 @@ func (r *rules) show() []string {
 	return lines
 }
 
-// recordRefusal appends a line to the audit log at path: who tried what and
+// recordRefusal appends a line to the audit log of dir: who tried what and
 // which rule stopped them. It starts no run, and takes no lock; the line has
 // a run ID of its own and the run "refused".
-func recordRefusal(path string, line auditLine, warn io.Writer) {
-	if err := writeRefusal(path, line); err != nil {
+func recordRefusal(ctx context.Context, dir store.Dir, line auditLine, warn io.Writer) {
+	if err := writeRefusal(ctx, dir, line); err != nil {
 		fmt.Fprintf(warn, "warning: the refusal couldn't be recorded in the audit log: %v\n", err)
 	}
 }
 
-func writeRefusal(path string, line auditLine) error {
+func writeRefusal(ctx context.Context, dir store.Dir, line auditLine) error {
 	line.Time = now().UTC().Truncate(time.Second)
 	line.RunID = uuid.New().String()
 	line.Run, line.Result = "refused", "refused"
@@ -317,15 +318,11 @@ func writeRefusal(path string, line auditLine) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)
+	a, err := dir.Audit().Appender(ctx, line.RunID)
 	if err != nil {
 		return err
 	}
-	_, werr := f.Write(append(data, '\n'))
-	return errors.Join(werr, f.Close())
+	return errors.Join(a.Append(data), a.Close())
 }
 
 // runRefusal is why the target's rules stop the person running this from

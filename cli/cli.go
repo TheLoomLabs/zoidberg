@@ -153,6 +153,7 @@ import (
 
 	"github.com/TheLoomLabs/zoidberg/engine"
 	"github.com/TheLoomLabs/zoidberg/internal/printable"
+	"github.com/TheLoomLabs/zoidberg/store"
 )
 
 // System groups the resources of one system, such as a database cluster.
@@ -484,17 +485,17 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 	} else if values, run, err = actionValues(name, act.Params, tgt, flagValues); err != nil {
 		return withCode(ExitUsage, err)
 	}
-	base, err := defaultStateDir(g.tool, *g.stateDir)
+	st, err := g.openStore()
 	if err != nil {
 		return withCode(ExitUsage, err)
 	}
-	dir := actionDir(base, path, tgt, run)
+	dir := st.Dir(actionKey(path, tgt, run))
 	if !dryRun && tgt != nil && tgt.Rules != nil {
 		// Before anything else that could start or change something: the
 		// target's rules on who may do this.
 		if why, rule := runRefusal(tgt, strings.Join(path, " "), o, resume, outsideWindow); why != "" {
 			tried := runVerb(o, resume)
-			recordRefusal(filepath.Join(dir, "audit.jsonl"), auditLine{
+			recordRefusal(cmd.Context(), dir, auditLine{
 				User: operator(), Target: tgt.name, Params: values, Reason: reason, Resume: resume, Reverts: o.revert,
 				Error: fmt.Sprintf("%s tried to %s %s: %s", operator(), tried, strings.Join(path, " "), why),
 			}, env.Prompt)
@@ -560,7 +561,7 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 	}
 
 	if o.apply != nil && o.apply.Started != nil {
-		if by := undoneBy(filepath.Join(dir, "audit.jsonl"), o.apply.Started.RunID); by != "" {
+		if by := undoneBy(cmd.Context(), dir.Audit(), o.apply.Started.RunID); by != "" {
 			return refused("plan %s was applied, failed, and was undone (by run %s), so it is spent; make a new plan", o.apply.id(), short(by))
 		}
 	}
@@ -570,7 +571,7 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 	var reverting *revert
 	if o.revert != "" {
 		var err error
-		if reverting, err = revertOf(filepath.Join(dir, "audit.jsonl"), o.revert, steps); err != nil {
+		if reverting, err = revertOf(cmd.Context(), dir.Audit(), o.revert, steps); err != nil {
 			if o.apply != nil {
 				return refused("%s: %v; make a new plan", name, err) // a plan of a revert that no longer fits
 			}
@@ -581,7 +582,7 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 			return nil
 		}
 		fmt.Fprintf(env.Out, "undoing run %s\n", reverting.id)
-		if reverting.unfinished && !dryRun && stateRunID(dir) == reverting.id {
+		if reverting.unfinished && !dryRun && stateRunID(cmd.Context(), dir) == reverting.id {
 			fmt.Fprintf(env.Prompt, "note: run %s didn't finish, and this revert replaces its state, so it can't be resumed afterwards\n", short(reverting.id))
 		}
 		steps = reverting.steps
@@ -622,31 +623,26 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 	if o.apply != nil && !resume {
 		// A copy of the plan has no mark of the first apply, but this
 		// machine's history has.
-		if run, err := planRun(filepath.Join(dir, "audit.jsonl"), o.apply.id()); err != nil {
+		if run, err := planRun(cmd.Context(), dir.Audit(), o.apply.id()); err != nil {
 			return withCode(ExitFailed, err)
 		} else if run != "" {
 			return refused("plan %s was applied here already, by run %s; make a new plan", o.apply.id(), run)
 		}
 	}
 	if o.apply != nil && resume {
-		if id := stateRunID(dir); id == "" || id != o.apply.Started.RunID {
+		if id := stateRunID(cmd.Context(), dir); id == "" || id != o.apply.Started.RunID {
 			return refused("the last run of %s against this target isn't plan %s's own, so --resume can't continue it", strings.Join(path, " "), o.apply.id())
 		}
 	}
-	statePath := filepath.Join(dir, "state.json")
-	if _, err := os.Stat(statePath); resume && errors.Is(err, os.ErrNotExist) {
-		// Say so before creating the directory, so a mistyped value
+	if resume {
+		// Say so before the run makes its directory, so a mistyped value
 		// doesn't leave an empty one behind.
-		return withCode(ExitUsage, fmt.Errorf("no previous run to resume for %s; run without --resume", name))
-	}
-	if !dryRun {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return withCode(ExitFailed, err)
+		if _, err := dir.LoadState(cmd.Context()); errors.Is(err, store.ErrNotExist) {
+			return withCode(ExitUsage, fmt.Errorf("no previous run to resume for %s; run without --resume", name))
 		}
 	}
 	r := &engine.Runner{Steps: steps, Options: engine.Options{
-		StatePath:     statePath,
-		AuditPath:     filepath.Join(dir, "audit.jsonl"),
+		Dir:           dir,
 		Resume:        resume,
 		Params:        values,
 		Target:        targetName,

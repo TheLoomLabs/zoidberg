@@ -1,0 +1,109 @@
+// Package store is where a tool keeps what a run leaves behind: the state
+// that --resume continues, the lock that keeps two runs of an action apart,
+// and the audit log, the history that runs, plans and reverts read. The engine
+// and the cli reach all three only through a Store; they never open a file
+// of their own.
+//
+// A Store keeps one Dir for each action and target, named by a key: a slash
+// path such as "pg/user/create/target-prod". Local keeps the Dirs as
+// directories of files under a base directory, and is what a tool uses unless
+// it is given another.
+//
+// A store is shared by whoever uses it, so the cli and engine rely on only
+// these promises, which a store must keep:
+//
+//   - Lock is exclusive: while one run holds a Dir's lock, Lock on that Dir
+//     fails with ErrLocked, whoever asks.
+//   - SaveState replaces the state whole: a reader sees the old or the new
+//     state, never a mixture, and when SaveState returns nil the new state
+//     is durable.
+//   - The audit lines of one Appender stay in the order they were appended,
+//     and an Appender's lines are together in a Dir's log: a run holds the
+//     Dir's lock while it writes.
+package store
+
+import (
+	"context"
+	"errors"
+	"io"
+	"io/fs"
+)
+
+// ErrLocked means another run holds the Dir's lock.
+var ErrLocked = errors.New("another run is in progress")
+
+// ErrNotExist is what a read of something never written reports; use
+// errors.Is(err, store.ErrNotExist).
+var ErrNotExist = fs.ErrNotExist
+
+// A Store holds the Dirs of a tool.
+type Store interface {
+	// Dir is the Dir for key, which needn't exist yet.
+	Dir(key string) Dir
+	// Keys lists the keys of the Dirs that have an audit log. A Dir that can't
+	// be listed is reported to warn, and the rest are listed.
+	Keys(ctx context.Context, warn func(error)) ([]string, error)
+}
+
+// A Dir is the state, lock and audit log of one action against one target.
+type Dir interface {
+	// String says where it is, for a message.
+	String() string
+	// Lock takes the Dir's lock, which a run holds for its whole duration, so
+	// two runs of an action never overlap. It fails with ErrLocked when another
+	// holds it, after waiting for a lock that is only taken for an instant.
+	// Closing what it returns lets the lock go. A leftover of a run that
+	// crashed while writing is cleaned up once the lock is held.
+	Lock(ctx context.Context) (io.Closer, error)
+	// Held fails with ErrLocked when a run holds the lock, and takes nothing
+	// that a run can collide with for more than an instant. A Dir never locked
+	// isn't held, and looking makes nothing.
+	Held(ctx context.Context) error
+	// LoadState returns the state SaveState stored, or ErrNotExist.
+	LoadState(ctx context.Context) ([]byte, error)
+	SaveState(ctx context.Context, data []byte) error
+	// RemoveState removes the state; none is not an error.
+	RemoveState(ctx context.Context) error
+	Audit() Audit
+	// Tidy removes what is left of the Dir, and of its parents up to the
+	// action's, when it holds no state and no audit log. The caller holds the
+	// Dir's lock.
+	Tidy(ctx context.Context)
+}
+
+// An Audit is a Dir's audit log: JSON lines, never changed once written, but
+// for Rewrite, which runs clean uses.
+type Audit interface {
+	// Appender opens the log for the lines of one invocation of the run
+	// runID. The caller holds the Dir's lock.
+	Appender(ctx context.Context, runID string) (Appender, error)
+	// Read calls fn with each line, oldest first, until fn returns false. It
+	// returns ErrNotExist for a log never written. A line has no limit on its
+	// size, which a start line needs: it holds the run's values.
+	Read(ctx context.Context, fn func(Line) bool) error
+	// ReadBackward calls fn with each line, newest first, and reads no more
+	// than it must: the runs command lists the newest runs of a long history.
+	ReadBackward(ctx context.Context, fn func(Line) bool) error
+	// Rewrite replaces the log with its lines for which keep is true, or
+	// removes it when none is left, and reports whether any is. The caller
+	// holds the Dir's lock.
+	Rewrite(ctx context.Context, keep func(line []byte) bool) (left bool, err error)
+}
+
+// An Appender adds lines to an audit log.
+type Appender interface {
+	// Append adds a line, which has no newline in it, and has it kept when it
+	// returns nil.
+	Append(line []byte) error
+	Close() error
+}
+
+// A Line is one line of an audit log.
+type Line struct {
+	// Data is the line without its newline. It is valid only during the call
+	// that got it.
+	Data []byte
+	// Where says which line it is, such as "/path/audit.jsonl:12", for a
+	// warning. It is valid only during the call.
+	Where func() string
+}

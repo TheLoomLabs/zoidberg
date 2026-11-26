@@ -6,13 +6,13 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"path/filepath"
 	"strings"
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
 
 	"github.com/TheLoomLabs/zoidberg/engine"
+	"github.com/TheLoomLabs/zoidberg/store"
 
 	"github.com/TheLoomLabs/zoidberg/internal/printable"
 )
@@ -64,20 +64,6 @@ func actionValues(name string, params []Param, tgt *target, flags map[string]*pa
 		}
 	}
 	return values, run, nil
-}
-
-// actionDir is the directory of an action's state, lock and audit log. Runs
-// against different targets never share them: "target-" can't clash with a
-// run's hash or a file. Each set of values that decides the run has its own.
-func actionDir(base string, path []string, tgt *target, run Values) string {
-	dir := filepath.Join(append([]string{base}, path...)...)
-	if tgt != nil {
-		dir = filepath.Join(dir, "target-"+tgt.name)
-	}
-	if len(run) > 0 {
-		dir = filepath.Join(dir, run.key())
-	}
-	return dir
 }
 
 // The statuses of an action in a check.
@@ -152,7 +138,7 @@ run is in progress can't be checked, because its steps are half done.`,
 			if err != nil {
 				return withCode(ExitUsage, err)
 			}
-			base, err := defaultStateDir(g.tool, *g.stateDir)
+			st, err := g.openStore()
 			if err != nil {
 				return withCode(ExitUsage, err)
 			}
@@ -177,7 +163,7 @@ run is in progress can't be checked, because its steps are half done.`,
 				if ctx.Err() != nil {
 					return withCode(runCode(ctx, ctx.Err()), ctx.Err())
 				}
-				results = append(results, checkOne(ctx, base, tgt, it))
+				results = append(results, checkOne(ctx, st, tgt, it))
 			}
 			if ctx.Err() != nil {
 				return withCode(runCode(ctx, ctx.Err()), ctx.Err())
@@ -274,7 +260,7 @@ func writeCheckText(out io.Writer, tgt *target, results []checkResult, counts [4
 // what they found. The dry run takes no lock and writes no state or audit
 // log, but a run in progress has changed some steps and not others, so it
 // can't be checked until it ends: the lock is looked at, and let go at once.
-func checkOne(ctx context.Context, base string, tgt *target, it checkItem) (res checkResult) {
+func checkOne(ctx context.Context, st store.Store, tgt *target, it checkItem) (res checkResult) {
 	name := strings.Join(it.path, " ")
 	res = checkResult{Action: name, Status: checkInPlace}
 	if tgt != nil {
@@ -305,11 +291,10 @@ func checkOne(ctx context.Context, base string, tgt *target, it checkItem) (res 
 		values = nil
 	}
 
-	statePath := filepath.Join(actionDir(base, it.path, tgt, run), "state.json")
 	// A run holds the lock for its whole duration. Looking takes a shared
 	// lock for an instant, which other checks don't collide with, and a run
 	// that starts then waits for it. It makes no lock file.
-	if err := engine.LockHeld(statePath); errors.Is(err, engine.ErrLocked) {
+	if err := st.Dir(actionKey(it.path, tgt, run)).Held(ctx); errors.Is(err, store.ErrLocked) {
 		res.Status, res.Error = checkCouldNot, "a run is in progress; check again when it finishes"
 		return res
 	}

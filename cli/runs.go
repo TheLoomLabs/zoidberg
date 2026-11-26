@@ -1,15 +1,13 @@
 package cli
 
 import (
-	"bytes"
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"maps"
-	"os"
-	"path/filepath"
 	"regexp"
 	"runtime"
 	"slices"
@@ -25,6 +23,7 @@ import (
 
 	"github.com/TheLoomLabs/zoidberg/engine"
 	"github.com/TheLoomLabs/zoidberg/internal/printable"
+	"github.com/TheLoomLabs/zoidberg/store"
 )
 
 // auditLine is one line of an action's audit log (see engine): a step's
@@ -95,7 +94,7 @@ type runInfo struct {
 	Resumable bool        `json:"resumable,omitzero"`
 	Lines     []auditLine `json:"lines,omitempty"`
 	path      []string
-	log       string // the audit log that holds the run
+	log       string // the key of the audit log that holds the run
 	hasStart  bool
 }
 
@@ -118,7 +117,7 @@ type runQuery struct {
 	lines bool
 }
 
-// readRuns returns the runs in the audit logs under base, newest first. A
+// readRuns returns the runs in the audit logs in the store, newest first. A
 // line that isn't an audit record is skipped with a warning on warn.
 //
 // With a limit it reads as little as it can. An audit log is appended to
@@ -129,8 +128,8 @@ type runQuery struct {
 // which no run in it started after, until no older log can hold a newer
 // run. That rests on the clock: runs written after it was set back are
 // listed by where they are in their log, not by when they started.
-func readRuns(base string, q runQuery, warn io.Writer) ([]*runInfo, error) {
-	logs, err := auditLogs(base, q, warn)
+func readRuns(ctx context.Context, st store.Store, q runQuery, warn io.Writer) ([]*runInfo, error) {
+	logs, err := auditLogs(ctx, st, q, warn)
 	if err != nil {
 		return nil, err
 	}
@@ -156,7 +155,7 @@ func readRuns(base string, q runQuery, warn io.Writer) ([]*runInfo, error) {
 				break // this log and every later one hold only older runs
 			}
 		}
-		found, err := readAudit(l, q, stateRunID(filepath.Dir(l.path)), warn)
+		found, err := readAudit(ctx, st, l, q, stateRunID(ctx, st.Dir(l.key)), warn)
 		if err != nil && !errors.Is(err, fs.ErrNotExist) { // a log removed since it was found has no runs
 			// One unreadable file hides only its own runs.
 			warnUnreadable(warn, err)
@@ -169,17 +168,21 @@ func readRuns(base string, q runQuery, warn io.Writer) ([]*runInfo, error) {
 
 // auditLog is one action directory's audit log.
 type auditLog struct {
-	path   string
+	key    string    // in the store
 	action []string  // system, resource, action
 	last   time.Time // the time of its last audit record
 }
 
-// auditLogs finds the audit logs under base that can hold runs q wants.
-func auditLogs(base string, q runQuery, warn io.Writer) ([]auditLog, error) {
+// auditLogs finds the audit logs in the store that can hold runs q wants.
+func auditLogs(ctx context.Context, st store.Store, q runQuery, warn io.Writer) ([]auditLog, error) {
+	keys, err := st.Keys(ctx, func(err error) { warnUnreadable(warn, err) })
+	if err != nil {
+		return nil, err
+	}
 	var found []*auditLog
 	// With a limit or a start time, each log's last time is read as it is found: one small
 	// read a log, which for many logs is many system calls, done side by
-	// side and beside the walk's own.
+	// side.
 	var wg sync.WaitGroup
 	read := make(chan *auditLog, 1024)
 	needLast := q.limit > 0 || !q.since.IsZero()
@@ -187,83 +190,45 @@ func auditLogs(base string, q runQuery, warn io.Writer) ([]auditLog, error) {
 		for range runtime.GOMAXPROCS(0) {
 			wg.Go(func() {
 				for l := range read {
-					l.last = lastTime(l.path)
+					l.last = lastTime(ctx, st.Dir(l.key).Audit())
 				}
 			})
 		}
 	}
-	err := filepath.WalkDir(base, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			if errors.Is(err, fs.ErrNotExist) && path == base {
-				return fs.SkipAll // no runs yet
-			}
-			if path == base {
-				return err
-			}
-			if errors.Is(err, fs.ErrNotExist) {
-				return nil // removed since it was listed, as runs clean does
-			}
-			// One unreadable directory hides only its own runs.
-			warnUnreadable(warn, err)
-			if d != nil && d.IsDir() {
-				return fs.SkipDir
-			}
-			return nil
+	for _, key := range keys {
+		parts, target, ok := keyParts(key)
+		if !ok {
+			continue // not an action's directory
 		}
-		if d.IsDir() || d.Name() != "audit.jsonl" {
-			return nil
-		}
-		rel, err := filepath.Rel(base, filepath.Dir(path))
-		if err != nil {
-			return err
-		}
-		parts := strings.Split(filepath.ToSlash(rel), "/")
-		if len(parts) < 3 {
-			return nil // not an action's directory
-		}
-		action := strings.Join(parts[:3], " ")
+		action := strings.Join(parts, " ")
 		if q.action != "" && action != q.action && !strings.HasPrefix(action, q.action+" ") {
-			return nil
-		}
-		// A run against a target keeps its state under target-<name>.
-		var target string
-		if len(parts) > 3 {
-			target, _ = strings.CutPrefix(parts[3], "target-")
-			if target == parts[3] {
-				target = ""
-			}
+			continue
 		}
 		if q.target != "" && target != q.target {
-			return nil
+			continue
 		}
-		l := &auditLog{path: path, action: parts[:3]}
+		l := &auditLog{key: key, action: parts}
 		found = append(found, l)
 		if needLast {
 			read <- l
 		}
-		return nil
-	})
+	}
 	close(read)
 	wg.Wait()
 	logs := make([]auditLog, len(found))
 	for i, l := range found {
 		logs[i] = *l
 	}
-	return logs, err
+	return logs, nil
 }
 
-// lastTime is the time of the last audit record in the log at path, or
-// zero when it has none or can't be read.
-func lastTime(path string) time.Time {
-	f, err := os.Open(path)
-	if err != nil {
-		return time.Time{}
-	}
-	defer f.Close()
+// lastTime is the time of the last audit record in the log, or zero when it
+// has none or can't be read.
+func lastTime(ctx context.Context, a store.Audit) time.Time {
 	var last time.Time
-	lastLines(f, func(data []byte, _ int64) bool {
+	a.ReadBackward(ctx, func(l store.Line) bool {
 		var line auditLine
-		if json.Unmarshal(data, &line) != nil || line.RunID == "" || line.Time.IsZero() {
+		if json.Unmarshal(l.Data, &line) != nil || line.RunID == "" || line.Time.IsZero() {
 			return true // a half-written line, say
 		}
 		last = line.Time
@@ -281,9 +246,9 @@ func warnUnreadable(warn io.Writer, err error) {
 	fmt.Fprintf(warn, "warning: %v; its runs aren't listed\n", err)
 }
 
-// stateRunID is the ID of the run the state file in dir holds, if any.
-func stateRunID(dir string) string {
-	data, err := os.ReadFile(filepath.Join(dir, "state.json"))
+// stateRunID is the ID of the run the state in dir holds, if any.
+func stateRunID(ctx context.Context, dir store.Dir) string {
+	data, err := dir.LoadState(ctx)
 	if err != nil {
 		return ""
 	}
@@ -299,12 +264,7 @@ func stateRunID(dir string) string {
 // readAudit returns the runs in one audit log that q wants, newest first,
 // reading it from its end and stopping once it has q.limit of them. current
 // is the ID of the run its directory's state holds.
-func readAudit(l auditLog, q runQuery, current string, warn io.Writer) ([]*runInfo, error) {
-	f, err := os.Open(l.path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
+func readAudit(ctx context.Context, st store.Store, l auditLog, q runQuery, current string, warn io.Writer) ([]*runInfo, error) {
 	var (
 		found    []*runInfo
 		byID     = map[string]*runInfo{}
@@ -332,15 +292,15 @@ func readAudit(l auditLog, q runQuery, current string, warn io.Writer) ([]*runIn
 		found = append(found, r)
 		return q.limit <= 0 || len(found) < q.limit
 	}
-	err = lastLines(f, func(data []byte, offset int64) bool {
+	err := st.Dir(l.key).Audit().ReadBackward(ctx, func(sl store.Line) bool {
 		var line auditLine
-		if jerr := json.Unmarshal(data, &line); jerr != nil || line.RunID == "" || line.Time.IsZero() {
-			fmt.Fprintf(warn, "warning: %s:%d: skipped a line that isn't an audit record\n", homeRelative(l.path), lineNumber(f, offset))
+		if jerr := json.Unmarshal(sl.Data, &line); jerr != nil || line.RunID == "" || line.Time.IsZero() {
+			fmt.Fprintf(warn, "warning: %s: skipped a line that isn't an audit record\n", homeRelative(sl.Where()))
 			return true
 		}
 		run := byID[line.RunID]
 		if run == nil {
-			run = &runInfo{ID: line.RunID, Action: strings.Join(l.action, " "), path: l.action, log: l.path, Resumable: line.RunID == current}
+			run = &runInfo{ID: line.RunID, Action: strings.Join(l.action, " "), path: l.action, log: l.key, Resumable: line.RunID == current}
 			byID[line.RunID] = run
 		}
 		if run != cur {
@@ -366,62 +326,6 @@ func readAudit(l auditLog, q runQuery, current string, warn io.Writer) ([]*runIn
 	}
 	done()
 	return found, nil
-}
-
-// lastLines calls fn with each non-empty line of f, the last line first,
-// and the offset it starts at, until fn returns false. A line can be of any
-// length.
-func lastLines(f *os.File, fn func(line []byte, offset int64) bool) error {
-	info, err := f.Stat()
-	if err != nil {
-		return err
-	}
-	// Most reads want a line or two: start small.
-	chunk := int64(4 << 10)
-	end := info.Size()
-	var tail []byte // the start of the file's unread part, after its last newline
-	for end > 0 {
-		start := max(end-chunk, 0)
-		chunk = min(2*chunk, 64<<10)
-		buf := make([]byte, end-start, int(end-start)+len(tail))
-		if _, err := f.ReadAt(buf, start); err != nil && err != io.EOF {
-			return err
-		}
-		buf = append(buf, tail...)
-		// Every line after a newline in buf is whole.
-		for {
-			i := bytes.LastIndexByte(buf, '\n')
-			if i < 0 {
-				break
-			}
-			if line := buf[i+1:]; len(bytes.TrimSpace(line)) > 0 && !fn(line, start+int64(i)+1) {
-				return nil
-			}
-			buf = buf[:i]
-		}
-		tail = buf
-		end = start
-	}
-	if len(bytes.TrimSpace(tail)) > 0 {
-		fn(tail, 0)
-	}
-	return nil
-}
-
-// lineNumber is the number of the line that starts at offset in f, for a
-// warning.
-func lineNumber(f *os.File, offset int64) int {
-	n := 1
-	buf := make([]byte, 64<<10)
-	for pos := int64(0); pos < offset; {
-		k, err := f.ReadAt(buf[:min(int64(len(buf)), offset-pos)], pos)
-		n += bytes.Count(buf[:k], []byte("\n"))
-		pos += int64(k)
-		if err != nil {
-			break
-		}
-	}
-	return n
 }
 
 // finish works out the run's summary from its lines.
@@ -509,7 +413,7 @@ func runsCmd(g *globals) *cobra.Command {
 			if result != "" {
 				q.keep = func(r *runInfo) bool { return r.Result == result }
 			}
-			shown, err := loadRuns(g, output, q, cmd.ErrOrStderr())
+			shown, err := loadRuns(cmd.Context(), g, output, q, cmd.ErrOrStderr())
 			if err != nil {
 				return err
 			}
@@ -549,8 +453,8 @@ func runsCmd(g *globals) *cobra.Command {
 }
 
 // markReverted notes the runs that undid r, from the history of its action.
-func markReverted(g *globals, output string, r *runInfo, warn io.Writer) error {
-	undoing, err := loadRuns(g, output, runQuery{action: r.Action, target: r.Target, keep: func(x *runInfo) bool { return x.Reverts == r.ID }}, warn)
+func markReverted(ctx context.Context, g *globals, output string, r *runInfo, warn io.Writer) error {
+	undoing, err := loadRuns(ctx, g, output, runQuery{action: r.Action, target: r.Target, keep: func(x *runInfo) bool { return x.Reverts == r.ID }}, warn)
 	if err != nil {
 		return err
 	}
@@ -577,7 +481,7 @@ func runShowCmd(g *globals) *cobra.Command {
 			if load == "markdown" {
 				load = "text" // the same runs, shown another way
 			}
-			match, err := loadRuns(g, load, runQuery{
+			match, err := loadRuns(cmd.Context(), g, load, runQuery{
 				keep:  func(r *runInfo) bool { return strings.HasPrefix(r.ID, args[0]) },
 				lines: true,
 			}, cmd.ErrOrStderr())
@@ -591,7 +495,7 @@ func runShowCmd(g *globals) *cobra.Command {
 				return withCode(ExitUsage, fmt.Errorf("%q is the start of %d runs' IDs; give more of it", args[0], len(match)))
 			}
 			r := match[0]
-			if err := markReverted(g, load, r, cmd.ErrOrStderr()); err != nil {
+			if err := markReverted(cmd.Context(), g, load, r, cmd.ErrOrStderr()); err != nil {
 				return err
 			}
 			out := cmd.OutOrStdout()
@@ -693,15 +597,15 @@ func runShowCmd(g *globals) *cobra.Command {
 }
 
 // loadRuns reads the runs in the state directory.
-func loadRuns(g *globals, output string, q runQuery, warn io.Writer) ([]*runInfo, error) {
+func loadRuns(ctx context.Context, g *globals, output string, q runQuery, warn io.Writer) ([]*runInfo, error) {
 	if output != "text" && output != "json" {
 		return nil, withCode(ExitUsage, fmt.Errorf("--output must be text or json, not %q", output))
 	}
-	base, err := defaultStateDir(g.tool, *g.stateDir)
+	st, err := g.openStore()
 	if err != nil {
 		return nil, withCode(ExitUsage, err)
 	}
-	return readRuns(base, q, warn)
+	return readRuns(ctx, st, q, warn)
 }
 
 // resumeCommand is the command line that continues r: its target, and a

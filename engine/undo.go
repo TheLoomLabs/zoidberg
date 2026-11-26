@@ -1,15 +1,14 @@
 package engine
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
-	"io"
-	"os"
 	"slices"
 
 	"encoding/json/v2"
+
+	"github.com/TheLoomLabs/zoidberg/store"
 )
 
 // Undo returns s with the step that undoes it. The undo is an ordinary step:
@@ -159,49 +158,38 @@ type LaterRun struct {
 	Steps []string
 }
 
-// ChangesOf reads the audit log at path for the run with this ID, with every
+// ChangesOf reads the audit log for the run with this ID, with every
 // invocation of it, resumes included. It returns ErrRunNotFound when the log
 // holds no line of that run.
-func ChangesOf(path, runID string) (*RunChanges, error) {
-	f, err := os.Open(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("%w: %s", ErrRunNotFound, runID)
-	}
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
+func ChangesOf(ctx context.Context, audit store.Audit, runID string) (*RunChanges, error) {
 	res := &RunChanges{}
 	found := false
 	// Every run's changes, and the order the runs first appear in: a run's
 	// lines are together in the log, since it holds the lock.
 	var order []string
 	changes := map[string]*RunChanges{}
-	r := bufio.NewReader(f)
-	for {
-		line, err := r.ReadBytes('\n')
-		if len(line) > 0 {
-			var rec auditRecord
-			if json.Unmarshal(line, &rec) == nil && rec.RunID != "" {
-				c, ok := changes[rec.RunID]
-				if !ok {
-					c = &RunChanges{}
-					changes[rec.RunID] = c
-					order = append(order, rec.RunID)
-				}
-				c.note(rec)
-				if rec.RunID == runID {
-					found = true
-					res.note(rec)
-				}
+	err := audit.Read(ctx, func(l store.Line) bool {
+		var rec auditRecord
+		if json.Unmarshal(l.Data, &rec) == nil && rec.RunID != "" {
+			c, ok := changes[rec.RunID]
+			if !ok {
+				c = &RunChanges{}
+				changes[rec.RunID] = c
+				order = append(order, rec.RunID)
+			}
+			c.note(rec)
+			if rec.RunID == runID {
+				found = true
+				res.note(rec)
 			}
 		}
-		if err != nil {
-			if err != io.EOF {
-				return nil, err
-			}
-			break
-		}
+		return true
+	})
+	if errors.Is(err, store.ErrNotExist) {
+		return nil, fmt.Errorf("%w: %s", ErrRunNotFound, runID)
+	}
+	if err != nil {
+		return nil, err
 	}
 	if !found {
 		return nil, fmt.Errorf("%w: %s", ErrRunNotFound, runID)

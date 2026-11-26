@@ -18,6 +18,17 @@ listed below.
 
 ## Unreleased
 
+**New:** package `store` is where a run's state, lock and audit log are kept: a `store.Store` gives each action and target
+a `store.Dir`, and the engine and the cli reach state, lock and history only through it. The directory of files that a tool
+used so far is its local implementation, `store.Local(base)`, unchanged in layout and behaviour: `--state-dir`, the lock
+file, `state.json` and `audit.jsonl` are as they were, and a tool that doesn't use the new API changes nothing. The engine
+takes a `store.Dir` as `Options.Dir`, which replaces `StatePath` and `AuditPath` when set; both still work, as
+`store.Files(statePath, auditPath)`. `engine.ErrLocked` is `store.ErrLocked`. `engine.ChangesOf` takes a `store.Audit` and a
+context instead of a path (it is new since the last release).
+
+**Needs:** a program that calls `engine.LockState` and uses the `*os.File` it returned: it now returns an `io.Closer`. Closing
+it still releases the lock.
+
 **Needs:** a tool that reads exit codes: a refusal by a target's rules exits with the new code 9 (`not-allowed` in the JSON
 end event). Nothing else changes for a targets file without `rules`.
 
@@ -52,7 +63,7 @@ and the change record, and held to the target's window, reason, `confirm` and pl
 plans it). A step with no undo is reported as `not-undone`, and the revert exits 1. The audit log's start line and the
 start event have a `reverts` field, and `runs show --output json` has `reverts` and `reverted_by`; the webhook's
 messages have `reverts`. Engine API:
-`Undo`, `UndoOf`, `Revert`, `ChangesOf`, `Options.Reverts`, `Env.NotUndone`, `NotUndone`. Nothing changes for a tool
+`Undo`, `UndoOf`, `Revert`, `ChangesOf(ctx, audit, runID)`, `Options.Reverts`, `Env.NotUndone`, `NotUndone`. Nothing changes for a tool
 that declares no undos. `--undo-on-failure` undoes a failed run's changes the same way; it is off by default, and a
 parameter called `undo-on-failure` is refused too.
 

@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/TheLoomLabs/zoidberg/store"
 )
 
 func names(ss []Step) []string {
@@ -114,17 +116,17 @@ func TestRevertRun(t *testing.T) {
 	for _, rec := range readAuditAll(t, auditPath) {
 		runID = rec.RunID
 	}
-	ch, err := ChangesOf(auditPath, runID)
+	ch, err := changesOf(t, auditPath, runID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(ch.Changed, []string{"a", "c"}) || len(ch.Failed) != 0 || ch.Reverts != "" {
 		t.Fatalf("changes = %+v", ch)
 	}
-	if _, err := ChangesOf(auditPath, "nope"); !errors.Is(err, ErrRunNotFound) {
+	if _, err := changesOf(t, auditPath, "nope"); !errors.Is(err, ErrRunNotFound) {
 		t.Errorf("an unknown run: %v", err)
 	}
-	if _, err := ChangesOf(filepath.Join(dir, "none.jsonl"), runID); !errors.Is(err, ErrRunNotFound) {
+	if _, err := changesOf(t, filepath.Join(dir, "none.jsonl"), runID); !errors.Is(err, ErrRunNotFound) {
 		t.Errorf("no audit log: %v", err)
 	}
 
@@ -163,12 +165,12 @@ func TestRevertRun(t *testing.T) {
 	if start.Reverts != runID || start.RunID == runID {
 		t.Errorf("start line of the revert: %+v", start)
 	}
-	rch, err := ChangesOf(auditPath, start.RunID)
+	rch, err := changesOf(t, auditPath, start.RunID)
 	if err != nil || rch.Reverts != runID || !slices.Equal(rch.Changed, []string{"undo a"}) {
 		t.Errorf("the revert's changes: %+v, %v", rch, err)
 	}
 	// The original run's changes are as they were.
-	if ch2, _ := ChangesOf(auditPath, runID); !slices.Equal(ch2.Changed, []string{"a", "c"}) {
+	if ch2, _ := changesOf(t, auditPath, runID); !slices.Equal(ch2.Changed, []string{"a", "c"}) {
 		t.Errorf("the run's changes after the revert: %+v", ch2)
 	}
 
@@ -231,7 +233,7 @@ func TestChangesOfCases(t *testing.T) {
 	for _, rec := range readAuditAll(t, auditPath) {
 		runID = rec.RunID
 	}
-	ch, err := ChangesOf(auditPath, runID)
+	ch, err := changesOf(t, auditPath, runID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -250,7 +252,7 @@ func TestChangesOfCases(t *testing.T) {
 	if err := (&Runner{Steps: process, Options: opts}).Run(context.Background(), &Env{}); err != nil {
 		t.Fatal(err)
 	}
-	ch, _ = ChangesOf(auditPath, runID)
+	ch, _ = changesOf(t, auditPath, runID)
 	if !slices.Equal(ch.Changed, []string{"tell", "a", "b"}) || len(ch.Failed) != 0 {
 		t.Errorf("after the resume: %+v", ch)
 	}
@@ -278,17 +280,23 @@ func TestChangesOfLaterRuns(t *testing.T) {
 	r2 := run() // finds both done: changes nothing
 	a.done = false
 	r3 := run() // changes a again
-	ch, err := ChangesOf(auditPath, r1)
+	ch, err := changesOf(t, auditPath, r1)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(ch.Later) != 1 || ch.Later[0].ID != r3 || !slices.Equal(ch.Later[0].Steps, []string{"a"}) {
 		t.Errorf("later runs of the first: %+v (the second, %s, changed nothing)", ch.Later, r2)
 	}
-	if ch, _ := ChangesOf(auditPath, r3); len(ch.Later) != 0 {
+	if ch, _ := changesOf(t, auditPath, r3); len(ch.Later) != 0 {
 		t.Errorf("the last run has later runs: %+v", ch.Later)
 	}
-	if ch, _ := ChangesOf(auditPath, r2); len(ch.Later) != 0 || len(ch.Changed) != 0 {
+	if ch, _ := changesOf(t, auditPath, r2); len(ch.Later) != 0 || len(ch.Changed) != 0 {
 		t.Errorf("the second run: %+v", ch)
 	}
+}
+
+// changesOf reads the audit log file at path.
+func changesOf(t *testing.T, path, runID string) (*RunChanges, error) {
+	t.Helper()
+	return ChangesOf(t.Context(), store.Files("", path).Audit(), runID)
 }
