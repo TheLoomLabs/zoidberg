@@ -170,7 +170,7 @@ type s3Store struct {
 	grace  time.Duration
 	who    string
 	// failing is set when the store has not answered in time, or a lease was
-	// lost: what is left to write waits only briefly.
+	// lost: what is left to write waits only briefly, until a line is written.
 	failing atomic.Bool
 }
 

@@ -66,11 +66,22 @@ func (ap *appender) Append(line []byte) error {
 	if ap.s.failing.Load() || ap.run.Err() != nil {
 		timeout = failedTimeout
 	}
-	ctx, cancel := context.WithTimeout(ap.ctx, timeout)
+	// The request isn't cancelled by the run's context, which a signal cancels,
+	// since a stopped run still says how it ended; but it is given only a few
+	// seconds more from the moment of the signal, so Ctrl-C ends the tool soon
+	// whatever the store does, even for a line that was already waiting.
+	ctx, cancel := context.WithCancel(ap.ctx)
 	defer cancel()
+	deadline := time.Now().Add(timeout)
+	timer := time.AfterFunc(timeout, cancel)
+	defer timer.Stop()
+	defer context.AfterFunc(ap.run, func() { timer.Reset(max(min(failedTimeout, time.Until(deadline)), 0)) })()
 	_, err := ap.s.put(ctx, ap.key, ap.buf, "", false)
-	if err != nil && ctx.Err() != nil {
+	switch {
+	case err != nil && ctx.Err() != nil:
 		ap.s.failing.Store(true) // the store didn't answer: the lines after this one needn't wait for it
+	case err == nil:
+		ap.s.failing.Store(false) // it did: a program that goes on using the store gets its minute again
 	}
 	return err
 }

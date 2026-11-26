@@ -444,17 +444,22 @@ func (f roundTripper) RoundTrip(r *http.Request) (*http.Response, error) { retur
 // when the person gives up with Ctrl-C.
 func TestFrozenStoreEndsTheTool(t *testing.T) {
 	for _, tt := range []struct {
-		name   string
-		giveUp bool // Ctrl-C, not the lock lost
-	}{{"the lock is lost", false}, {"Ctrl-C", true}} {
+		name    string
+		giveUp  bool // Ctrl-C, not the lock lost
+		waiting bool // the step fails, so a history line is already waiting when Ctrl-C comes
+	}{{"the lock is lost", false, false}, {"Ctrl-C", true, false}, {"Ctrl-C with a history line waiting", true, true}} {
 		t.Run(tt.name, func(t *testing.T) {
 			sh := newShared(t, `{"prod": {}}`)
 			s3store.SetFailureTimeouts(t.Cleanup, time.Minute, 300*time.Millisecond)
 			frozen := freeze(t)
 			alice := sh.machine("alice")
-			started := make(chan struct{})
+			started, release := make(chan struct{}), make(chan struct{})
 			sh.tool.b.block = func(ctx context.Context) error {
 				close(started)
+				if tt.waiting {
+					<-release // the step ends by itself, not stopped
+					return errors.New("boom")
+				}
 				<-ctx.Done()
 				return ctx.Err()
 			}
@@ -478,8 +483,11 @@ func TestFrozenStoreEndsTheTool(t *testing.T) {
 			}
 			froze = time.Now()
 			frozen.Store(true)
+			if tt.waiting {
+				close(release) // its failure line now waits on the frozen store, a minute by the book
+			}
 			if tt.giveUp {
-				time.Sleep(300 * time.Millisecond)
+				time.Sleep(600 * time.Millisecond)
 				ctrlC()
 			}
 			var r result

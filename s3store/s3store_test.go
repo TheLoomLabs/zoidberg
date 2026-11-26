@@ -985,6 +985,18 @@ func TestFrozenStoreEndsQuickly(t *testing.T) {
 	within(t, "closing the lease", 600*time.Millisecond, func() { l.Close() })
 	frozen.Store(false)
 
+	// A store that answers again gets its full time back: one slow write doesn't
+	// shorten every later line of a program that keeps using the store.
+	st = open()
+	frozen.Store(false)
+	st.(*s3Store).failing.Store(true)
+	if err := appendTo(st, t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if st.(*s3Store).failing.Load() {
+		t.Error("a line was written and the store is still thought to be failing")
+	}
+
 	// Closing a lease whose renewal is hanging doesn't wait for it, though the
 	// lease has ten seconds yet to run, which is what the renewal may take.
 	long := c
@@ -1039,5 +1051,49 @@ func TestPrefixIsAFolder(t *testing.T) {
 	c.Prefix = "a/b..c/.hidden"
 	if _, err := New(t.Context(), c); err != nil {
 		t.Errorf("a prefix with dots in names: %v", err)
+	}
+}
+
+// Ctrl-C cuts short a history line that is already waiting for the store: it
+// gets a few seconds from the signal, not what was left of its minute.
+func TestCtrlCCutsAWaitingLine(t *testing.T) {
+	srv, bucket := setup(t)
+	oldN, oldF := appendTimeout, failedTimeout
+	appendTimeout, failedTimeout = 20*time.Second, 200*time.Millisecond
+	t.Cleanup(func() { appendTimeout, failedTimeout = oldN, oldF })
+	var frozen atomic.Bool
+	c := testConfig(srv.Endpoint, bucket)
+	c.HTTPClient = freezable(&frozen)
+	st, err := New(t.Context(), c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, ctrlC := context.WithCancel(t.Context())
+	ap, err := st.Dir("s/r/a").Audit().Appender(run, "run")
+	if err != nil {
+		t.Fatal(err)
+	}
+	frozen.Store(true)
+	done := make(chan error, 1)
+	go func() { done <- ap.Append([]byte("{}")) }()
+	time.Sleep(300 * time.Millisecond) // the line is waiting
+	cancelled := time.Now()
+	ctrlC()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Error("a line was written to a frozen store")
+		}
+		if took := time.Since(cancelled); took > 800*time.Millisecond {
+			t.Errorf("the line ended %v after Ctrl-C", took)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the line was still waiting 5 s after Ctrl-C")
+	}
+	// Without Ctrl-C it keeps its time: a slow answer is not given up early.
+	frozen.Store(false)
+	ap2, _ := st.Dir("s/r/b").Audit().Appender(t.Context(), "run")
+	if err := ap2.Append([]byte("{}")); err != nil {
+		t.Errorf("a healthy line: %v", err)
 	}
 }
