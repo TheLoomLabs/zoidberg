@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -137,5 +138,31 @@ func TestLockWaitsForAnInstant(t *testing.T) {
 	defer l3.Close()
 	if _, err := Files(state, "").Lock(t.Context()); !errors.Is(err, ErrLocked) {
 		t.Errorf("a lock held for good: err = %v, want ErrLocked", err)
+	}
+}
+
+// A state directory that can't be made says why, as it did before the store:
+// the cause is the one to fix.
+func TestLockSaysWhyTheDirectoryCantBeMade(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root can write anywhere")
+	}
+	base := t.TempDir()
+	if err := os.Chmod(base, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(base, 0o700)
+	_, err := Local(base).Dir("s/r/a/target-prod").Lock(t.Context())
+	if err == nil || !errors.Is(err, os.ErrPermission) || !strings.Contains(err.Error(), "mkdir") || strings.Contains(err.Error(), "no such file") {
+		t.Errorf("read-only state directory: err = %v", err)
+	}
+	// A file where a directory belongs.
+	file := filepath.Join(t.TempDir(), "state")
+	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = Local(file).Dir("s/r/a").Lock(t.Context())
+	if err == nil || !strings.Contains(err.Error(), "not a directory") || !strings.Contains(err.Error(), "mkdir") {
+		t.Errorf("state directory is a file: err = %v", err)
 	}
 }
