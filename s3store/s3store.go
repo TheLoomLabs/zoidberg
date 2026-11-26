@@ -46,6 +46,8 @@ import (
 	"strings"
 	"time"
 
+	"encoding/json/v2"
+
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
@@ -80,7 +82,7 @@ type Config struct {
 	Who string
 }
 
-// New opens the store, and checks that the bucket can be reached.
+// New opens the store, and checks that the bucket and prefix can be listed.
 func New(ctx context.Context, c Config) (store.Store, error) {
 	if c.Bucket == "" {
 		return nil, errors.New("s3store: no bucket")
@@ -135,7 +137,9 @@ func New(ctx context.Context, c Config) (store.Store, error) {
 		}
 		s.who = fmt.Sprintf("%s@%s (process %d)", name, host, os.Getpid())
 	}
-	if _, err := s.c.HeadBucket(ctx, &s3.HeadBucketInput{Bucket: &s.bucket}); err != nil {
+	// A list under the prefix, as a policy that limits listing to it allows;
+	// a HeadBucket has no prefix to allow.
+	if _, err := s.c.ListObjectsV2(ctx, &s3.ListObjectsV2Input{Bucket: &s.bucket, Prefix: &s.prefix, MaxKeys: aws.Int32(1)}); err != nil {
 		return nil, fmt.Errorf("s3store: bucket %q: %w", c.Bucket, err)
 	}
 	return s, nil
@@ -251,10 +255,13 @@ type object struct {
 }
 
 func (o object) age() time.Duration {
-	if o.serverAt.IsZero() {
-		return localNow().Sub(o.modified) // a server that sends no Date
+	at := o.serverAt
+	if at.IsZero() {
+		at = localNow() // a server that sends no Date
 	}
-	return o.serverAt.Sub(o.modified)
+	// Both are whole seconds, so an object written in the second the answer
+	// is dated can be a little in its future.
+	return max(at.Sub(o.modified), 0)
 }
 
 // localNow is this machine's clock, which only a server that sends no time makes
@@ -365,3 +372,25 @@ func isConflict(err error) bool {
 	}
 	return false
 }
+
+func init() { store.Register("s3", open) }
+
+// open is the registered Opener: the settings are the targets file's state.s3
+// object. Credentials are never among them; they come from the SDK's chain.
+func open(ctx context.Context, settings []byte, who string) (store.Store, error) {
+	var c struct {
+		Bucket    string `json:"bucket"`
+		Prefix    string `json:"prefix"`
+		Region    string `json:"region"`
+		Endpoint  string `json:"endpoint"`
+		PathStyle bool   `json:"path_style"`
+	}
+	if err := json.Unmarshal(settings, &c, json.RejectUnknownMembers(true)); err != nil {
+		return nil, fmt.Errorf("state.s3: %w (it takes bucket, prefix, region, endpoint and path_style; credentials come from the AWS SDK's own chain: environment, profile, SSO or role)", err)
+	}
+	return New(ctx, Config{Bucket: c.Bucket, Prefix: c.Prefix, Region: c.Region, Endpoint: c.Endpoint, PathStyle: c.PathStyle,
+		TTL: timings.ttl, Renew: timings.renew, Grace: timings.grace, Who: who})
+}
+
+// timings are the lease's, for a test to shorten; zero means the defaults.
+var timings struct{ ttl, renew, grace time.Duration }

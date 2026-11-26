@@ -52,6 +52,15 @@ The idea comes from Maximos Nikiforakis's post
   one to [automate next](#which-manual-step-to-automate-next).
 - **Run locking.** A second run of the same action while one is in progress fails at once
   with a clear message instead of interleaving with the first.
+- **Shared state.** A team can keep the state, locks and run history in one S3 bucket (AWS S3,
+  MinIO, Cloudflare R2) by importing `s3store` in the tool and naming the bucket in the
+  targets file. Then two operators can't run the same action on the same target at once, `runs`
+  and the change records show everyone's runs, a run someone started can be resumed by someone
+  else (recorded as theirs), an approved plan is applied once from any machine, and
+  `<tool> ... --unlock --reason "..."` breaks the lock of a holder that is gone, recorded in
+  the history. The lock is a lease that a run that stops renewing loses within a minute. The
+  bucket must be private and encrypted, since saved step outputs are stored in it. See
+  [Sharing state between machines](docs/writing-processes.md#sharing-state-between-machines).
 - **Audit log.** Every step outcome is appended to a JSON Lines file with the time, run ID,
   step name, result and error, between a line for the run's start, with who started it, and
   one for its end, with how it ended. A run only ever appends to the file; `runs clean`
@@ -123,7 +132,8 @@ The idea comes from Maximos Nikiforakis's post
 
 State and the audit log live in `<state-dir>/<system>/<resource>/<action>/` as `state.json`
 and `audit.jsonl`. The state directory defaults to `$XDG_STATE_HOME/<tool>`, or
-`~/.local/state/<tool>` when `XDG_STATE_HOME` is unset. The `--state-dir` flag overrides it.
+`~/.local/state/<tool>` when `XDG_STATE_HOME` is unset. The `--state-dir` flag overrides it. With a `state` section in the targets file the tool keeps all of
+this in the bucket instead (the Shared state feature above); `--state-dir` then means a directory again.
 An action with parameters keeps each set of values in its own subdirectory of that, named by
 a hash of the values; its `state.json` records the values. A run against a target keeps its
 state under `target-<name>/` in the action's directory.
@@ -1402,6 +1412,10 @@ go test -tags integration ./...
   steps. `op://` references need the 1Password CLI (`op`), and have only been tested against
   a stand-in for it so far. `vault:` references need the Vault CLI (`vault`) and are tested
   against a real Vault dev server.
+
+- **Shared state** is tested against versitygw, an S3 server that answers the conditional
+  writes the lock needs as AWS documents. AWS S3, Cloudflare R2 and MinIO themselves have not
+  been tried; the guide says what to check on yours.
 
 ## Status
 

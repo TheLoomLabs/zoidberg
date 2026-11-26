@@ -32,6 +32,7 @@ one-letter secret gets redacted wherever that letter appears.
 - [Testing a process](#testing-a-process)
 - [Running from CI, cron and bots](#running-from-ci-cron-and-bots)
 - [Run history](#run-history)
+- [Sharing state between machines](#sharing-state-between-machines)
 - [Checklist](#checklist)
 
 ## Steps: check, then apply
@@ -2653,6 +2654,163 @@ STARTED              ACTION               TARGET  RESULT              USER  RUN 
 - **A directory it can't clean** is reported with a warning, the others are still cleaned, and
   `runs clean` exits with code 1. Two cleans at once each leave the other's directories alone,
   as they would a running action's, and between them remove everything.
+
+## Sharing state between machines
+
+By default each machine keeps its own state, locks and history (`--state-dir`). A team that runs
+the same tool from several machines can keep them in one S3 bucket instead (AWS S3, or a
+server that speaks its API, such as MinIO or Cloudflare R2). Then, across machines:
+
+- the lock is shared: two people can't run the same action against the same target at once;
+- `runs`, `runs show`, `runs report` and the change records show everyone's runs, and a run
+  that someone started can be continued with `--resume` by someone else, recorded as theirs;
+- an approved plan is applied once whichever machine applies it, and `--revert` sees a later run
+  from any machine that changed what it would undo.
+
+### Turn it on
+
+The tool is built with the store, which keeps the AWS SDK out of tools that don't use it: its
+main package imports it, for its effect only: the line `import _ "github.com/TheLoomLabs/zoidberg/s3store"`.
+
+The team's targets file says where the bucket is. It is shared with the team already, so keep
+it in the repository; it holds no credential.
+
+```json
+{
+  "state": {
+    "s3": {
+      "bucket": "acme-ops-state",
+      "prefix": "pgops",
+      "region": "eu-west-1"
+    }
+  },
+  "targets": {"prod": {"require_reason": true}}
+}
+```
+
+| Setting | |
+|---|---|
+| `bucket` | The bucket (required). |
+| `prefix` | A folder in it, so several tools or teams can share a bucket. |
+| `region` | The bucket's region, when the AWS settings on the machine don't say. |
+| `endpoint` | The URL of a server that isn't AWS, such as `https://<account>.r2.cloudflarestorage.com` or `http://minio.internal:9000`. |
+| `path_style` | `true` for servers that want the bucket in the path (MinIO and most others). |
+
+Credentials come from the AWS SDK's own chain on each machine: `AWS_ACCESS_KEY_ID` and
+`AWS_SECRET_ACCESS_KEY` in the environment, a profile (`AWS_PROFILE`), SSO, or an instance or
+task role. They can't be in the targets file, and a setting that isn't in the table is refused.
+`--state-dir`, when given, means a directory again, whatever the file says; without a `state`
+section nothing changes. A tool built without the store that finds `state.s3` in its file says so
+and doesn't run, rather than keep a separate history without telling anyone. A targets file that
+can't be read at all stops `runs`, `runs clean`, `runs report`, `check` and the actions for the
+same reason.
+
+### The bucket
+
+Make it private, with Block Public Access on and default encryption (SSE-S3, or SSE-KMS with a
+key your team's role may use). Give the team's role a policy for the prefix and nothing else:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
+      "Resource": "arn:aws:s3:::acme-ops-state/pgops/*"
+    },
+    {
+      "Effect": "Allow",
+      "Action": "s3:ListBucket",
+      "Resource": "arn:aws:s3:::acme-ops-state",
+      "Condition": {"StringLike": {"s3:prefix": ["pgops/*", "pgops"]}}
+    }
+  ]
+}
+```
+
+The tool checks, when it first needs the store, that it can list the prefix, which needs `s3:ListBucket`. The
+locks use conditional writes (`If-None-Match` and `If-Match` on a `PutObject`, and `If-Match` on
+a `DeleteObject`), which need no permission beyond these.
+
+**What is stored there**, under `<prefix>/<system>/<resource>/<action>/[target-<name>/…]/`:
+
+- `lock`: who holds the lock (their login name and host name, from the machine they run on),
+  since when, and a counter the holder bumps as it renews.
+- `state.json`: a line naming the lease that wrote it, then the run's state, which is what
+  `--resume` continues. **It holds the saved outputs of the steps that have run**, unredacted,
+  exactly as the local `state.json` does, until the run finishes (a finished run's outputs are
+  removed). A step that passes a value to a later step with an output puts that value in the
+  bucket. Keep secrets out of outputs, as the guide says elsewhere, and keep the bucket
+  private and encrypted: whoever can read the prefix can read them.
+- `audit/yyyy/mm/dd/…jsonl`: the audit lines, one object for each time a run was started,
+  resumed, or refused. The lines are the redacted text the local audit log holds, nothing more:
+  secret references, never the values, and an error with a secret's text in it is cut as it is
+  locally.
+
+Nothing is copied from a machine's local history, and nothing writes to it while the store is
+on. The runs already in a state directory stay where they are; `--state-dir` shows them. Finish
+what is running before you switch, so nothing is half done in a place the team can't see.
+
+### How the lock works, and what it doesn't promise
+
+The lock is a lease on the `lock` object, made with a conditional write that only one of any
+number of runs can win. Its holder renews it every 30 seconds. With the defaults:
+
+- A holder that has not **renewed for a minute stops**: its run ends with exit code 4 and
+  "the lock was lost", the step in progress is cancelled, nothing it writes after that lands, and
+  `--undo-on-failure` does not run. `--resume` continues the run.
+- Another run may **take the lock over** only when it is more than **two and a half minutes**
+  old, by the bucket server's own clock (not the clocks of the machines, which may be wrong
+  by any amount). So a holder has stopped at least a minute and a half before anyone else
+  starts.
+- A holder that was only slow, or whose laptop slept, and wakes up after another run took the
+  lock, finds that its writes are refused: the state is written only on the version the holder
+  last saw, and whoever takes a lock writes the state again under its own name first. A laptop
+  that sleeps for more than the minute ends its run, as a holder that lost its network does.
+
+**What is not promised.** A step that doesn't watch its context (a Go step written without
+one) goes on running after its run has been told to stop, until it returns; the shell, HTTP
+and SQL steps stop. A process a step started that outlives it keeps running. The one-minute
+margin is measured by the holder's own clocks, so a holder that is frozen without its clocks
+(some virtual machine pauses) learns it has lost the lock when it is running again, not
+before, and the state write that follows is refused. Servers other than AWS differ in how they
+treat conditional writes: this tool was tested against versitygw, which answers them as AWS
+documents; AWS itself, Cloudflare R2 and MinIO have not been tried. If one of them ignored
+`If-Match` on a delete, a lock that was let go would wait out the lease instead of freeing
+at once; if one ignored it on a write, the lock would not hold. Try your own server with two
+machines before you rely on it.
+
+### Breaking a lock
+
+A run that crashed leaves its lock until the lease runs out (two and a half minutes), and
+that is usually all there is to do. When you know the holder is gone and can't wait,
+`--unlock` on the action breaks the lock now: give the action's command with the same target
+and values, and `--unlock --reason "CHG-1240 the deploy host was rebuilt"`. It says
+`unlocked <action> on <target>: it was held by <who>, since <time>`.
+
+It needs `--reason`, starts no run, is checked by the target's `rules` as a run of that action
+is (see [Who may change what](#who-may-change-what)), and is written to the history as a run
+of its own with the result `unlocked`, so `runs` shows who broke whose lock and why. The
+holder, if it wasn't dead, is cut off at once: its next write is refused and its run ends as
+above. A directory that nobody has locked says so and writes nothing. A local state directory
+has no lock to break and says that.
+
+### History, cleaning and cost
+
+`runs` reads the newest day's objects first and stops when it has enough, so it stays quick on a
+long history, which `--limit 0` of course reads in full. `runs clean` works as it does locally,
+through the store, one action at a time under its lock. A bucket **lifecycle rule** can expire
+old `audit/` objects too, but keep it well past the longest plan you allow (`plan_expires_after`
+is at most 90 days): a plan's "applied once" is remembered by the history, and a plan applied
+whose record had expired could be applied again.
+
+A run costs a handful of requests. For a run of N steps that takes T seconds, about 2N+6
+writes (the lock, the state before and after each step, the audit lines) and one more every 30
+seconds, with two or three reads. A ten-step run of five minutes is about 36 writes: at S3
+Standard's list price in us-east-1 at the time of writing, $0.005 per thousand, that is less than
+a fiftieth of a cent, and storage is a few kilobytes a run. `runs` is a few list requests and
+the objects it shows. Prices differ by provider and region: check yours.
 
 ## Checklist
 

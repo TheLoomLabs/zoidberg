@@ -18,6 +18,24 @@ listed below.
 
 ## Unreleased
 
+**New:** the state, locks and run history of a tool can live in an S3 bucket shared by a team (AWS S3, MinIO, Cloudflare
+R2). A tool turns it on by importing `github.com/TheLoomLabs/zoidberg/s3store` in its main package (only then does it
+download the AWS SDK) and the targets file names the bucket in a new `state` section: `{"state": {"s3": {"bucket": "...",
+"prefix": "...", "region": "...", "endpoint": "...", "path_style": true}}}`. Credentials come from the AWS SDK's chain, not
+the file. Without `state`, or with `--state-dir`, nothing changes. The lock is a lease that its holder renews and stops
+holding after a minute without a renewal; another run takes it over after two and a half minutes by the bucket's clock.
+Package `store` has `Register`, `Open` and `Unlocker` for a store of another kind. Saved step outputs are stored in the
+bucket, so it must be private and encrypted; see
+[Sharing state between machines](writing-processes.md#sharing-state-between-machines).
+
+**New:** `--unlock` on every action breaks the lock held on that action and target (needs `--reason`, covered by the target's
+`rules` like a run, recorded in the history as a run with the result `unlocked`), for a store with leases. A local state
+directory has no lock to break and says so.
+
+**Needs:** `--unlock` is a flag of every action now, so an action with a parameter called `unlock` is refused when the tool
+starts: rename the parameter. A targets file that isn't valid JSON now also stops `runs`, `runs clean`, `runs report` and
+`check`, which read the file's `state` section to know where the history is.
+
 **New:** package `store` is where a run's state, lock and audit log are kept: a `store.Store` gives each action and target
 a `store.Dir`, and the engine and the cli reach state, lock and history only through it. The directory of files that a tool
 used so far is its local implementation, `store.Local(base)`, unchanged in layout and behaviour: `--state-dir`, the lock

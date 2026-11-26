@@ -1,0 +1,418 @@
+//go:build integration
+
+package s3store_test
+
+// What the shared store is for, through the real command line: several
+// "machines" (a tool each, with its own home and user, and no state directory
+// in common) that share a bucket and nothing else.
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"encoding/json/v2"
+
+	"github.com/TheLoomLabs/zoidberg/cli"
+	"github.com/TheLoomLabs/zoidberg/engine"
+	"github.com/TheLoomLabs/zoidberg/internal/versitytest"
+	"github.com/TheLoomLabs/zoidberg/internal/who"
+	"github.com/TheLoomLabs/zoidberg/s3store"
+	"github.com/TheLoomLabs/zoidberg/store"
+)
+
+// step counts what is done to it, and can be told to hang or fail.
+type step struct {
+	name    string
+	mu      sync.Mutex
+	applied int
+	always  bool   // never done: each run applies it
+	done    bool   // done by an Apply
+	failMsg string // Apply fails with this
+	block   func(ctx context.Context) error
+}
+
+func (s *step) Name() string { return s.name }
+func (s *step) Check(context.Context, *engine.Env) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.done && !s.always, nil
+}
+func (s *step) Apply(ctx context.Context, _ *engine.Env) error {
+	s.mu.Lock()
+	s.applied++
+	fail, block := s.failMsg, s.block
+	s.mu.Unlock()
+	if block != nil {
+		if err := block(ctx); err != nil {
+			return err
+		}
+	}
+	if fail != "" {
+		return errors.New(fail)
+	}
+	s.mu.Lock()
+	s.done = true
+	s.mu.Unlock()
+	return nil
+}
+func (s *step) count() int { s.mu.Lock(); defer s.mu.Unlock(); return s.applied }
+
+// A tool is the same program on every machine, so its steps are shared here:
+// what one machine's run did, the next sees, as it would in the world. The
+// steps' own "was it done" is the world's.
+type tool struct{ a, b, c *step }
+
+func newTool() *tool {
+	return &tool{a: &step{name: "a"}, b: &step{name: "b"}, c: &step{name: "c"}}
+}
+
+func (tl *tool) systems(secretStep engine.Step) []cli.System {
+	return []cli.System{{Name: "s", Resources: []cli.Resource{{Name: "r", Actions: []cli.Action{
+		{Name: "ship", Steps: []engine.Step{engine.Undo(tl.a, &step{name: "un-a", always: true}), engine.Undo(tl.b, &step{name: "un-b", always: true}), tl.c}},
+		{Name: "leak", Params: []cli.Param{{Name: "dsn"}}, Build: func(v cli.Values) ([]engine.Step, error) {
+			return []engine.Step{&step{name: "leak", failMsg: "connect to " + v["dsn"] + " failed"}}, nil
+		}},
+	}}}}}
+}
+
+// shared is the bucket and the targets file all the machines use.
+type shared struct {
+	t      *testing.T
+	srv    *versitytest.Server
+	bucket string
+	cfg    string
+	tool   *tool
+}
+
+func newShared(t *testing.T, targets string) *shared {
+	t.Helper()
+	srv := versitytest.Start(t)
+	bucket := srv.Bucket(t, "team-state")
+	// The SDK's own chain: the environment, nothing of the person's.
+	t.Setenv("AWS_ACCESS_KEY_ID", versitytest.AccessKey)
+	t.Setenv("AWS_SECRET_ACCESS_KEY", versitytest.SecretKey)
+	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
+	t.Setenv("AWS_CONFIG_FILE", os.DevNull)
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", os.DevNull)
+	s3store.SetTimings(t.Cleanup, 3*time.Second, 500*time.Millisecond, 500*time.Millisecond)
+	who.As = func() string { whoMu.Lock(); defer whoMu.Unlock(); return whoNow }
+	t.Cleanup(func() { who.As = nil })
+	cfg := filepath.Join(t.TempDir(), "targets.json")
+	file := fmt.Sprintf(`{"state": {"s3": {"bucket": %q, "prefix": "ops", "region": "us-east-1", "endpoint": %q, "path_style": true}}, "targets": %s}`,
+		bucket, srv.Endpoint, targets)
+	if err := os.WriteFile(cfg, []byte(file), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return &shared{t: t, srv: srv, bucket: bucket, cfg: cfg, tool: newTool()}
+}
+
+// A machine is someone's computer: their name, and a state directory of their
+// own, which must stay empty.
+type machine struct {
+	sh    *shared
+	user  string
+	state string
+}
+
+func (sh *shared) machine(user string) *machine {
+	return &machine{sh: sh, user: user, state: sh.t.TempDir()}
+}
+
+// Every machine is this process, so who the program says it is changes with
+// the command that starts: a run that is already going has asked by then.
+var (
+	whoMu  sync.Mutex
+	whoNow string
+)
+
+func (m *machine) run(args ...string) (string, string, error) {
+	return m.runIn(m.sh.t.Context(), nil, args...)
+}
+
+func (m *machine) runIn(ctx context.Context, secretStep engine.Step, args ...string) (string, string, error) {
+	m.sh.t.Helper()
+	root := cli.New("tool", m.sh.tool.systems(secretStep)...)
+	var out, errOut bytes.Buffer
+	root.SetOut(&out)
+	root.SetErr(&errOut)
+	root.SetIn(strings.NewReader(""))
+	root.SetArgs(append([]string{"--config", m.sh.cfg}, args...))
+	m.sh.t.Setenv("XDG_STATE_HOME", m.state)
+	whoMu.Lock()
+	whoNow = m.user
+	whoMu.Unlock()
+	err := root.ExecuteContext(ctx)
+	return out.String(), errOut.String(), err
+}
+
+func (m *machine) mustRun(args ...string) string {
+	m.sh.t.Helper()
+	out, errOut, err := m.run(args...)
+	if err != nil {
+		m.sh.t.Fatalf("%s: %v: %v\n%s\n%s", m.user, args, err, out, errOut)
+	}
+	return out + errOut
+}
+
+func exitCode(err error) int { return cli.ExitCode(err) }
+
+// noLocalState says the machine kept nothing of its own.
+func (m *machine) noLocalState() {
+	m.sh.t.Helper()
+	var files []string
+	filepath.WalkDir(m.state, func(path string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			files = append(files, path)
+		}
+		return nil
+	})
+	if len(files) > 0 {
+		m.sh.t.Errorf("%s's machine has local state: %v", m.user, files)
+	}
+}
+
+// One person's run is seen by another, who resumes it as themself.
+func TestRunsSeenAndResumedByAnotherMachine(t *testing.T) {
+	sh := newShared(t, `{"prod": {}}`)
+	alice, bob := sh.machine("alice"), sh.machine("bob")
+	sh.tool.b.failMsg = "disk full"
+	_, _, err := alice.run("--target", "prod", "s", "r", "ship", "--reason", "CHG-1 ship")
+	if exitCode(err) != cli.ExitFailed {
+		t.Fatalf("alice's run: %v", err)
+	}
+	// Bob's machine lists it, shows it, and builds its change record.
+	list := bob.mustRun("runs")
+	if !strings.Contains(list, "alice") || !strings.Contains(list, "failed at b") {
+		t.Errorf("bob's runs:\n%s", list)
+	}
+	id := firstRunID(t, bob)
+	show := bob.mustRun("runs", "show", id)
+	if !strings.Contains(show, "disk full") || !strings.Contains(show, "alice") {
+		t.Errorf("runs show:\n%s", show)
+	}
+	if md := bob.mustRun("runs", "show", id, "--output", "markdown"); !strings.Contains(md, "alice") {
+		t.Errorf("change record:\n%s", md)
+	}
+	// Bob resumes it.
+	sh.tool.b.failMsg = ""
+	aBefore := sh.tool.a.count()
+	out := bob.mustRun("--target", "prod", "s", "r", "ship", "--resume", "--reason", "CHG-1 ship")
+	if !strings.Contains(out, "resumed") || sh.tool.a.count() != aBefore || sh.tool.c.count() != 1 {
+		t.Errorf("the resume:\n%s\n(a applied %d times, c %d)", out, sh.tool.a.count(), sh.tool.c.count())
+	}
+	show = alice.mustRun("runs", "show", id)
+	if strings.Count(show, "alice") == 0 || strings.Count(show, "bob") == 0 {
+		t.Errorf("the run is by both of them:\n%s", show)
+	}
+	alice.noLocalState()
+	bob.noLocalState()
+}
+
+func firstRunID(t *testing.T, m *machine) string {
+	t.Helper()
+	out := m.mustRun("runs", "--output", "json", "--limit", "1")
+	var r struct {
+		ID string `json:"run_id"`
+	}
+	if err := json.Unmarshal([]byte(strings.SplitN(out, "\n", 2)[0]), &r); err != nil || r.ID == "" {
+		t.Fatalf("runs --output json: %v\n%s", err, out)
+	}
+	return r.ID
+}
+
+// Two operators can't run one action on one target at once; the one who
+// finds the other's machine gone breaks the lock, and says why.
+func TestLockedAcrossMachinesAndUnlocked(t *testing.T) {
+	sh := newShared(t, `{"prod": {}}`)
+	alice, bob, carol := sh.machine("alice"), sh.machine("bob"), sh.machine("carol")
+	started := make(chan struct{})
+	sh.tool.b.block = func(ctx context.Context) error {
+		close(started)
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	var aliceErr error
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _, aliceErr = alice.run("--target", "prod", "s", "r", "ship", "--reason", "CHG-1 ship", "--undo-on-failure")
+	}()
+	select {
+	case <-started:
+	case <-time.After(30 * time.Second):
+		t.Fatal("alice's run never reached its step")
+	}
+	// Bob can't run the same action on the same target.
+	_, _, err := bob.run("--target", "prod", "s", "r", "ship", "--reason", "CHG-2 ship")
+	if exitCode(err) != cli.ExitLocked || !strings.Contains(err.Error(), "in progress") {
+		t.Errorf("bob's run: exit %d, %v", exitCode(err), err)
+	}
+	// Carol, who knows alice's machine is gone, breaks the lock.
+	if _, _, err := carol.run("--target", "prod", "s", "r", "ship", "--unlock"); err == nil || !strings.Contains(err.Error(), "needs --reason") {
+		t.Errorf("--unlock without a reason: %v", err)
+	}
+	out := carol.mustRun("--target", "prod", "s", "r", "ship", "--unlock", "--reason", "CHG-3 alice's laptop died")
+	if !strings.Contains(out, "unlocked s r ship on prod: it was held by alice@") {
+		t.Errorf("unlock:\n%s", out)
+	}
+	// Alice's run, which wasn't dead after all, stops with the lock lost, and
+	// undoes nothing.
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatal("alice's run didn't stop")
+	}
+	if exitCode(aliceErr) != cli.ExitLocked || !errors.Is(aliceErr, engine.ErrLockLost) || strings.Contains(aliceErr.Error(), "context canceled") {
+		t.Errorf("alice's run: exit %d, %v", exitCode(aliceErr), aliceErr)
+	}
+	if sh.tool.c.count() != 0 {
+		t.Error("alice's run went on to the next step")
+	}
+	list := bob.mustRun("runs")
+	if !strings.Contains(list, "unlocked") || !strings.Contains(list, "carol") || !strings.Contains(list, "CHG-3") {
+		t.Errorf("runs:\n%s", list)
+	}
+	// Now bob can run it.
+	sh.tool.b.block = nil
+	bob.mustRun("--target", "prod", "s", "r", "ship", "--reason", "CHG-2 ship")
+	if sh.tool.c.count() != 1 {
+		t.Errorf("bob's run: c applied %d times", sh.tool.c.count())
+	}
+}
+
+// A plan is applied once, whichever machine it is applied from, and a run
+// that a later run changed over can't be reverted by another machine.
+func TestPlanAndRevertSeeEveryMachine(t *testing.T) {
+	sh := newShared(t, `{"prod": {"require_plan": true}, "staging": {}}`)
+	alice, bob, carol, dave := sh.machine("alice"), sh.machine("bob"), sh.machine("carol"), sh.machine("dave")
+	for _, s := range []*step{sh.tool.a, sh.tool.b, sh.tool.c} {
+		s.always = true
+	}
+	plan := filepath.Join(t.TempDir(), "plan.json")
+	alice.mustRun("--target", "prod", "s", "r", "ship", "--plan", plan, "--reason", "CHG-1 ship")
+	bob.mustRun("plan", "approve", plan)
+	// Dave has his own copy of the approved plan, which only the bucket can mark.
+	data, err := os.ReadFile(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copyOfPlan := filepath.Join(t.TempDir(), "plan.json")
+	if err := os.WriteFile(copyOfPlan, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	carol.mustRun("apply", plan)
+	if sh.tool.c.count() != 1 {
+		t.Fatalf("the apply ran c %d times", sh.tool.c.count())
+	}
+	_, _, err = dave.run("apply", copyOfPlan)
+	if exitCode(err) != cli.ExitPlanRefused || sh.tool.c.count() != 1 {
+		t.Errorf("a second apply of the same plan, from another machine: exit %d, %v (c ran %d times)", exitCode(err), err, sh.tool.c.count())
+	}
+
+	// A run, then another that changed the same things; the first can't be
+	// reverted by anyone else.
+	alice.mustRun("--target", "staging", "s", "r", "ship")
+	first := firstRunID(t, alice)
+	bob.mustRun("--target", "staging", "s", "r", "ship")
+	_, _, err = carol.run("--target", "staging", "s", "r", "ship", "--revert", first[:8], "--reason", "CHG-5 undo")
+	if err == nil || !strings.Contains(err.Error(), "after run") || !strings.Contains(err.Error(), "revert run") {
+		t.Errorf("reverting an overtaken run: %v", err)
+	}
+	for _, m := range []*machine{alice, bob, carol, dave} {
+		m.noLocalState()
+	}
+}
+
+// Secrets stay out of the bucket: not in an error, not in the history, not in
+// any object.
+func TestNoSecretInAnyObject(t *testing.T) {
+	const secret = "s3cr3t-dsn-value-0451"
+	sh := newShared(t, `{"prod": {"secrets": {"dsn": "env:S3STORE_TEST_DSN"}}}`)
+	t.Setenv("S3STORE_TEST_DSN", secret)
+	alice := sh.machine("alice")
+	_, errOut, err := alice.run("--target", "prod", "s", "r", "leak", "--reason", "CHG-1 leak")
+	if exitCode(err) != cli.ExitFailed {
+		t.Fatalf("the run: %v", err)
+	}
+	if strings.Contains(errOut+fmt.Sprint(err), secret) {
+		t.Errorf("the secret is in what the run printed:\n%s\n%v", errOut, err)
+	}
+	// Every object, as a file of the test server's directory.
+	var scanned, withRun int
+	err = filepath.WalkDir(sh.srv.Dir(), func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		data, rerr := os.ReadFile(path)
+		if rerr != nil {
+			return rerr
+		}
+		scanned++
+		if strings.Contains(string(data), "leak") {
+			withRun++
+		}
+		if bytes.Contains(data, []byte(secret)) {
+			t.Errorf("the secret is in %s", path)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if scanned < 3 || withRun == 0 {
+		t.Errorf("the scan looked at %d objects, %d about the run: it can't see them", scanned, withRun)
+	}
+}
+
+// The newest runs of a long history come back without reading it.
+func TestRunsOnALongHistory(t *testing.T) {
+	sh := newShared(t, `{"prod": {}}`)
+	alice := sh.machine("alice")
+	st, err := store.Open(t.Context(), "s3", []byte(fmt.Sprintf(`{"bucket": %q, "prefix": "ops", "region": "us-east-1", "endpoint": %q, "path_style": true}`,
+		sh.bucket, sh.srv.Endpoint)), "seeder")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := st.Dir("s/r/ship/target-prod")
+	const runs = 300
+	base := time.Now().Add(-runs * time.Minute).UTC()
+	// One after another, as runs are: an invocation's object is named for when
+	// it began.
+	for i := range runs {
+		id := fmt.Sprintf("00000000-0000-4000-8000-%012d", i)
+		at := base.Add(time.Duration(i) * time.Minute)
+		ap, err := dir.Audit().Appender(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, l := range []map[string]any{
+			{"time": at, "run_id": id, "run": "start", "user": "seed", "target": "prod", "reason": fmt.Sprintf("run %03d", i)},
+			{"time": at.Add(time.Second), "run_id": id, "run": "end", "result": "ok"},
+		} {
+			data, _ := json.Marshal(l)
+			if err := ap.Append(data); err != nil {
+				t.Fatal(err)
+			}
+		}
+		ap.Close()
+	}
+	began := time.Now()
+	out := alice.mustRun("runs", "--limit", "3")
+	for _, want := range []string{"run 299", "run 298", "run 297"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("runs lacks %s:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "run 296") {
+		t.Errorf("runs shows more than 3:\n%s", out)
+	}
+	t.Logf("runs --limit 3 over %d runs took %v", runs, time.Since(began))
+}

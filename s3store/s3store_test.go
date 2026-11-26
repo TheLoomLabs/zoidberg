@@ -772,3 +772,94 @@ func TestRenewalChangesTheVersion(t *testing.T) {
 		t.Errorf("version %s then %s, %v", first.etag, second.etag, err)
 	}
 }
+
+// Unlock takes the lock from a holder that is alive but known to be dead, and
+// the holder, if it isn't, can write nothing more.
+func TestUnlock(t *testing.T) {
+	srv, bucket := setup(t)
+	alice, bob := machine(t, srv, bucket, "alice"), machine(t, srv, bucket, "bob")
+	key := "s/r/a/target-prod"
+	du := bob.Dir(key).(store.Unlocker)
+	if held, err := du.Unlock(t.Context()); err != nil || held != "" {
+		t.Fatalf("nothing locked: %q, %v", held, err)
+	}
+	l, err := alice.Dir(key).Lock(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	if err := l.SaveState(t.Context(), []byte(`{"run_id":"r"}`)); err != nil {
+		t.Fatal(err)
+	}
+	held, err := du.Unlock(t.Context())
+	if err != nil || !strings.Contains(held, "alice") {
+		t.Fatalf("Unlock = %q, %v", held, err)
+	}
+	// Alice's next write is refused, though she hasn't noticed yet, and she
+	// then knows.
+	if err := l.SaveState(t.Context(), []byte(`{"run_id":"r","n":2}`)); !errors.Is(err, store.ErrLost) {
+		t.Errorf("a save after the unlock: %v", err)
+	}
+	select {
+	case <-l.Lost():
+	case <-time.After(5 * testRenew):
+		t.Error("the holder never found out")
+	}
+	if got, err := bob.Dir(key).LoadState(t.Context()); err != nil || string(got) != `{"run_id":"r"}` {
+		t.Errorf("the state is %s, %v", got, err)
+	}
+	nl, err := bob.Dir(key).Lock(t.Context())
+	if err != nil {
+		t.Fatalf("locking after an unlock: %v", err)
+	}
+	nl.Close()
+
+	// A lock object that isn't one can be unlocked, and nothing else clears it.
+	d := alice.Dir("s/r/b").(*dir)
+	if _, err := d.s.put(t.Context(), d.lockKey(), []byte("not json"), "", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Lock(t.Context()); err == nil || !strings.Contains(err.Error(), "unreadable") {
+		t.Errorf("an unreadable lock: %v", err)
+	}
+	if held, err := d.Unlock(t.Context()); err != nil || held == "" {
+		t.Errorf("Unlock of an unreadable lock: %q, %v", held, err)
+	}
+	if l, err := d.Lock(t.Context()); err != nil {
+		t.Errorf("after: %v", err)
+	} else {
+		l.Close()
+	}
+}
+
+// The store is opened from the targets file's settings, which can't hold a
+// credential.
+func TestOpenFromSettings(t *testing.T) {
+	srv, bucket := setup(t)
+	t.Setenv("AWS_ACCESS_KEY_ID", versitytest.AccessKey)
+	t.Setenv("AWS_SECRET_ACCESS_KEY", versitytest.SecretKey)
+	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
+	t.Setenv("AWS_CONFIG_FILE", os.DevNull)
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", os.DevNull)
+	settings := fmt.Sprintf(`{"bucket": %q, "prefix": "team", "region": "us-east-1", "endpoint": %q, "path_style": true}`, bucket, srv.Endpoint)
+	st, err := store.Open(t.Context(), "s3", []byte(settings), "alice@laptop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := st.Dir("s/r/a").Lock(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	if err := st.Dir("s/r/a").Held(t.Context()); err == nil || !strings.Contains(err.Error(), "alice@laptop") {
+		t.Errorf("the holder is named: %v", err)
+	}
+	for _, bad := range []string{`{"bucket": "b", "secret_key": "x"}`, `{"prefix": "p"}`, `[]`} {
+		if _, err := store.Open(t.Context(), "s3", []byte(bad), "x"); err == nil {
+			t.Errorf("settings %s were accepted", bad)
+		}
+	}
+	if _, err := store.Open(t.Context(), "gcs", nil, "x"); err == nil || !strings.Contains(err.Error(), "wasn't built with") {
+		t.Errorf("an unknown kind: %v", err)
+	}
+}

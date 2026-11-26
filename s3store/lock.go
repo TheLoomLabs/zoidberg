@@ -64,6 +64,10 @@ func token() string {
 func (d *dir) lockKey() string  { return d.base + "lock" }
 func (d *dir) stateKey() string { return d.base + "state.json" }
 
+// errUnreadable is a lock object that isn't a lock record: someone's edit, or
+// a different tool's.
+var errUnreadable = errors.New("the lock is unreadable")
+
 // readLock reads the lock object: who holds it, its version, and how old it
 // is by the server's clock.
 func (d *dir) readLock(ctx context.Context) (rec lockRecord, o object, err error) {
@@ -72,7 +76,7 @@ func (d *dir) readLock(ctx context.Context) (rec lockRecord, o object, err error
 		return rec, o, err
 	}
 	if err := json.Unmarshal(o.data, &rec); err != nil {
-		return rec, o, fmt.Errorf("the lock %s is unreadable (%v); unlock it if nobody holds it", d, err)
+		return rec, o, fmt.Errorf("%w: %s (%v); unlock it if nobody holds it", errUnreadable, d, err)
 	}
 	return rec, o, nil
 }
@@ -287,7 +291,7 @@ func (l *lease) renewLoop() {
 			l.rec, l.etag = rec, newETag
 			l.mu.Unlock()
 			l.timer.Reset(l.margin() - time.Since(start))
-		case isConflict(err):
+		case isConflict(err), isNotFound(err): // replaced, or unlocked
 			l.lose()
 			return
 		}
@@ -359,3 +363,34 @@ func (l *lease) RemoveState(ctx context.Context) error { return l.write(ctx, nil
 
 // Tidy does nothing: a bucket has no directories to leave behind.
 func (l *lease) Tidy(context.Context) {}
+
+// Unlock deletes the lock object, whoever holds it, and writes the state again
+// under a lease of its own, which refuses whatever the holder writes after
+// this: it loses the lease at once, or at its next renewal. The next Lock fences
+// again, as it does after any takeover.
+func (d *dir) Unlock(ctx context.Context) (string, error) {
+	rec, o, err := d.readLock(ctx)
+	if errors.Is(err, store.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil && !errors.Is(err, errUnreadable) {
+		return "", err // one that can't be read is what unlock is for
+	}
+	if err := d.s.del(ctx, d.lockKey(), o.etag); err != nil && !isNotFound(err) {
+		if isConflict(err) {
+			return "", fmt.Errorf("%w: the lock of %s changed while it was being unlocked; look again", store.ErrLocked, d)
+		}
+		return "", err
+	}
+	if st, err := d.s.getObject(ctx, d.stateKey()); err == nil {
+		if data, uerr := unwrapState(st.data); uerr == nil {
+			if _, err := d.s.putOwn(ctx, d.stateKey(), wrapState("unlocked-"+token(), data), st.etag, false); err != nil && !isConflict(err) {
+				return "", err
+			}
+		}
+	}
+	if rec.Who == "" {
+		return "an unreadable lock", nil
+	}
+	return rec.String(), nil
+}

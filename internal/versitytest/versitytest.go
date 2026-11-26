@@ -125,6 +125,10 @@ func Start(t testing.TB) *Server {
 	}
 }
 
+// Dir is the directory the server keeps its buckets in, whose files are the
+// objects: a test can read every object that was stored.
+func (s *Server) Dir() string { return s.dir }
+
 // Bucket makes a bucket, which is a directory of the server's, and returns its name.
 func (s *Server) Bucket(t testing.TB, name string) string {
 	t.Helper()
