@@ -8,8 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/TheLoomLabs/zoidberg/store"
 )
 
 // outStep sets output "id" when applied, or from Check when already done
@@ -397,7 +395,7 @@ func TestResumeAfterProcessChange(t *testing.T) {
 // A run started before fingerprints were recorded resumes with a warning.
 func TestResumeWithoutRecordedProcess(t *testing.T) {
 	r := runner(t, &fakeStep{name: "first"})
-	if err := saveState(t.Context(), store.Files(r.StatePath, ""), state{RunID: "old", Completed: []string{}}); err != nil {
+	if err := saveStateAt(t, r.StatePath, state{RunID: "old", Completed: []string{}}); err != nil {
 		t.Fatal(err)
 	}
 	r.Resume = true

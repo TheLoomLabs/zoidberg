@@ -669,9 +669,10 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 		defer func() { wh.end(cmd.Context(), err) }()
 	}
 	err = r.Run(ctx, env)
-	if err != nil && o.undoOnFailure && forwardID != "" && ctx.Err() == nil {
+	if err != nil && o.undoOnFailure && forwardID != "" && ctx.Err() == nil && !errors.Is(err, engine.ErrLockLost) {
 		// Only a step that failed: a run that couldn't ask, or that the person
-		// refused, stopped for another reason.
+		// refused, stopped for another reason. A run that lost its lock undoes
+		// nothing: another run may hold the target now.
 		if se, ok := errors.AsType[*engine.StepError](err); ok && se.Phase != "ask" {
 			// The run's own end goes out before the undo, which is a run with
 			// its own messages.

@@ -14,8 +14,11 @@ func (g *globals) openStore() (store.Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	return store.Local(base), nil
+	return newStore(base), nil
 }
+
+// newStore makes the store for the state directory base; a test replaces it.
+var newStore = func(base string) store.Store { return store.Local(base) }
 
 // actionKey names an action's state, lock and audit log in the store. Runs
 // against different targets never share them: "target-" can't clash with a

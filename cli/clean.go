@@ -187,7 +187,7 @@ func cleanLog(ctx context.Context, st store.Store, key string, runs []*runInfo, 
 	}
 	defer lock.Close()
 	if err := dir.Audit().Read(ctx, func(store.Line) bool { return false }); errors.Is(err, store.ErrNotExist) {
-		dir.Tidy(ctx) // another clean was here first
+		lock.Tidy(ctx) // another clean was here first
 		return nil, 0, nil
 	}
 	current := stateRunID(ctx, dir)
@@ -212,7 +212,7 @@ func cleanLog(ctx context.Context, st store.Store, key string, runs []*runInfo, 
 		return nil, resumable, nil
 	}
 	// A line that isn't an audit record stays.
-	left, err := dir.Audit().Rewrite(ctx, func(line []byte) bool {
+	left, err := lock.RewriteAudit(ctx, func(line []byte) bool {
 		var rec struct {
 			RunID string `json:"run_id"`
 		}
@@ -222,12 +222,12 @@ func cleanLog(ctx context.Context, st store.Store, key string, runs []*runInfo, 
 		return nil, 0, fmt.Errorf("clean %s: %w", homeRelative(key), err)
 	}
 	if current != "" && drop[current] {
-		if err := dir.RemoveState(ctx); err != nil {
+		if err := lock.RemoveState(ctx); err != nil {
 			return removed, resumable, err
 		}
 	}
 	if !left {
-		dir.Tidy(ctx)
+		lock.Tidy(ctx)
 	}
 	return removed, resumable, nil
 }

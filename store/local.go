@@ -99,11 +99,15 @@ func (d *localDir) Lock(context.Context) (Lease, error) {
 	if d.audit != "" {
 		removeTemps(filepath.Dir(d.audit), filepath.Base(d.audit)+".tmp")
 	}
-	return localLease{l}, nil
+	return localLease{l, d}, nil
 }
 
-// localLease is an flock, which ends with the process and so is never lost.
-type localLease struct{ *os.File }
+// localLease is an flock, which ends with the process and so is never lost:
+// nothing needs fencing.
+type localLease struct {
+	*os.File
+	d *localDir
+}
 
 func (localLease) Lost() <-chan struct{} { return nil }
 
@@ -125,7 +129,8 @@ func (d *localDir) LoadState(context.Context) ([]byte, error) {
 // synced before the rename and the directory after it, so a crash or power
 // loss leaves either the old or the new state, never a torn file, and a
 // returned nil means the new state is on disk.
-func (d *localDir) SaveState(_ context.Context, data []byte) error {
+func (l localLease) SaveState(_ context.Context, data []byte) error {
+	d := l.d
 	if d.state == "" {
 		return errors.New("no state file")
 	}
@@ -164,7 +169,8 @@ func syncDir(path, what string) error {
 	return nil
 }
 
-func (d *localDir) RemoveState(context.Context) error {
+func (l localLease) RemoveState(context.Context) error {
+	d := l.d
 	if d.state == "" {
 		return nil
 	}
@@ -176,11 +182,17 @@ func (d *localDir) RemoveState(context.Context) error {
 
 func (d *localDir) Audit() Audit { return localAudit{d.audit} }
 
+// RewriteAudit is the local audit log's Rewrite.
+func (l localLease) RewriteAudit(ctx context.Context, keep func([]byte) bool) (bool, error) {
+	return localAudit{l.d.audit}.rewrite(ctx, keep)
+}
+
 // Tidy removes the directory of a Dir with no audit log and no state left, and
 // then its parents up to the action directory, when they are empty. The
 // lock file goes last: a run that opens it afterwards makes a new one and
 // holds that, and the directory then isn't empty to remove.
-func (d *localDir) Tidy(context.Context) {
+func (l localLease) Tidy(context.Context) {
+	d := l.d
 	if d.base == "" {
 		return
 	}
@@ -332,7 +344,7 @@ func lineNumber(f *os.File, offset int64) int {
 // Rewrite replaces the log with one without the lines keep refuses, or
 // removes it when no line is left, and reports whether any is. The log keeps
 // its owner, group and mode.
-func (a localAudit) Rewrite(_ context.Context, keep func(line []byte) bool) (left bool, err error) {
+func (a localAudit) rewrite(_ context.Context, keep func(line []byte) bool) (left bool, err error) {
 	in, err := os.Open(a.path)
 	if err != nil {
 		return false, err

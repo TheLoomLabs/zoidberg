@@ -34,20 +34,20 @@ func TestLocalState(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer l.Close()
-	if err := d.SaveState(t.Context(), []byte(`{"run_id":"one"}`)); err != nil {
+	if err := l.SaveState(t.Context(), []byte(`{"run_id":"one"}`)); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.SaveState(t.Context(), []byte(`{"run_id":"two"}`)); err != nil {
+	if err := l.SaveState(t.Context(), []byte(`{"run_id":"two"}`)); err != nil {
 		t.Fatal(err)
 	}
 	got, err := d.LoadState(t.Context())
 	if err != nil || string(got) != `{"run_id":"two"}` {
 		t.Errorf("LoadState = %q, %v", got, err)
 	}
-	if err := d.RemoveState(t.Context()); err != nil {
+	if err := l.RemoveState(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.RemoveState(t.Context()); err != nil {
+	if err := l.RemoveState(t.Context()); err != nil {
 		t.Errorf("removing no state: %v", err)
 	}
 	if _, err := d.LoadState(t.Context()); !errors.Is(err, ErrNotExist) {
@@ -122,11 +122,16 @@ func TestLocalAudit(t *testing.T) {
 	}
 	// Rewrite drops lines, keeps the file's mode, and removes the log when
 	// nothing is left.
+	l, err := d.Lock(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
 	path := filepath.Join(filepath.Dir(d.(*localDir).audit), "audit.jsonl")
 	if err := os.Chmod(path, 0o640); err != nil {
 		t.Fatal(err)
 	}
-	left, err := a.Rewrite(t.Context(), func(l []byte) bool { return !bytes.Contains(l, []byte(`"r1"`)) })
+	left, err := l.RewriteAudit(t.Context(), func(l []byte) bool { return !bytes.Contains(l, []byte(`"r1"`)) })
 	if err != nil || !left {
 		t.Fatalf("Rewrite = %v, %v", left, err)
 	}
@@ -136,7 +141,7 @@ func TestLocalAudit(t *testing.T) {
 	if info, _ := os.Stat(path); info.Mode().Perm() != 0o640 {
 		t.Errorf("mode %v, want 0640", info.Mode().Perm())
 	}
-	left, err = a.Rewrite(t.Context(), func([]byte) bool { return false })
+	left, err = l.RewriteAudit(t.Context(), func([]byte) bool { return false })
 	if err != nil || left {
 		t.Fatalf("Rewrite all = %v, %v", left, err)
 	}
@@ -158,7 +163,7 @@ func TestLocalKeysAndTidy(t *testing.T) {
 	}
 	// A directory with state only is not listed.
 	l, _ := s.Dir("s/r/d").Lock(t.Context())
-	s.Dir("s/r/d").SaveState(t.Context(), []byte("{}"))
+	l.SaveState(t.Context(), []byte("{}"))
 	l.Close()
 	keys, err := s.Keys(t.Context(), func(error) {})
 	if err != nil {
@@ -180,14 +185,14 @@ func TestLocalKeysAndTidy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	deep.Tidy(t.Context())
+	l.Tidy(t.Context())
 	if _, err := os.Stat(filepath.Join(base, "s/r/b/target-prod/host-db")); err != nil {
 		t.Errorf("Tidy removed a Dir with an audit log: %v", err)
 	}
-	if _, err := deep.Audit().Rewrite(t.Context(), func([]byte) bool { return false }); err != nil {
+	if _, err := l.RewriteAudit(t.Context(), func([]byte) bool { return false }); err != nil {
 		t.Fatal(err)
 	}
-	deep.Tidy(t.Context())
+	l.Tidy(t.Context())
 	l.Close()
 	if _, err := os.Stat(filepath.Join(base, "s/r/b/target-prod")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("an emptied Dir and its parents are still there: %v", err)
@@ -206,7 +211,7 @@ func TestFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer l.Close()
-	if err := d.SaveState(t.Context(), []byte("{}")); err != nil {
+	if err := l.SaveState(t.Context(), []byte("{}")); err != nil {
 		t.Fatal(err)
 	}
 	ap, err := d.Audit().Appender(t.Context(), "r")

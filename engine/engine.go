@@ -136,7 +136,7 @@ var (
 	// ErrLockLost means the run lost its lock while it held it, which a
 	// lease in a shared store can: it expired, or another run took it over.
 	// The run stops, and --resume continues it.
-	ErrLockLost = errors.New("the lock was lost: another run may have taken it")
+	ErrLockLost = store.ErrLost
 	// ErrNotApproved means a step in Options.NoChange would have changed
 	// something: the plan the run carries out said it was already done.
 	ErrNotApproved = errors.New("this step would change something the approved plan did not")
@@ -344,6 +344,7 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 	}
 
 	dir, keepsState, keepsAudit := r.backing()
+	var lease store.Lease // held while the run keeps state
 	if keepsState && !env.DryRun {
 		// Taking the lock also removes a temporary state file that a run
 		// that crashed mid-write left, which holds a copy of its outputs.
@@ -352,6 +353,7 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 			return err
 		}
 		defer l.Close()
+		lease = l
 		if lost := l.Lost(); lost != nil {
 			// A lock that can be lost stops the run, and the step in progress,
 			// as soon as it is: two runs must not go on at once.
@@ -482,7 +484,7 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 		}
 		env.ran[step] = true
 		st.Completed = append(st.Completed, step)
-		if err := saveState(ctx, dir, st); err != nil {
+		if err := saveState(ctx, lease, st); err != nil {
 			return fmt.Errorf("step %q: %w", step, err)
 		}
 		return nil
@@ -490,7 +492,7 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 
 	if keepsState && !env.DryRun {
 		// A fresh run replaces any earlier state; a resumed run rewrites what it loaded.
-		if err := saveState(ctx, dir, st); err != nil {
+		if err := saveState(ctx, lease, st); err != nil {
 			return err
 		}
 	}
@@ -655,6 +657,7 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 			continue
 		}
 		if err != nil {
+			err = lockLost(ctx, err)
 			stepErr := &StepError{Step: name, Phase: phase, Err: err}
 			return errors.Join(stepErr, write(auditRecord{Step: name, Result: Failed, Attempt: attempt, Checks: checks}, err))
 		}
@@ -689,6 +692,7 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 		case asks:
 			rec, askErr := ask(ctx, env, prompt, in, q, r.Steps[i+1:], emit)
 			if askErr != nil {
+				askErr = lockLost(ctx, askErr)
 				stepErr := &StepError{Step: name, Phase: "ask", Err: askErr}
 				return errors.Join(stepErr, write(rec, askErr))
 			}
@@ -714,7 +718,7 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 		// Only a resume needs the outputs, and a finished run has nothing to
 		// resume: don't leave them on disk.
 		st.Outputs = nil
-		if err := saveState(ctx, dir, st); err != nil {
+		if err := saveState(ctx, lease, st); err != nil {
 			return err
 		}
 	}
@@ -796,9 +800,22 @@ func loadState(ctx context.Context, dir store.Dir) (state, error) {
 	return st, nil
 }
 
+// lockLost is err, or ErrLockLost when the run was stopped because it lost
+// its lock: the step then failed for that, whatever it says ("context
+// canceled"), and a run that lost the lock must not undo anything.
+func lockLost(ctx context.Context, err error) error {
+	if cause := context.Cause(ctx); errors.Is(cause, ErrLockLost) && !errors.Is(err, ErrLockLost) {
+		if errors.Is(err, context.Canceled) {
+			return ErrLockLost
+		}
+		return fmt.Errorf("%w (the step stopped with: %v)", ErrLockLost, err)
+	}
+	return err
+}
+
 // saveState replaces the state atomically and durably (see store.Dir): a
 // returned nil means the new state is kept.
-func saveState(ctx context.Context, dir store.Dir, st state) error {
+func saveState(ctx context.Context, lease store.Lease, st state) error {
 	st.Saved = saveOutputs(st.Outputs)
 	// Outputs are already encoded to round-trip. Params are recorded for
 	// people only (a resume uses its own), so bytes in them that aren't valid
@@ -807,7 +824,7 @@ func saveState(ctx context.Context, dir store.Dir, st state) error {
 	if err != nil {
 		return err
 	}
-	if err := dir.SaveState(ctx, data); err != nil {
+	if err := lease.SaveState(ctx, data); err != nil {
 		return fmt.Errorf("write state: %w", err)
 	}
 	return nil

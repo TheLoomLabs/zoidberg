@@ -14,9 +14,12 @@ import (
 
 // memDir is a store.Dir in memory: the engine may use a Dir only through
 // the interface, so a run over one shows it never touches a file of its own.
+// Its leases are fenced as a shared store's are: takeOver gives the lock to a
+// new holder, and what an old lease then writes is refused.
 type memDir struct {
 	mu     sync.Mutex
 	locked bool
+	gen    int // the holder's generation
 	state  []byte
 	lines  []string
 	saves  int
@@ -32,22 +35,68 @@ func (d *memDir) Lock(context.Context) (store.Lease, error) {
 		return nil, store.ErrLocked
 	}
 	d.locked = true
+	d.gen++
 	d.lost = make(chan struct{})
-	return memLease{d}, nil
+	return memLease{d, d.gen, d.lost}, nil
 }
 
-type memLease struct{ d *memDir }
+type memLease struct {
+	d    *memDir
+	gen  int
+	lost chan struct{}
+}
 
 func (l memLease) Close() error {
 	l.d.mu.Lock()
-	l.d.locked = false
-	l.d.mu.Unlock()
+	defer l.d.mu.Unlock()
+	if l.d.gen == l.gen {
+		l.d.locked = false
+	}
 	return nil
 }
-func (l memLease) Lost() <-chan struct{} { return l.d.lost }
+func (l memLease) Lost() <-chan struct{} { return l.lost }
 
-// loseLock is what happens to a lease that another run takes over.
-func (d *memDir) loseLock() { close(d.lost) }
+// fenced reports ErrLost for a lease that is no longer the holder.
+func (l memLease) fenced() error {
+	if l.d.gen != l.gen {
+		return store.ErrLost
+	}
+	return nil
+}
+
+func (l memLease) SaveState(_ context.Context, data []byte) error {
+	l.d.mu.Lock()
+	defer l.d.mu.Unlock()
+	if err := l.fenced(); err != nil {
+		return err
+	}
+	l.d.state, l.d.saves = append([]byte(nil), data...), l.d.saves+1
+	return nil
+}
+
+func (l memLease) RemoveState(context.Context) error {
+	l.d.mu.Lock()
+	defer l.d.mu.Unlock()
+	if err := l.fenced(); err != nil {
+		return err
+	}
+	l.d.state = nil
+	return nil
+}
+
+func (l memLease) RewriteAudit(context.Context, func([]byte) bool) (bool, error) {
+	return false, errors.New("not needed")
+}
+func (l memLease) Tidy(context.Context) {}
+
+// loseLock is what happens to the holder when another run takes the lock
+// over: its lease is lost, and the new holder's generation fences it.
+func (d *memDir) loseLock() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.gen++
+	close(d.lost)
+}
 
 func (d *memDir) Held(context.Context) error {
 	d.mu.Lock()
@@ -67,16 +116,7 @@ func (d *memDir) LoadState(context.Context) ([]byte, error) {
 	return d.state, nil
 }
 
-func (d *memDir) SaveState(_ context.Context, data []byte) error {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.state, d.saves = append([]byte(nil), data...), d.saves+1
-	return nil
-}
-
-func (d *memDir) RemoveState(context.Context) error { d.state = nil; return nil }
-func (d *memDir) Audit() store.Audit                { return memAudit{d} }
-func (d *memDir) Tidy(context.Context)              {}
+func (d *memDir) Audit() store.Audit { return memAudit{d} }
 
 type memAudit struct{ d *memDir }
 
@@ -113,10 +153,6 @@ func (a memAudit) ReadBackward(ctx context.Context, fn func(store.Line) bool) er
 		}
 	}
 	return nil
-}
-
-func (a memAudit) Rewrite(context.Context, func([]byte) bool) (bool, error) {
-	return false, errors.New("not needed")
 }
 
 // A run over a Dir that isn't files: state, lock and audit all go through it,
@@ -208,8 +244,46 @@ func TestRunStopsWhenTheLockIsLost(t *testing.T) {
 	if b.checks != 0 {
 		t.Error("a step started after the lock was lost")
 	}
-	if d.locked {
-		t.Error("the lease was not closed")
+	if strings.Contains(err.Error(), "context canceled") {
+		t.Errorf("the cause is hidden: %v", err)
+	}
+	// What the failed step wrote says why, and nothing was saved after the loss.
+	last := d.lines[len(d.lines)-2] // the step's line; the end line follows
+	if !strings.Contains(last, "lock was lost") {
+		t.Errorf("the audit line for the step: %s", last)
+	}
+	if d.saves != 1 { // the start of the run; nothing after the loss
+		t.Errorf("%d state saves", d.saves)
+	}
+}
+
+// A holder that lost the lock and tries to save is refused, and the state of
+// the one that took over is left as it is.
+func TestLostLeaseIsFenced(t *testing.T) {
+	d := &memDir{}
+	old, err := d.Lock(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.loseLock() // another run takes over
+	d.mu.Lock()
+	d.locked = false // the old holder's lock lapsed
+	d.mu.Unlock()
+	cur, err := d.Lock(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cur.SaveState(t.Context(), []byte(`{"run_id":"new"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := old.SaveState(t.Context(), []byte(`{"run_id":"old"}`)); !errors.Is(err, store.ErrLost) {
+		t.Errorf("a stale save: %v, want ErrLost", err)
+	}
+	if err := old.RemoveState(t.Context()); !errors.Is(err, store.ErrLost) {
+		t.Errorf("a stale remove: %v, want ErrLost", err)
+	}
+	if got, _ := d.LoadState(t.Context()); string(got) != `{"run_id":"new"}` {
+		t.Errorf("state = %s", got)
 	}
 }
 
@@ -220,9 +294,22 @@ type loseAfter struct {
 }
 
 func (l *loseAfter) Apply(ctx context.Context, env *Env) error {
-	err := l.fakeStep.Apply(ctx, env)
+	l.fakeStep.Apply(ctx, env)
 	l.d.loseLock()
-	// Give the watcher a moment to cancel the run's context.
+	// The watcher cancels the run's context; the step fails as one that was
+	// stopped does.
 	<-ctx.Done()
-	return err
+	return ctx.Err()
+}
+
+// saveStateAt saves st as a run of the files at statePath would, holding the
+// lock only while it does.
+func saveStateAt(t *testing.T, statePath string, st state) error {
+	t.Helper()
+	l, err := store.Files(statePath, "").Lock(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	return saveState(t.Context(), l, st)
 }
