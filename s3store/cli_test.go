@@ -11,10 +11,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -313,6 +315,9 @@ func TestPlanAndRevertSeeEveryMachine(t *testing.T) {
 		t.Fatalf("the apply ran c %d times", sh.tool.c.count())
 	}
 	_, _, err = dave.run("apply", copyOfPlan)
+	if err == nil || !strings.Contains(err.Error(), "was applied already, by run ") || !strings.Contains(err.Error(), "(carol)") {
+		t.Errorf("the refusal doesn't say by whom: %v", err)
+	}
 	if exitCode(err) != cli.ExitPlanRefused || sh.tool.c.count() != 1 {
 		t.Errorf("a second apply of the same plan, from another machine: exit %d, %v (c ran %d times)", exitCode(err), err, sh.tool.c.count())
 	}
@@ -415,4 +420,102 @@ func TestRunsOnALongHistory(t *testing.T) {
 		t.Errorf("runs shows more than 3:\n%s", out)
 	}
 	t.Logf("runs --limit 3 over %d runs took %v", runs, time.Since(began))
+}
+
+// freeze makes every request of the stores opened from settings hang.
+func freeze(t *testing.T) *atomic.Bool {
+	var frozen atomic.Bool
+	s3store.SetHTTPClient(t.Cleanup, &http.Client{Transport: roundTripper(func(r *http.Request) (*http.Response, error) {
+		if frozen.Load() {
+			<-r.Context().Done()
+			return nil, r.Context().Err()
+		}
+		return http.DefaultTransport.RoundTrip(r)
+	})})
+	return &frozen
+}
+
+type roundTripper func(*http.Request) (*http.Response, error)
+
+func (f roundTripper) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// The store freezes while a run is in a step: the tool ends a few seconds after
+// the run stops, says which history lines it couldn't write, and does the same
+// when the person gives up with Ctrl-C.
+func TestFrozenStoreEndsTheTool(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		giveUp bool // Ctrl-C, not the lock lost
+	}{{"the lock is lost", false}, {"Ctrl-C", true}} {
+		t.Run(tt.name, func(t *testing.T) {
+			sh := newShared(t, `{"prod": {}}`)
+			s3store.SetFailureTimeouts(t.Cleanup, time.Minute, 300*time.Millisecond)
+			frozen := freeze(t)
+			alice := sh.machine("alice")
+			started := make(chan struct{})
+			sh.tool.b.block = func(ctx context.Context) error {
+				close(started)
+				<-ctx.Done()
+				return ctx.Err()
+			}
+			ctx, ctrlC := context.WithCancel(t.Context())
+			defer ctrlC()
+			type result struct {
+				errOut string
+				err    error
+				took   time.Duration
+			}
+			done := make(chan result, 1)
+			var froze time.Time
+			go func() {
+				_, errOut, err := alice.runIn(ctx, nil, "--target", "prod", "s", "r", "ship", "--reason", "CHG-1 ship")
+				done <- result{errOut, err, time.Since(froze)}
+			}()
+			select {
+			case <-started:
+			case <-time.After(30 * time.Second):
+				t.Fatal("the run never reached its step")
+			}
+			froze = time.Now()
+			frozen.Store(true)
+			if tt.giveUp {
+				time.Sleep(300 * time.Millisecond)
+				ctrlC()
+			}
+			var r result
+			select {
+			case r = <-done:
+			case <-time.After(30 * time.Second):
+				t.Fatal("the tool didn't end within 30 s of the freeze")
+			}
+			// The lease lost takes TTL/2 (1.5 s), then each line a third of a
+			// second; Ctrl-C needs no wait for the lease.
+			if r.took > 8*time.Second {
+				t.Errorf("the tool ended %v after the store froze", r.took)
+			}
+			if r.err == nil {
+				t.Fatal("the run succeeded")
+			}
+			if !tt.giveUp && (!errors.Is(r.err, engine.ErrLockLost) || exitCode(r.err) != cli.ExitLocked) {
+				t.Errorf("exit %d, %v", exitCode(r.err), r.err)
+			}
+			if !strings.Contains(r.errOut, "history line for") || !strings.Contains(r.errOut, "couldn't be written") {
+				t.Errorf("the lines that couldn't be written aren't said:\n%s", r.errOut)
+			}
+			t.Logf("%s: ended %v after the freeze", tt.name, r.took)
+		})
+	}
+}
+
+// A setting that isn't one is said once, with what the store takes.
+func TestBadSettingsAreSaidOnce(t *testing.T) {
+	sh := newShared(t, `{"prod": {}}`)
+	data := fmt.Sprintf(`{"state": {"s3": {"bucket": %q, "access_key": "x"}}, "targets": {"prod": {}}}`, sh.bucket)
+	if err := os.WriteFile(sh.cfg, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := sh.machine("alice").run("runs")
+	if err == nil || strings.Count(err.Error(), "state.s3") != 1 || !strings.Contains(err.Error(), "access_key") || !strings.Contains(err.Error(), "credentials come from") {
+		t.Errorf("err = %v", err)
+	}
 }

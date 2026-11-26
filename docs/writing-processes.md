@@ -2691,7 +2691,7 @@ it in the repository; it holds no credential.
 | Setting | |
 |---|---|
 | `bucket` | The bucket (required). |
-| `prefix` | A folder in it, so several tools or teams can share a bucket. |
+| `prefix` | A folder in it, so several tools or teams can share a bucket (no `..` in it). |
 | `region` | The bucket's region, when the AWS settings on the machine don't say. |
 | `endpoint` | The URL of a server that isn't AWS, such as `https://<account>.r2.cloudflarestorage.com` or `http://minio.internal:9000`. |
 | `path_style` | `true` for servers that want the bucket in the path (MinIO and most others). |
@@ -2768,6 +2768,14 @@ number of runs can win. Its holder renews it every 30 seconds. With the defaults
   lock, finds that its writes are refused: the state is written only on the version the holder
   last saw, and whoever takes a lock writes the state again under its own name first. A laptop
   that sleeps for more than the minute ends its run, as a holder that lost its network does.
+
+**When the store stops answering**, a run ends a few seconds after it has to: the lock is lost
+after a minute without a renewal, as above; the history lines still to be written then wait three
+seconds each, not a minute, and the tool says on stderr which lines couldn't be written
+(`runs` then lists the run as `unfinished`, or `failed` without its end); Ctrl-C ends the tool
+within a few seconds whatever the store does, writing what it can in that time. A store that
+accepts the connection and never answers is said at the first request: "the store didn't answer
+within 30s".
 
 **What is not promised.** A step that doesn't watch its context (a Go step written without
 one) goes on running after its run has been told to stop, until it returns; the shell, HTTP

@@ -641,12 +641,16 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 		}
 	}
 	if o.apply != nil && !resume {
-		// A copy of the plan has no mark of the first apply, but this
-		// machine's history has.
-		if run, err := planRun(cmd.Context(), dir.Audit(), o.apply.id()); err != nil {
+		// A copy of the plan has no mark of the first apply, but the history
+		// has, whichever machine it was applied from.
+		if run, by, err := planRun(cmd.Context(), dir.Audit(), o.apply.id()); err != nil {
 			return withCode(ExitFailed, err)
 		} else if run != "" {
-			return refused("plan %s was applied here already, by run %s; make a new plan", o.apply.id(), run)
+			who := ""
+			if by != "" {
+				who = " (" + printable.Line(by) + ")"
+			}
+			return refused("plan %s was applied already, by run %s%s; make a new plan", o.apply.id(), run, who)
 		}
 	}
 	if o.apply != nil && resume {

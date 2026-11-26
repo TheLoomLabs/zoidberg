@@ -901,3 +901,143 @@ func TestUnlockFencesBeforeItFreesTheLock(t *testing.T) {
 		t.Errorf("requests: %s, want the state first and then the lock", got)
 	}
 }
+
+// freezable is a client whose requests hang, as a store that has stopped
+// answering, until the request is given up.
+func freezable(frozen *atomic.Bool) *http.Client {
+	return &http.Client{Transport: roundTripper(func(r *http.Request) (*http.Response, error) {
+		if frozen.Load() {
+			<-r.Context().Done()
+			return nil, r.Context().Err()
+		}
+		return http.DefaultTransport.RoundTrip(r)
+	})}
+}
+
+func within(t *testing.T, what string, max time.Duration, f func()) time.Duration {
+	t.Helper()
+	began := time.Now()
+	f()
+	took := time.Since(began)
+	if took > max {
+		t.Errorf("%s took %v, want under %v", what, took, max)
+	}
+	return took
+}
+
+// A store that stops answering delays the end of a run by a few seconds, not
+// by a minute for each history line.
+func TestFrozenStoreEndsQuickly(t *testing.T) {
+	srv, bucket := setup(t)
+	oldN, oldF := appendTimeout, failedTimeout
+	appendTimeout, failedTimeout = 800*time.Millisecond, 150*time.Millisecond
+	t.Cleanup(func() { appendTimeout, failedTimeout = oldN, oldF })
+	var frozen atomic.Bool
+	c := testConfig(srv.Endpoint, bucket)
+	c.HTTPClient = freezable(&frozen)
+	open := func() store.Store {
+		st, err := New(t.Context(), c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st
+	}
+	appendTo := func(st store.Store, ctx context.Context) error {
+		ap, err := st.Dir("s/r/a").Audit().Appender(ctx, "run")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ap.Append([]byte(`{"run_id":"run"}`))
+	}
+
+	// The first line that finds the store frozen waits the normal time; the
+	// next ones, a moment.
+	st := open()
+	frozen.Store(true)
+	ap, _ := st.Dir("s/r/a").Audit().Appender(t.Context(), "run")
+	var err error
+	if took := within(t, "the first line", 3*time.Second, func() { err = ap.Append([]byte("{}")) }); err == nil || took < 600*time.Millisecond {
+		t.Errorf("the first line: %v after %v", err, took)
+	}
+	within(t, "the second line", 600*time.Millisecond, func() { err = ap.Append([]byte("{}")) })
+	if err == nil {
+		t.Error("a line was written to a frozen store")
+	}
+	frozen.Store(false)
+
+	// A run that was stopped by a signal writes its last lines briefly.
+	st = open()
+	stopped, stop := context.WithCancel(t.Context())
+	stop()
+	frozen.Store(true)
+	within(t, "a line of a stopped run", 600*time.Millisecond, func() { appendTo(st, stopped) })
+	frozen.Store(false)
+
+	// A run that lost its lock, which is often because the store is frozen.
+	st = open()
+	l, err := st.Dir("s/r/b").Lock(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.(*lease).lose()
+	frozen.Store(true)
+	within(t, "a line after the lock was lost", 600*time.Millisecond, func() { appendTo(st, t.Context()) })
+	within(t, "closing the lease", 600*time.Millisecond, func() { l.Close() })
+	frozen.Store(false)
+
+	// Closing a lease whose renewal is hanging doesn't wait for it, though the
+	// lease has ten seconds yet to run, which is what the renewal may take.
+	long := c
+	long.TTL, long.Renew = 20*time.Second, 400*time.Millisecond
+	st, err = New(t.Context(), long)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err = st.Dir("s/r/c").Lock(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	frozen.Store(true)
+	time.Sleep(700 * time.Millisecond) // a renewal is in flight, hanging
+	within(t, "closing a lease with a renewal in flight", 600*time.Millisecond, func() { l.Close() })
+	frozen.Store(false)
+}
+
+// A store that accepts the connection and never answers is said, soon.
+func TestStoreThatNeverAnswers(t *testing.T) {
+	srv, bucket := setup(t)
+	old := contactTimeout
+	contactTimeout = 300 * time.Millisecond
+	t.Cleanup(func() { contactTimeout = old })
+	var frozen atomic.Bool
+	frozen.Store(true)
+	c := testConfig(srv.Endpoint, bucket)
+	c.HTTPClient = freezable(&frozen)
+	var err error
+	within(t, "opening a store that never answers", 2*time.Second, func() { _, err = New(t.Context(), c) })
+	if err == nil || !strings.Contains(err.Error(), "didn't answer within 300ms") {
+		t.Errorf("err = %v", err)
+	}
+	// A person's Ctrl-C is not a timeout.
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := New(ctx, c); err == nil || strings.Contains(err.Error(), "didn't answer") {
+		t.Errorf("a cancelled open: %v", err)
+	}
+}
+
+func TestPrefixIsAFolder(t *testing.T) {
+	srv, bucket := setup(t)
+	for _, prefix := range []string{"../x", "a/../b", ".."} {
+		c := testConfig(srv.Endpoint, bucket)
+		c.Prefix = prefix
+		if _, err := New(t.Context(), c); err == nil || !strings.Contains(err.Error(), `".."`) {
+			t.Errorf("prefix %q: %v", prefix, err)
+		}
+	}
+	c := testConfig(srv.Endpoint, bucket)
+	c.Prefix = "a/b..c/.hidden"
+	if _, err := New(t.Context(), c); err != nil {
+		t.Errorf("a prefix with dots in names: %v", err)
+	}
+}

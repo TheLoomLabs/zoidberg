@@ -907,7 +907,7 @@ func TestPlanAppliedOnceByHistory(t *testing.T) {
 	// The copy has no marks, but the history names the run.
 	p.tool.b.done, p.tool.c.done = false, false
 	_, _, err = p.run("apply", copyPath)
-	wantCode(t, err, ExitPlanRefused, "was applied here already, by run ")
+	wantCode(t, err, ExitPlanRefused, "was applied already, by run ")
 	// So does the original with its marks deleted by hand.
 	pf := p.read()
 	pf.Started, pf.Applied = nil, nil
@@ -915,7 +915,7 @@ func TestPlanAppliedOnceByHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, _, err = p.run("apply", p.plan)
-	wantCode(t, err, ExitPlanRefused, "was applied here already")
+	wantCode(t, err, ExitPlanRefused, "was applied already")
 	if p.tool.b.applies != 1 {
 		t.Errorf("b applied %d times", p.tool.b.applies)
 	}
@@ -1047,7 +1047,7 @@ func TestPlanHistoryLongStartLine(t *testing.T) {
 	p.mustRun("apply", p.plan)
 	p.tool.b.done = false
 	_, _, err = p.run("apply", copyPath)
-	wantCode(t, err, ExitPlanRefused, "was applied here already")
+	wantCode(t, err, ExitPlanRefused, "was applied already")
 	if p.tool.b.applies != 1 {
 		t.Errorf("b applied %d times", p.tool.b.applies)
 	}

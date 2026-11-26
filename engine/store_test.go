@@ -24,6 +24,8 @@ type memDir struct {
 	lines  []string
 	saves  int
 	lost   chan struct{}
+	// appendErr, when set, is what every Append fails with.
+	appendErr error
 }
 
 func (d *memDir) String() string { return "memory" }
@@ -125,6 +127,9 @@ type memAppender struct{ d *memDir }
 func (a memAppender) Append(line []byte) error {
 	a.d.mu.Lock()
 	defer a.d.mu.Unlock()
+	if a.d.appendErr != nil {
+		return a.d.appendErr
+	}
 	a.d.lines = append(a.d.lines, string(line))
 	return nil
 }
@@ -312,4 +317,61 @@ func saveStateAt(t *testing.T, statePath string, st state) error {
 	}
 	defer l.Close()
 	return saveState(t.Context(), l, st)
+}
+
+// A history line that can't be written is said, with which one it was, as it
+// happens: the lines after it may fail too.
+func TestUnwritableHistoryLinesAreSaid(t *testing.T) {
+	d := &memDir{appendErr: errors.New("the store isn't answering")}
+	var prompt strings.Builder
+	a := &fakeStep{name: "a", applyErr: errors.New("boom")}
+	err := (&Runner{Steps: steps(a), Options: Options{Dir: d}}).Run(t.Context(), &Env{Prompt: &prompt})
+	if err == nil {
+		t.Fatal("a run with no history succeeded")
+	}
+	if got := prompt.String(); !strings.Contains(got, "warning: the history line for the start of the run couldn't be written: the store isn't answering") {
+		t.Errorf("prompt:\n%s", got)
+	}
+	// And a step's line, once the start has been written.
+	d = &memDir{}
+	prompt.Reset()
+	a2 := &fakeStep{name: "a"}
+	runner := &Runner{Steps: steps(a2), Options: Options{Dir: d}}
+	failAfterStart := &failingAfter{memDir: d, after: 1}
+	runner.Options.Dir = failAfterStart
+	_ = runner.Run(t.Context(), &Env{Prompt: &prompt})
+	if got := prompt.String(); !strings.Contains(got, "the history line for step a (") {
+		t.Errorf("a step's line isn't named:\n%s", got)
+	}
+}
+
+// failingAfter is a Dir whose appenders fail after some lines.
+type failingAfter struct {
+	*memDir
+	after int
+}
+
+func (f *failingAfter) Audit() store.Audit { return failingAudit{f.memDir.Audit(), f} }
+
+type failingAudit struct {
+	store.Audit
+	f *failingAfter
+}
+
+func (a failingAudit) Appender(ctx context.Context, run string) (store.Appender, error) {
+	ap, err := a.Audit.Appender(ctx, run)
+	return &limitedAppender{ap, a.f}, err
+}
+
+type limitedAppender struct {
+	store.Appender
+	f *failingAfter
+}
+
+func (l *limitedAppender) Append(line []byte) error {
+	if l.f.after <= 0 {
+		return errors.New("the store isn't answering")
+	}
+	l.f.after--
+	return l.Appender.Append(line)
 }

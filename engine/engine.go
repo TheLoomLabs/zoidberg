@@ -458,6 +458,14 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 			return err
 		}
 		if err := audit.Append(line); err != nil {
+			// Said as it happens: a store that has stopped answering can make
+			// the lines after this one fail too, and the person should know
+			// which of them the history lacks.
+			what := "step " + rec.Step + " (" + string(rec.Result) + ")"
+			if rec.Run != "" {
+				what = "the " + rec.Run + " of the run"
+			}
+			fmt.Fprintf(prompt, "warning: the history line for %s couldn't be written: %v\n", what, err)
 			return fmt.Errorf("write audit log: %w", err)
 		}
 		return nil

@@ -38,22 +38,40 @@ func safe(s string) string {
 func (a audit) Appender(ctx context.Context, runID string) (store.Appender, error) {
 	t := time.Now().UTC()
 	key := fmt.Sprintf("%s%s/%s-%s-%s.jsonl", a.root(), t.Format("2006/01/02"), t.Format("150405.000000000"), safe(runID), token()[:6])
-	// A run that is stopped by a signal still writes its last lines.
-	return &appender{s: a.d.s, key: key, ctx: context.WithoutCancel(ctx)}, nil
+	// A run that is stopped by a signal still writes its last lines, but
+	// not for long: see Append.
+	return &appender{s: a.d.s, key: key, run: ctx, ctx: context.WithoutCancel(ctx)}, nil
 }
+
+// How long a line may take to be written: a minute, which is long for a few
+// kilobytes, and a few seconds once the store has shown it isn't answering, the
+// run has lost its lock, or the run was stopped, so that a tool whose store
+// froze ends soon after the run does, not a minute for each line it has left.
+var (
+	appendTimeout = time.Minute
+	failedTimeout = 3 * time.Second
+)
 
 type appender struct {
 	s   *s3Store
 	key string
-	ctx context.Context
+	run context.Context // the run's: cancelled by a signal
+	ctx context.Context // the same, which a signal doesn't cancel
 	buf []byte
 }
 
 func (ap *appender) Append(line []byte) error {
 	ap.buf = append(append(ap.buf, line...), '\n')
-	ctx, cancel := context.WithTimeout(ap.ctx, time.Minute)
+	timeout := appendTimeout
+	if ap.s.failing.Load() || ap.run.Err() != nil {
+		timeout = failedTimeout
+	}
+	ctx, cancel := context.WithTimeout(ap.ctx, timeout)
 	defer cancel()
 	_, err := ap.s.put(ctx, ap.key, ap.buf, "", false)
+	if err != nil && ctx.Err() != nil {
+		ap.s.failing.Store(true) // the store didn't answer: the lines after this one needn't wait for it
+	}
 	return err
 }
 

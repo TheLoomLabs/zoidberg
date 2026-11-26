@@ -416,20 +416,19 @@ checks: it is the plan's own run, and the plan is approved, unedited and not exp
 // planRun gives the run that carried out the plan with this ID, from the start
 // lines of an audit log, or "" when none did. It sees the history of the store
 // it is given: a copy applied where the store isn't shared is not seen.
-func planRun(ctx context.Context, audit store.Audit, id string) (string, error) {
-	run := ""
-	err := audit.Read(ctx, func(line store.Line) bool {
+func planRun(ctx context.Context, audit store.Audit, id string) (run, by string, err error) {
+	err = audit.Read(ctx, func(line store.Line) bool {
 		var l auditLine
 		if json.Unmarshal(line.Data, &l) == nil && l.Run == "start" && l.Plan != nil && l.Plan.ID == id {
-			run = l.RunID
+			run, by = l.RunID, l.User
 			return false
 		}
 		return true
 	})
 	if errors.Is(err, store.ErrNotExist) {
-		return "", nil
+		return "", "", nil
 	}
-	return run, err
+	return run, by, err
 }
 
 // planValues gives an applied plan's values: the plan's, which must be what

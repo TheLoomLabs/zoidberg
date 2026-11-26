@@ -175,6 +175,7 @@ func (d *dir) LoadState(ctx context.Context) ([]byte, error) {
 // acquired fences whoever held the lock before, then starts the renewals.
 func (d *dir) acquired(ctx context.Context, rec lockRecord, etag string, start time.Time) (store.Lease, error) {
 	l := &lease{d: d, token: rec.Token, rec: rec, etag: etag, lost: make(chan struct{}), stop: make(chan struct{}), done: make(chan struct{})}
+	l.ctx, l.cancel = context.WithCancel(context.Background())
 	l.setDeadline(start)
 	l.timer = time.AfterFunc(l.margin()-time.Since(start), l.lose)
 	obj, err := d.s.getObject(ctx, d.stateKey())
@@ -209,6 +210,9 @@ type lease struct {
 	stop  chan struct{}
 	done  chan struct{}
 	timer *time.Timer // loses the lease when its last renewal is too old
+	// ctx ends the renewal in flight when the lease is closed.
+	ctx    context.Context
+	cancel context.CancelFunc
 
 	lostOnce, closeOnce, stopOnce sync.Once
 
@@ -242,7 +246,14 @@ func (l *lease) deadline() (mono, wall time.Time) {
 }
 
 // lose notes that the lock is lost: the run stops, and nothing more is written.
-func (l *lease) lose() { l.lostOnce.Do(func() { close(l.lost) }) }
+// What it still says in the history it says briefly, since a lease is often
+// lost because the store isn't answering.
+func (l *lease) lose() {
+	l.lostOnce.Do(func() {
+		l.d.s.failing.Store(true)
+		close(l.lost)
+	})
+}
 
 // check fails with store.ErrLost when the lease is lost, or too old to trust.
 func (l *lease) check() error {
@@ -280,7 +291,7 @@ func (l *lease) renewLoop() {
 		rec, etag := l.rec, l.etag
 		l.mu.Unlock()
 		rec.Seq++
-		ctx, cancel := context.WithDeadline(context.Background(), mono)
+		ctx, cancel := context.WithDeadline(l.ctx, mono)
 		body, _ := json.Marshal(rec)
 		newETag, err := l.d.s.putOwn(ctx, l.d.lockKey(), body, etag, false)
 		cancel()
@@ -301,7 +312,7 @@ func (l *lease) renewLoop() {
 // stopRenewing ends the renewals, which a holder that is asleep doesn't make
 // either.
 func (l *lease) stopRenewing() {
-	l.stopOnce.Do(func() { close(l.stop) })
+	l.stopOnce.Do(func() { close(l.stop); l.cancel() })
 	<-l.done
 }
 
@@ -329,9 +340,13 @@ func (l *lease) Close() error {
 			l.mu.Lock()
 			etag := l.etag
 			l.mu.Unlock()
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			// One small object: a store that takes longer than this isn't
+			// answering, and the lease runs out by itself.
+			ctx, cancel := context.WithTimeout(context.Background(), failedTimeout)
 			defer cancel()
-			l.d.s.del(ctx, l.d.lockKey(), etag)
+			if err := l.d.s.del(ctx, l.d.lockKey(), etag); err != nil && ctx.Err() != nil {
+				l.d.s.failing.Store(true)
+			}
 		}
 	})
 	return nil

@@ -43,7 +43,9 @@ import (
 	"net/http"
 	"os"
 	"os/user"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"encoding/json/v2"
@@ -82,10 +84,17 @@ type Config struct {
 	Who string
 }
 
+// contactTimeout is how long the first request, which checks that the bucket
+// can be reached, may take.
+var contactTimeout = 30 * time.Second
+
 // New opens the store, and checks that the bucket and prefix can be listed.
 func New(ctx context.Context, c Config) (store.Store, error) {
 	if c.Bucket == "" {
 		return nil, errors.New("s3store: no bucket")
+	}
+	if slices.Contains(strings.Split(c.Prefix, "/"), "..") {
+		return nil, fmt.Errorf("s3store: the prefix %q has \"..\" in it; a prefix is a folder name, not a path", c.Prefix)
 	}
 	var opts []func(*config.LoadOptions) error
 	if c.Region != "" {
@@ -139,7 +148,14 @@ func New(ctx context.Context, c Config) (store.Store, error) {
 	}
 	// A list under the prefix, as a policy that limits listing to it allows;
 	// a HeadBucket has no prefix to allow.
-	if _, err := s.c.ListObjectsV2(ctx, &s3.ListObjectsV2Input{Bucket: &s.bucket, Prefix: &s.prefix, MaxKeys: aws.Int32(1)}); err != nil {
+	// A store that accepts the connection and never answers is said soon, to a
+	// script as well as to a person who would press Ctrl-C.
+	probe, cancel := context.WithTimeout(ctx, contactTimeout)
+	defer cancel()
+	if _, err := s.c.ListObjectsV2(probe, &s3.ListObjectsV2Input{Bucket: &s.bucket, Prefix: &s.prefix, MaxKeys: aws.Int32(1)}); err != nil {
+		if probe.Err() != nil && ctx.Err() == nil {
+			return nil, fmt.Errorf("s3store: bucket %q: the store didn't answer within %v", c.Bucket, contactTimeout)
+		}
 		return nil, fmt.Errorf("s3store: bucket %q: %w", c.Bucket, err)
 	}
 	return s, nil
@@ -153,6 +169,9 @@ type s3Store struct {
 	renew  time.Duration
 	grace  time.Duration
 	who    string
+	// failing is set when the store has not answered in time, or a lease was
+	// lost: what is left to write waits only briefly.
+	failing atomic.Bool
 }
 
 func (s *s3Store) Dir(key string) store.Dir {
@@ -386,11 +405,15 @@ func open(ctx context.Context, settings []byte, who string) (store.Store, error)
 		PathStyle bool   `json:"path_style"`
 	}
 	if err := json.Unmarshal(settings, &c, json.RejectUnknownMembers(true)); err != nil {
-		return nil, fmt.Errorf("state.s3: %w (it takes bucket, prefix, region, endpoint and path_style; credentials come from the AWS SDK's own chain: environment, profile, SSO or role)", err)
+		return nil, fmt.Errorf("%w (it takes bucket, prefix, region, endpoint and path_style; credentials come from the AWS SDK's own chain: environment, profile, SSO or role)", err)
 	}
-	return New(ctx, Config{Bucket: c.Bucket, Prefix: c.Prefix, Region: c.Region, Endpoint: c.Endpoint, PathStyle: c.PathStyle,
+	return New(ctx, Config{Bucket: c.Bucket, Prefix: c.Prefix, Region: c.Region, Endpoint: c.Endpoint, PathStyle: c.PathStyle, HTTPClient: httpClient,
 		TTL: timings.ttl, Renew: timings.renew, Grace: timings.grace, Who: who})
 }
+
+// httpClient makes the requests of a store opened from settings, when a test
+// sets it.
+var httpClient *http.Client
 
 // timings are the lease's, for a test to shorten; zero means the defaults.
 var timings struct{ ttl, renew, grace time.Duration }
