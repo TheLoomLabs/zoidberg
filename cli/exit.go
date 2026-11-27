@@ -71,8 +71,20 @@ func withCode(code int, err error) error {
 	if err == nil {
 		return nil
 	}
+	if s, ok := errors.AsType[*stoppedError](err); ok {
+		code = s.code // stopped by a signal: that is the code, whoever wraps it
+	}
 	return &exitError{code, err}
 }
+
+// stoppedError says a command was stopped by a signal before a run began, with
+// the exit code a signal gives.
+type stoppedError struct {
+	error
+	code int
+}
+
+func (e *stoppedError) Unwrap() error { return e.error }
 
 // runCode is the exit code for an error from engine.Runner.Run. ctx is the
 // run's context, which a signal cancels.

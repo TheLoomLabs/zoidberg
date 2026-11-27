@@ -531,3 +531,24 @@ func TestInventoryOutputSettingsAreTheFilesChoice(t *testing.T) {
 		t.Errorf("%v", err)
 	}
 }
+
+// An inventory that gives only names says so with an empty list, and a command
+// that was killed is said to be, not "killed by signal killed".
+func TestInventoryNamesOnlyAndKilledCommand(t *testing.T) {
+	inv := `{"output_settings": [], "command": ["./hosts.sh"], "defaults": {"settings": {"host": "shared.example.com"}}}`
+	cfg := inventoryDir(t, `{}`, inv, `{"targets": {"web-1": {}, "web-2": {}}}`)
+	it := newInvTool()
+	if _, _, err := invRun(t, it, cfg, t.TempDir(), "--targets", "web-*"); err != nil || it.values("web-2")["host"] != "shared.example.com" {
+		t.Errorf("names only: %v %v", err, it.ran)
+	}
+	setInventory(t, cfg, `{"targets": {"web-1": {"settings": {"host": "x"}}}}`)
+	_, _, err := invRun(t, newInvTool(), cfg, t.TempDir(), "--target", "web-1")
+	if err == nil || !strings.Contains(err.Error(), "(output_settings: none)") {
+		t.Errorf("%v", err)
+	}
+	os.WriteFile(filepath.Join(filepath.Dir(cfg), "hosts.sh"), []byte("#!/bin/sh\nkill -9 $$\n"), 0o700)
+	_, _, err = invRun(t, newInvTool(), cfg, t.TempDir(), "--target", "web-1")
+	if err == nil || !strings.Contains(err.Error(), "its command failed: it was killed") || strings.Contains(err.Error(), "signal killed") {
+		t.Errorf("%v", err)
+	}
+}

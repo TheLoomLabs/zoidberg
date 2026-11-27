@@ -41,7 +41,7 @@ store of another kind wraps (`%w`) when it didn't answer its first request in ti
 
 **New:** the targets file can name **inventories**, commands whose JSON output lists targets (`{"targets": {"web-1": {"settings":
 {...}}}}`), so a fleet of forty hosts need not be written out: `"inventories": {"hosts": {"command": ["./hosts.sh"], "output_settings":
-["host"], "defaults": {...}}}`. `output_settings` (required) lists the settings the output may set; any other key is refused. The command runs, in the file's directory, only when a run needs a target the file doesn't have, once per command, with
+["host"], "defaults": {...}}}`. `output_settings` (required, `[]` for names only) lists the settings the output may set; any other key is refused. The command runs, in the file's directory, only when a run needs a target the file doesn't have, once per command, with
 no cache; its output is checked (size, names, parameters, references only) and can set only `settings`: `rules`, `confirm`,
 `require_reason`, `require_plan`, `windows`, `webhook` and `secrets` come from the inventory's `defaults` in the file (a secret
 reference there may hold `{target}`). A name in the file and in an inventory is an error. `config show` lists the inventory's targets

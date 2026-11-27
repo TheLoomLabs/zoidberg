@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -80,8 +81,8 @@ func (c *config) checkInventories(params map[string]bool, actions map[string][]P
 		case len(inv.Command) > 0 && inv.Command[0] == "":
 			return fmt.Errorf("inventory %s: command is empty", name)
 		}
-		if len(inv.OutputSettings) == 0 {
-			return fmt.Errorf("inventory %s: output_settings is required: name the settings its output may set, such as [\"host\", \"port\"]; any other key in the output is refused", name)
+		if inv.OutputSettings == nil {
+			return fmt.Errorf("inventory %s: output_settings is required: name the settings its output may set, such as [\"host\", \"port\"], or [] when it gives only names; any other key in the output is refused", name)
 		}
 		for _, k := range inv.OutputSettings {
 			if !params[k] {
@@ -155,7 +156,14 @@ func (c *config) resolve(ctx context.Context) error {
 		return c.inv.err
 	}
 	c.inv = &inventoryRun{done: true, origin: map[string]string{}}
-	c.inv.err = c.runInventories(ctx)
+	// A signal stops the command and what it started, as a timeout does, and
+	// the tool ends with the signal's exit code.
+	sctx, stop := cancelOnSignal(ctx)
+	defer stop()
+	c.inv.err = c.runInventories(sctx)
+	if c.inv.err != nil && sctx.Err() != nil {
+		c.inv.err = &stoppedError{errors.New("stopped while running an inventory command"), runCode(sctx, c.inv.err)}
+	}
 	return c.inv.err
 }
 
@@ -208,8 +216,10 @@ func (c *config) runInventory(ctx context.Context, name string, spec *inventoryS
 	case err != nil:
 		msg := fmt.Sprintf("inventory %s: its command failed", name)
 		if ee, ok := errors.AsType[*shell.ExitError](err); ok {
-			if ee.Signal != "" {
-				msg += ": killed by signal " + ee.Signal
+			if ee.Signal == "killed" {
+				msg += ": it was killed"
+			} else if ee.Signal != "" {
+				msg += ": it was stopped by signal " + ee.Signal
 			} else {
 				msg += fmt.Sprintf(": exit status %d", ee.Code)
 			}
@@ -323,7 +333,7 @@ func parseInventory(name string, spec *inventorySpec, data []byte, params map[st
 		bad := false
 		for _, k := range slices.Sorted(maps.Keys(settings)) {
 			if !slices.Contains(spec.OutputSettings, k) {
-				add("target %s: setting %s isn't one this inventory may set (output_settings: %s)", n, printable.Line(shorten(k, 40)), strings.Join(spec.OutputSettings, ", "))
+				add("target %s: setting %s isn't one this inventory may set (output_settings: %s)", n, printable.Line(shorten(k, 40)), cmp.Or(strings.Join(spec.OutputSettings, ", "), "none"))
 				bad = true
 			}
 		}

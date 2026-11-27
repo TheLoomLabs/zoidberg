@@ -1351,11 +1351,11 @@ The command prints JSON, a name and the **settings** of each target, nothing els
 such as `aws ec2 describe-instances ... | jq -c '{targets: ...}'`, and is used only when written so. Give one of the two.
 It runs in the directory of the targets file (so `./hosts.sh` beside it works), with the tool's environment (the
 credentials the command needs are the person's own), no input, and at most `timeout` (30 seconds unless the file says
-so, at most 10 minutes), after which it and what it started are stopped. When it fails, the error shows its exit status and
+so, at most 10 minutes), after which it and what it started are stopped; Ctrl-C (or SIGTERM or SIGHUP) while it runs stops it and what it started the same way, and the tool ends with the signal's exit code. When it fails, the error shows its exit status and
 the last 2 KiB of what it wrote to standard error; a command that prints a secret there prints it, so don't.
 
 **What an inventory can say is where a run goes, not whether it may.** The output holds names and `settings`,
-and only the settings the inventory's **`output_settings`** lists (required: `["host", "region"]`), so a CMDB entry or an
+and only the settings the inventory's **`output_settings`** lists (required: `["host", "region"]`, or `[]` for an inventory that gives only names), so a CMDB entry or an
 instance tag can't set a parameter such as `force` or `skip_backup` for its host; any other key in the output is refused by
 name (the file's `defaults.settings` can set anything). Each one names a parameter of some action. The file's `defaults` for the inventory give every one of its targets the rest:
 `confirm`, `require_reason`, `require_plan`, `plan_expires_after`, `windows`, `rules` and `webhook`, as for a hand-written target,
