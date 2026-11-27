@@ -392,6 +392,11 @@ type runOpts struct {
 	undoOnFailure bool
 	// unlock breaks the lock held on the action and target, and starts no run.
 	unlock bool
+	// fleet is the id of the fleet run this run is one target of (see
+	// runFleet), recorded on its start line; runID, when set, is given the
+	// run's id as it starts.
+	fleet string
+	runID *string
 }
 
 // runAction runs an action, or checks it with a dry run, as o says: the code
@@ -417,7 +422,13 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 		stdout := cmd.OutOrStdout()
 		env.Out = cmd.ErrOrStderr()
 		env.Events = func(e engine.Event) { writeJSON(stdout, e) }
-		defer func() { writeJSON(stdout, newEndEvent(err)) }()
+		defer func() {
+			end := newEndEvent(err)
+			if o.fleet != "" {
+				end.Target = *g.target // the events of a fleet's runs interleave
+			}
+			writeJSON(stdout, end)
+		}()
 	default:
 		return withCode(ExitUsage, fmt.Errorf("--output must be text or json, not %q", output))
 	}
@@ -427,13 +438,16 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 	if o.apply != nil {
 		o.revert = o.apply.Reverts // a plan of a revert applies the revert
 	}
-	if o.plan != "" || o.apply != nil || o.revert != "" || o.undoOnFailure {
+	if o.plan != "" || o.apply != nil || o.revert != "" || o.undoOnFailure || o.runID != nil {
 		// The plan is made from the dry run's events, and an applied plan
 		// records the run it started.
 		env.Observe = func(e engine.Event) {
 			planEvents = append(planEvents, e)
 			if e.Event == "start" && forwardID == "" {
 				forwardID = e.RunID
+				if o.runID != nil {
+					*o.runID = e.RunID
+				}
 			}
 			if e.Event == "start" && o.apply != nil && !resume && o.apply.Started == nil {
 				// The run's ID goes into the plan as the run starts, so a
@@ -513,7 +527,7 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 		if why, rule := runRefusal(tgt, strings.Join(path, " "), o, resume, outsideWindow); why != "" {
 			tried := runVerb(o, resume)
 			recordRefusal(cmd.Context(), dir, auditLine{
-				User: operator(), Target: tgt.name, Params: values, Reason: reason, Resume: resume, Reverts: o.revert,
+				User: operator(), Target: tgt.name, Params: values, Reason: reason, Resume: resume, Reverts: o.revert, Fleet: o.fleet,
 				Error: fmt.Sprintf("%s tried to %s %s: %s", operator(), tried, strings.Join(path, " "), why),
 			}, env.Prompt)
 			return withCode(ExitNotAllowed, errors.New(why+refusalNotes(tgt, rule)))
@@ -675,6 +689,7 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 		Reason:        reason,
 		OutsideWindow: outside,
 		Reverts:       revertID,
+		Fleet:         o.fleet,
 	}}
 	if o.apply != nil {
 		a := o.apply
@@ -771,6 +786,7 @@ func actionCmd(g *globals, path []string, act Action) *cobra.Command {
 	var dryRun, resume, yes, allowChanged, nonInteractive, exitCode, outsideWindow bool
 	var output, reason, planFile, revertRun string
 	var undoOnFailure, unlock bool
+	var fleet fleetOpts
 	flagValues := make(map[string]*paramValue, len(act.Params))
 	cmd := &cobra.Command{
 		Use:     act.Name,
@@ -781,10 +797,18 @@ func actionCmd(g *globals, path []string, act Action) *cobra.Command {
 			if cmd.Flags().Changed("revert") && strings.TrimSpace(revertRun) == "" {
 				return withCode(ExitUsage, errors.New("--revert needs the ID of a run, from runs"))
 			}
-			return runAction(cmd, g, path, act, &runOpts{
+			o := &runOpts{
 				dryRun: dryRun, resume: resume, yes: yes, allowChanged: allowChanged, nonInteractive: nonInteractive,
 				exitCode: exitCode, outsideWindow: outsideWindow, output: output, reason: reason, flagValues: flagValues, plan: planFile, revert: revertRun, undoOnFailure: undoOnFailure, unlock: unlock,
-			})
+			}
+			fleet.concurrencyGiven = cmd.Flags().Changed("concurrency")
+			if cmd.Flags().Changed("targets") {
+				return runFleet(cmd, g, path, act, o, fleet)
+			}
+			if fleet.concurrencyGiven {
+				return withCode(ExitUsage, errors.New("--concurrency is for --targets: it says how many targets run at once"))
+			}
+			return runAction(cmd, g, path, act, o)
 		},
 	}
 	f := cmd.Flags()
@@ -802,6 +826,8 @@ func actionCmd(g *globals, path []string, act Action) *cobra.Command {
 		"; with --resume it continues that revert; with --plan it saves the revert as a plan")
 	f.BoolVar(&undoOnFailure, "undo-on-failure", false, "when a step fails, undo the steps this run changed, in reverse order, with the undo each step declares, as --revert does; off by default, since a half-done change is often better fixed forward with --resume")
 	f.BoolVar(&unlock, "unlock", false, "break the lock held on this action and target, for a run that crashed or a machine that is gone, in a store that is shared; starts no run, needs --reason, and the history records who broke whose lock")
+	f.StringVar(&fleet.targets, "targets", "", "run the action on each of these targets, one run apiece: names and patterns separated by commas, such as web-1,web-2 or 'web-*'; a summary says how each ended")
+	f.IntVar(&fleet.concurrency, "concurrency", 1, "with --targets: how many targets run at once (1: one after another, and a person can be asked)")
 	f.StringVar(&reason, "reason", "", `why you run it, such as "CHG-1234 rotate the keys"; the audit log, runs and the target's webhook record it`)
 	for _, p := range act.Params {
 		usage := p.Usage
@@ -864,7 +890,7 @@ func examples(command string, exs []Example, indent string) string {
 
 // sharedFlags are the flags every action takes, which a parameter can't be
 // named.
-var sharedFlags = []string{"dry-run", "explain", "resume", "yes", "allow-changed", "non-interactive", "output", "exit-code", "reason", "outside-window", "plan", "revert", "undo-on-failure", "unlock", "state-dir", "config", "target", "help"}
+var sharedFlags = []string{"dry-run", "explain", "resume", "yes", "allow-changed", "non-interactive", "output", "exit-code", "reason", "outside-window", "plan", "revert", "undo-on-failure", "unlock", "targets", "concurrency", "state-dir", "config", "target", "help"}
 
 // maxReason bounds --reason: a line, such as a ticket and a few words.
 const maxReason = 500

@@ -42,7 +42,9 @@ type Event struct {
 	DryRun  bool              `json:"dry_run,omitzero"`
 	Resume  bool              `json:"resume,omitzero"`
 	Params  map[string]string `json:"params,omitempty"`
-	Target  string            `json:"target,omitempty"`
+	// Target is on the start event, and on every event of a run that is one
+	// target of a fleet (see Fleet), whose events interleave with the others'.
+	Target string `json:"target,omitempty"`
 	// Reason is why the run was started, on a start event.
 	Reason string `json:"reason,omitempty"`
 	// OutsideWindow is set on a start event of a run that began outside its
@@ -53,8 +55,10 @@ type Event struct {
 	Plan *PlanRef `json:"plan,omitempty"`
 	// Reverts is the run a revert undoes, on a start event.
 	Reverts string `json:"reverts,omitempty"`
-	Step    string `json:"step,omitempty"`
-	Result  Result `json:"result,omitempty"`
+	// Fleet is the fleet run this run is one target of, on a start event.
+	Fleet  string `json:"fleet,omitempty"`
+	Step   string `json:"step,omitempty"`
+	Result Result `json:"result,omitempty"`
 	// Kind is "manual" or "gate", for an ask.
 	Kind string `json:"kind,omitempty"`
 	// Text is a manual step's instruction or a gate's summary.

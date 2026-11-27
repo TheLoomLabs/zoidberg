@@ -48,7 +48,9 @@ type auditLine struct {
 	Plan *engine.PlanRef `json:"plan,omitempty"`
 	// Reverts is on the start line of a revert: the run it undoes.
 	Reverts string `json:"reverts,omitempty"`
-	Yes     bool   `json:"yes,omitzero"`
+	// Fleet is on the start line of a run that was one target of a fleet run.
+	Fleet string `json:"fleet,omitempty"`
+	Yes   bool   `json:"yes,omitzero"`
 	// Kind is "manual" or "gate" on the line of a step that asked. Logs
 	// from before it was written lack it.
 	Kind string `json:"kind,omitempty"`
@@ -86,9 +88,11 @@ type runInfo struct {
 	// the runs that undid this one, which runs show finds.
 	Reverts    string   `json:"reverts,omitempty"`
 	RevertedBy []string `json:"reverted_by,omitempty"`
-	Result     string   `json:"result,omitempty"`
-	FailedStep string   `json:"failed_step,omitempty"`
-	Error      string   `json:"error,omitempty"`
+	// Fleet is the fleet run this run was one target of (--targets), if any.
+	Fleet      string `json:"fleet,omitempty"`
+	Result     string `json:"result,omitempty"`
+	FailedStep string `json:"failed_step,omitempty"`
+	Error      string `json:"error,omitempty"`
 	// Resumable is set when the run is the one its state file holds and it
 	// didn't finish, so --resume continues it.
 	Resumable bool        `json:"resumable,omitzero"`
@@ -348,6 +352,7 @@ func (r *runInfo) finish() {
 			if l.Reverts != "" {
 				r.Reverts = l.Reverts
 			}
+			r.Fleet = cmp.Or(r.Fleet, l.Fleet)
 			if !r.hasStart {
 				r.User, r.Reason = l.User, l.Reason
 			}
@@ -542,6 +547,9 @@ func runShowCmd(g *globals) *cobra.Command {
 			}
 			if r.Reverts != "" {
 				fmt.Fprintf(w, "undoes\trun %s\n", printable.Line(r.Reverts))
+			}
+			if r.Fleet != "" {
+				fmt.Fprintf(w, "fleet\t%s\n", printable.Line(r.Fleet))
 			}
 			if len(r.RevertedBy) > 0 {
 				fmt.Fprintf(w, "undone by\t%s\n", printable.Line("run "+strings.Join(r.RevertedBy, ", run ")))

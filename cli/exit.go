@@ -26,6 +26,7 @@ const (
 	ExitOutsideWindow = 7   // the target's maintenance window is closed, and --outside-window wasn't given
 	ExitPlanRefused   = 8   // a plan can't be used: not approved, expired, applied, edited or out of date; or the target needs one
 	ExitNotAllowed    = 9   // the target's rules don't let this user do it
+	ExitFleet         = 10  // a fleet run: the targets that didn't succeed ended in different ways
 	ExitHangup        = 129 // SIGHUP stopped the run, as when an ssh session drops (128 + 1)
 	ExitInterrupted   = 130 // SIGINT stopped the run (128 + 2, as shells report it)
 	ExitTerminated    = 143 // SIGTERM stopped the run (128 + 15)
@@ -110,6 +111,7 @@ var endResults = map[int]string{
 	ExitOutsideWindow: "outside-window",
 	ExitPlanRefused:   "plan-refused",
 	ExitNotAllowed:    "not-allowed",
+	ExitFleet:         "mixed",
 	ExitHangup:        "hangup",
 	ExitInterrupted:   "interrupted",
 	ExitTerminated:    "terminated",
@@ -122,6 +124,8 @@ type endEvent struct {
 	Result   string `json:"result"`
 	ExitCode int    `json:"exit_code"`
 	Error    string `json:"error,omitempty"`
+	// Target is on the end event of one target's run in a fleet run.
+	Target string `json:"target,omitempty"`
 }
 
 func newEndEvent(err error) endEvent {

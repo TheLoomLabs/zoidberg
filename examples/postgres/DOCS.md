@@ -16,6 +16,8 @@ Every action checks each step before changing anything, and takes these flags:
 | `--plan FILE` | Do a dry run and save what would happen to FILE, as a plan for someone else to approve (`plan approve`) and carry out (`apply`). |
 | `--revert RUN` | Undo what a run changed, in reverse order, with each step's declared undo (`engine.Undo`): RUN is an ID from `runs`, or the start of one, and the target and values are the run's. With `--dry-run` it shows what would be undone, with `--resume` it continues that revert, and with `--plan FILE` it is planned like any change. |
 | `--unlock` | Break the lock held on this action and target, for a run that crashed or a machine that is gone, in a store that several machines share. It starts no run, needs `--reason`, and the history records who broke whose lock. A local state directory has nothing to unlock. |
+| `--targets` | Run the action on each of these targets, one run apiece, and print a summary of how each ended. Give names and patterns separated by commas, such as `web-1,web-2` or `'web-*'`; a name or pattern that matches no target is refused. Each target's run is the run `--target` makes, with its own lock, state, history and rules, and a target that fails or is refused doesn't stop the others. Not with `--target`, `--plan`, `--resume`, `--revert`, `--unlock` or `--exit-code`. |
+| `--concurrency` | With `--targets`, how many targets run at once; 1, the default, runs them one after another and can ask a person. With more, nothing can be asked: a target that needs an answer fails (exit code 3), and a run whose steps would certainly ask is refused before any target starts. |
 | `--undo-on-failure` | When a step fails, undo the steps this run changed, in reverse order, as `--revert` does. Off by default: a half-done change is often better fixed forward with `--resume`, which a run that was undone can't do. |
 | `--outside-window` | Run although the target's maintenance window is closed. It needs `--reason`; the audit log, `runs`, the webhook and the change record say so. |
 | `--target NAME` | Run against a target from `$XDG_CONFIG_HOME/pgops/targets.json`: its settings and secret references give the parameters of the same name their values. Runs against different targets keep separate state. |
@@ -35,6 +37,7 @@ Every action checks each step before changing anything, and takes these flags:
 | 7 | The target's maintenance window is closed, and `--outside-window` wasn't given. |
 | 8 | A plan can't be used: it isn't approved, has expired, was applied, was edited or is out of date; or the target needs a plan. |
 | 9 | The target's rules don't let this user do it: run, resume, apply, revert, run outside the window, or approve a plan. |
+| 10 | A fleet run (`--targets`): the targets that didn't succeed ended in different ways. When they all ended the same way, the run exits with that code, so one failure among forty exits 1; the summary says which targets succeeded. |
 | 129 | SIGHUP stopped the run, as when an ssh session drops. |
 | 130 | SIGINT (Ctrl-C) stopped the run. |
 | 143 | SIGTERM stopped the run. |

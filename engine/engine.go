@@ -209,6 +209,11 @@ type Options struct {
 	// Target names the environment the run acts on, such as prod; empty
 	// when there is none. The start event and every audit line record it.
 	Target string
+	// Fleet names the fleet run this run is one target of, when one command
+	// runs the action on many targets: the start event and the audit log's
+	// start line for this invocation record it, so the runs of a fleet can be
+	// found together. Empty for a run of its own.
+	Fleet string
 	// Version is the process's version, set by its author. With the step
 	// names in order it makes the process fingerprint that the state and
 	// every audit line record. Change it when steps keep their names but
@@ -310,6 +315,8 @@ type auditRecord struct {
 	Plan *PlanRef `json:"plan,omitempty"`
 	// Reverts is on a start line: the run this invocation undoes.
 	Reverts string `json:"reverts,omitempty"`
+	// Fleet is on a start line: the fleet run this invocation is one target of.
+	Fleet string `json:"fleet,omitempty"`
 	// User is the OS user who answered a manual step or gate, or, on a
 	// start line, who started the run.
 	User string `json:"user,omitempty"`
@@ -376,6 +383,9 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 	}
 	emit := func(e Event) {
 		e.V = EventVersion
+		if r.Fleet != "" {
+			e.Target = r.Target // the events of a fleet's runs interleave: each says whose it is
+		}
 		if env.Observe != nil {
 			env.Observe(e)
 		}
@@ -508,11 +518,11 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 	if r.Started != nil {
 		r.Started()
 	}
-	emit(Event{Event: "start", RunID: st.RunID, Process: process, DryRun: env.DryRun, Resume: r.Resume, Params: r.Params, Target: r.Target, Reason: r.Reason, OutsideWindow: r.OutsideWindow, Plan: r.Plan, Reverts: r.Reverts})
+	emit(Event{Event: "start", RunID: st.RunID, Process: process, DryRun: env.DryRun, Resume: r.Resume, Params: r.Params, Target: r.Target, Reason: r.Reason, OutsideWindow: r.OutsideWindow, Plan: r.Plan, Reverts: r.Reverts, Fleet: r.Fleet})
 	if audit != nil {
 		// The start and end lines let a reader of the log tell who ran
 		// it and how each invocation ended.
-		if err := appendAudit(auditRecord{Run: "start", User: Operator(), Resume: r.Resume, Reason: r.Reason, OutsideWindow: r.OutsideWindow, Plan: r.Plan, Reverts: r.Reverts}); err != nil {
+		if err := appendAudit(auditRecord{Run: "start", User: Operator(), Resume: r.Resume, Reason: r.Reason, OutsideWindow: r.OutsideWindow, Plan: r.Plan, Reverts: r.Reverts, Fleet: r.Fleet}); err != nil {
 			return err
 		}
 		defer func() {

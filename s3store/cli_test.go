@@ -534,3 +534,74 @@ func TestBadSettingsAreSaidOnce(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+// One command on many targets over the shared store: every target's run has
+// its own lock and history in the bucket, another machine sees them all, and
+// a second machine's fleet finds the targets the first holds locked.
+func TestFleetOverTheSharedStore(t *testing.T) {
+	sh := newShared(t, `{"prod": {}, "qa": {}, "staging": {}}`)
+	for _, s := range []*step{sh.tool.a, sh.tool.b, sh.tool.c} {
+		s.always = true // each target's run applies them
+	}
+	alice, bob := sh.machine("alice"), sh.machine("bob")
+
+	out := alice.mustRun("s", "r", "ship", "--targets", "*", "--concurrency", "3", "--reason", "CHG-7 roll")
+	if !strings.Contains(out, "3 of 3 targets succeeded") || sh.tool.a.count() != 3 {
+		t.Fatalf("the fleet:\n%s\n(a applied %d times)", out, sh.tool.a.count())
+	}
+	// Bob's machine lists one run per target, of the same fleet, by alice.
+	list := bob.mustRun("runs", "--output", "json")
+	fleets, targets := map[string]bool{}, map[string]bool{}
+	for line := range strings.SplitSeq(strings.TrimSpace(list), "\n") {
+		var r struct {
+			Fleet  string `json:"fleet"`
+			Target string `json:"target"`
+			User   string `json:"user"`
+		}
+		if err := json.Unmarshal([]byte(line), &r); err != nil {
+			t.Fatalf("runs --output json: %v\n%s", err, list)
+		}
+		fleets[r.Fleet], targets[r.Target] = true, true
+		if r.User != "alice" {
+			t.Errorf("a run by %q", r.User)
+		}
+	}
+	if len(fleets) != 1 || fleets[""] || len(targets) != 3 {
+		t.Errorf("runs: fleets %v, targets %v\n%s", fleets, targets, list)
+	}
+	alice.noLocalState()
+	bob.noLocalState()
+
+	// While alice's fleet holds the targets, bob's finds them locked, and
+	// leaves the one it isn't asked for alone.
+	started, release := make(chan struct{}, 3), make(chan struct{})
+	sh.tool.b.block = func(ctx context.Context) error {
+		started <- struct{}{}
+		select {
+		case <-release:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := alice.run("s", "r", "ship", "--targets", "*", "--concurrency", "3", "--reason", "CHG-8 again")
+		done <- err
+	}()
+	for range 3 {
+		select {
+		case <-started:
+		case <-time.After(30 * time.Second):
+			t.Fatal("alice's targets never all started")
+		}
+	}
+	out, _, err := bob.run("s", "r", "ship", "--targets", "prod,qa", "--reason", "CHG-9 too")
+	if exitCode(err) != cli.ExitLocked || strings.Count(out, "locked") < 2 {
+		t.Errorf("bob's fleet: exit %d, %v\n%s", exitCode(err), err, out)
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Errorf("alice's fleet: %v", err)
+	}
+}

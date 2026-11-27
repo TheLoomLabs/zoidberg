@@ -50,6 +50,9 @@ func writeRecord(w io.Writer, r *runInfo, resume string) {
 	if r.Reverts != "" {
 		row("Undoes", "run "+mdCode(r.Reverts))
 	}
+	if r.Fleet != "" {
+		row("Fleet", mdCode(r.Fleet))
+	}
 	if len(r.RevertedBy) > 0 {
 		var ids []string
 		for _, id := range r.RevertedBy {

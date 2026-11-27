@@ -73,6 +73,25 @@ func TestEndToEnd(t *testing.T) {
 		t.Errorf("run:\n%s", out)
 	}
 
+	// The same action on several targets, by the built tool: each target's
+	// own run, a line for each under its name, and a summary.
+	targets := filepath.Join(t.TempDir(), "targets.json")
+	if err := os.WriteFile(targets, []byte(`{"targets": {"alpha": {}, "beta": {}, "gamma": {}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out := goCmd(false, "run", ".", "--config", targets, "app", "backup", "run", "--dry-run", "--targets", "*", "--concurrency", "2")
+	for _, want := range []string{"alpha | would-apply", "beta  | would-apply", "gamma | would-apply", "3 of 3 targets succeeded"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("dry run on three targets lacks %q:\n%s", want, out)
+		}
+	}
+	out = goCmd(true, "run", ".", "--config", targets, "app", "backup", "run", "--targets", "alpha,gamma", "--concurrency", "2")
+	for _, want := range []string{"alpha | ", "gamma | ", "is not implemented yet", "0 of 2 targets succeeded (2 failed)", "2 of 2 targets did not succeed"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("run on two targets lacks %q:\n%s", want, out)
+		}
+	}
+
 	// A plain go build, with no tag and no release setup, still has --version.
 	if out := goCmd(false, "run", ".", "--version"); !strings.Contains(out, "ops version (development build") {
 		t.Errorf("--version of a plain build: %q", out)
