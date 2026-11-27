@@ -523,6 +523,9 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 	}
 	st, err := g.openStore(cmd.Context())
 	if err != nil {
+		if errors.Is(err, store.ErrNotAnswering) {
+			err = &storeError{err} // a fleet stops here: the other targets share the store
+		}
 		return withCode(ExitUsage, err)
 	}
 	dir := st.Dir(actionKey(path, tgt, run))
@@ -810,11 +813,22 @@ func actionCmd(g *globals, path []string, act Action) *cobra.Command {
 				exitCode: exitCode, outsideWindow: outsideWindow, output: output, reason: reason, flagValues: flagValues, plan: planFile, revert: revertRun, undoOnFailure: undoOnFailure, unlock: unlock,
 			}
 			fleet.concurrencyGiven = cmd.Flags().Changed("concurrency")
+			fleet.canaryGiven, fleet.maxFailuresGiven, fleet.fleetGiven = cmd.Flags().Changed("canary"), cmd.Flags().Changed("max-failures"), cmd.Flags().Changed("fleet")
 			if cmd.Flags().Changed("targets") {
 				return runFleet(cmd, g, path, act, o, fleet)
 			}
-			if fleet.concurrencyGiven {
-				return withCode(ExitUsage, errors.New("--concurrency is for --targets: it says how many targets run at once"))
+			for _, no := range []struct {
+				given bool
+				text  string
+			}{
+				{fleet.concurrencyGiven, "--concurrency is for --targets: it says how many targets run at once"},
+				{fleet.canaryGiven, "--canary is for --targets: it names the targets that run first"},
+				{fleet.maxFailuresGiven, "--max-failures is for --targets: it stops starting targets when too many failed"},
+				{fleet.fleetGiven, "--fleet is for --resume with --targets: it names the fleet run to continue"},
+			} {
+				if no.given {
+					return withCode(ExitUsage, errors.New(no.text))
+				}
 			}
 			return runAction(cmd, g, path, act, o)
 		},
@@ -835,6 +849,9 @@ func actionCmd(g *globals, path []string, act Action) *cobra.Command {
 	f.BoolVar(&undoOnFailure, "undo-on-failure", false, "when a step fails, undo the steps this run changed, in reverse order, with the undo each step declares, as --revert does; off by default, since a half-done change is often better fixed forward with --resume")
 	f.BoolVar(&unlock, "unlock", false, "break the lock held on this action and target, for a run that crashed or a machine that is gone, in a store that is shared; starts no run, needs --reason, and the history records who broke whose lock")
 	f.StringVar(&fleet.targets, "targets", "", "run the action on each of these targets, one run apiece: names and patterns separated by commas, such as web-1,web-2 or 'web-*'; a summary says how each ended")
+	f.StringVar(&fleet.canary, "canary", "", "with --targets: run these targets first, and the rest only if all of them succeeded: a number (the first N in name order) or names and patterns from the selection, such as web-1,web-2")
+	f.StringVar(&fleet.maxFailures, "max-failures", "", "with --targets: stop starting targets once more than this many failed (0: the first failure stops it): a number, or a percentage of the targets, such as 10% (rounded down); running targets finish")
+	f.StringVar(&fleet.fleetID, "fleet", "", "with --targets and --resume: the fleet run to continue, by ID or the start of one, from its summary or `runs --fleet`: failed and interrupted targets resume their runs, targets that didn't start start, targets that succeeded are left alone")
 	f.IntVar(&fleet.concurrency, "concurrency", 1, "with --targets: how many targets run at once (1: one after another, and a person can be asked)")
 	f.StringVar(&reason, "reason", "", `why you run it, such as "CHG-1234 rotate the keys"; the audit log, runs and the target's webhook record it`)
 	for _, p := range act.Params {
@@ -898,7 +915,7 @@ func examples(command string, exs []Example, indent string) string {
 
 // sharedFlags are the flags every action takes, which a parameter can't be
 // named.
-var sharedFlags = []string{"dry-run", "explain", "resume", "yes", "allow-changed", "non-interactive", "output", "exit-code", "reason", "outside-window", "plan", "revert", "undo-on-failure", "unlock", "targets", "concurrency", "state-dir", "config", "target", "help"}
+var sharedFlags = []string{"dry-run", "explain", "resume", "yes", "allow-changed", "non-interactive", "output", "exit-code", "reason", "outside-window", "plan", "revert", "undo-on-failure", "unlock", "targets", "concurrency", "canary", "max-failures", "fleet", "state-dir", "config", "target", "help"}
 
 // maxReason bounds --reason: a line, such as a ticket and a few words.
 const maxReason = 500

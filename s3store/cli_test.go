@@ -38,6 +38,7 @@ type step struct {
 	always  bool   // never done: each run applies it
 	done    bool   // done by an Apply
 	failMsg string // Apply fails with this
+	failOn  string // ... only for this target, when set
 	block   func(ctx context.Context) error
 }
 
@@ -47,10 +48,13 @@ func (s *step) Check(context.Context, *engine.Env) (bool, error) {
 	defer s.mu.Unlock()
 	return s.done && !s.always, nil
 }
-func (s *step) Apply(ctx context.Context, _ *engine.Env) error {
+func (s *step) Apply(ctx context.Context, env *engine.Env) error {
 	s.mu.Lock()
 	s.applied++
 	fail, block := s.failMsg, s.block
+	if s.failOn != "" && env.Target() != s.failOn {
+		fail = ""
+	}
 	s.mu.Unlock()
 	if block != nil {
 		if err := block(ctx); err != nil {
@@ -604,4 +608,82 @@ func TestFleetOverTheSharedStore(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Errorf("alice's fleet: %v", err)
 	}
+}
+
+// Another operator, on another machine, finishes the fleet that stopped: what
+// succeeded is left alone, the failed target resumes its run, the one that never
+// started starts, all found in the bucket and recorded as the person resuming.
+func TestFleetResumedByAnotherMachine(t *testing.T) {
+	sh := newShared(t, `{"prod": {}, "qa": {}, "staging": {}}`)
+	for _, s := range []*step{sh.tool.a, sh.tool.b, sh.tool.c} {
+		s.always = true
+	}
+	alice, bob := sh.machine("alice"), sh.machine("bob")
+	sh.tool.b.failMsg, sh.tool.b.failOn = "the service didn't restart", "qa"
+	out, _, err := alice.run("s", "r", "ship", "--targets", "*", "--max-failures", "0", "--reason", "CHG-5 roll")
+	if exitCode(err) != cli.ExitFailed || !strings.Contains(out, "1 of 3 targets succeeded (1 failed, 1 not started)") {
+		t.Fatalf("alice's fleet: exit %d (%v)\n%s", exitCode(err), err, out)
+	}
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	id, ok := strings.CutPrefix(lines[len(lines)-1], "fleet ")
+	if !ok {
+		t.Fatalf("no fleet ID in:\n%s", out)
+	}
+	// Bob sees the fleet, and finishes it once the service is fixed.
+	if list := bob.mustRun("runs", "--fleet", id[:8]); strings.Count(list, "alice") != 2 {
+		t.Errorf("bob's runs --fleet:\n%s", list)
+	}
+	sh.tool.b.failMsg, sh.tool.b.failOn = "", ""
+	out = bob.mustRun("s", "r", "ship", "--targets", "*", "--resume", "--fleet", id, "--reason", "CHG-5 finish")
+	if !strings.Contains(out, "3 of 3 targets succeeded") || !strings.Contains(out, "succeeded in this fleet already") || !strings.HasSuffix(strings.TrimSpace(out), "fleet "+id) {
+		t.Errorf("bob's resume:\n%s", out)
+	}
+	// prod was left alone (a ran once for it), qa's run continued after a, and
+	// staging started: a ran for prod, qa and staging once each.
+	if a, b, c := sh.tool.a.count(), sh.tool.b.count(), sh.tool.c.count(); a != 3 || b != 4 || c != 3 {
+		t.Errorf("steps applied a %d, b %d, c %d; want 3, 4, 3", a, b, c)
+	}
+	list := bob.mustRun("runs", "--fleet", id, "--output", "json")
+	if strings.Count(list, `"result":"ok"`) != 3 {
+		t.Errorf("the fleet's runs:\n%s", list)
+	}
+	alice.noLocalState()
+	bob.noLocalState()
+	// An ID that isn't the bucket's is refused, and starts nothing.
+	_, _, err = bob.run("s", "r", "ship", "--targets", "*", "--resume", "--fleet", "00000000")
+	if exitCode(err) != cli.ExitUsage || sh.tool.b.count() != 4 {
+		t.Errorf("unknown fleet: exit %d (%v)", exitCode(err), err)
+	}
+}
+
+// The store stops answering while a fleet runs: the target that finds out says
+// so, and the others, which share it, aren't started to wait their turn.
+func TestFleetEndsWhenTheStoreStopsAnswering(t *testing.T) {
+	sh := newShared(t, `{"a": {}, "b": {}, "c": {}, "d": {}, "e": {}}`)
+	s3store.SetFailureTimeouts(t.Cleanup, time.Minute, time.Second)
+	s3store.SetContactTimeout(t.Cleanup, 2*time.Second)
+	frozen := freeze(t)
+	var once sync.Once
+	sh.tool.b.block = func(context.Context) error {
+		once.Do(func() { frozen.Store(true) }) // the first target's run is where it freezes
+		return nil
+	}
+	began := time.Now()
+	out, _, err := sh.machine("alice").run("s", "r", "ship", "--targets", "*", "--reason", "CHG-6 roll")
+	took := time.Since(began)
+	if err == nil {
+		t.Fatalf("the fleet succeeded:\n%s", out)
+	}
+	if !strings.Contains(out, "the rest weren't started: the state store failed for b") {
+		t.Errorf("the fleet didn't stop on the store:\n%s", out)
+	}
+	if strings.Count(out, "not-started") != 3 {
+		t.Errorf("targets c, d and e should not have started:\n%s", out)
+	}
+	// Each target that waited its own contact limit would add two seconds: the
+	// four after the first take at least eight; the fleet waits for one.
+	if took > 7*time.Second {
+		t.Errorf("the fleet took %v: the targets after the store froze each waited", took)
+	}
+	t.Logf("a fleet of 5 over a store that froze ended after %v", took)
 }

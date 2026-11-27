@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -39,8 +40,10 @@ var fleetSignals = cancelOnSignal
 type fleetOpts struct {
 	targets     string
 	concurrency int
-	// concurrencyGiven says --concurrency was on the command line.
-	concurrencyGiven bool
+	// canary, maxFailures and fleetID are --canary, --max-failures and --fleet.
+	canary, maxFailures, fleetID string
+	// ...Given say the flag was on the command line.
+	concurrencyGiven, canaryGiven, maxFailuresGiven, fleetGiven bool
 }
 
 // fleetResult is how one target's run ended.
@@ -50,6 +53,8 @@ type fleetResult struct {
 	Code  int
 	RunID string
 	Err   error
+	// Note says why a target didn't start, or why it didn't run again.
+	Note string
 }
 
 func (r fleetResult) word() string {
@@ -158,14 +163,20 @@ func runFleet(cmd *cobra.Command, g *globals, path []string, act Action, o *runO
 		why  string
 	}{
 		{o.plan != "", "--plan", "a plan is for one target's values, approved by someone else"},
-		{o.resume, "--resume", "continuing a fleet needs its record, which comes later"},
 		{o.revert != "", "--revert", "undoing a run is done target by target, with --target"},
 		{o.unlock, "--unlock", "break a lock on one target, with --target"},
 		{o.exitCode, "--exit-code", "its code is for one dry run"},
+		{o.allowChanged, "--allow-changed", "a fleet resumes only runs whose steps haven't changed"},
 	} {
 		if no.on {
 			return withCode(ExitUsage, fmt.Errorf("--targets can't be used with %s yet: %s", no.flag, no.why))
 		}
+	}
+	switch {
+	case o.resume && f.fleetID == "":
+		return withCode(ExitUsage, errors.New("--resume with --targets continues a fleet run: name it with --fleet ID (from its summary, or `runs --fleet`), and give the same --targets"))
+	case !o.resume && f.fleetGiven:
+		return withCode(ExitUsage, errors.New("--fleet is for --resume with --targets: it names the fleet run to continue"))
 	}
 	reason := strings.TrimSpace(o.reason)
 	if !oneLine(reason) || len(reason) > maxReason {
@@ -179,12 +190,31 @@ func runFleet(cmd *cobra.Command, g *globals, path []string, act Action, o *runO
 	if err != nil {
 		return withCode(ExitUsage, err)
 	}
+	names := make([]string, len(targets))
+	for i, t := range targets {
+		names[i] = t.name
+	}
+	canary, err := parseCanary(f.canary, names)
+	if err != nil {
+		return withCode(ExitUsage, err)
+	}
+	limit, err := parseMaxFailures(f.maxFailures, len(targets))
+	if err != nil {
+		return withCode(ExitUsage, err)
+	}
 	// One open of the store, to say once what is wrong with it and to give the
 	// --state-dir warning once. Each target opens its own after that: a store
 	// keeps what it has learned of how well the shared one answers, and one
 	// target's trouble is not another's.
 	if _, err := g.openStore(cmd.Context()); err != nil {
 		return withCode(ExitUsage, err)
+	}
+	id := uuid.New().String()
+	var plan map[string]fleetTargetPlan // by target, for a resumed fleet
+	if o.resume {
+		if id, plan, err = resolveFleet(cmd.Context(), g, path, act, cfg, targets, o, f.fleetID, stderr); err != nil {
+			return err
+		}
 	}
 	if f.concurrency > 1 && !o.dryRun {
 		if err := fleetNeedsPerson(g, path, act, cfg, targets, o); err != nil {
@@ -200,11 +230,6 @@ func runFleet(cmd *cobra.Command, g *globals, path []string, act Action, o *runO
 	// stops the fleet itself, with the same cause, before its place is freed.
 	ctx, stopFleet := context.WithCancelCause(signalCtx)
 	defer stopFleet(nil)
-	id := uuid.New().String()
-	names := make([]string, len(targets))
-	for i, t := range targets {
-		names[i] = t.name
-	}
 	width := 0
 	for _, n := range names {
 		width = max(width, utf8.RuneCountInString(n))
@@ -213,10 +238,71 @@ func runFleet(cmd *cobra.Command, g *globals, path []string, act Action, o *runO
 	results := make([]fleetResult, len(targets))
 	for i, n := range names {
 		results[i] = fleetResult{Target: n, Code: -1}
+		if p, ok := plan[n]; ok && p.left != nil {
+			results[i] = fleetResult{Target: n, Code: ExitOK, RunID: p.left.ID, Note: "succeeded in this fleet already"}
+		}
+	}
+
+	// A stopping rule (a failed canary, too many failures, a store that didn't
+	// answer) is recorded, under stopMu, by the target that triggered it before
+	// that target's place is freed, and the loop decides whether to start another
+	// target only after it has taken a place. So a target that ends can't free a
+	// place for one more to start before the rule it set is in force: the same
+	// order as a signal's (see stopFleet). A rule fires only after a target did
+	// not succeed, so a fleet that was stopped never ends with exit code 0.
+	var (
+		stopMu     sync.Mutex
+		stopReason string
+		failures   int
+		stopCh     = make(chan struct{})
+	)
+	stopWith := func(reason string) {
+		stopMu.Lock()
+		defer stopMu.Unlock()
+		if stopReason == "" {
+			stopReason = reason
+			close(stopCh)
+		}
+	}
+	halted := func() bool {
+		if ctx.Err() != nil {
+			return true
+		}
+		select {
+		case <-stopCh:
+			return true
+		default:
+			return false
+		}
+	}
+	isCanary := map[int]bool{}
+	for _, i := range canary {
+		isCanary[i] = true
+	}
+	// record notes how target i ended, and sets the rules it triggers.
+	record := func(i int, res fleetResult, runErr error) {
+		results[i] = res
+		if _, ok := errors.AsType[*storeError](runErr); ok {
+			first, _, _ := strings.Cut(printable.Line(runErr.Error()), "\n")
+			stopWith(fmt.Sprintf("the state store failed for %s (%s), and the other targets use it", res.Target, first))
+		}
+		if isCanary[i] && res.Code != ExitOK && !stoppedCode(res.Code) {
+			stopWith(fmt.Sprintf("canary %s did not succeed", res.Target))
+		}
+		if countsAsFailure(res.Code) {
+			stopMu.Lock()
+			failures++
+			over := limit >= 0 && failures > limit
+			n := failures
+			stopMu.Unlock()
+			if over {
+				stopWith(fmt.Sprintf("%s failed, more than --max-failures %s allows", plural(n, "target"), strings.TrimSpace(f.maxFailures)))
+			}
+		}
 	}
 
 	runOne := func(i int) {
-		if ctx.Err() != nil {
+		if halted() {
 			return // stopped while this target waited for its place: it never starts
 		}
 		name := names[i]
@@ -237,6 +323,7 @@ func runFleet(cmd *cobra.Command, g *globals, path []string, act Action, o *runO
 		ot.fleet = id
 		ot.runID = new(string)
 		ot.stopped = stopFleet
+		ot.resume = plan[name].resume
 		if f.concurrency > 1 {
 			ot.nonInteractive = true // nobody can answer two runs at once
 		}
@@ -253,46 +340,78 @@ func runFleet(cmd *cobra.Command, g *globals, path []string, act Action, o *runO
 		if o.dryRun {
 			runID = "" // a dry run writes no history, so there is no run to show
 		}
-		results[i] = fleetResult{Target: name, Code: ExitCode(runErr), RunID: runID, Err: runErr}
+		fleetBeforeRecord()
+		record(i, fleetResult{Target: name, Code: ExitCode(runErr), RunID: runID, Err: runErr}, runErr)
 	}
 
-	// The targets start in name order, as many at a time as --concurrency
-	// says, and none starts once the fleet has been stopped.
+	// runPhase starts the targets at idx in name order, as many at a time as
+	// --concurrency says, none once the fleet has been stopped, and waits for
+	// them all to end.
 	sem := make(chan struct{}, f.concurrency)
-	var wg sync.WaitGroup
-start:
-	for i := range targets {
-		if ctx.Err() != nil {
-			break
+	runPhase := func(idx []int) {
+		var wg sync.WaitGroup
+	start:
+		for _, i := range idx {
+			if p, ok := plan[names[i]]; ok && p.left != nil {
+				continue // succeeded already
+			}
+			if halted() {
+				break
+			}
+			select {
+			case sem <- struct{}{}:
+			case <-ctx.Done():
+				break start
+			case <-stopCh:
+				break start
+			}
+			if halted() { // stopped while waiting for a place
+				<-sem
+				break
+			}
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				defer func() { <-sem }()
+				runOne(i)
+			}()
 		}
-		select {
-		case sem <- struct{}{}:
-		case <-ctx.Done():
-			break start
-		}
-		if ctx.Err() != nil { // stopped while waiting for a place
-			<-sem
-			break
-		}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			defer func() { <-sem }()
-			runOne(i)
-		}()
+		wg.Wait()
 	}
-	wg.Wait()
+	all := make([]int, len(targets))
+	for i := range all {
+		all[i] = i
+	}
+	if len(canary) > 0 {
+		// The canary targets first; the rest only if every one succeeded.
+		runPhase(canary)
+		for _, i := range canary {
+			if results[i].Code != ExitOK && !halted() {
+				stopWith(fmt.Sprintf("canary %s did not succeed", results[i].Target))
+			}
+		}
+		all = slices.DeleteFunc(all, func(i int) bool { return isCanary[i] })
+	}
+	runPhase(all)
 
+	stopMu.Lock()
+	why := stopReason
+	stopMu.Unlock()
+	for i := range results {
+		if results[i].Code < 0 && results[i].Note == "" {
+			results[i].Note = cmp.Or(why, "the fleet was stopped first")
+		}
+	}
 	code := fleetCode(ctx, results)
 	var counts fleetCounts
 	for _, r := range results {
 		counts.add(r)
 	}
 	if o.output == "json" {
-		writeJSON(&lockedWriter{mu: &mu, w: stdout}, newFleetEvent(id, results, counts))
+		writeJSON(&lockedWriter{mu: &mu, w: stdout}, newFleetEvent(id, results, counts, why))
 	} else {
 		mu.Lock()
-		writeFleetTable(stdout, results, counts)
+		writeFleetTable(stdout, id, results, counts, why)
 		mu.Unlock()
 	}
 	if code == ExitOK {
@@ -300,6 +419,11 @@ start:
 	}
 	return withCode(code, fmt.Errorf("%d of %d targets did not succeed", len(results)-counts.ok, len(results)))
 }
+
+// fleetBeforeRecord is called as a target that ended is about to record how it
+// ended and any stopping rule it triggers, before its place is freed. A test
+// uses it to give a loop that wrongly runs ahead of the record time to show it.
+var fleetBeforeRecord = func() {}
 
 // fleetNeedsPerson refuses, before any target starts, a fleet whose runs would
 // stop to ask a person: with several at once nobody can answer them.
@@ -335,11 +459,18 @@ func fleetNeedsPerson(g *globals, path []string, act Action, cfg *config, target
 //     they all ended the same way, so a fleet of one exits as its run does, and
 //     39 successes and one failure exit 1;
 //   - otherwise ExitFleet.
+//
+// A target that wasn't started because the fleet was stopped by a rule (a failed
+// canary, too many failures, a store that didn't answer) isn't counted: the
+// targets that did not succeed, which stopped it, are.
 func fleetCode(ctx context.Context, results []fleetResult) int {
 	code := ExitOK
 	for _, r := range results {
 		switch {
 		case r.Code == ExitOK:
+		case r.Code < 0 && ctx.Err() == nil:
+			// Never started because a stopping rule fired, after targets that did
+			// not succeed: they set the code, and this one ended in no way.
 		case code == ExitOK:
 			code = r.Code
 		case code != r.Code:
@@ -394,9 +525,9 @@ func (c fleetCounts) summary() string {
 func (r fleetResult) detail() string {
 	switch {
 	case r.Code < 0:
-		return "not started: the fleet was stopped first"
+		return "not started: " + r.Note
 	case r.Err == nil:
-		return ""
+		return r.Note // a target left alone says why
 	}
 	text, _, _ := strings.Cut(printable.Line(r.Err.Error()), "\n")
 	if utf8.RuneCountInString(text) > 90 {
@@ -405,7 +536,7 @@ func (r fleetResult) detail() string {
 	return text
 }
 
-func writeFleetTable(w io.Writer, results []fleetResult, c fleetCounts) {
+func writeFleetTable(w io.Writer, id string, results []fleetResult, c fleetCounts, stopped string) {
 	tw, rw := len("target"), len("result")
 	for _, r := range results {
 		tw = max(tw, utf8.RuneCountInString(r.Target))
@@ -424,6 +555,10 @@ func writeFleetTable(w io.Writer, results []fleetResult, c fleetCounts) {
 		fmt.Fprintln(w, row)
 	}
 	fmt.Fprintf(w, "%s\n", c.summary())
+	if stopped != "" {
+		fmt.Fprintf(w, "the rest weren't started: %s\n", printable.Line(stopped))
+	}
+	fmt.Fprintf(w, "fleet %s\n", id)
 }
 
 // fleetEvent is the line --output json writes after the targets' own events and
@@ -439,6 +574,10 @@ type fleetEvent struct {
 	Usage       int                `json:"usage"`
 	Interrupted int                `json:"interrupted"`
 	NotStarted  int                `json:"not_started"`
+	// Stopped says why the rest of the targets weren't started, when a rule
+	// (a failed canary, too many failures, a store that didn't answer) stopped
+	// the fleet.
+	Stopped string `json:"stopped,omitempty"`
 }
 
 type fleetEventResult struct {
@@ -447,12 +586,14 @@ type fleetEventResult struct {
 	ExitCode *int   `json:"exit_code,omitempty"` // none for a target that never started
 	RunID    string `json:"run_id,omitempty"`
 	Error    string `json:"error,omitempty"`
+	// Note says why a target didn't start, or why it didn't run again.
+	Note string `json:"note,omitempty"`
 }
 
-func newFleetEvent(id string, results []fleetResult, c fleetCounts) fleetEvent {
-	e := fleetEvent{V: engine.EventVersion, Event: "fleet", FleetID: id, OK: c.ok, Failed: c.failed, Refused: c.refused, Usage: c.usage, Interrupted: c.stopped, NotStarted: c.notStarted}
+func newFleetEvent(id string, results []fleetResult, c fleetCounts, stopped string) fleetEvent {
+	e := fleetEvent{V: engine.EventVersion, Event: "fleet", FleetID: id, OK: c.ok, Failed: c.failed, Refused: c.refused, Usage: c.usage, Interrupted: c.stopped, NotStarted: c.notStarted, Stopped: stopped}
 	for _, r := range results {
-		er := fleetEventResult{Target: r.Target, Result: r.word(), RunID: r.RunID}
+		er := fleetEventResult{Target: r.Target, Result: r.word(), RunID: r.RunID, Note: r.Note}
 		if r.Code >= 0 {
 			code := r.Code
 			er.ExitCode = &code

@@ -99,7 +99,10 @@ func summaryRows(t *testing.T, out string) map[string][2]string {
 		t.Fatalf("no summary table in:\n%s", out)
 	}
 	lines := strings.Split(strings.TrimSpace("target "+table), "\n")
-	for _, l := range lines[1 : len(lines)-1] {
+	for _, l := range lines[1:] {
+		if strings.Contains(l, " targets succeeded") {
+			break // the summary line, after the rows
+		}
 		f := strings.Fields(l)
 		if len(f) < 3 {
 			t.Fatalf("a row of the table: %q", l)

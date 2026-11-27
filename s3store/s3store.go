@@ -154,7 +154,7 @@ func New(ctx context.Context, c Config) (store.Store, error) {
 	defer cancel()
 	if _, err := s.c.ListObjectsV2(probe, &s3.ListObjectsV2Input{Bucket: &s.bucket, Prefix: &s.prefix, MaxKeys: aws.Int32(1)}); err != nil {
 		if probe.Err() != nil && ctx.Err() == nil {
-			return nil, fmt.Errorf("s3store: bucket %q: the store didn't answer within %v", c.Bucket, contactTimeout)
+			return nil, fmt.Errorf("s3store: bucket %q: %w within %v", c.Bucket, store.ErrNotAnswering, contactTimeout)
 		}
 		return nil, fmt.Errorf("s3store: bucket %q: %w", c.Bucket, err)
 	}

@@ -27,3 +27,11 @@ func SetHTTPClient(cleanup func(func()), c *http.Client) {
 	httpClient = c
 	cleanup(func() { httpClient = old })
 }
+
+// SetContactTimeout sets how long a store's first request may take, until the
+// test ends.
+func SetContactTimeout(cleanup func(func()), d time.Duration) {
+	old := contactTimeout
+	contactTimeout = d
+	cleanup(func() { contactTimeout = old })
+}

@@ -362,6 +362,7 @@ func (r *runInfo) finish() {
 		case l.Run == "refused":
 			// Stopped by the target's rules before a run began.
 			ended, failed = true, false
+			r.Fleet = cmp.Or(r.Fleet, l.Fleet)
 			r.Result, r.Error, r.User, r.Reason = "refused", l.Error, l.User, l.Reason
 		case l.Run == "unlocked":
 			// A lock that someone broke: not a run, but the history keeps it.
@@ -411,7 +412,7 @@ func (r *runInfo) resultText() string {
 }
 
 func runsCmd(g *globals) *cobra.Command {
-	var action, target, result, output string
+	var action, target, result, output, fleet string
 	var limit int
 	cmd := &cobra.Command{
 		Use:   "runs",
@@ -419,12 +420,26 @@ func runsCmd(g *globals) *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			q := runQuery{action: action, target: target, limit: limit}
-			if result != "" {
-				q.keep = func(r *runInfo) bool { return r.Result == result }
+			if cmd.Flags().Changed("fleet") && strings.TrimSpace(fleet) == "" {
+				return withCode(ExitUsage, errors.New("--fleet needs the ID of a fleet run, from the summary of a --targets run"))
+			}
+			if result != "" || fleet != "" {
+				q.keep = func(r *runInfo) bool {
+					return (result == "" || r.Result == result) && (fleet == "" || r.Fleet != "" && strings.HasPrefix(r.Fleet, fleet))
+				}
 			}
 			shown, err := loadRuns(cmd.Context(), g, output, q, cmd.ErrOrStderr())
 			if err != nil {
 				return err
+			}
+			if fleet != "" {
+				ids := map[string]bool{}
+				for _, r := range shown {
+					ids[r.Fleet] = true
+				}
+				if len(ids) > 1 {
+					fmt.Fprintf(cmd.ErrOrStderr(), "warning: %q is the start of %d fleets' IDs: give more of it\n", fleet, len(ids))
+				}
 			}
 			out := cmd.OutOrStdout()
 			if output == "json" {
@@ -455,6 +470,7 @@ func runsCmd(g *globals) *cobra.Command {
 	f.StringVar(&action, "action", "", `only runs of this action, such as "site release deploy", or of all actions under "site release"`)
 	f.StringVar(&target, "target", "", "only runs against this target")
 	f.StringVar(&result, "result", "", "only runs with this result: ok, failed or unfinished")
+	f.StringVar(&fleet, "fleet", "", "only the runs of this fleet run (--targets), by ID or the start of one; reads every log unless --action, --target or --limit narrow it")
 	f.IntVar(&limit, "limit", 20, "show at most this many runs; 0 shows all")
 	f.StringVar(&output, "output", "text", "text, or json for one JSON object per run")
 	cmd.AddCommand(runShowCmd(g), runsReportCmd(g), runsCleanCmd(g))

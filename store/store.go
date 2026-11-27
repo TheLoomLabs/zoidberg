@@ -46,6 +46,11 @@ var ErrLocked = errors.New("another run is in progress")
 // over, and what the holder tried to write through it was refused.
 var ErrLost = errors.New("the lock was lost: another run may have taken it")
 
+// ErrNotAnswering means a store did not answer its first request in time: it
+// is out of reach, so whatever else uses it will fail the same way. Opening a
+// store reports it, wrapped with where; use errors.Is(err, store.ErrNotAnswering).
+var ErrNotAnswering = errors.New("the store didn't answer")
+
 // ErrNotExist is what a read of something never written reports; use
 // errors.Is(err, store.ErrNotExist).
 var ErrNotExist = fs.ErrNotExist
