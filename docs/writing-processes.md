@@ -1361,7 +1361,8 @@ summary says how each target ended:
 
 - `ok`, or what the single run's exit code means: `failed`, `locked` (another run of the action
   holds that target's lock), `needs-person`, `outside-window`, `plan-refused`, `not-allowed`,
-  `usage` (a missing value for that target, or `require_reason` without `--reason`),
+  `usage` (a missing value for that target, `require_reason` without `--reason`, or a state store that
+  didn't answer), counted on its own in the summary,
   `interrupted`;
 - `not-started`: the target never started, because the command was stopped first. (A step line
   `web-2 | skipped create-dir` is something else: that step was already done.)
@@ -1369,7 +1370,7 @@ summary says how each target ended:
 With `--output json`, stdout is JSON lines as before: every event of a target's run, with the
 target's name in `target`, then each target's own `end` event (with `target`), then one `fleet`
 event with the fleet's ID and a result for every target (`target`, `result`, `exit_code`, `run_id`,
-`error`; a target that never started has no `exit_code`) and the counts `ok`, `failed`, `refused`, `interrupted` and
+`error`; a target that never started has no `exit_code`) and the counts `ok`, `failed`, `refused`, `usage`, `interrupted` and
 `not_started`, and last the command's `end` event,
 which has no `target`. A script that selects `end` events gets one per target and the command's:
 take the last one, or the ones without a `target`.
@@ -1383,6 +1384,11 @@ event, says which ran and which didn't:
   targets all refused by the rules exit 9;
 - 10 when they ended in different ways, such as one failed and one refused;
 - 130, 143 or 129 when a signal stopped the command.
+
+**A state store that stops answering** (the shared one) costs each target that hasn't started its own wait:
+every target opens the store itself, so with `--concurrency 1` each remaining target waits the store's
+limit to answer (30 seconds for the first request) before it ends as `usage`, and Ctrl-C ends the command
+at once. Stopping a fleet that is failing comes with the stopping rules, later.
 
 **Ctrl-C** (SIGINT; SIGTERM and SIGHUP the same) stops starting targets and stops the ones that
 run, as it stops a single run: their steps are cancelled, each says how it ended in its history,

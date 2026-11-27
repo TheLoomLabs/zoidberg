@@ -235,7 +235,11 @@ func runFleet(cmd *cobra.Command, g *globals, path []string, act Action, o *runO
 				pw.flush()
 			}
 		}
-		results[i] = fleetResult{Target: name, Code: ExitCode(runErr), RunID: *ot.runID, Err: runErr}
+		runID := *ot.runID
+		if o.dryRun {
+			runID = "" // a dry run writes no history, so there is no run to show
+		}
+		results[i] = fleetResult{Target: name, Code: ExitCode(runErr), RunID: runID, Err: runErr}
 	}
 
 	// The targets start in name order, as many at a time as --concurrency
@@ -335,7 +339,7 @@ func fleetCode(ctx context.Context, results []fleetResult) int {
 }
 
 // fleetCounts groups how the targets ended.
-type fleetCounts struct{ ok, failed, refused, stopped, notStarted int }
+type fleetCounts struct{ ok, failed, refused, usage, stopped, notStarted int }
 
 func (c *fleetCounts) add(r fleetResult) {
 	switch {
@@ -345,6 +349,8 @@ func (c *fleetCounts) add(r fleetResult) {
 		c.notStarted++
 	case refusedCode(r.Code):
 		c.refused++
+	case r.Code == ExitUsage:
+		c.usage++ // the run was refused for what it was given, or couldn't start
 	case stoppedCode(r.Code):
 		c.stopped++
 	default:
@@ -352,14 +358,14 @@ func (c *fleetCounts) add(r fleetResult) {
 	}
 }
 
-// summary is "3 of 5 targets succeeded (1 failed, 1 refused)".
+// summary is "3 of 5 targets succeeded (1 failed, 1 refused, 1 usage)".
 func (c fleetCounts) summary() string {
-	n := c.ok + c.failed + c.refused + c.stopped + c.notStarted
+	n := c.ok + c.failed + c.refused + c.usage + c.stopped + c.notStarted
 	var parts []string
 	for _, p := range []struct {
 		n    int
 		word string
-	}{{c.failed, "failed"}, {c.refused, "refused"}, {c.stopped, "interrupted"}, {c.notStarted, "not started"}} {
+	}{{c.failed, "failed"}, {c.refused, "refused"}, {c.usage, "usage"}, {c.stopped, "interrupted"}, {c.notStarted, "not started"}} {
 		if p.n > 0 {
 			parts = append(parts, fmt.Sprintf("%d %s", p.n, p.word))
 		}
@@ -416,6 +422,7 @@ type fleetEvent struct {
 	OK          int                `json:"ok"`
 	Failed      int                `json:"failed"`
 	Refused     int                `json:"refused"`
+	Usage       int                `json:"usage"`
 	Interrupted int                `json:"interrupted"`
 	NotStarted  int                `json:"not_started"`
 }
@@ -429,7 +436,7 @@ type fleetEventResult struct {
 }
 
 func newFleetEvent(id string, results []fleetResult, c fleetCounts) fleetEvent {
-	e := fleetEvent{V: engine.EventVersion, Event: "fleet", FleetID: id, OK: c.ok, Failed: c.failed, Refused: c.refused, Interrupted: c.stopped, NotStarted: c.notStarted}
+	e := fleetEvent{V: engine.EventVersion, Event: "fleet", FleetID: id, OK: c.ok, Failed: c.failed, Refused: c.refused, Usage: c.usage, Interrupted: c.stopped, NotStarted: c.notStarted}
 	for _, r := range results {
 		er := fleetEventResult{Target: r.Target, Result: r.word(), RunID: r.RunID}
 		if r.Code >= 0 {

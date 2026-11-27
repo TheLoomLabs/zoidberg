@@ -328,7 +328,7 @@ func TestFleetTargetsKeepTheirOwnRules(t *testing.T) {
 			t.Errorf("%s: %q, want %q\n%s", n, rows[n][0], want, out)
 		}
 	}
-	if !strings.Contains(out, "1 of 5 targets succeeded (1 failed, 3 refused)") {
+	if !strings.Contains(out, "1 of 5 targets succeeded (3 refused, 1 usage)") {
 		t.Errorf("summary line:\n%s", out)
 	}
 	// The rules' refusal is recorded in that target's history, with the fleet.
@@ -467,6 +467,17 @@ func TestFleetDryRun(t *testing.T) {
 	}
 	if !strings.Contains(out, "a | ") || !strings.Contains(out, "b | ") || !strings.Contains(out, "2 of 2 targets succeeded") {
 		t.Errorf("output:\n%s", out)
+	}
+	// There are no runs to show, so the table points at none.
+	for _, l := range strings.Split(out, "\n") {
+		if f := strings.Fields(l); len(f) >= 3 && (f[0] == "a" || f[0] == "b") && f[1] == "ok" && f[2] != "-" {
+			t.Errorf("a dry run's row gives a run: %q", l)
+		}
+	}
+	jsonOut, _, err := fleetRun(t, ft, cfg, t.TempDir(), nil, "--targets", "a,b", "--dry-run", "--output", "json")
+	_, fleetLine, _ := strings.Cut(jsonOut, `"event":"fleet"`)
+	if err != nil || fleetLine == "" || strings.Contains(fleetLine, `"run_id"`) {
+		t.Errorf("the fleet event of a dry run names runs: %v\n%s", err, jsonOut)
 	}
 }
 
