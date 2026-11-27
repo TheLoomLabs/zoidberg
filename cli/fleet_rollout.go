@@ -177,6 +177,27 @@ func resolveFleet(ctx context.Context, g *globals, path []string, act Action, cf
 			selectedName[r.Target] = true // said once
 		}
 	}
+	// The selection the fleet recorded, when its lines say (an older log's don't).
+	var chose []string
+	for _, r := range runs {
+		if r.fleetTargets != nil {
+			chose = r.fleetTargets
+			break
+		}
+	}
+	if chose != nil {
+		for _, n := range chose {
+			if !selectedName[n] {
+				problems = append(problems, fmt.Sprintf("the fleet also selected %s, which --targets leaves out: give the same --targets, so the whole fleet is resumed", n))
+				selectedName[n] = true
+			}
+		}
+		for _, t := range selected {
+			if !slices.Contains(chose, t.name) {
+				problems = append(problems, fmt.Sprintf("fleet %s didn't select %s: give the same --targets", short(fleet), t.name))
+			}
+		}
+	}
 	plan := map[string]fleetTargetPlan{}
 	for _, t := range selected {
 		_, run, err := actionValues(action, act.Params, t, o.flagValues)

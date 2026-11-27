@@ -749,3 +749,43 @@ func TestFleetResumeAgainAfterARefusal(t *testing.T) {
 		t.Errorf("resume once allowed: %v, ran %v\n%s", err, ft.applied, out)
 	}
 }
+
+// A resume takes the selection the fleet had: a wider --targets, such as one
+// that matches hosts added since, would roll out to targets that were never in
+// it, and a narrower one leaves some out, whether or not they started.
+func TestFleetResumeRefusesAnotherSelection(t *testing.T) {
+	cfg, state := writeConfig(t, fleetTargets), t.TempDir()
+	ft := newFleetTool()
+	ft.apply = failTargets("web-1")
+	out, _, _ := fleetRun(t, ft, cfg, state, nil, "--targets", "web-*", "--max-failures", "0")
+	id := fleetID(t, out) // web-1 failed; web-2 and web-3 never started
+	ft.apply = nil
+	for _, tt := range []struct{ name, spec, want string }{
+		{"wider", "*", "didn't select db-1: give the same --targets"},
+		{"narrower, a target that never started", "web-1,web-2", "the fleet also selected web-3, which --targets leaves out"},
+		{"narrower, the target that ran", "web-2,web-3", "the fleet also ran on web-1, which --targets leaves out"},
+	} {
+		before := ft.total()
+		_, _, err := resume(t, ft, cfg, state, id, "--targets", tt.spec)
+		if ExitCode(err) != ExitUsage || err == nil || !strings.Contains(err.Error(), tt.want) || ft.total() != before {
+			t.Errorf("%s: exit %d (%v), ran %d more", tt.name, ExitCode(err), err, ft.total()-before)
+		}
+	}
+	// The same selection, in another order or spelled as names, is the same.
+	if _, _, err := resume(t, ft, cfg, state, id, "--targets", "web-3,web-2,web-1"); err != nil || ft.total() != 4 {
+		t.Errorf("same selection: %v, ran %v", err, ft.applied)
+	}
+}
+
+func TestFleetDryRunSummaryHasNoTrailingSpaces(t *testing.T) {
+	ft := newFleetTool()
+	out, _, err := fleetRun(t, ft, writeConfig(t, fleetTargets), t.TempDir(), nil, "--targets", "*", "--dry-run")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range strings.Split(out, "\n") {
+		if l != strings.TrimRight(l, " ") {
+			t.Errorf("a line ends in spaces: %q", l)
+		}
+	}
+}

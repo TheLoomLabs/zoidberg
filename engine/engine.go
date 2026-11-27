@@ -214,6 +214,10 @@ type Options struct {
 	// start line for this invocation record it, so the runs of a fleet can be
 	// found together. Empty for a run of its own.
 	Fleet string
+	// FleetTargets are the names of the targets the fleet run selected, which
+	// the start line records beside Fleet, so a later command can tell whether
+	// it is given the same selection.
+	FleetTargets []string
 	// Version is the process's version, set by its author. With the step
 	// names in order it makes the process fingerprint that the state and
 	// every audit line record. Change it when steps keep their names but
@@ -317,6 +321,8 @@ type auditRecord struct {
 	Reverts string `json:"reverts,omitempty"`
 	// Fleet is on a start line: the fleet run this invocation is one target of.
 	Fleet string `json:"fleet,omitempty"`
+	// FleetTargets are the targets the fleet run selected, on a start line.
+	FleetTargets []string `json:"fleet_targets,omitempty"`
 	// User is the OS user who answered a manual step or gate, or, on a
 	// start line, who started the run.
 	User string `json:"user,omitempty"`
@@ -522,7 +528,7 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 	if audit != nil {
 		// The start and end lines let a reader of the log tell who ran
 		// it and how each invocation ended.
-		if err := appendAudit(auditRecord{Run: "start", User: Operator(), Resume: r.Resume, Reason: r.Reason, OutsideWindow: r.OutsideWindow, Plan: r.Plan, Reverts: r.Reverts, Fleet: r.Fleet}); err != nil {
+		if err := appendAudit(auditRecord{Run: "start", User: Operator(), Resume: r.Resume, Reason: r.Reason, OutsideWindow: r.OutsideWindow, Plan: r.Plan, Reverts: r.Reverts, Fleet: r.Fleet, FleetTargets: r.FleetTargets}); err != nil {
 			return err
 		}
 		defer func() {

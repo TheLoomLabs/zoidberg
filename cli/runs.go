@@ -50,7 +50,10 @@ type auditLine struct {
 	Reverts string `json:"reverts,omitempty"`
 	// Fleet is on the start line of a run that was one target of a fleet run.
 	Fleet string `json:"fleet,omitempty"`
-	Yes   bool   `json:"yes,omitzero"`
+	// FleetTargets are the targets the fleet run selected, on the start and
+	// refusal lines of its runs.
+	FleetTargets []string `json:"fleet_targets,omitempty"`
+	Yes          bool     `json:"yes,omitzero"`
 	// Kind is "manual" or "gate" on the line of a step that asked. Logs
 	// from before it was written lack it.
 	Kind string `json:"kind,omitempty"`
@@ -99,7 +102,9 @@ type runInfo struct {
 	Lines     []auditLine `json:"lines,omitempty"`
 	path      []string
 	log       string // the key of the audit log that holds the run
-	hasStart  bool
+	// fleetTargets are the targets the run's fleet selected, when its lines say.
+	fleetTargets []string
+	hasStart     bool
 }
 
 // runQuery says which runs readRuns returns.
@@ -353,6 +358,9 @@ func (r *runInfo) finish() {
 				r.Reverts = l.Reverts
 			}
 			r.Fleet = cmp.Or(r.Fleet, l.Fleet)
+			if r.fleetTargets == nil {
+				r.fleetTargets = l.FleetTargets
+			}
 			if !r.hasStart {
 				r.User, r.Reason = l.User, l.Reason
 			}
@@ -363,6 +371,9 @@ func (r *runInfo) finish() {
 			// Stopped by the target's rules before a run began.
 			ended, failed = true, false
 			r.Fleet = cmp.Or(r.Fleet, l.Fleet)
+			if r.fleetTargets == nil {
+				r.fleetTargets = l.FleetTargets
+			}
 			r.Result, r.Error, r.User, r.Reason = "refused", l.Error, l.User, l.Reason
 		case l.Run == "unlocked":
 			// A lock that someone broke: not a run, but the history keeps it.

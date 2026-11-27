@@ -321,6 +321,7 @@ func runFleet(cmd *cobra.Command, g *globals, path []string, act Action, o *runO
 		gt.target = &name
 		ot := *o
 		ot.fleet = id
+		ot.fleetTargets = names
 		ot.runID = new(string)
 		ot.stopped = stopFleet
 		ot.resume = plan[name].resume
@@ -552,7 +553,7 @@ func writeFleetTable(w io.Writer, id string, results []fleetResult, c fleetCount
 		if d := r.detail(); d != "" {
 			row += "  " + d
 		}
-		fmt.Fprintln(w, row)
+		fmt.Fprintln(w, strings.TrimRight(row, " "))
 	}
 	fmt.Fprintf(w, "%s\n", c.summary())
 	if stopped != "" {

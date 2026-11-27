@@ -34,7 +34,7 @@ refused by its rules doesn't count, a canary that is refused stops the fleet); a
 fleet from starting more targets; `--resume --fleet ID` with the same `--targets` finishes a fleet that stopped or partly
 failed (failed and interrupted targets resume their runs, targets that never started start, targets that succeeded are left
 alone); and `runs --fleet ID` lists a fleet's runs. The summary ends with the fleet's ID, a stopped fleet says why in its
-summary and in the `fleet` event (`stopped`, and a `note` on a result), and a refusal line in the history carries the fleet ID.
+summary and in the `fleet` event (`stopped`, and a `note` on a result), and a refusal line in the history carries the fleet ID, and the start and refusal lines of a fleet's runs carry `fleet_targets`, the names the fleet selected, which a resume checks (`engine.Options` has `FleetTargets`).
 Exit codes are the rule they were: a fleet stopped by a rule never exits 0. Package `store` has `ErrNotAnswering`, which a
 store of another kind wraps (`%w`) when it didn't answer its first request in time, to stop a fleet that shares it. See
 [Running on many targets](writing-processes.md#running-on-many-targets).

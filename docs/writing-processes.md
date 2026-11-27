@@ -1468,8 +1468,11 @@ apply as ever.
 
 A resume that can't be done safely is refused, with exit code 2 and nothing started, naming
 every problem at once: a fleet that isn't in the history (a fleet is found under the values it was run with,
-so give the same values), or an ID that is the start of several; a target the fleet ran on that
-`--targets` leaves out; a target whose run can't be continued because its state no longer holds it (a later run was made,
+so give the same values), or an ID that is the start of several; a selection that isn't the
+fleet's (the start and refusal lines of a fleet's runs record the targets it selected, so a `--targets` that is
+wider, such as one that now matches hosts added since, is refused naming them: `fleet 3f2a9c1e didn't select web-4`,
+and one that leaves a target out is too, whether or not that target started; a fleet from before the names were
+recorded is only checked for the targets it ran on); a target whose run can't be continued because its state no longer holds it (a later run was made,
 or it was undone); a target that would start but has a run made since the fleet began; and a target that would
 start while its state holds an unfinished run that isn't the fleet's, which a new run would replace
 (`resume it with --target T --resume, or leave it out`). A run made before the fleet began is no problem.

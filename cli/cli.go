@@ -397,7 +397,9 @@ type runOpts struct {
 	// runFleet), recorded on its start line; runID, when set, is given the
 	// run's id as it starts.
 	fleet string
-	runID *string
+	// fleetTargets are the names the fleet selected, recorded with fleet.
+	fleetTargets []string
+	runID        *string
 	// stopped, when set, is told why the run's context ended if it did, as the
 	// run returns: a signal reaches every run's own handler, and a fleet must
 	// know before it counts the run's place free.
@@ -535,7 +537,7 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 		if why, rule := runRefusal(tgt, strings.Join(path, " "), o, resume, outsideWindow); why != "" {
 			tried := runVerb(o, resume)
 			recordRefusal(cmd.Context(), dir, auditLine{
-				User: operator(), Target: tgt.name, Params: values, Reason: reason, Resume: resume, Reverts: o.revert, Fleet: o.fleet,
+				User: operator(), Target: tgt.name, Params: values, Reason: reason, Resume: resume, Reverts: o.revert, Fleet: o.fleet, FleetTargets: o.fleetTargets,
 				Error: fmt.Sprintf("%s tried to %s %s: %s", operator(), tried, strings.Join(path, " "), why),
 			}, env.Prompt)
 			return withCode(ExitNotAllowed, errors.New(why+refusalNotes(tgt, rule)))
@@ -698,6 +700,7 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 		OutsideWindow: outside,
 		Reverts:       revertID,
 		Fleet:         o.fleet,
+		FleetTargets:  o.fleetTargets,
 	}}
 	if o.apply != nil {
 		a := o.apply
