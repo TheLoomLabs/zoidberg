@@ -204,7 +204,9 @@ func resolveFleet(ctx context.Context, g *globals, path []string, act Action, cf
 		default:
 			// It starts. Not over a run that isn't the fleet's: one made since the
 			// fleet began, or one that is unfinished, which starting would replace.
-			newest, err := readRuns(ctx, st, runQuery{action: action, target: t.name, limit: 1, keep: func(r *runInfo) bool { return r.log == key }}, warn)
+			// The fleet's own lines (an earlier resume's refusal of this target) are
+			// not another run.
+			newest, err := readRuns(ctx, st, runQuery{action: action, target: t.name, limit: 1, keep: func(r *runInfo) bool { return r.log == key && r.Fleet != fleet }}, warn)
 			if err != nil {
 				return "", nil, err
 			}

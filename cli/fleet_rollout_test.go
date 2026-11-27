@@ -719,3 +719,33 @@ func TestFleetFailedCanaryStopsTheCanariesStillWaiting(t *testing.T) {
 		t.Errorf("exit %d (%v), ran %v\n%s", ExitCode(err), err, ft.applied, out)
 	}
 }
+
+// A target the rules refuse is refused again by each resume, and none of those
+// refusals is a run made beside the fleet: once the rules allow it, it starts.
+func TestFleetResumeAgainAfterARefusal(t *testing.T) {
+	people(t, teamPeople)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	refusing := `{"targets": {"a": {}, "e": {"rules": {"run": [{"actions": ["s r"], "users": ["nobody"]}]}}}}`
+	allowing := `{"targets": {"a": {}, "e": {}}}`
+	state := t.TempDir()
+	ft := newFleetTool()
+	cfg := writeConfig(t, refusing)
+	out, _, err := fleetRun(t, ft, cfg, state, nil, "--targets", "a,e")
+	if ExitCode(err) != ExitNotAllowed {
+		t.Fatalf("first run: exit %d (%v)\n%s", ExitCode(err), err, out)
+	}
+	id := fleetID(t, out)
+	for i := range 2 { // the refusals have later seconds than the fleet's first line
+		time.Sleep(1100 * time.Millisecond)
+		out, _, err = resume(t, ft, cfg, state, id, "--targets", "a,e")
+		if ExitCode(err) != ExitNotAllowed {
+			t.Fatalf("resume %d: exit %d (%v)\n%s", i+1, ExitCode(err), err, out)
+		}
+	}
+	time.Sleep(1100 * time.Millisecond)
+	cfg = writeConfig(t, allowing)
+	out, _, err = resume(t, ft, cfg, state, id, "--targets", "a,e")
+	if err != nil || ft.count("a") != 1 || ft.count("e") != 1 || !strings.Contains(out, "2 of 2 targets succeeded") {
+		t.Errorf("resume once allowed: %v, ran %v\n%s", err, ft.applied, out)
+	}
+}
