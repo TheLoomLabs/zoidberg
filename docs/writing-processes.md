@@ -1398,6 +1398,11 @@ another run than the fleet's: start a new fleet run, or --target web-2 without -
 machine and never the ones already done on the old one. A value that doesn't decide which run it is (a `SameRun` parameter) is
 checked the same way. A plan is made with the target's values and refuses to apply when they changed.
 
+A plain `--target web-2 --resume` has no such check, and the two don't disagree: a changed value that decides which run it is
+gives another state directory, so there is no run to resume, and a `SameRun` parameter is documented to take the value it is
+given on a resume. A fleet is stricter because it resumes many targets at once from a list that moves under it, where a
+replaced host would be continued on the new machine without anyone having chosen that.
+
 **Dry runs and plans** of an inventory target run the command like any run; a dry run of a hand-written target doesn't.
 
 The example in `examples/script` has an inventory made of a plain script, `people.sh`, and a `targets.json` that names it:
