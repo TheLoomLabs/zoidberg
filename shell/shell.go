@@ -78,7 +78,10 @@ const waitDelay = time.Second
 // exits or is killed, and then closes the output pipes: a leftover process
 // that writes to stdout or stderr after that is killed by SIGPIPE. Redirect a
 // service's stdout and stderr, for example to a log file.
-type Exec struct{}
+type Exec struct {
+	// Dir is the directory the command runs in; empty is the tool's own.
+	Dir string
+}
 
 func (e Exec) Run(ctx context.Context, name string, args ...string) ([]byte, []byte, error) {
 	return e.RunEnv(ctx, nil, name, args...)
@@ -87,10 +90,11 @@ func (e Exec) Run(ctx context.Context, name string, args ...string) ([]byte, []b
 // RunEnv is Run with env as the command's whole environment; nil means the
 // tool's own. To add to the tool's environment, pass
 // append(os.Environ(), more...).
-func (Exec) RunEnv(ctx context.Context, env []string, name string, args ...string) ([]byte, []byte, error) {
+func (e Exec) RunEnv(ctx context.Context, env []string, name string, args ...string) ([]byte, []byte, error) {
 	var stdout, stderr limit.Writer
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Env = env
+	cmd.Dir = e.Dir
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	cmd.WaitDelay = waitDelay
 	stopOnCancel(cmd)

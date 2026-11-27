@@ -79,7 +79,17 @@ func refusedCode(code int) bool {
 // once: a list of names and patterns (*, ? and [a-z], as a shell's) separated
 // by commas. A name or pattern that matches no target is an error, so a typo
 // doesn't leave a target out without a word.
-func (c *config) selectTargets(spec string) ([]*target, error) {
+func (c *config) selectTargets(ctx context.Context, spec string) ([]*target, error) {
+	// The inventories are run when an item may name one of their targets: a
+	// pattern, or a name the file doesn't have.
+	for item := range strings.SplitSeq(spec, ",") {
+		if item = strings.TrimSpace(item); strings.ContainsAny(item, `*?[\`) || c.Targets[item] == nil && item != "" {
+			if err := c.resolve(ctx); err != nil {
+				return nil, err
+			}
+			break
+		}
+	}
 	chosen := map[string]*target{}
 	for item := range strings.SplitSeq(spec, ",") {
 		item = strings.TrimSpace(item)
@@ -87,7 +97,7 @@ func (c *config) selectTargets(spec string) ([]*target, error) {
 			return nil, errors.New("--targets: give target names or patterns separated by commas, such as web-1,web-2 or 'web-*'")
 		}
 		if !strings.ContainsAny(item, `*?[\`) {
-			t, err := c.selectTarget(item)
+			t, err := c.selectTarget(ctx, item)
 			if err != nil {
 				return nil, fmt.Errorf("--targets: %w", err)
 			}
@@ -186,7 +196,13 @@ func runFleet(cmd *cobra.Command, g *globals, path []string, act Action, o *runO
 	if err != nil {
 		return withCode(ExitUsage, err)
 	}
-	targets, err := cfg.selectTargets(f.targets)
+	if o.resume {
+		// What exists must be known to tell whether the selection is the fleet's.
+		if err := cfg.resolve(cmd.Context()); err != nil {
+			return withCode(ExitUsage, err)
+		}
+	}
+	targets, err := cfg.selectTargets(cmd.Context(), f.targets)
 	if err != nil {
 		return withCode(ExitUsage, err)
 	}

@@ -503,7 +503,7 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 	}
 	var tgt *target
 	if o.apply == nil {
-		if tgt, err = cfg.selectTarget(*g.target); err != nil {
+		if tgt, err = cfg.selectTarget(cmd.Context(), *g.target); err != nil {
 			return withCode(ExitUsage, err)
 		}
 	} else if o.apply.Target != "" {
@@ -512,8 +512,10 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 		if *g.target != "" && *g.target != o.apply.Target {
 			return withCode(ExitUsage, fmt.Errorf("--target %s: plan %s is for target %s", *g.target, o.apply.id(), o.apply.Target))
 		}
-		if tgt = cfg.Targets[o.apply.Target]; tgt == nil {
-			return withCode(ExitUsage, fmt.Errorf("plan %s is for target %s, which %s doesn't have", o.apply.id(), o.apply.Target, homeRelative(cfg.path)))
+		if tgt, err = cfg.lookup(cmd.Context(), o.apply.Target); err != nil {
+			return withCode(ExitUsage, err)
+		} else if tgt == nil {
+			return withCode(ExitUsage, fmt.Errorf("plan %s is for target %s, which %s doesn't have%s", o.apply.id(), o.apply.Target, homeRelative(cfg.path), cfg.inventoryNote()))
 		}
 	}
 	var values, run Values
@@ -986,6 +988,9 @@ func configCmd(g *globals, sys System) *cobra.Command {
 			if c.missing {
 				return nil
 			}
+			// The inventories' targets are listed with the file's; when one fails the
+			// file's are shown and the failure said after them.
+			inventoryErr := c.resolve(cmd.Context())
 			// Secrets are references, so the whole target can be shown.
 			fmt.Fprintf(out, "targets from %s:\n", printable.Line(homeRelative(c.path)))
 			for _, name := range slices.Sorted(maps.Keys(c.Targets)) {
@@ -993,6 +998,9 @@ func configCmd(g *globals, sys System) *cobra.Command {
 				var notes []string
 				if name == c.Default {
 					notes = append(notes, "default")
+				}
+				if from := c.inventoryOf(name); from != "" {
+					notes = append(notes, "from inventory "+from)
 				}
 				if t.Confirm {
 					notes = append(notes, "asks before each run")
@@ -1023,6 +1031,9 @@ func configCmd(g *globals, sys System) *cobra.Command {
 				for _, w := range t.allWarnings() {
 					fmt.Fprintf(cmd.ErrOrStderr(), "warning: target %s: %s\n", name, printable.Line(w))
 				}
+			}
+			if inventoryErr != nil {
+				return withCode(ExitUsage, inventoryErr)
 			}
 			return nil
 		},

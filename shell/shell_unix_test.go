@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -136,5 +137,21 @@ func TestExecLimitAndSignal(t *testing.T) {
 	exit, ok := errors.AsType[*ExitError](err)
 	if !ok || exit.Code != -1 || exit.Signal != "terminated" || !strings.Contains(err.Error(), "killed by signal terminated") {
 		t.Errorf("err = %v (%#v)", err, exit)
+	}
+}
+
+// Exec runs the command in its Dir, so a relative path to it is relative to Dir.
+func TestExecRunsInDir(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "here.sh"), []byte("#!/bin/sh\npwd -P\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	want, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, _, err := Exec{Dir: dir}.Run(t.Context(), "./here.sh")
+	if err != nil || strings.TrimSpace(string(out)) != want {
+		t.Errorf("ran in %q, %v; want %q", out, err, want)
 	}
 }

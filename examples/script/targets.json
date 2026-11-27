@@ -1,0 +1,9 @@
+{
+  "inventories": {
+    "people": {
+      "command": ["./people.sh"],
+      "timeout": "10s",
+      "defaults": {"require_reason": true}
+    }
+  }
+}

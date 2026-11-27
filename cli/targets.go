@@ -2,6 +2,7 @@ package cli
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -44,6 +45,12 @@ type config struct {
 	// {"s3": {"bucket": "team-state", "prefix": "ops"}}. The tool must be
 	// built with that kind of store.
 	State map[string]jsontext.Value `json:"state"`
+	// Inventories are commands whose output gives more targets: see inventory.go.
+	Inventories map[string]*inventorySpec `json:"inventories"`
+	inv         *inventoryRun
+	// params are the tool's parameter names, which an inventory's settings are
+	// checked against when it is run.
+	params map[string]bool
 }
 
 // target is one environment the tool's actions run against.
@@ -149,7 +156,7 @@ func loadConfig(g *globals) (*config, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &config{path: path}
+	c := &config{path: path, params: g.params}
 	if err := json.Unmarshal(data, c, json.RejectUnknownMembers(true)); err != nil {
 		return nil, fmt.Errorf("%s: %w", homeRelative(path), err)
 	}
@@ -173,55 +180,76 @@ func (c *config) check(params map[string]bool, actions map[string][]Param) error
 		case t == nil:
 			return fmt.Errorf("target %s is null", name)
 		}
-		t.name = name
-		if t.Webhook != "" && !secret.IsRef(t.Webhook) {
-			// Don't show it: the URL is the secret.
-			return fmt.Errorf("target %s: webhook is not a reference such as env:NAME, keychain:item, op://vault/item/field or vault:mount/path#field; the URL is a secret, so put it there, not in this file", name)
-		}
-		if t.PlanExpiresAfter != "" {
-			d, err := time.ParseDuration(t.PlanExpiresAfter)
-			if err != nil || d < time.Minute || d > 90*24*time.Hour {
-				return fmt.Errorf("target %s: plan_expires_after %q is not a time between a minute and 90 days, written in hours or minutes, such as \"8h\", \"36h\" or \"2160h\" (there is no \"d\")", name, t.PlanExpiresAfter)
-			}
-			t.planTTL = d
-		}
-		if t.Rules != nil {
-			w, err := t.Rules.check(actions)
-			if err != nil {
-				return fmt.Errorf("target %s: %w", name, err)
-			}
-			t.warnings = w
-		}
-		for i := range t.Windows {
-			if err := t.Windows[i].check(); err != nil {
-				return fmt.Errorf("target %s: window %d: %w", name, i+1, err)
-			}
-		}
-		for _, key := range slices.Sorted(maps.Keys(t.Settings)) {
-			if !params[key] {
-				return unknownKey(name, key, params)
-			}
-			if holdsPassword(t.Settings[key]) {
-				// Don't show it.
-				return fmt.Errorf("target %s: setting %s holds a password; put it in a secret store and give a reference to it in secrets instead", name, key)
-			}
-		}
-		for _, key := range slices.Sorted(maps.Keys(t.Secrets)) {
-			ref := t.Secrets[key]
-			if !params[key] {
-				return unknownKey(name, key, params)
-			}
-			if _, ok := t.Settings[key]; ok {
-				return fmt.Errorf("target %s: %s is both a setting and a secret", name, key)
-			}
-			if !secret.IsRef(ref) {
-				// Don't show it: it may be the secret itself.
-				return fmt.Errorf("target %s: secret %s is not a reference such as env:NAME, keychain:item, op://vault/item/field or vault:mount/path#field; put the secret there, not in this file", name, key)
-			}
+		if err := checkTarget(name, t, params, actions); err != nil {
+			return err
 		}
 	}
-	if c.Default != "" && c.Targets[c.Default] == nil {
+	if err := c.checkInventories(params, actions); err != nil {
+		return err
+	}
+	if c.Default != "" && c.Targets[c.Default] == nil && len(c.Inventories) == 0 {
+		// With inventories it may be one of their targets, which is looked up
+		// when a run needs it.
 		return fmt.Errorf("the default target %q is not among the targets", c.Default)
+	}
+	return nil
+}
+
+// checkTarget checks one target's own fields: the file's, or the defaults of
+// an inventory's targets, whose label is then name.
+func checkTarget(name string, t *target, params map[string]bool, actions map[string][]Param) error {
+	t.name = name
+	if t.Webhook != "" && !secret.IsRef(t.Webhook) {
+		// Don't show it: the URL is the secret.
+		return fmt.Errorf("target %s: webhook is not a reference such as env:NAME, keychain:item, op://vault/item/field or vault:mount/path#field; the URL is a secret, so put it there, not in this file", name)
+	}
+	if t.PlanExpiresAfter != "" {
+		d, err := time.ParseDuration(t.PlanExpiresAfter)
+		if err != nil || d < time.Minute || d > 90*24*time.Hour {
+			return fmt.Errorf("target %s: plan_expires_after %q is not a time between a minute and 90 days, written in hours or minutes, such as \"8h\", \"36h\" or \"2160h\" (there is no \"d\")", name, t.PlanExpiresAfter)
+		}
+		t.planTTL = d
+	}
+	if t.Rules != nil {
+		w, err := t.Rules.check(actions)
+		if err != nil {
+			return fmt.Errorf("target %s: %w", name, err)
+		}
+		t.warnings = w
+	}
+	for i := range t.Windows {
+		if err := t.Windows[i].check(); err != nil {
+			return fmt.Errorf("target %s: window %d: %w", name, i+1, err)
+		}
+	}
+	return checkValues(name, t, params)
+}
+
+// checkValues checks a target's settings and secrets: each names a parameter,
+// no setting holds a password, and every secret is a reference. No message shows
+// a value.
+func checkValues(name string, t *target, params map[string]bool) error {
+	for _, key := range slices.Sorted(maps.Keys(t.Settings)) {
+		if !params[key] {
+			return unknownKey(name, key, params)
+		}
+		if holdsPassword(t.Settings[key]) {
+			// Don't show it.
+			return fmt.Errorf("target %s: setting %s holds a password; put it in a secret store and give a reference to it in secrets instead", name, key)
+		}
+	}
+	for _, key := range slices.Sorted(maps.Keys(t.Secrets)) {
+		ref := t.Secrets[key]
+		if !params[key] {
+			return unknownKey(name, key, params)
+		}
+		if _, ok := t.Settings[key]; ok {
+			return fmt.Errorf("target %s: %s is both a setting and a secret", name, key)
+		}
+		if !secret.IsRef(ref) {
+			// Don't show it: it may be the secret itself.
+			return fmt.Errorf("target %s: secret %s is not a reference such as env:NAME, keychain:item, op://vault/item/field or vault:mount/path#field; put the secret there, not in this file", name, key)
+		}
 	}
 	return nil
 }
@@ -291,12 +319,16 @@ func distance(a, b string) int {
 
 // selectTarget returns the target named by --target, or the default one,
 // or nil when there is neither.
-func (c *config) selectTarget(flag string) (*target, error) {
+func (c *config) selectTarget(ctx context.Context, flag string) (*target, error) {
 	name := cmp.Or(flag, c.Default)
 	if name == "" {
 		return nil, nil
 	}
-	if t := c.Targets[name]; t != nil {
+	t, err := c.lookup(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	if t != nil {
 		return t, nil
 	}
 	if c.missing {

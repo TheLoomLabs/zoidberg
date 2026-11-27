@@ -497,7 +497,10 @@ func approvalRefusal(cmd *cobra.Command, g *globals, p *planFile) error {
 	if err != nil {
 		return withCode(ExitUsage, err)
 	}
-	tgt := cfg.Targets[p.Target]
+	tgt, err := cfg.lookup(cmd.Context(), p.Target)
+	if err != nil {
+		return withCode(ExitUsage, err)
+	}
 	if tgt == nil || tgt.Rules == nil {
 		return nil
 	}

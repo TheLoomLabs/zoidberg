@@ -56,6 +56,36 @@ func TestSend(t *testing.T) {
 	}
 }
 
+// TestInventory runs the action on the targets an inventory script lists
+// (people.sh, named in targets.json), each with the file's defaults: a reason is
+// needed, which the script can't waive.
+func TestInventory(t *testing.T) {
+	useSteps(t, "steps")
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	t.Setenv("GREET_TOKEN", "tok-123")
+	state := t.TempDir()
+	send := []string{"--config", "targets.json", "files", "greeting", "send", "--targets", "*"}
+
+	out, err := greet(t, state, send...)
+	if cli.ExitCode(err) != cli.ExitUsage || !strings.Contains(out, "usage") {
+		t.Errorf("without --reason: %v\n%s", err, out)
+	}
+	out, err = greet(t, state, append(send, "--reason", "CHG-1 greet everyone")...)
+	if err != nil || !strings.Contains(out, "3 of 3 targets succeeded") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	for _, name := range []string{"ada", "grace", "linus"} {
+		if b, err := os.ReadFile(tmp + "/zoidberg-script-demo/" + name + ".txt"); err != nil || string(b) != "hello "+name+"\n" {
+			t.Errorf("%s: %q, %v", name, b, err)
+		}
+	}
+	out, err = greet(t, state, "--config", "targets.json", "files", "config", "show")
+	if err != nil || !strings.Contains(out, "grace (from inventory people, needs --reason): name=grace") {
+		t.Errorf("config show: %v\n%s", err, out)
+	}
+}
+
 // TestDocs fails when DOCS.md no longer matches the code. To update it:
 // go run ./examples/script docs > examples/script/DOCS.md
 func TestDocs(t *testing.T) {

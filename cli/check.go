@@ -134,7 +134,7 @@ run is in progress can't be checked, because its steps are half done.`,
 			if err != nil {
 				return withCode(ExitUsage, err)
 			}
-			tgt, err := cfg.selectTarget(*g.target)
+			tgt, err := cfg.selectTarget(cmd.Context(), *g.target)
 			if err != nil {
 				return withCode(ExitUsage, err)
 			}

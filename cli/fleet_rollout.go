@@ -167,13 +167,22 @@ func resolveFleet(ctx context.Context, g *globals, path []string, act Action, cf
 		selectedName[t.name] = true
 	}
 	var problems []string
+	// leftOut says a target of the fleet isn't in --targets: to be given, or, when
+	// the targets file no longer has it, gone, so the fleet can't be resumed.
+	leftOut := func(n, how string) string {
+		if _, ok := cfg.Targets[n]; !ok {
+			return fmt.Sprintf("the fleet %s %s, which is no longer in the targets file%s, so this fleet can't be resumed: put %s back, "+
+				"or start a new fleet run over the remaining targets, without --resume (targets that already succeeded check as done)", how, n, cfg.inventoryNote(), n)
+		}
+		return fmt.Sprintf("the fleet %s %s, which --targets leaves out: give the same --targets, so the whole fleet is resumed", how, n)
+	}
 	for _, r := range runs {
 		if r.Result == "refused" {
 			continue
 		}
 		byTarget[r.Target] = append(byTarget[r.Target], r)
 		if !selectedName[r.Target] {
-			problems = append(problems, fmt.Sprintf("the fleet also ran on %s, which --targets leaves out: give the same --targets, so the whole fleet is resumed", r.Target))
+			problems = append(problems, leftOut(r.Target, "also ran on"))
 			selectedName[r.Target] = true // said once
 		}
 	}
@@ -191,22 +200,21 @@ func resolveFleet(ctx context.Context, g *globals, path []string, act Action, cf
 				continue
 			}
 			selectedName[n] = true
-			if _, ok := cfg.Targets[n]; !ok {
-				problems = append(problems, fmt.Sprintf("the fleet also selected %s, which is no longer in the targets file, so this fleet can't be resumed: put %s back, "+
-					"or start a new fleet run over the remaining targets, without --resume (targets that already succeeded check as done)", n, n))
-				continue
-			}
-			problems = append(problems, fmt.Sprintf("the fleet also selected %s, which --targets leaves out: give the same --targets, so the whole fleet is resumed", n))
+			problems = append(problems, leftOut(n, "also selected"))
 		}
 		for _, t := range selected {
 			if !slices.Contains(chose, t.name) {
+				if from := cfg.inventoryOf(t.name); from != "" {
+					problems = append(problems, fmt.Sprintf("fleet %s didn't select %s, which is new in inventory %s: name the fleet's targets, such as --targets %s, to resume it, or start a new fleet run", short(fleet), t.name, from, nameList(chose, 20)))
+					continue
+				}
 				problems = append(problems, fmt.Sprintf("fleet %s didn't select %s: give the same --targets", short(fleet), t.name))
 			}
 		}
 	}
 	plan := map[string]fleetTargetPlan{}
 	for _, t := range selected {
-		_, run, err := actionValues(action, act.Params, t, o.flagValues)
+		values, run, err := actionValues(action, act.Params, t, o.flagValues)
 		if err != nil {
 			continue // that target says so when it runs
 		}
@@ -223,11 +231,21 @@ func resolveFleet(ctx context.Context, g *globals, path []string, act Action, cf
 		case len(mine) > 0 && mine[0].Result == "ok":
 			plan[t.name] = fleetTargetPlan{left: mine[0]}
 		case len(mine) > 0 && mine[0].Resumable:
+			if keys := changedKeys(mine[0].Params, values); len(keys) > 0 {
+				// A value that doesn't decide which run it is (SameRun) can differ, and
+				// a resume would use the new one for the steps still to run.
+				problems = append(problems, fmt.Sprintf("%s: %s changed since its run started, so the rest of it would run with the new value, not the one the first steps ran with: start a new fleet run, or --target %s without --resume", t.name, strings.Join(keys, ", "), t.name))
+				break
+			}
 			plan[t.name] = fleetTargetPlan{resume: true}
 		case len(mine) > 0:
 			problems = append(problems, fmt.Sprintf("%s: its run %s can't be continued, since its state no longer holds that run (a later run was made, or it was undone)", t.name, short(mine[0].ID)))
 		case len(other) > 0:
-			problems = append(problems, fmt.Sprintf("%s: the fleet ran it with other values than these: give the values it had", t.name))
+			if keys := changedKeys(other[0].Params, values); len(keys) > 0 {
+				problems = append(problems, fmt.Sprintf("%s: %s changed since the fleet ran it, so a run now is another run than the fleet's: start a new fleet run, or --target %s without --resume", t.name, strings.Join(keys, ", "), t.name))
+			} else {
+				problems = append(problems, fmt.Sprintf("%s: the fleet ran it with other values than these: give the values it had", t.name))
+			}
 		default:
 			// It starts. Not over a run that isn't the fleet's: one made since the
 			// fleet began, or one that is unfinished, which starting would replace.
@@ -252,4 +270,26 @@ func resolveFleet(ctx context.Context, g *globals, path []string, act Action, cf
 		return "", nil, withCode(ExitUsage, fmt.Errorf("fleet %s can't be resumed, and nothing was started: %s", short(fleet), printable.Line(strings.Join(problems, "; "))))
 	}
 	return fleet, plan, nil
+}
+
+// changedKeys are the parameters that a run recorded with one value and that
+// now have another, sorted: names only, since a value may be a secret
+// reference or a host that isn't for the screen.
+func changedKeys(recorded map[string]string, now Values) []string {
+	var keys []string
+	for k, v := range recorded {
+		if cur, ok := now[k]; ok && cur != v {
+			keys = append(keys, k)
+		}
+	}
+	slices.Sort(keys)
+	return keys
+}
+
+// nameList is up to n names, comma separated, with "..." when there are more.
+func nameList(names []string, n int) string {
+	if len(names) > n {
+		return strings.Join(names[:n], ",") + ",..."
+	}
+	return strings.Join(names, ",")
 }
