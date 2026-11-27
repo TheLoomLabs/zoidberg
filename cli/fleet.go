@@ -31,6 +31,10 @@ import (
 // ExitFleet is the exit code of a fleet run whose targets that didn't succeed
 // ended in different ways. See fleetCode.
 
+// fleetSignals gives the fleet its context, which a signal cancels. A test
+// replaces it to make the runs, which have their own, hear a signal first.
+var fleetSignals = cancelOnSignal
+
 // fleetOpts are what --targets and --concurrency ask.
 type fleetOpts struct {
 	targets     string
@@ -188,8 +192,14 @@ func runFleet(cmd *cobra.Command, g *globals, path []string, act Action, o *runO
 		}
 	}
 
-	ctx, stop := cancelOnSignal(cmd.Context())
+	signalCtx, stop := fleetSignals(cmd.Context())
 	defer stop()
+	// The signal reaches each running target's own handler as well as the
+	// fleet's, and a target can end, and free its place, before the fleet's
+	// handler has run. So a target that ends because its context was cancelled
+	// stops the fleet itself, with the same cause, before its place is freed.
+	ctx, stopFleet := context.WithCancelCause(signalCtx)
+	defer stopFleet(nil)
 	id := uuid.New().String()
 	names := make([]string, len(targets))
 	for i, t := range targets {
@@ -206,6 +216,9 @@ func runFleet(cmd *cobra.Command, g *globals, path []string, act Action, o *runO
 	}
 
 	runOne := func(i int) {
+		if ctx.Err() != nil {
+			return // stopped while this target waited for its place: it never starts
+		}
 		name := names[i]
 		prefix := fmt.Sprintf("%-*s | ", width, name)
 		errw := &prefixWriter{mu: &mu, w: stderr, prefix: prefix, buffered: f.concurrency > 1}
@@ -223,6 +236,7 @@ func runFleet(cmd *cobra.Command, g *globals, path []string, act Action, o *runO
 		ot := *o
 		ot.fleet = id
 		ot.runID = new(string)
+		ot.stopped = stopFleet
 		if f.concurrency > 1 {
 			ot.nonInteractive = true // nobody can answer two runs at once
 		}

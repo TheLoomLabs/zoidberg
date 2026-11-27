@@ -134,6 +134,7 @@
 package cli
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -397,6 +398,10 @@ type runOpts struct {
 	// run's id as it starts.
 	fleet string
 	runID *string
+	// stopped, when set, is told why the run's context ended if it did, as the
+	// run returns: a signal reaches every run's own handler, and a fleet must
+	// know before it counts the run's place free.
+	stopped func(cause error)
 }
 
 // runAction runs an action, or checks it with a dry run, as o says: the code
@@ -708,6 +713,9 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 		defer func() { wh.end(cmd.Context(), err) }()
 	}
 	err = r.Run(ctx, env)
+	if o.stopped != nil && ctx.Err() != nil {
+		o.stopped(context.Cause(ctx))
+	}
 	if err != nil && o.undoOnFailure && forwardID != "" && ctx.Err() == nil && !errors.Is(err, engine.ErrLockLost) {
 		// Only a step that failed: a run that couldn't ask, or that the person
 		// refused, stopped for another reason. A run that lost its lock undoes
