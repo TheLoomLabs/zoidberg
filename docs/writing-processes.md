@@ -1323,6 +1323,7 @@ plans, `check`). There are no vendor integrations: the command is the team's.
   "inventories": {
     "hosts": {
       "command": ["./hosts.sh", "--env", "prod"],
+      "output_settings": ["host", "region"],
       "timeout": "30s",
       "defaults": {
         "require_reason": true,
@@ -1353,8 +1354,10 @@ credentials the command needs are the person's own), no input, and at most `time
 so, at most 10 minutes), after which it and what it started are stopped. When it fails, the error shows its exit status and
 the last 2 KiB of what it wrote to standard error; a command that prints a secret there prints it, so don't.
 
-**What an inventory can say is where a run goes, not whether it may.** The output holds names and `settings`
-(host, port, region: the action's parameters), and the file's `defaults` for the inventory give every one of its targets the rest:
+**What an inventory can say is where a run goes, not whether it may.** The output holds names and `settings`,
+and only the settings the inventory's **`output_settings`** lists (required: `["host", "region"]`), so a CMDB entry or an
+instance tag can't set a parameter such as `force` or `skip_backup` for its host; any other key in the output is refused by
+name (the file's `defaults.settings` can set anything). Each one names a parameter of some action. The file's `defaults` for the inventory give every one of its targets the rest:
 `confirm`, `require_reason`, `require_plan`, `plan_expires_after`, `windows`, `rules` and `webhook`, as for a hand-written target,
 checked when the file is read. Output that tries to set one of those, or `secrets`, is refused, naming the target and
 the field. Why: the list of hosts often comes from a place that more people can write than the targets file (instance tags,
@@ -1375,7 +1378,8 @@ problems are named together, up to five.
 **Names have one source.** A target in the file and in an inventory, or in two inventories, is an error naming both, not an
 override (a change to that host in the inventory would be silently ignored) and not a merge. Rename or remove one.
 
-**When it runs.** Only when a run needs a target the file doesn't have, once per command, and nothing is kept: `--target web-1`
+**When it runs.** Only when a run needs a target the file doesn't have, **once per command**, and nothing is kept: a fleet runs
+the command once, and every one of its targets runs with what that list said, even if the list changes while the fleet goes on. `--target web-1`
 (or the `default`) when `web-1` isn't in the file's `targets`; `--targets` when an item is a pattern or a name the file
 doesn't have (`--targets ops-box,db-1` with both hand-written never runs it); `--resume --fleet` always, since it must
 know what exists; applying or approving a plan for an inventory target (the approver's command runs it, as the approver); `check`
