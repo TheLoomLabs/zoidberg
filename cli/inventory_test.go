@@ -181,6 +181,16 @@ func TestInventoryRunsOnlyWhenNeeded(t *testing.T) {
 
 func TestInventoryCommandLimits(t *testing.T) {
 	cfg := inventoryDir(t, `{}`, `{"output_settings": ["host", "port"], "command": ["./hosts.sh"], "timeout": "1s"}`, threeWeb)
+	setTimeout := func(d string) {
+		t.Helper()
+		data, err := os.ReadFile(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(cfg, []byte(strings.Replace(string(data), `"timeout": "1s"`, `"timeout": "`+d+`"`, 1)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	script := func(body string) {
 		if err := os.WriteFile(filepath.Join(filepath.Dir(cfg), "hosts.sh"), []byte("#!/bin/sh\n"+body), 0o700); err != nil {
 			t.Fatal(err)
@@ -193,6 +203,9 @@ func TestInventoryCommandLimits(t *testing.T) {
 	if ExitCode(err) != ExitUsage || err == nil || !strings.Contains(err.Error(), "didn't finish within 1s") || time.Since(began) > 10*time.Second {
 		t.Errorf("slow: %v after %v", err, time.Since(began))
 	}
+	// Only the slow command is on the short timeout: the cases below must not
+	// depend on how fast a loaded machine starts a script.
+	setTimeout("5m")
 	// Just under 1 MiB of output is read, 1 MiB is too much.
 	pad := func(n int) string {
 		return `{"targets": {"web-1": {"settings": {"host": "h"}}}}` + strings.Repeat(" ", n-len(`{"targets": {"web-1": {"settings": {"host": "h"}}}}`))
