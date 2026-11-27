@@ -1311,6 +1311,92 @@ database change is a new change. Write undos for the steps that can have them, a
 change that is wrong now. A change that is half-done is often better fixed forward and continued with
 `--resume`: revert when the change itself is unwanted.
 
+### Running on many targets
+
+`--targets` runs one action on several targets with one command, such as a patch on forty hosts or a
+migration on twelve client databases, and ends with one summary:
+
+```sh
+tool web hosts patch --targets 'web-*' --concurrency 4 --reason "CHG-1234 patch"
+tool db clients migrate --targets acme,globex,initech
+```
+
+`--targets` takes target names and patterns, separated by commas. A pattern is a shell's: `*`,
+`?` and `[a-z]`, so `web-*` is every target whose name starts with `web-`. The targets are the
+union of the items, each once, in name order. A name or pattern that matches no target stops the
+command before anything runs (`nothing matches "wbe-*"`), so a typo can't leave one host out
+without a word. `--targets` can't be given with `--target`.
+
+**Each target's run is the run `--target` makes**, by the same code: its own lock, state, run ID
+and history (in the state directory or the shared store), and its own settings, secrets,
+`confirm`, `require_reason`, `require_plan`, maintenance window and `rules`. Nothing a target
+refuses is passed because it is one of many: a target whose window is closed, or whose rules
+don't let you run the action, is refused (exit codes 7 and 9, and the refusal is recorded in its
+history), and the others go on. So does a target whose run failed: **one failing target doesn't
+stop the others.** `--reason`, `--yes`, `--outside-window` and the action's own flags are given
+once and apply to each target (a target that needs an override you may not give still refuses).
+A target's webhook gets its own start and end messages. With the shared store each target opens
+its own connection to it, so one target's trouble with the bucket isn't another's.
+
+`--concurrency N` is how many targets run at once; the default, 1, is one after another, in
+name order. A run needs a person only at a gate or a manual step. With `--concurrency 1`
+it asks as it does for one target, one target at a time, and each question starts with the
+target's name. With more than one, no run can ask: two questions at once would race for the
+terminal. So the command is refused before any target starts when a selected target asks for
+confirmation or an action has a `Gate` and `--yes` isn't given, or has a manual step without a
+`Done` check, since each of those would stop that target halfway after the steps before it had
+changed things (`--concurrency 1`, or `--yes` for confirmations, runs them). A manual step with
+a `Done` check that says it isn't done fails its target with exit code 3, the others go on.
+`--dry-run` asks nothing and works with any `--concurrency`.
+
+**Steps run at once on different targets**, so they must not share what they change: the
+executors (shell, SQL, HTTP, SSH) and the ready-made steps don't, but a step of your own that
+keeps data in a field of its struct does, when the action lists its steps with `Steps`. An
+action that makes its steps with `Build` gets new steps for each target. A step finds out its
+target with `env.Target()`.
+
+**Output.** In text, each target's lines start with its name, `web-1 | applied  restart`, and a
+line is written whole, so the lines of targets that run at once don't mix. At the end the
+summary says how each target ended:
+
+- `ok`, or what the single run's exit code means: `failed`, `locked` (another run of the action
+  holds that target's lock), `needs-person`, `outside-window`, `plan-refused`, `not-allowed`,
+  `usage` (a missing value for that target, or `require_reason` without `--reason`),
+  `interrupted`;
+- `skipped`: the target never started, because the command was stopped first.
+
+With `--output json`, stdout is JSON lines as before: every event of a target's run, with the
+target's name in `target`, then each target's own `end` event (with `target`), then one `fleet`
+event with the fleet's ID and a result for every target (`target`, `result`, `exit_code`, `run_id`,
+`error`; a target that never started has no `exit_code`), and last the command's `end` event,
+which has no `target`. A script that selects `end` events gets one per target and the command's:
+take the last one, or the ones without a `target`.
+
+**The exit code** says how the targets that didn't succeed ended; the summary, or the `fleet`
+event, says which ran and which didn't:
+
+- 0 when every target succeeded;
+- the code every target that didn't succeed ended with, when they all ended the same way: a fleet
+  of one exits as its run does, and thirty-nine successes and one failure exit 1, and forty
+  targets all refused by the rules exit 9;
+- 10 when they ended in different ways, such as one failed and one refused;
+- 130, 143 or 129 when a signal stopped the command.
+
+**Ctrl-C** (SIGINT; SIGTERM and SIGHUP the same) stops starting targets and stops the ones that
+run, as it stops a single run: their steps are cancelled, each says how it ended in its history,
+and the summary lists the targets that never started as `skipped`. A second Ctrl-C ends the tool
+at once, as it does for one run.
+
+**How a fleet is recorded.** Every target's run has the same fleet ID on its start line in the
+history, which `runs show` and `runs --output json` give as `fleet`, so the runs of one command
+can be found together. A target that never started (skipped, or refused before its run began) has
+no run, so the summary, and the `fleet` event in JSON, are what say which targets were in it.
+
+**Not yet.** `--plan`, `--resume`, `--revert`, `--unlock` and `--exit-code` are refused with
+`--targets`: a plan is for one target's values, and the others work on one target at a time
+(`--target`). Starting with a few targets and stopping when too many fail, and resuming a fleet,
+come later.
+
 ## Ready-made steps
 
 Some steps are the same in every process. Package `files` makes the most common file-system

@@ -18,6 +18,19 @@ listed below.
 
 ## Unreleased
 
+**New:** `--targets` and `--concurrency` on every action run it on many targets with one command, such as
+`--targets 'web-*' --concurrency 4`: each target's run is the run `--target` makes (its own lock, state, history, rules,
+window, plan requirement and confirmation), a failing or refused target doesn't stop the others, and a summary says how each
+ended. A new exit code, 10, says the targets that didn't succeed ended in different ways; when they ended the same way the
+command exits with that code. The start event and audit start line of such a run have a new `fleet` field (the same on every
+target's run; `runs show` and `runs --output json` give it), and with `--output json` every event has `target`, each target
+ends with its own `end` event, and a `fleet` event comes before the command's `end` event: a script that reads the last `end`
+event is unchanged. A step shared by every target's run must be safe to run at once; an action built with `Build` gets new
+steps for each target. See [Running on many targets](writing-processes.md#running-on-many-targets).
+
+**Needs:** `targets` and `concurrency` are flags of every action now, so an action with a parameter of either name is refused
+when the tool starts: rename the parameter.
+
 **New:** the state, locks and run history of a tool can live in an S3 bucket shared by a team (AWS S3, MinIO, Cloudflare
 R2). A tool turns it on by importing `github.com/TheLoomLabs/zoidberg/s3store` in its main package (only then does it
 download the AWS SDK) and the targets file names the bucket in a new `state` section: `{"state": {"s3": {"bucket": "...",
