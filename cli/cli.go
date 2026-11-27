@@ -404,6 +404,10 @@ type runOpts struct {
 	// run returns: a signal reaches every run's own handler, and a fleet must
 	// know before it counts the run's place free.
 	stopped func(cause error)
+	// cfg, when set, is the targets file as the fleet read it, inventories run:
+	// a fleet's targets all run with the one list it selected from, and the
+	// inventory command is run once for the command, not once per target.
+	cfg *config
 }
 
 // runAction runs an action, or checks it with a dry run, as o says: the code
@@ -497,9 +501,12 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 	if !oneLine(reason) || len(reason) > maxReason {
 		return withCode(ExitUsage, fmt.Errorf("--reason must be one line of text, at most %d bytes", maxReason))
 	}
-	cfg, err := loadConfig(g)
-	if err != nil {
-		return withCode(ExitUsage, err)
+	cfg := o.cfg
+	if cfg == nil {
+		var err error
+		if cfg, err = loadConfig(g); err != nil {
+			return withCode(ExitUsage, err)
+		}
 	}
 	var tgt *target
 	if o.apply == nil {

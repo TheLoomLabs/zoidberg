@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"encoding/json/jsontext"
@@ -48,6 +49,7 @@ type config struct {
 	// Inventories are commands whose output gives more targets: see inventory.go.
 	Inventories map[string]*inventorySpec `json:"inventories"`
 	inv         *inventoryRun
+	invMu       sync.Mutex
 	// params are the tool's parameter names, which an inventory's settings are
 	// checked against when it is run.
 	params map[string]bool

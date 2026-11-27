@@ -96,7 +96,7 @@ func invRun(t *testing.T, it *invTool, cfg, state string, args ...string) (strin
 }
 
 const (
-	hostsCmd  = `{"command": ["./hosts.sh"], "defaults": {"secrets": {"token": "env:TOKEN_{TARGET}"}, "settings": {"port": "22"}}}`
+	hostsCmd  = `{"output_settings": ["host", "port"], "command": ["./hosts.sh"], "defaults": {"secrets": {"token": "env:TOKEN_{TARGET}"}, "settings": {"port": "22"}}}`
 	threeWeb  = `{"targets": {"web-1": {"settings": {"host": "10.0.0.1"}}, "web-2": {"settings": {"host": "10.0.0.2"}}, "web-3": {"settings": {"host": "10.0.0.3"}}}}`
 	fileLocal = `{"ops-box": {"settings": {"host": "10.9.9.9"}}}`
 )
@@ -132,14 +132,14 @@ func TestInventoryTargetsRunLikeTheFilesOwn(t *testing.T) {
 func TestInventoryTargetsKeepTheFilesPolicy(t *testing.T) {
 	people(t, teamPeople)
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	inv := `{"command": ["./hosts.sh"], "defaults": {"require_reason": true, "rules": {"run": [{"actions": ["s r"], "users": ["bob"]}]}}}`
+	inv := `{"output_settings": ["host", "port"], "command": ["./hosts.sh"], "defaults": {"require_reason": true, "rules": {"run": [{"actions": ["s r"], "users": ["bob"]}]}}}`
 	cfg := inventoryDir(t, `{}`, inv, threeWeb)
 	it := newInvTool()
 	out, _, err := invRun(t, it, cfg, t.TempDir(), "--targets", "web-*", "--reason", "CHG-1 go")
 	if ExitCode(err) != ExitNotAllowed || it.count() != 0 {
 		t.Errorf("alice may not run: exit %d (%v), ran %v\n%s", ExitCode(err), err, it.ran, out)
 	}
-	inv = `{"command": ["./hosts.sh"], "defaults": {"require_reason": true}}`
+	inv = `{"output_settings": ["host", "port"], "command": ["./hosts.sh"], "defaults": {"require_reason": true}}`
 	cfg = inventoryDir(t, `{}`, inv, threeWeb)
 	if _, _, err := invRun(t, it, cfg, t.TempDir(), "--target", "web-1"); ExitCode(err) != ExitUsage {
 		t.Errorf("no reason: exit %d (%v)", ExitCode(err), err)
@@ -180,7 +180,7 @@ func TestInventoryRunsOnlyWhenNeeded(t *testing.T) {
 }
 
 func TestInventoryCommandLimits(t *testing.T) {
-	cfg := inventoryDir(t, `{}`, `{"command": ["./hosts.sh"], "timeout": "1s"}`, threeWeb)
+	cfg := inventoryDir(t, `{}`, `{"output_settings": ["host", "port"], "command": ["./hosts.sh"], "timeout": "1s"}`, threeWeb)
 	script := func(body string) {
 		if err := os.WriteFile(filepath.Join(filepath.Dir(cfg), "hosts.sh"), []byte("#!/bin/sh\n"+body), 0o700); err != nil {
 			t.Fatal(err)
@@ -248,7 +248,7 @@ func TestInventoryOutputIsChecked(t *testing.T) {
 		{"a password in a setting", `{"targets": {"web-1": {"settings": {"host": "user:SECRETVALUE@h"}}}}`, "holds a password"},
 		{"a control character", `{"targets": {"web-1": {"settings": {"host": "a\u001b[31mb"}}}}`, "control character"},
 		{"a long value", `{"targets": {"web-1": {"settings": {"host": "` + strings.Repeat("x", inventoryMaxValue+1) + `"}}}}`, "too long"},
-		{"not a parameter", `{"targets": {"web-1": {"settings": {"hots": "h"}}}}`, "did you mean host"},
+		{"a setting the inventory may not set", `{"targets": {"web-1": {"settings": {"token": "h"}}}}`, "setting token isn't one this inventory may set (output_settings: host, port)"},
 		{"unknown member", `{"targets": {"web-1": {"labels": {}}}}`, `unknown member "labels"`},
 	} {
 		cfg := inventoryDir(t, `{}`, hostsCmd, tt.out)
@@ -295,7 +295,7 @@ func TestInventoryNameClashesAreErrors(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "a.sh"), []byte("#!/bin/sh\necho '{\"targets\": {\"x-1\": {}}}'\n"), 0o700)
 	os.WriteFile(filepath.Join(dir, "b.sh"), []byte("#!/bin/sh\necho '{\"targets\": {\"x-1\": {}}}'\n"), 0o700)
 	both := filepath.Join(dir, "targets.json")
-	os.WriteFile(both, []byte(`{"inventories": {"a": {"command": ["./a.sh"]}, "b": {"command": ["./b.sh"]}}}`), 0o600)
+	os.WriteFile(both, []byte(`{"inventories": {"a": {"output_settings": ["host"], "command": ["./a.sh"]}, "b": {"output_settings": ["host"], "command": ["./b.sh"]}}}`), 0o600)
 	_, _, err = invRun(t, it, both, t.TempDir(), "--target", "x-1")
 	if err == nil || !strings.Contains(err.Error(), "target x-1 is also in inventory a") {
 		t.Errorf("clash between inventories: %v", err)
@@ -304,15 +304,17 @@ func TestInventoryNameClashesAreErrors(t *testing.T) {
 
 func TestInventoryIsChecked(t *testing.T) {
 	for _, tt := range []struct{ inv, want string }{
-		{`{"command": ["./h"], "shell": "x"}`, "command (a list, run with no shell) or shell"},
+		{`{"output_settings": ["host"], "command": ["./h"], "shell": "x"}`, "command (a list, run with no shell) or shell"},
 		{`{}`, "command (a list, run with no shell) or shell"},
+		{`{"command": ["./h"]}`, "output_settings is required"},
+		{`{"command": ["./h"], "output_settings": ["hots"]}`, "output_settings: hots is not a parameter of any action (did you mean host?)"},
 		{`{"command": [""]}`, "command is empty"},
-		{`{"command": ["./h"], "timeout": "1h"}`, "timeout"},
-		{`{"command": ["./h"], "timeout": "soon"}`, "timeout"},
-		{`{"command": ["./h"], "defaults": {"settings": {"nope": "x"}}}`, "the defaults of inventory hosts"},
-		{`{"command": ["./h"], "defaults": {"secrets": {"token": "plain"}}}`, "not a reference"},
-		{`{"command": ["./h"], "defaults": {"plan_expires_after": "1d"}}`, "plan_expires_after"},
-		{`{"command": ["./h"], "bogus": 1}`, "bogus"},
+		{`{"output_settings": ["host"], "command": ["./h"], "timeout": "1h"}`, "timeout"},
+		{`{"output_settings": ["host"], "command": ["./h"], "timeout": "soon"}`, "timeout"},
+		{`{"output_settings": ["host"], "command": ["./h"], "defaults": {"settings": {"nope": "x"}}}`, "the defaults of inventory hosts"},
+		{`{"output_settings": ["host"], "command": ["./h"], "defaults": {"secrets": {"token": "plain"}}}`, "not a reference"},
+		{`{"output_settings": ["host"], "command": ["./h"], "defaults": {"plan_expires_after": "1d"}}`, "plan_expires_after"},
+		{`{"output_settings": ["host"], "command": ["./h"], "bogus": 1}`, "bogus"},
 	} {
 		cfg := inventoryDir(t, `{"a": {}}`, tt.inv, `{}`)
 		_, _, err := invRun(t, newInvTool(), cfg, t.TempDir(), "--target", "a")
@@ -325,7 +327,7 @@ func TestInventoryIsChecked(t *testing.T) {
 // config show lists the inventory's targets and where each came from; a failing
 // inventory still shows the file's.
 func TestInventoryConfigShow(t *testing.T) {
-	cfg := inventoryDir(t, fileLocal, `{"command": ["./hosts.sh"], "defaults": {"confirm": true}}`, threeWeb)
+	cfg := inventoryDir(t, fileLocal, `{"output_settings": ["host", "port"], "command": ["./hosts.sh"], "defaults": {"confirm": true}}`, threeWeb)
 	out, _, err := execute(t.Context(), t.TempDir(), newInvTool().systems(), strings.NewReader(""), "--config", cfg, "s", "config", "show")
 	if err != nil || !strings.Contains(out, "web-2 (from inventory hosts, asks before each run): host=10.0.0.2") || !strings.Contains(out, "  ops-box: host=10.9.9.9") {
 		t.Errorf("%v\n%s", err, out)
@@ -397,7 +399,7 @@ func TestInventoryFleetResumeAfterTheInventoryChanged(t *testing.T) {
 // is gone is said to be.
 func TestInventoryPlanAndApply(t *testing.T) {
 	p := newPctx(t, `{}`)
-	p.cfg = inventoryDir(t, `{}`, `{"command": ["./hosts.sh"]}`, `{"targets": {"web-1": {"settings": {"host": "10.0.0.1"}}}}`)
+	p.cfg = inventoryDir(t, `{}`, `{"output_settings": ["host"], "command": ["./hosts.sh"]}`, `{"targets": {"web-1": {"settings": {"host": "10.0.0.1"}}}}`)
 	setClock(t, utcTime("2026-03-02 10:00"), "UTC")
 	as(t, "alice")
 	p.mustRun("--target", "web-1", "s", "r", "ship", "--plan", p.plan, "--reason", "CHG-5 ship it")
@@ -432,7 +434,7 @@ func TestInventoryOnlyFile(t *testing.T) {
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "a.sh"), []byte("#!/bin/sh\necho '{\"targets\": {\"x-1\": {}}}'\n"), 0o700)
 	cfg := filepath.Join(dir, "targets.json")
-	os.WriteFile(cfg, []byte(`{"inventories": {"a": {"command": ["./a.sh"]}}, "default": "x-1"}`), 0o600)
+	os.WriteFile(cfg, []byte(`{"inventories": {"a": {"output_settings": ["host"], "command": ["./a.sh"]}}, "default": "x-1"}`), 0o600)
 	it := newInvTool()
 	if _, _, err := invRun(t, it, cfg, t.TempDir()); err != nil || it.count() != 1 {
 		t.Errorf("the default target from an inventory: %v %v", err, it.ran)
@@ -457,6 +459,75 @@ func TestInventoryResumeWithANarrowerSelectionSaysLeftOut(t *testing.T) {
 	it.apply = nil
 	_, _, err := invRun(t, it, cfg, state, "--targets", "ops-box", "--resume", "--fleet", id)
 	if err == nil || !strings.Contains(err.Error(), "the fleet also ran on web-1, which --targets leaves out: give the same --targets") || strings.Contains(err.Error(), "no longer") {
+		t.Errorf("%v", err)
+	}
+}
+
+func countedRuns(cfg string) int {
+	data, _ := os.ReadFile(filepath.Join(filepath.Dir(cfg), "calls"))
+	return strings.Count(string(data), "\n")
+}
+
+// A fleet runs the inventory once, whatever the number of targets, and every
+// target runs with what that one list said: a list that changes after the first
+// call can't change or lose a selected target.
+func TestInventoryFleetRunsTheCommandOnce(t *testing.T) {
+	for _, flags := range [][]string{{}, {"--dry-run"}, {"--concurrency", "3"}, {"--canary", "1", "--max-failures", "1"}} {
+		cfg := inventoryDir(t, `{}`, hostsCmd, threeWeb)
+		changed := `{"targets": {"web-1": {"settings": {"host": "10.9.9.1"}}, "web-2": {"settings": {"host": "10.9.9.2"}}}}`
+		script := "#!/bin/sh\necho x >>calls\nif [ -f seen ]; then printf '%s' '" + changed + "'; else touch seen; cat inv.json; fi\n"
+		if err := os.WriteFile(filepath.Join(filepath.Dir(cfg), "hosts.sh"), []byte(script), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		it := newInvTool()
+		out, _, err := invRun(t, it, cfg, t.TempDir(), append([]string{"--targets", "web-*"}, flags...)...)
+		if err != nil {
+			t.Fatalf("%v: %v\n%s", flags, err, out)
+		}
+		if n := countedRuns(cfg); n != 1 {
+			t.Errorf("%v: the inventory ran %d times", flags, n)
+		}
+		if len(flags) > 0 && flags[0] == "--dry-run" {
+			continue
+		}
+		for n, host := range map[string]string{"web-1": "10.0.0.1", "web-2": "10.0.0.2", "web-3": "10.0.0.3"} {
+			if got := it.values(n)["host"]; got != host {
+				t.Errorf("%v: %s ran with host %q, the list it was selected from said %q", flags, n, got, host)
+			}
+		}
+	}
+	// A resume runs it once too, and so does a plain run of a target.
+	cfg := inventoryDir(t, `{}`, hostsCmd, threeWeb)
+	os.WriteFile(filepath.Join(filepath.Dir(cfg), "hosts.sh"), []byte("#!/bin/sh\necho x >>calls\ncat inv.json\n"), 0o700)
+	it := newInvTool()
+	state := t.TempDir()
+	it.apply = func(_ context.Context, target string) error {
+		if target == "web-2" {
+			return fmt.Errorf("boom")
+		}
+		return nil
+	}
+	out, _, _ := invRun(t, it, cfg, state, "--targets", "web-*", "--max-failures", "0")
+	id := fleetID(t, out)
+	it.apply = nil
+	os.Remove(filepath.Join(filepath.Dir(cfg), "calls"))
+	if _, _, err := invRun(t, it, cfg, state, "--targets", "web-*", "--resume", "--fleet", id); err != nil || countedRuns(cfg) != 1 {
+		t.Errorf("resume: %v, the inventory ran %d times", err, countedRuns(cfg))
+	}
+}
+
+// The output may set only the settings the inventory names; the file's defaults
+// can set anything.
+func TestInventoryOutputSettingsAreTheFilesChoice(t *testing.T) {
+	inv := `{"output_settings": ["host"], "command": ["./hosts.sh"], "defaults": {"settings": {"port": "22"}}}`
+	cfg := inventoryDir(t, `{}`, inv, `{"targets": {"web-1": {"settings": {"host": "10.0.0.1"}}}}`)
+	it := newInvTool()
+	if _, _, err := invRun(t, it, cfg, t.TempDir(), "--target", "web-1"); err != nil || it.values("web-1")["port"] != "22" || it.values("web-1")["host"] != "10.0.0.1" {
+		t.Errorf("host from the output, port from the defaults: %v %v", err, it.ran)
+	}
+	setInventory(t, cfg, `{"targets": {"web-1": {"settings": {"host": "10.0.0.1", "port": "2222", "token": "x"}}}}`)
+	_, _, err := invRun(t, newInvTool(), cfg, t.TempDir(), "--target", "web-1")
+	if err == nil || !strings.Contains(err.Error(), "setting port isn't one this inventory may set (output_settings: host)") || !strings.Contains(err.Error(), "setting token isn't one") {
 		t.Errorf("%v", err)
 	}
 }

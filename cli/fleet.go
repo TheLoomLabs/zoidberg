@@ -338,6 +338,7 @@ func runFleet(cmd *cobra.Command, g *globals, path []string, act Action, o *runO
 		ot := *o
 		ot.fleet = id
 		ot.fleetTargets = names
+		ot.cfg = cfg
 		ot.runID = new(string)
 		ot.stopped = stopFleet
 		ot.resume = plan[name].resume

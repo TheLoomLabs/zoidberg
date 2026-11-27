@@ -2,6 +2,7 @@
   "inventories": {
     "people": {
       "command": ["./people.sh"],
+      "output_settings": ["name"],
       "timeout": "10s",
       "defaults": {"require_reason": true}
     }

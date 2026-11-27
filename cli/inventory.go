@@ -41,6 +41,10 @@ type inventorySpec struct {
 	// `sh -c`, for a pipeline. One of the two.
 	Command []string `json:"command"`
 	Shell   string   `json:"shell"`
+	// OutputSettings are the settings the output may set, such as ["host",
+	// "port"]: any other key in it is refused, so what the list comes from
+	// can't set a parameter such as force or skip_backup for its hosts. Required.
+	OutputSettings []string `json:"output_settings"`
 	// Timeout is how long the command may take, a duration such as "30s": 30
 	// seconds when left out, at most ten minutes.
 	Timeout string `json:"timeout"`
@@ -75,6 +79,14 @@ func (c *config) checkInventories(params map[string]bool, actions map[string][]P
 			return fmt.Errorf("inventory %s: give command (a list, run with no shell) or shell (a string run by sh -c), one of them", name)
 		case len(inv.Command) > 0 && inv.Command[0] == "":
 			return fmt.Errorf("inventory %s: command is empty", name)
+		}
+		if len(inv.OutputSettings) == 0 {
+			return fmt.Errorf("inventory %s: output_settings is required: name the settings its output may set, such as [\"host\", \"port\"]; any other key in the output is refused", name)
+		}
+		for _, k := range inv.OutputSettings {
+			if !params[k] {
+				return fmt.Errorf("inventory %s: output_settings: %s", name, strings.TrimPrefix(unknownKey("", k, params).Error(), "target : "))
+			}
 		}
 		inv.timeout = inventoryTimeout
 		if inv.Timeout != "" {
@@ -137,6 +149,8 @@ func (c *config) resolve(ctx context.Context) error {
 	if len(c.Inventories) == 0 {
 		return nil
 	}
+	c.invMu.Lock()
+	defer c.invMu.Unlock()
 	if c.inv != nil && c.inv.done {
 		return c.inv.err
 	}
@@ -307,6 +321,12 @@ func parseInventory(name string, spec *inventorySpec, data []byte, params map[st
 		}
 		t := &inventoryTarget{Settings: settings}
 		bad := false
+		for _, k := range slices.Sorted(maps.Keys(settings)) {
+			if !slices.Contains(spec.OutputSettings, k) {
+				add("target %s: setting %s isn't one this inventory may set (output_settings: %s)", n, printable.Line(shorten(k, 40)), strings.Join(spec.OutputSettings, ", "))
+				bad = true
+			}
+		}
 		for _, k := range slices.Sorted(maps.Keys(t.Settings)) {
 			v := t.Settings[k]
 			if len(v) > inventoryMaxValue || !utf8.ValidString(v) || v != printable.Line(v) {
