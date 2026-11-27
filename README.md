@@ -82,7 +82,7 @@ The idea comes from Maximos Nikiforakis's post
   can ask before every run, need a `--reason` such as a change ticket, tell a webhook
   when each run starts and ends, allow runs only in maintenance windows, need an approved
   plan, and say who may run, approve and override a window (`rules`); each target keeps its own state and lock. `--targets 'web-*' --concurrency 4` runs one action on many
-  targets, each its own run, and ends with a summary of how each ended; `--canary` and `--max-failures` make a rollout safe, and `--resume --fleet` finishes one that stopped. See the
+  targets, each its own run, and ends with a summary of how each ended; `--canary` and `--max-failures` make a rollout safe, and `--resume --fleet` finishes one that stopped; an `inventories` command in the targets file lists targets from a cloud API, a CMDB or a script (settings only: policy stays in the file). See the
   [PostgreSQL example](#example-postgresql) and [the
   guide](docs/writing-processes.md#reasons-and-webhooks).
 - **Script steps.** `script.Step` turns any executable that answers `check` and `apply` into a

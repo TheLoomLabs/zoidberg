@@ -39,6 +39,15 @@ Exit codes are the rule they were: a fleet stopped by a rule never exits 0. Pack
 store of another kind wraps (`%w`) when it didn't answer its first request in time, to stop a fleet that shares it. See
 [Running on many targets](writing-processes.md#running-on-many-targets).
 
+**New:** the targets file can name **inventories**, commands whose JSON output lists targets (`{"targets": {"web-1": {"settings":
+{...}}}}`), so a fleet of forty hosts need not be written out: `"inventories": {"hosts": {"command": ["./hosts.sh"], "defaults":
+{...}}}`. The command runs, in the file's directory, only when a run needs a target the file doesn't have, once per command, with
+no cache; its output is checked (size, names, parameters, references only) and can set only `settings`: `rules`, `confirm`,
+`require_reason`, `require_plan`, `windows`, `webhook` and `secrets` come from the inventory's `defaults` in the file (a secret
+reference there may hold `{target}`). A name in the file and in an inventory is an error. `config show` lists the inventory's targets
+and where each came from, and a fleet resume says when the inventory changed and refuses a target whose values changed since its run.
+`shell.Exec` has a `Dir` field. See [Targets from an inventory](writing-processes.md#targets-from-an-inventory).
+
 **Needs:** `targets`, `concurrency`, `canary`, `max-failures` and `fleet` are flags of every action now, so an action with a
 parameter of one of those names is refused when the tool starts: rename the parameter.
 

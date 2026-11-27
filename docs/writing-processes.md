@@ -1311,6 +1311,98 @@ database change is a new change. Write undos for the steps that can have them, a
 change that is wrong now. A change that is half-done is often better fixed forward and continued with
 `--resume`: revert when the change itself is unwanted.
 
+### Targets from an inventory
+
+A team with forty hosts or twelve client databases already has the list somewhere: a cloud API, a CMDB, a
+Terraform output, a script. The targets file can name a command that prints it, an **inventory**, so those
+targets are used as the hand-written ones are (`--target`, `--targets` and a fleet, `--resume --fleet`,
+plans, `check`). There are no vendor integrations: the command is the team's.
+
+```json
+{
+  "inventories": {
+    "hosts": {
+      "command": ["./hosts.sh", "--env", "prod"],
+      "timeout": "30s",
+      "defaults": {
+        "require_reason": true,
+        "windows": [{"days": "sat", "from": "02:00", "to": "06:00", "zone": "Europe/Berlin"}],
+        "rules": {"run": [{"actions": ["web hosts patch"], "groups": ["ops"]}]},
+        "settings": {"port": "22"},
+        "secrets": {"token": "vault:secret/hosts/{target}#token"}
+      }
+    }
+  },
+  "targets": {"ops-box": {"settings": {"host": "10.9.9.9"}}}
+}
+```
+
+The command prints JSON, a name and the **settings** of each target, nothing else:
+
+```json
+{"targets": {
+  "web-1": {"settings": {"host": "10.0.0.1"}},
+  "web-2": {"settings": {"host": "10.0.0.2"}}
+}}
+```
+
+**The command.** `command` is a list, run with no shell; `shell` is a string run by `sh -c`, for a pipeline
+such as `aws ec2 describe-instances ... | jq -c '{targets: ...}'`, and is used only when written so. Give one of the two.
+It runs in the directory of the targets file (so `./hosts.sh` beside it works), with the tool's environment (the
+credentials the command needs are the person's own), no input, and at most `timeout` (30 seconds unless the file says
+so, at most 10 minutes), after which it and what it started are stopped. When it fails, the error shows its exit status and
+the last 2 KiB of what it wrote to standard error; a command that prints a secret there prints it, so don't.
+
+**What an inventory can say is where a run goes, not whether it may.** The output holds names and `settings`
+(host, port, region: the action's parameters), and the file's `defaults` for the inventory give every one of its targets the rest:
+`confirm`, `require_reason`, `require_plan`, `plan_expires_after`, `windows`, `rules` and `webhook`, as for a hand-written target,
+checked when the file is read. Output that tries to set one of those, or `secrets`, is refused, naming the target and
+the field. Why: the list of hosts often comes from a place that more people can write than the targets file (instance tags,
+a CMDB), and it must not be able to loosen who may run what, or when. Output can't tighten either: one source for policy
+keeps "who may patch web-9" answerable from the file alone. A target that needs a stricter rule is a hand-written one.
+Secrets are the file's too: `defaults.secrets` holds references, and `{target}` in one is the target's name (`{TARGET}`: in
+capitals with `-` as `_`, for an environment variable), so the file's author fixes the path and the output only picks the
+name. Say it plainly: the secrets of the defaults are sent wherever the inventory points `host`, and a name picks which of
+the secrets that match the reference's pattern is used, so the inventory is trusted for *where*, and a reference should be
+no wider than the targets are.
+
+**The output is checked as untrusted input,** before anything starts, and an error names the inventory and the target and
+never shows a value: JSON of that shape only, less than 1 MiB, at most 10 000 targets, 50 settings each, values of at most 4 KiB
+with no control characters, names such as a hand-written target's (`web-1`, lowercase, at most 100 bytes), each setting a
+parameter of some action (with a `did you mean`), no setting that holds a password, and no name twice in one output. Several
+problems are named together, up to five.
+
+**Names have one source.** A target in the file and in an inventory, or in two inventories, is an error naming both, not an
+override (a change to that host in the inventory would be silently ignored) and not a merge. Rename or remove one.
+
+**When it runs.** Only when a run needs a target the file doesn't have, once per command, and nothing is kept: `--target web-1`
+(or the `default`) when `web-1` isn't in the file's `targets`; `--targets` when an item is a pattern or a name the file
+doesn't have (`--targets ops-box,db-1` with both hand-written never runs it); `--resume --fleet` always, since it must
+know what exists; applying or approving a plan for an inventory target (the approver's command runs it, as the approver); `check`
+and `config show`. `runs` never runs it. There is no cache: a stored list is a list of hosts that may be wrong, and the cost of
+the command, paid once per command, is small beside a change that goes to the wrong host. If it fails, is slow, or the network is
+down, only the runs that need it stop: exit code 2, its error, nothing started. A hand-written `--target` works as ever. A name in
+the file that an inventory also lists is found when the command runs, not for a hand-written `--target` that never runs it.
+
+**Seeing the targets.** `tool <system> config show` lists the file's targets and the inventories', each inventory target with where it
+came from: `web-1 (from inventory hosts, needs --reason): host=10.0.0.1`. If an inventory fails, the file's targets are shown and
+the error comes after, with exit code 2.
+
+**A fleet and an inventory that changed.** A fleet records the targets it selected (see [resuming](#resuming-a-fleet)), and a resume
+with another selection is refused. With an inventory that happens when the list moves under the same `--targets 'web-*'`:
+a host that appeared (`fleet ab12 didn't select web-9, which is new in inventory hosts: name the fleet's targets, such as
+--targets web-1,web-2, to resume it, or start a new fleet run`), a host that is gone (`the fleet also ran on web-3, which is no longer in
+the targets file or its inventories`: a new fleet run over what remains, since targets that already succeeded check as done), and a target to be
+resumed whose values changed, such as a replaced host with a new address (`web-2: host changed since the fleet ran it, so a run now is
+another run than the fleet's: start a new fleet run, or --target web-2 without --resume`): it would run the steps still to do on the new
+machine and never the ones already done on the old one. A value that doesn't decide which run it is (a `SameRun` parameter) is
+checked the same way. A plan is made with the target's values and refuses to apply when they changed.
+
+**Dry runs and plans** of an inventory target run the command like any run; a dry run of a hand-written target doesn't.
+
+The example in `examples/script` has an inventory made of a plain script, `people.sh`, and a `targets.json` that names it:
+`go run ./examples/script --config examples/script/targets.json files greeting send --targets "*" --reason "CHG-1 greet"`.
+
 ### Running on many targets
 
 `--targets` runs one action on several targets with one command, such as a patch on forty hosts or a
