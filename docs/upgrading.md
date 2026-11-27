@@ -28,8 +28,19 @@ ends with its own `end` event, and a `fleet` event comes before the command's `e
 event is unchanged. A step shared by every target's run must be safe to run at once; an action built with `Build` gets new
 steps for each target. See [Running on many targets](writing-processes.md#running-on-many-targets).
 
-**Needs:** `targets` and `concurrency` are flags of every action now, so an action with a parameter of either name is refused
-when the tool starts: rename the parameter.
+**New:** a fleet run can be made safe and finished. `--canary N|a,b` runs some targets first and the rest only if all of them
+succeeded; `--max-failures N|N%` stops starting targets once more than N have failed (a percentage rounds down; a target
+refused by its rules doesn't count, a canary that is refused stops the fleet); a state store that doesn't answer stops a
+fleet from starting more targets; `--resume --fleet ID` with the same `--targets` finishes a fleet that stopped or partly
+failed (failed and interrupted targets resume their runs, targets that never started start, targets that succeeded are left
+alone); and `runs --fleet ID` lists a fleet's runs. The summary ends with the fleet's ID, a stopped fleet says why in its
+summary and in the `fleet` event (`stopped`, and a `note` on a result), and a refusal line in the history carries the fleet ID.
+Exit codes are the rule they were: a fleet stopped by a rule never exits 0. Package `store` has `ErrNotAnswering`, which a
+store of another kind wraps (`%w`) when it didn't answer its first request in time, to stop a fleet that shares it. See
+[Running on many targets](writing-processes.md#running-on-many-targets).
+
+**Needs:** `targets`, `concurrency`, `canary`, `max-failures` and `fleet` are flags of every action now, so an action with a
+parameter of one of those names is refused when the tool starts: rename the parameter.
 
 **New:** the state, locks and run history of a tool can live in an S3 bucket shared by a team (AWS S3, MinIO, Cloudflare
 R2). A tool turns it on by importing `github.com/TheLoomLabs/zoidberg/s3store` in its main package (only then does it

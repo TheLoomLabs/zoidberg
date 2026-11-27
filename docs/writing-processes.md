@@ -1364,14 +1364,18 @@ summary says how each target ended:
   `usage` (a missing value for that target, `require_reason` without `--reason`, or a state store that
   didn't answer), counted on its own in the summary,
   `interrupted`;
-- `not-started`: the target never started, because the command was stopped first. (A step line
-  `web-2 | skipped create-dir` is something else: that step was already done.)
+- `not-started`: the target never started, because the command was stopped first, by Ctrl-C or by one
+  of the stopping rules below; its detail says which. (A step line `web-2 | skipped create-dir` is
+  something else: that step was already done.)
+
+The summary ends with `fleet` and the fleet's ID, which `--resume --fleet` and `runs --fleet` take.
 
 With `--output json`, stdout is JSON lines as before: every event of a target's run, with the
 target's name in `target`, then each target's own `end` event (with `target`), then one `fleet`
 event with the fleet's ID and a result for every target (`target`, `result`, `exit_code`, `run_id`,
-`error`; a target that never started has no `exit_code`) and the counts `ok`, `failed`, `refused`, `usage`, `interrupted` and
-`not_started`, and last the command's `end` event,
+`error`, and a `note` for a target that wasn't started, saying why, or that was left alone by a resume; a target that
+never started has no `exit_code`), the counts `ok`, `failed`, `refused`, `usage`, `interrupted` and `not_started`, and
+`stopped`, the reason when a stopping rule ended the fleet early (absent when it ran to the end), and last the command's `end` event,
 which has no `target`. A script that selects `end` events gets one per target and the command's:
 take the last one, or the ones without a `target`.
 
@@ -1385,10 +1389,10 @@ event, says which ran and which didn't:
 - 10 when they ended in different ways, such as one failed and one refused;
 - 130, 143 or 129 when a signal stopped the command.
 
-**A state store that stops answering** (the shared one) costs each target that hasn't started its own wait:
-every target opens the store itself, so with `--concurrency 1` each remaining target waits the store's
-limit to answer (30 seconds for the first request) before it ends as `usage`, and Ctrl-C ends the command
-at once. Stopping a fleet that is failing comes with the stopping rules, later.
+A fleet that was stopped by a rule (below) never exits 0: a rule fires only after a target did not succeed.
+The targets that were not started because of it aren't counted in the code; the targets that did not succeed,
+and stopped it, are. So a canary that failed and nothing else exits 1, and a fleet stopped after two failures
+and a refusal exits 10.
 
 **Ctrl-C** (SIGINT; SIGTERM and SIGHUP the same) stops starting targets and stops the ones that
 run, as it stops a single run: their steps are cancelled, each says how it ended in its history,
@@ -1397,13 +1401,94 @@ at once, as it does for one run.
 
 **How a fleet is recorded.** Every target's run has the same fleet ID on its start line in the
 history, which `runs show` and `runs --output json` give as `fleet`, so the runs of one command
-can be found together. A target that never started (`not-started`, or refused before its run began) has
-no run, so the summary, and the `fleet` event in JSON, are what say which targets were in it.
+can be found together (`runs --fleet`). A target that was refused by its rules also has the ID on its refusal line. A target
+that never started (`not-started`) has no run, so the summary, and the `fleet` event in JSON, are what say which
+targets were in it.
 
-**Not yet.** `--plan`, `--resume`, `--revert`, `--unlock` and `--exit-code` are refused with
-`--targets`: a plan is for one target's values, and the others work on one target at a time
-(`--target`). Starting with a few targets and stopping when too many fail, and resuming a fleet,
-come later.
+#### A safe rollout: a canary, a failure limit
+
+A rollout over forty hosts shouldn't find out on the fortieth that the change is wrong. Two flags
+decide when targets start; each target's run is still the run `--target` makes.
+
+**`--canary N` or `--canary a,b`** runs some targets first and the rest only if every one of them
+succeeded. A number is always a count: `--canary 2` is the first two targets in name order. Anything
+else is names and patterns from the selection, as for `--targets`: `--canary web-1,web-2`, because name
+order isn't always the order of risk. (A target whose name is a number is written as a pattern, `[2]`.)
+The canary targets run at most `--concurrency` at a time, and the fleet waits until all of them have
+ended. A canary that failed, was refused by its rules, window or plan, was locked or needed a person
+did not succeed: the rest are `not-started`, and the summary says `canary web-1 did not succeed`. A
+canary that fails stops the canary targets that hadn't started, too.
+
+**`--max-failures N` or `--max-failures N%`** stops starting targets once more than N have failed. `0`
+stops at the first failure and `3` tolerates three. A percentage is of the targets selected, **rounded
+down**: `10%` of 40 targets is 4, and 10% of fewer than 10 targets is 0, which is the strict setting, so
+the first failure stops it. Targets that are running when the limit is passed finish as they are; the
+rest are `not-started`. There is no limit unless you give one.
+
+What counts as a failure, side by side:
+
+| How the target ended | Counts toward `--max-failures` | As a canary |
+|---|---|---|
+| `failed`, `locked`, `needs-person`, `usage` | yes | stops the fleet |
+| `outside-window`, `plan-refused`, `not-allowed` (refused before it began) | no: nothing ran, and it can't hurt the others | stops the fleet: a canary must succeed |
+| `interrupted` (Ctrl-C) | no: Ctrl-C stops the fleet anyway | stops the fleet |
+
+A refused target is still listed as refused in the summary and makes the exit code; it only doesn't
+count toward the limit.
+
+**A state store that stops answering** (the shared one) stops the fleet whatever the flags: each target
+opens the store itself, and one that finds it not answering (after the store's 30 seconds for its first
+request) ends as `usage`, and the targets that haven't started, which share the store and would wait the same
+30 seconds each, are `not-started`: `the state store failed for web-3 (...), and the other targets use it`.
+Only a store that doesn't answer does this, not every error of opening it (a wrong setting is the same
+for all, and said once, before anything starts). Ctrl-C ends the command at once.
+
+#### Resuming a fleet
+
+```sh
+tool web hosts patch --targets 'web-*' --canary 1 --max-failures 2     # stopped: web-1 failed
+tool web hosts patch --targets 'web-*' --canary 1 --max-failures 2 --resume --fleet 3f2a9c1e
+```
+
+`--resume --fleet ID` with the same `--targets` finishes a fleet that stopped or partly failed. `ID` is
+the fleet's ID or the start of it, from the end of the summary, the `fleet` event or `runs --fleet`.
+`--fleet` is required, since "the latest fleet" would be a guess about which rollout you mean. For each
+selected target, from the history (the state directory, or the shared store, so another operator can
+resume it, and the resumed runs are recorded as them):
+
+- its run in that fleet succeeded: **left alone** (`ok`, with `succeeded in this fleet already`);
+- its run failed, was interrupted or never finished: **that run resumes**, as `--target T --resume` does
+  (completed steps are skipped, and the steps must be those that ran: `--allow-changed` isn't offered);
+- it has no run in the fleet (it never started, or its rules refused it then): **it starts**, in the same fleet.
+
+`--canary`, `--max-failures` and `--concurrency` work as for a first run, over the targets that have
+work to do: give `--canary` again, and a fleet stopped by a failed canary resumes the canary first and starts the rest
+when it succeeds. Failures are counted in this command. Each target's rules, window and plan requirement
+apply as ever.
+
+A resume that can't be done safely is refused, with exit code 2 and nothing started, naming
+every problem at once: a fleet that isn't in the history (a fleet is found under the values it was run with,
+so give the same values), or an ID that is the start of several; a target the fleet ran on that
+`--targets` leaves out; a target whose run can't be continued because its state no longer holds it (a later run was made,
+or it was undone); a target that would start but has a run made since the fleet began; and a target that would
+start while its state holds an unfinished run that isn't the fleet's, which a new run would replace
+(`resume it with --target T --resume, or leave it out`). A run made before the fleet began is no problem.
+`--resume` with `--targets` needs `--fleet`, and `--fleet` needs `--resume`.
+
+It reads the history of the whole action (with the shared store, a listing and a read for each target's log)
+and, for each target that would start, its newest run. A step that asks a person is still refused up front
+with `--concurrency` above 1 on a resume, even if a manual step was done already.
+
+#### Seeing a fleet
+
+`runs --fleet ID` lists the runs of a fleet (the ID or its start), newest first, as `runs` does, and with
+`--output json` the same objects. A fleet's ID has no time in it, so it reads every log unless
+`--action`, `--target` or `--limit` narrow it. A start that is the start of several fleets lists them all and
+warns. `runs show RUN` says which fleet a run was part of. A target that never started has no run: the summary
+and the `fleet` event say which targets were in the fleet.
+
+**Not yet.** `--plan`, `--revert`, `--unlock` and `--exit-code` are refused with `--targets`: a plan is for
+one target's values, and the others work on one target at a time (`--target`). Undoing a whole fleet comes later.
 
 ## Ready-made steps
 
