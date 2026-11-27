@@ -1363,12 +1363,14 @@ summary says how each target ended:
   holds that target's lock), `needs-person`, `outside-window`, `plan-refused`, `not-allowed`,
   `usage` (a missing value for that target, or `require_reason` without `--reason`),
   `interrupted`;
-- `skipped`: the target never started, because the command was stopped first.
+- `not-started`: the target never started, because the command was stopped first. (A step line
+  `web-2 | skipped create-dir` is something else: that step was already done.)
 
 With `--output json`, stdout is JSON lines as before: every event of a target's run, with the
 target's name in `target`, then each target's own `end` event (with `target`), then one `fleet`
 event with the fleet's ID and a result for every target (`target`, `result`, `exit_code`, `run_id`,
-`error`; a target that never started has no `exit_code`), and last the command's `end` event,
+`error`; a target that never started has no `exit_code`) and the counts `ok`, `failed`, `refused`, `interrupted` and
+`not_started`, and last the command's `end` event,
 which has no `target`. A script that selects `end` events gets one per target and the command's:
 take the last one, or the ones without a `target`.
 
@@ -1384,12 +1386,12 @@ event, says which ran and which didn't:
 
 **Ctrl-C** (SIGINT; SIGTERM and SIGHUP the same) stops starting targets and stops the ones that
 run, as it stops a single run: their steps are cancelled, each says how it ended in its history,
-and the summary lists the targets that never started as `skipped`. A second Ctrl-C ends the tool
+and the summary lists the targets that never started as `not-started`. A second Ctrl-C ends the tool
 at once, as it does for one run.
 
 **How a fleet is recorded.** Every target's run has the same fleet ID on its start line in the
 history, which `runs show` and `runs --output json` give as `fleet`, so the runs of one command
-can be found together. A target that never started (skipped, or refused before its run began) has
+can be found together. A target that never started (`not-started`, or refused before its run began) has
 no run, so the summary, and the `fleet` event in JSON, are what say which targets were in it.
 
 **Not yet.** `--plan`, `--resume`, `--revert`, `--unlock` and `--exit-code` are refused with

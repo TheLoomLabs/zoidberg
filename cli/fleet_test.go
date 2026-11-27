@@ -399,7 +399,7 @@ func TestFleetExitCodes(t *testing.T) {
 	}
 }
 
-func TestFleetLockedTargetIsTheOnlyOneSkippedByIt(t *testing.T) {
+func TestFleetLockedTargetIsTheOnlyOneRefusedByIt(t *testing.T) {
 	ft := newFleetTool()
 	cfg, state := writeConfig(t, fleetTargets), t.TempDir()
 	// Another run of web-2 holds its lock.
@@ -619,10 +619,11 @@ func TestFleetJSON(t *testing.T) {
 			ExitCode *int   `json:"exit_code"`
 			RunID    string `json:"run_id"`
 		} `json:"results"`
-		OK      int `json:"ok"`
-		Failed  int `json:"failed"`
-		Refused int `json:"refused"`
-		Skipped int `json:"skipped"`
+		OK          int `json:"ok"`
+		Failed      int `json:"failed"`
+		Refused     int `json:"refused"`
+		Interrupted int `json:"interrupted"`
+		NotStarted  int `json:"not_started"`
 	}
 	var events []event
 	sc := bufio.NewScanner(strings.NewReader(out))
@@ -695,10 +696,10 @@ func TestFleetStoppedBeforeAllTargetsStart(t *testing.T) {
 		t.Errorf("targets started after Ctrl-C: %v", ft.applied)
 	}
 	rows := summaryRows(t, out)
-	if rows["db-1"][0] != "interrupted" || rows["web-1"][0] != "skipped" || rows["web-3"][0] != "skipped" {
+	if rows["db-1"][0] != "interrupted" || rows["web-1"][0] != "not-started" || rows["web-3"][0] != "not-started" {
 		t.Errorf("summary: %v\n%s", rows, out)
 	}
-	if !strings.Contains(out, "(1 failed, 3 skipped)") {
+	if !strings.Contains(out, "(1 interrupted, 3 not started)") {
 		t.Errorf("summary line:\n%s", out)
 	}
 }
@@ -745,7 +746,7 @@ func TestFleetSignal(t *testing.T) {
 	if ee, ok := errors.AsType[*exec.ExitError](err); !ok || ee.ExitCode() != ExitInterrupted {
 		t.Fatalf("tool ended with %v, want exit %d\n%s\n%s", err, ExitInterrupted, out.String(), stderr.String())
 	}
-	if !strings.Contains(out.String(), "(2 failed, 2 skipped)") {
+	if !strings.Contains(out.String(), "(2 interrupted, 2 not started)") {
 		t.Errorf("summary:\n%s", out.String())
 	}
 }

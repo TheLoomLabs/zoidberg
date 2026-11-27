@@ -50,9 +50,14 @@ type fleetResult struct {
 
 func (r fleetResult) word() string {
 	if r.Code < 0 {
-		return "skipped"
+		return "not-started"
 	}
 	return endResults[r.Code]
+}
+
+// stoppedCode says a run was stopped by a signal.
+func stoppedCode(code int) bool {
+	return code == ExitInterrupted || code == ExitTerminated || code == ExitHangup
 }
 
 // refusedCodes are the codes of a run that the target's rules, window or plan
@@ -324,22 +329,24 @@ func fleetCode(ctx context.Context, results []fleetResult) int {
 		}
 	}
 	if code != ExitOK && ctx.Err() != nil {
-		return runCode(ctx, errors.New("stopped")) // a skipped target ended with this too
+		return runCode(ctx, errors.New("stopped")) // a target that never started ended with this too
 	}
 	return code
 }
 
 // fleetCounts groups how the targets ended.
-type fleetCounts struct{ ok, failed, refused, skipped int }
+type fleetCounts struct{ ok, failed, refused, stopped, notStarted int }
 
 func (c *fleetCounts) add(r fleetResult) {
 	switch {
 	case r.Code == ExitOK:
 		c.ok++
 	case r.Code < 0:
-		c.skipped++
+		c.notStarted++
 	case refusedCode(r.Code):
 		c.refused++
+	case stoppedCode(r.Code):
+		c.stopped++
 	default:
 		c.failed++
 	}
@@ -347,12 +354,12 @@ func (c *fleetCounts) add(r fleetResult) {
 
 // summary is "3 of 5 targets succeeded (1 failed, 1 refused)".
 func (c fleetCounts) summary() string {
-	n := c.ok + c.failed + c.refused + c.skipped
+	n := c.ok + c.failed + c.refused + c.stopped + c.notStarted
 	var parts []string
 	for _, p := range []struct {
 		n    int
 		word string
-	}{{c.failed, "failed"}, {c.refused, "refused"}, {c.skipped, "skipped"}} {
+	}{{c.failed, "failed"}, {c.refused, "refused"}, {c.stopped, "interrupted"}, {c.notStarted, "not started"}} {
 		if p.n > 0 {
 			parts = append(parts, fmt.Sprintf("%d %s", p.n, p.word))
 		}
@@ -390,7 +397,11 @@ func writeFleetTable(w io.Writer, results []fleetResult, c fleetCounts) {
 		if r.RunID != "" {
 			run = short(r.RunID)
 		}
-		fmt.Fprintf(w, "%-*s  %-*s  %-8s  %s\n", tw, r.Target, rw, r.word(), run, r.detail())
+		row := fmt.Sprintf("%-*s  %-*s  %-8s", tw, r.Target, rw, r.word(), run)
+		if d := r.detail(); d != "" {
+			row += "  " + d
+		}
+		fmt.Fprintln(w, row)
 	}
 	fmt.Fprintf(w, "%s\n", c.summary())
 }
@@ -398,14 +409,15 @@ func writeFleetTable(w io.Writer, results []fleetResult, c fleetCounts) {
 // fleetEvent is the line --output json writes after the targets' own events and
 // before the command's end event.
 type fleetEvent struct {
-	V       int                `json:"v"`
-	Event   string             `json:"event"`
-	FleetID string             `json:"fleet_id"`
-	Results []fleetEventResult `json:"results"`
-	OK      int                `json:"ok"`
-	Failed  int                `json:"failed"`
-	Refused int                `json:"refused"`
-	Skipped int                `json:"skipped"`
+	V           int                `json:"v"`
+	Event       string             `json:"event"`
+	FleetID     string             `json:"fleet_id"`
+	Results     []fleetEventResult `json:"results"`
+	OK          int                `json:"ok"`
+	Failed      int                `json:"failed"`
+	Refused     int                `json:"refused"`
+	Interrupted int                `json:"interrupted"`
+	NotStarted  int                `json:"not_started"`
 }
 
 type fleetEventResult struct {
@@ -417,7 +429,7 @@ type fleetEventResult struct {
 }
 
 func newFleetEvent(id string, results []fleetResult, c fleetCounts) fleetEvent {
-	e := fleetEvent{V: engine.EventVersion, Event: "fleet", FleetID: id, OK: c.ok, Failed: c.failed, Refused: c.refused, Skipped: c.skipped}
+	e := fleetEvent{V: engine.EventVersion, Event: "fleet", FleetID: id, OK: c.ok, Failed: c.failed, Refused: c.refused, Interrupted: c.stopped, NotStarted: c.notStarted}
 	for _, r := range results {
 		er := fleetEventResult{Target: r.Target, Result: r.word(), RunID: r.RunID}
 		if r.Code >= 0 {
