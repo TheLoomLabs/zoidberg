@@ -1471,7 +1471,8 @@ every problem at once: a fleet that isn't in the history (a fleet is found under
 so give the same values), or an ID that is the start of several; a selection that isn't the
 fleet's (the start and refusal lines of a fleet's runs record the targets it selected, so a `--targets` that is
 wider, such as one that now matches hosts added since, is refused naming them: `fleet 3f2a9c1e didn't select web-4`,
-and one that leaves a target out is too, whether or not that target started; a fleet from before the names were
+and one that leaves a target out is too, whether or not that target started (a target taken out of the targets file since
+can't be named, so that fleet can't be resumed: put the target back, or start a new fleet run over the remaining targets without `--resume`, which finds what succeeded done); a fleet from before the names were
 recorded is only checked for the targets it ran on); a target whose run can't be continued because its state no longer holds it (a later run was made,
 or it was undone); a target that would start but has a run made since the fleet began; and a target that would
 start while its state holds an unfinished run that isn't the fleet's, which a new run would replace

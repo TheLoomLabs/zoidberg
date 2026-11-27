@@ -771,6 +771,12 @@ func TestFleetResumeRefusesAnotherSelection(t *testing.T) {
 			t.Errorf("%s: exit %d (%v), ran %d more", tt.name, ExitCode(err), err, ft.total()-before)
 		}
 	}
+	// A target of the fleet that was taken out of the targets file can't be named.
+	gone := writeConfig(t, `{"targets": {"web-1": {}, "web-2": {}, "db-1": {}}}`)
+	_, _, err := resume(t, ft, gone, state, id, "--targets", "web-1,web-2")
+	if ExitCode(err) != ExitUsage || err == nil || !strings.Contains(err.Error(), "web-3, which is no longer in the targets file") || !strings.Contains(err.Error(), "without --resume") {
+		t.Errorf("a target no longer in the file: %v", err)
+	}
 	// The same selection, in another order or spelled as names, is the same.
 	if _, _, err := resume(t, ft, cfg, state, id, "--targets", "web-3,web-2,web-1"); err != nil || ft.total() != 4 {
 		t.Errorf("same selection: %v, ran %v", err, ft.applied)

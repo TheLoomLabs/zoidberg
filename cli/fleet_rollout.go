@@ -187,10 +187,16 @@ func resolveFleet(ctx context.Context, g *globals, path []string, act Action, cf
 	}
 	if chose != nil {
 		for _, n := range chose {
-			if !selectedName[n] {
-				problems = append(problems, fmt.Sprintf("the fleet also selected %s, which --targets leaves out: give the same --targets, so the whole fleet is resumed", n))
-				selectedName[n] = true
+			if selectedName[n] {
+				continue
 			}
+			selectedName[n] = true
+			if _, ok := cfg.Targets[n]; !ok {
+				problems = append(problems, fmt.Sprintf("the fleet also selected %s, which is no longer in the targets file, so this fleet can't be resumed: put %s back, "+
+					"or start a new fleet run over the remaining targets, without --resume (targets that already succeeded check as done)", n, n))
+				continue
+			}
+			problems = append(problems, fmt.Sprintf("the fleet also selected %s, which --targets leaves out: give the same --targets, so the whole fleet is resumed", n))
 		}
 		for _, t := range selected {
 			if !slices.Contains(chose, t.name) {
