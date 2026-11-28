@@ -1,0 +1,95 @@
+# Commands and flags of a tool
+
+This page lists what every tool built with zoidberg has: its built-in commands and their flags, and the
+flags every action takes. The actions themselves, and the parameter flags each declares, are the tool's
+own: `<tool> docs` prints them, and the tool's `--help` shows them. [The zoidberg command](zoidberg-command.md)
+is the one that starts tools.
+
+A tool's commands have the shape `<tool> <system> <resource> <action>`. In the tables, `<system>` stands for
+the name of one of the tool's systems.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `apply` | Run an approved plan, and nothing else. |
+| `check` | Check that every action's steps are still in place, changing nothing. |
+| `docs` | Print Markdown documentation for every command. |
+| `plan` | Show and approve a saved plan. |
+| `plan approve` | Approve a plan, as someone other than the person who planned it. |
+| `plan show` | Show a plan: what was planned, by whom, and what the steps would do. |
+| `runs` | List recent runs, newest first. |
+| `runs clean` | Remove old runs from the history. |
+| `runs report` | Rank the manual steps by the time people spent on them. |
+| `runs show` | Show one run's steps; the argument is its ID or the start of it. |
+| `<system> config` | Inspect the system's configuration. |
+| `<system> config show` | Print the non-secret configuration and the targets. |
+
+## Flags on every command
+
+| Flag | Meaning |
+|---|---|
+| `--config` | The targets file. By default `$XDG_CONFIG_HOME/<tool>/targets.json`, or `~/.config/<tool>/targets.json`: see [The targets file](targets-file.md). |
+| `--state-dir` | The directory for run state and audit logs. By default `$XDG_STATE_HOME/<tool>`, or `~/.local/state/<tool>`. |
+| `--target` | The target to run against, from the targets file. The file's `default` when left out. |
+
+## Flags of an action
+
+Every action takes these, besides its own parameters. A parameter can't have one of these names.
+
+| Flag | Meaning |
+|---|---|
+| `--allow-changed` | With `--resume`: continue even though the action's steps changed since the run started. |
+| `--canary` | With `--targets`: run these targets first, and the rest only if all of them succeeded. A number (the first N in name order), or names and patterns from the selection. |
+| `--concurrency` | With `--targets`: how many targets run at once. 1 is one after another, and a person can be asked. |
+| `--dry-run` | Run each step's check only and print the plan; change nothing. |
+| `--exit-code` | With `--dry-run`: exit with code 5 when a step would change something, 0 when none would. |
+| `--explain` | The same as `--dry-run`. |
+| `--fleet` | With `--targets` and `--resume`: the fleet run to continue, by ID or the start of one. |
+| `--max-failures` | With `--targets`: stop starting targets once more than this many failed. A number, or a percentage of the targets such as `10%`. 0 means the first failure stops it. |
+| `--non-interactive` | Never ask: a manual step or gate that needs an answer fails with exit code 3. The default when stdin is not a terminal. |
+| `--output` | `text`, or `json` for one JSON event per line on stdout: see [JSON events](json-events.md). |
+| `--outside-window` | Run although the target's maintenance window is closed. Needs `--reason`, and is recorded. |
+| `--plan` | Do a dry run and save what would happen to this file, as a plan for someone else to approve and apply. |
+| `--reason` | Why you run it, such as a change ticket. One line of at most 500 bytes. The audit log, `runs` and the target's webhook record it. |
+| `--resume` | Continue the last run of this action, skipping the steps it completed. |
+| `--revert` | Undo what this run changed, in reverse order. The argument is an ID from `runs`, or the start of one; give the target and the values the run had. With `--dry-run` it shows what would be undone. |
+| `--targets` | Run the action on each of these targets, one run apiece: names and patterns separated by commas, such as `web-1,web-2` or `'web-*'`. A summary says how each ended. |
+| `--undo-on-failure` | When a step fails, undo the steps this run changed, in reverse order, as `--revert` does. Off by default, since a half-done change is often better fixed forward with `--resume`. |
+| `--unlock` | Break the lock held on this action and target, for a run that crashed or a machine that is gone, in a store that is shared. Starts no run, needs `--reason`, and the history records who broke whose lock. |
+| `--yes` | Pass confirmation gates without asking. Manual steps still need a person. |
+
+## Flags of the other commands
+
+| Command and flag | Meaning |
+|---|---|
+| `apply --non-interactive` | As for an action. |
+| `apply --output` | As for an action. |
+| `apply --outside-window` | As for an action; needs `--reason`. |
+| `apply --reason` | Why you apply it. The plan's own reason is used when this is left out. |
+| `apply --resume` | Continue the plan's own apply, which stopped part-way, while the plan is still good. |
+| `apply --undo-on-failure` | When a step fails, undo the steps this apply changed. The plan can't be resumed after that, since its run was undone. |
+| `apply --yes` | As for an action. |
+| `check --action` | Only this action, such as `"site release deploy"`, or all the actions under `"site release"` or `"site"`. |
+| `check --output` | `text`, or `json` for one JSON object per action. |
+| `docs --check` | Compare with this file instead of printing, and fail if they differ. |
+| `plan show --output` | `text`, or `json` for the plan file's content. |
+| `runs --action` | Only runs of this action, or of the actions under a system or resource. |
+| `runs --fleet` | Only the runs of this fleet run, by ID or the start of one. |
+| `runs --limit` | Show at most this many runs. 0 shows all. |
+| `runs --output` | `text`, or `json` for one JSON object per run. |
+| `runs --result` | Only runs with this result: `ok`, `failed` or `unfinished`. |
+| `runs --target` | Only runs against this target. |
+| `runs clean --action` | Only runs of this action, or of the actions under a system or resource. |
+| `runs clean --dry-run` | Show the runs that would be removed; change nothing. |
+| `runs clean --include-resumable` | Also remove runs that `--resume` could continue. |
+| `runs clean --keep` | Keep the newest runs, this many, and remove the others. |
+| `runs clean --older-than` | Remove the runs that ended longer ago than this, such as `90d` or `12h`. |
+| `runs clean --target` | Only runs against this target. |
+| `runs report --action` | Only steps of this action, or of the actions under a system or resource. |
+| `runs report --limit` | Show at most this many steps. 0 shows all. |
+| `runs report --output` | `text`, or `json` for one JSON object per step. |
+| `runs report --since` | From this time: a date, an RFC 3339 time, how long before `--until` (`30d`, `2w`, `36h`), or `all`. |
+| `runs report --target` | Only runs against this target. |
+| `runs report --until` | Up to this time: a date, an RFC 3339 time, how long ago, or `now`. |
+| `runs show --output` | `text`, `json` for the run as one JSON object, or `markdown` (`md`) for a change record to paste into a ticket. |

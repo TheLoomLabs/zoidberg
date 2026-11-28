@@ -7,6 +7,7 @@
 - [Getting started](getting-started.md): start a new tool, write a first process, import a runbook.
 - [Concepts](concepts.md): the model in one page, with a link to the guide for each part.
 - [How zoidberg compares](comparison.md): Terraform, Ansible, Rundeck, workflow engines, scripts and runbooks.
+- [Organising your work](organising-work.md): one repository or many, shared steps, targets, and a team.
 
 ## Guides
 
@@ -38,6 +39,14 @@ Running it:
 
 ## Reference
 
+- [Commands and flags of a tool](reference/commands.md): what every tool has.
+- [The zoidberg command](reference/zoidberg-command.md): `init`, `new` and `release-setup`.
+- [Exit codes](reference/exit-codes.md)
+- [The targets file](reference/targets-file.md): every field.
+- [JSON events](reference/json-events.md): what `--output json` writes.
+- [The audit log](reference/audit-log.md): what a run records.
+- [Secret references](reference/secret-references.md)
+- [Inventory output](reference/inventory-output.md): what an inventory command prints.
 - [Features](features.md): the full feature list, in one place.
 - [Known limitations](reference/limitations.md)
 - [Upgrading](upgrading.md): what each release breaks or needs.

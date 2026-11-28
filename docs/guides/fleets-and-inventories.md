@@ -59,10 +59,7 @@ the secrets that match the reference's pattern is used, so the inventory is trus
 no wider than the targets are.
 
 **The output is checked as untrusted input,** before anything starts, and an error names the inventory and the target and
-never shows a value: JSON of that shape only, less than 1 MiB, at most 10 000 targets, 50 settings each, values of at most 4 KiB
-with no control characters, names such as a hand-written target's (`web-1`, lowercase, at most 100 bytes), each setting a
-parameter of some action (with a `did you mean`), no setting that holds a password, and no name twice in one output. Several
-problems are named together, up to five.
+never shows a value. [Inventory output](../reference/inventory-output.md#the-checks) lists the checks and the limits.
 
 **Names have one source.** A target in the file and in an inventory, or in two inventories, is an error naming both, not an
 override (a change to that host in the inventory would be silently ignored) and not a merge. Rename or remove one.

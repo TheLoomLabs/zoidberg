@@ -1,0 +1,22 @@
+# The zoidberg command
+
+The `zoidberg` command starts tools and adds actions to them. It is not a tool built with
+zoidberg: [Commands and flags of a tool](commands.md) covers those. [Getting started](../getting-started.md)
+and [Install](../install.md) show it in use.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `init` | Create a new tool project in `./<tool>`. It writes `main.go`, `registry.go`, `todo.go` (the step that stands in for steps not yet written), `main_test.go`, `go.mod`, `DOCS.md`, a `.gitignore`, `.goreleaser.yaml`, and a CI and a release workflow in `.github/workflows`. The tool's name is one word, lower-case letters, digits and single hyphens, starting with a letter. |
+| `new` | Add an action to the tool in the current directory: `zoidberg new <system> <resource> <action>`. It writes `<system>_<resource>_<action>_action.go`, a stub whose one step fails until you replace it, and updates `registry.go`. With `--from` the action has one manual step for each step of a Markdown runbook. |
+| `release-setup` | Add a GoReleaser config and a release workflow to the tool in the current directory, for a project made before `init` wrote them. It leaves the project's own CI alone and replaces no file. |
+
+## Flags
+
+| Command and flag | Meaning |
+|---|---|
+| `--version` | Print the installed version. `init` requires that version in the `go.mod` of the projects it creates. |
+| `init --module` | The Go module path of the new tool. The tool's name when left out. |
+| `init --replace` | Build the new project against the zoidberg checkout in this directory, not a published version. It writes the checkout's absolute path into `go.mod`, so that `go.mod` is for local testing, not for sharing. |
+| `new --from` | Make the action's manual steps from this Markdown runbook. |

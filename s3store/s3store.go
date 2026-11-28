@@ -417,16 +417,20 @@ func isConflict(err error) bool {
 
 func init() { store.Register("s3", open) }
 
+// settingsFile is the targets file's state.s3 object. The reference page of
+// the targets file lists each field, and a test holds it to this type.
+type settingsFile struct {
+	Bucket    string `json:"bucket"`
+	Prefix    string `json:"prefix"`
+	Region    string `json:"region"`
+	Endpoint  string `json:"endpoint"`
+	PathStyle bool   `json:"path_style"`
+}
+
 // open is the registered Opener: the settings are the targets file's state.s3
 // object. Credentials are never among them; they come from the SDK's chain.
 func open(ctx context.Context, settings []byte, who string) (store.Store, error) {
-	var c struct {
-		Bucket    string `json:"bucket"`
-		Prefix    string `json:"prefix"`
-		Region    string `json:"region"`
-		Endpoint  string `json:"endpoint"`
-		PathStyle bool   `json:"path_style"`
-	}
+	var c settingsFile
 	if err := json.Unmarshal(settings, &c, json.RejectUnknownMembers(true)); err != nil {
 		return nil, fmt.Errorf("%w (it takes bucket, prefix, region, endpoint and path_style; credentials come from the AWS SDK's own chain: environment, profile, SSO or role)", err)
 	}

@@ -7,21 +7,9 @@ that work:
   writes does:
   `os.Exit(cli.ExitCode(root.Execute()))`. A script can then tell the outcomes apart:
 
-  | Code | Meaning |
-  |---|---|
-  | 0 | The run succeeded, or a dry run, `--help` or `docs` printed what was asked. |
-  | 1 | A step failed or was refused, or the run couldn't keep its state. `--resume` continues it. `docs --check` also exits 1 when the file is out of date. |
-  | 2 | A wrong command line: an unknown flag or command, a missing parameter, `--resume` with nothing to resume or with steps that changed. |
-  | 3 | A manual step or gate needed a person, and the run couldn't ask. |
-  | 4 | Another run of the same action is in progress. |
-  | 5 | A dry run with `--exit-code`, or `check`, found a step that would change something. A gate or manual step that would ask doesn't count. |
-  | 6 | `check` couldn't check an action (a check failed, or a run of it is in progress), or checked none. |
-  | 7 | The target's maintenance window is closed, and `--outside-window` wasn't given. |
-  | 8 | A plan can't be used: it isn't approved, has expired, was applied, was edited or is out of date; or the target needs a plan. |
-  | 9 | The target's rules don't let this user do it: run, resume, apply, revert, run outside the window, or approve a plan. |
-  | 129 | SIGHUP stopped the run, as when an ssh session drops. `--resume` continues it. |
-  | 130 | SIGINT (Ctrl-C) stopped the run. `--resume` continues it. |
-  | 143 | SIGTERM stopped the run. `--resume` continues it. |
+  The codes are in [Exit codes](../reference/exit-codes.md): 0 is a success, 1 a failed step, 2 a
+  wrong command line, 3 a person was needed, 4 a lock is held, 5 something would change, and 6
+  to 10 and 129, 130 and 143 the other ways a run can end.
 
 - **`--non-interactive`.** The run never asks: a gate without `--yes`, or a manual step whose
   `Done` doesn't pass, fails at once with code 3. This is the default when stdin isn't a
@@ -44,19 +32,10 @@ that work:
   exit 3
   ```
 
-  Each object has `v`, the schema version, and `event`, its kind:
+  Each object has `v`, the schema version, and `event`, its kind: `start`, `step-start`, `ask`,
+  `step`, `fleet` or `end`. [JSON events](../reference/json-events.md) lists the fields of each
+  and what they mean. Fields with no value are left out.
 
-  | Event | Fields | When |
-  |---|---|---|
-  | `start` | `run_id`, `process` (the steps' fingerprint), `dry_run`, `resume`, `params`, `target`, `reason` | The run began. `reason` is `--reason`'s. |
-  | `step-start` | `step` | A step is about to be checked. Steps a resumed run skips have none. |
-  | `ask` | `step`, `kind` (`manual` or `gate`), `text` | A step needs the operator's answer: before the question, or when the run can't ask. `text` is the instruction or summary; for a gate without a summary, the plan of the steps up to the next gate, when the run can ask. |
-  | `step` | `step`, `result`, `error`, `text`, `changes`, `attempt`, `wait`, `within`, `checks`, `waited` | A step's result, the same words the text output uses. `error` when it failed; `text` for a dry run's `would-ask`; `changes`, what a dry run's `would-apply` would change, when the step says. A step with [retries](timeouts-and-retries.md#timeouts-and-retries) has `attempt`, and a `retrying` result with `error` and `wait` for each attempt that failed but the last. A step that [waits](timeouts-and-retries.md#waiting-for-a-job-to-finish) has a `waiting` result with `wait` and `within`, then `waited` with `checks` and `waited`, or `failed` with `checks`; a dry run's is `would-wait`. |
-  | `end` | `result`, `exit_code`, `error` | Always the last line, unless the command line couldn't be parsed. `result` is `ok`, `failed`, `usage`, `needs-person`, `locked`, `would-change`, `hangup`, `interrupted` or `terminated`, matching the exit code. `would-change` has no `error`. |
-
-  Fields with no value are left out. `v` changes only when a change could break a reader: a
-  field removed, renamed or given a new meaning. New fields and events don't change it.
-  Errors are the same text as in the text output, with secrets redacted the same way.
   For example, with [jq](https://jqlang.org):
 
   ```console

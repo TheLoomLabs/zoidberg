@@ -1,0 +1,104 @@
+# The targets file
+
+A tool's targets file says what each environment means: its settings, references to its secrets,
+and what a run against it must do first. This page lists every field. The
+[Targets](../guides/targets.md), [Safe production changes](../guides/safe-production-changes.md),
+[Working in a team](../guides/teams.md) and [Fleets and inventories](../guides/fleets-and-inventories.md)
+guides explain what they are for.
+
+The file is JSON. Its default place is `~/.config/<tool>/targets.json`, or
+`$XDG_CONFIG_HOME/<tool>/targets.json` when `XDG_CONFIG_HOME` is set; `--config FILE` names another.
+It holds no credential, so a team can keep it in the repository. A member that isn't listed on this
+page is an error, not something ignored, so a misspelled key can't quietly do nothing.
+
+```json
+{
+  "default": "staging",
+  "targets": {
+    "staging": {"settings": {"notice": "0"}},
+    "prod": {"confirm": true, "require_reason": true, "settings": {"notice": "30"}}
+  }
+}
+```
+
+## The file
+
+| Field | Meaning |
+|---|---|
+| `default` | The target a run uses when `--target` isn't given. It may name a target an inventory lists. |
+| `targets` | The targets, by name. A name is lowercase letters, digits and `-`, starting with a letter or digit. |
+| `state` | Where the tool keeps its state, locks and run history when that isn't the state directory: one store, by kind. The kind `s3` is [below](#the-s3-state); the tool must be built with that store. |
+| `inventories` | Commands whose output lists more targets, by name. See [An inventory](#an-inventory). |
+
+## A target
+
+| Field | Meaning |
+|---|---|
+| `settings` | Values for the action's parameters, as strings. Every key must name a parameter of one of the tool's actions. A flag for a parameter the target sets is refused. A value that looks like it holds a password is refused: use `secrets`. |
+| `secrets` | The same, as references only (`env:`, `keychain:`, `op://`, `vault:`: see [Secret references](secret-references.md)). A value that isn't a reference is refused. |
+| `confirm` | `true` makes every run against the target ask first, showing the target's values and the plan. |
+| `require_reason` | `true` refuses a run, but a dry run, without `--reason`. |
+| `webhook` | A reference to a URL that gets a JSON message when a run against the target starts and when it ends. The URL is a secret, so it must be a reference. |
+| `windows` | When runs that change things are allowed: a list of [windows](#a-window). None means always. A dry run, `check` and the commands that only read are allowed at any time. |
+| `require_plan` | `true` refuses a run that changes things unless it carries out an approved plan. |
+| `plan_expires_after` | How long a plan of the target can be approved and applied, as a duration such as `8h`. A day when left out. |
+| `rules` | Who may run, approve and override a window: [rules](#rules). Without them anyone may. |
+
+## A window
+
+| Field | Meaning |
+|---|---|
+| `days` | The days a window starts on: a list (`sat,sun`), a range (`mon-fri`, and `sat-mon` runs over the weekend into Monday), or both (`mon-wed,fri`), by their three-letter English names. Every day when left out. |
+| `from` | When the window opens, a 24-hour time in `zone`, such as `22:00`. |
+| `to` | When it ends, so the last minute is the one before it. `24:00` is the end of the day. A `to` before `from` runs past midnight. The two can't be the same: for the whole day, write `00:00` to `24:00`. |
+| `zone` | An IANA time zone name, written exactly as the database does, such as `Europe/Berlin`, or `UTC`. Required. |
+
+## Rules
+
+| Field | Meaning |
+|---|---|
+| `run` | Who may run actions on the target: a run, a resume, an apply, a revert and the undo of `--undo-on-failure`. A list of [grants](#a-grant). Without it anyone may; with it only what a grant allows is allowed. |
+| `approve` | Who may approve a plan of the target, besides never the person who made it: [people](#people). Without it anyone but the planner may. |
+| `override_window` | Who may run outside the target's window with `--outside-window`: [people](#people). Without it anyone may. |
+
+### A grant
+
+| Field | Meaning |
+|---|---|
+| `actions` | The actions it covers, each a command path such as `postgres role`, which covers `postgres role create` and every action below it, whole words only. With none, every action. |
+| `users` | Operating system user names. |
+| `groups` | Operating system group names. A person in a listed group counts. |
+
+### People
+
+| Field | Meaning |
+|---|---|
+| `users` | Operating system user names. |
+| `groups` | Operating system group names. A person in a listed group counts. |
+
+## An inventory
+
+An inventory is a command whose output lists targets. [Inventory output](inventory-output.md) says
+what the command prints.
+
+| Field | Meaning |
+|---|---|
+| `command` | The command, as a list of arguments, run with no shell, in the directory of the targets file. Give `command` or `shell`, not both. |
+| `shell` | The command as a string run by `sh -c`, for a pipeline. |
+| `output_settings` | The settings the output may set, such as `["host", "region"]`. Required; `[]` for an inventory that gives only names. Any other key in the output is refused. |
+| `timeout` | How long the command may take, as a duration such as `30s`. 30 seconds when left out, at most 10 minutes. |
+| `defaults` | The fields every target of the inventory starts from, as in [a target](#a-target): `confirm`, `require_reason`, `require_plan`, `plan_expires_after`, `windows`, `rules`, `webhook`, `settings` and `secrets`. In `secrets`, `{target}` stands for the target's name, and `{TARGET}` for the name in capitals with `-` as `_`. |
+
+## The s3 state
+
+The `state` field's `s3` member keeps state, locks and history in one bucket; see [Sharing state
+between machines](../guides/teams.md#sharing-state-between-machines). Credentials are never in
+the file: they come from the AWS SDK's own chain on each machine.
+
+| Setting | Meaning |
+|---|---|
+| `bucket` | The bucket (required). |
+| `prefix` | A folder in it, so several tools or teams can share a bucket (no `..` in it). |
+| `region` | The bucket's region, when the AWS settings on the machine don't say. |
+| `endpoint` | The URL of a server that isn't AWS, such as `https://<account>.r2.cloudflarestorage.com` or `http://minio.internal:9000`. |
+| `path_style` | `true` for servers that want the bucket in the path (MinIO and most others). |

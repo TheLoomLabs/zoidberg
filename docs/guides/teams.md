@@ -115,17 +115,12 @@ it in the repository; it holds no credential.
 }
 ```
 
-| Setting | |
-|---|---|
-| `bucket` | The bucket (required). |
-| `prefix` | A folder in it, so several tools or teams can share a bucket (no `..` in it). |
-| `region` | The bucket's region, when the AWS settings on the machine don't say. |
-| `endpoint` | The URL of a server that isn't AWS, such as `https://<account>.r2.cloudflarestorage.com` or `http://minio.internal:9000`. |
-| `path_style` | `true` for servers that want the bucket in the path (MinIO and most others). |
+The settings are listed in [The targets file](../reference/targets-file.md#the-s3-state): `bucket` (required),
+`prefix`, `region`, `endpoint` and `path_style`.
 
 Credentials come from the AWS SDK's own chain on each machine: `AWS_ACCESS_KEY_ID` and
 `AWS_SECRET_ACCESS_KEY` in the environment, a profile (`AWS_PROFILE`), SSO, or an instance or
-task role. They can't be in the targets file, and a setting that isn't in the table is refused.
+task role. They can't be in the targets file, and a setting that isn't one of those is refused.
 `--state-dir`, when given, means a directory again, whatever the file says, and the tool warns
 on stderr that it is not using the team's history; without a `state` section nothing changes. A tool built without the store that finds `state.s3` in its file says so
 and doesn't run, rather than keep a separate history without telling anyone. A targets file that

@@ -1,0 +1,40 @@
+# The audit log
+
+Every run appends to a JSON Lines file, `audit.jsonl`, in the action's state directory
+(`<state-dir>/<system>/<resource>/<action>/`, and under `target-<name>/` for a run against a target).
+With [shared state](../guides/teams.md#sharing-state-between-machines) the same lines are kept in the
+bucket. A run only ever appends to it; `runs clean` removes old runs from it while holding the run's lock.
+`runs` and `runs show` read it, and it is the record that [Run history](../guides/run-history.md)
+describes. A run that was killed has no `end` line.
+
+Three kinds of line: a `start` line when the run begins, a line for each step, and an `end` line when it
+finishes. A resumed run writes its own `start` and `end`. A line has the fields below that apply to it;
+a field with no value is left out. The step events a run writes to stdout with `--output json` have much
+of the same shape: see [JSON events](json-events.md).
+
+## The fields
+
+| Field | Meaning |
+|---|---|
+| `time` | When the line was written, in UTC. |
+| `run_id` | The run's ID. |
+| `step` | The step's name, on a step line. The `start` and `end` lines have none. |
+| `result` | A step's [result](json-events.md#step-results); on the `end` line, `ok` or `failed`. |
+| `error` | Why the step failed, with secrets redacted. |
+| `params` | The action's parameter values, on a `start` line. A target's secrets show as their references. |
+| `target` | The target the run was against. |
+| `run` | `start` or `end`, on the line each invocation of a run writes first and last. |
+| `resume` | `true` on the `start` line of a resumed run. |
+| `reason` | Why the run was started (`--reason`), on a `start` line. |
+| `outside_window` | `true` on a `start` line of a run that began outside its target's maintenance window, by an override. |
+| `plan` | On a `start` line, the approved plan the run carries out: its `id`, `planned_by`, `planned_at`, `approved_by` and `approved_at`. |
+| `reverts` | The run this run undoes, on a `start` line. |
+| `fleet` | The fleet run this run is one target of, on a `start` line. |
+| `fleet_targets` | The targets a fleet run selected, on a `start` line, so `--resume --fleet` can tell a different selection. |
+| `user` | The operating system user who answered a manual step or gate, and on a `start` line who started the run. |
+| `yes` | `true` when `--yes` passed a gate without asking. |
+| `kind` | `manual` or `gate`, on the line of a manual step or gate that asked or would have. Logs from before it was written lack it. |
+| `process` | The fingerprint of the process that ran the step. |
+| `attempt` | The number of the attempt, from 1, of a step that its retries let be tried more than once. |
+| `checks` | How many times a step that waits for a job was checked. |
+| `waited` | How long it waited, such as `2m10s`. |

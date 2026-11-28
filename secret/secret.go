@@ -37,10 +37,15 @@ type Resolver interface {
 	Resolve(ctx context.Context, ref string) (string, error)
 }
 
+// schemes are the starts of the references Local resolves. The reference page
+// docs/reference/secret-references.md has a row for each, and a test holds it
+// to this list.
+var schemes = []string{"env:", "keychain:", "op://", "vault:"}
+
 // IsRef reports whether s starts with a scheme Local resolves: env:,
 // keychain:, op:// or vault:.
 func IsRef(s string) bool {
-	for _, scheme := range []string{"env:", "keychain:", "op://", "vault:"} {
+	for _, scheme := range schemes {
 		if strings.HasPrefix(s, scheme) {
 			return true
 		}

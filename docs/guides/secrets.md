@@ -4,12 +4,11 @@ A process never holds a secret in its code, config, parameters, outputs or state
 **reference** that names where the secret lives, and a step resolves it when it needs the
 value:
 
-| Reference | Where the secret lives |
-|---|---|
-| `env:GUIDE_UPLOAD_TOKEN` | the environment variable `GUIDE_UPLOAD_TOKEN` |
-| `keychain:pgops/admin` | the macOS Keychain item with service `pgops`, account `admin` |
-| `op://Ops/pg-admin/password` | a 1Password item, read with the `op` CLI |
-| `vault:secret/pgops/admin#password` | the field `password` of the HashiCorp Vault secret at `secret/pgops/admin`, read with the `vault` CLI |
+[Secret references](../reference/secret-references.md) lists the four forms: `env:GUIDE_UPLOAD_TOKEN` (an
+environment variable), `keychain:pgops/admin` (the macOS Keychain, service `pgops`, account `admin`),
+`op://Ops/pg-admin/password` (a 1Password item, read with the `op` CLI) and
+`vault:secret/pgops/admin#password` (the field `password` of the HashiCorp Vault secret at
+`secret/pgops/admin`, read with the `vault` CLI).
 
 - **Resolve in `Check` or `Apply`**, never when the action is registered or built, so `docs`,
   `--help` and `config show` never ask for Keychain, 1Password or Vault access.

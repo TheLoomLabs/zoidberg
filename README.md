@@ -135,7 +135,8 @@ one.
 - [Getting started](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/getting-started.md)
 - [Concepts](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/concepts.md): the model in one page
 - [Guides](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/README.md#guides): one page per topic
-- [Reference](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/README.md#reference): known limitations
+- [Reference](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/README.md#reference): commands, exit codes, the targets file, JSON events, limitations
+- [Organising your work](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/organising-work.md): one repository or many, shared steps, a team
 - [Upgrading](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/upgrading.md): what each release breaks or needs
 - [All documentation](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/README.md)
 
