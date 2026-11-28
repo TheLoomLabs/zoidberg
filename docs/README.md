@@ -2,7 +2,7 @@
 
 ## Start here
 
-- [Install](install.md): the command, the release archives, and the private-repository setup.
+- [Install](install.md): the command, and the release archives with the commands to check them.
 - [Try the demo](try-the-demo.md): run a finished tool, see a failed run and a resume.
 - [Getting started](getting-started.md): start a new tool, write a first process, import a runbook.
 - [Concepts](concepts.md): the model in one page, with a link to the guide for each part.

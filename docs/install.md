@@ -1,30 +1,60 @@
 # Install
 
 zoidberg runs on Linux and macOS, on amd64 and arm64; other systems aren't supported. The
-`zoidberg` command starts new tools. While the repository is private, every way of
-installing it needs your GitHub access, and Go needs to know the module is private. This adds
-it to your `GOPRIVATE` and keeps what is already there:
+`zoidberg` command starts new tools.
 
-```sh
-go env -w GOPRIVATE="$(go env GOPRIVATE),github.com/TheLoomLabs/*"
-```
+## With Go
 
-Install it with Go:
+You need Go 1.27.4 or later, the version in zoidberg's `go.mod`:
 
 ```sh
 go install github.com/TheLoomLabs/zoidberg/cmd/zoidberg@latest
 ```
 
-Or, once a release exists, download the archive for your OS and architecture (Linux or
-macOS, amd64 or arm64) from the repository's Releases page, check it against
-`checksums.txt`, and put the `zoidberg` binary on your `PATH`. With the GitHub CLI:
+## Without Go
+
+Each release has an archive for each system, `zoidberg_<version>_<os>_<arch>.tar.gz`, and a
+`checksums.txt` for them all. The version has no leading `v`: release `v1.2.0` has
+`zoidberg_1.2.0_darwin_arm64.tar.gz`. `<os>` is `darwin` (macOS) or `linux`, and `<arch>` is `amd64`
+(what `uname -m` calls `x86_64`) or `arm64`. An archive holds the `zoidberg` binary, `README.md`
+and `LICENSE`.
+
+Download the archive for your system and `checksums.txt` from the [latest
+release](https://github.com/TheLoomLabs/zoidberg/releases/latest), or with the GitHub CLI, here for
+macOS on Apple silicon:
 
 ```sh
 gh release download --repo TheLoomLabs/zoidberg --pattern '*_darwin_arm64.tar.gz' --pattern checksums.txt
-shasum -a 256 --ignore-missing -c checksums.txt
-tar -xzf zoidberg_*_darwin_arm64.tar.gz zoidberg
 ```
 
-`zoidberg --version` prints the installed version, and `zoidberg init` requires that version
-in the projects it creates. Before moving a tool to a newer release, read
-[Upgrading](upgrading.md): what each release breaks or needs.
+Then, in the folder you downloaded to, check the archive against `checksums.txt`, unpack it, and
+put `zoidberg` in a folder on your `PATH`. On macOS:
+
+```sh
+shasum -a 256 --ignore-missing -c checksums.txt
+tar -xzf zoidberg_*_darwin_arm64.tar.gz zoidberg
+sudo mv zoidberg /usr/local/bin/
+```
+
+On Linux, for amd64 (download `*_linux_amd64.tar.gz`):
+
+```sh
+sha256sum --ignore-missing -c checksums.txt
+tar -xzf zoidberg_*_linux_amd64.tar.gz zoidberg
+sudo mv zoidberg /usr/local/bin/
+```
+
+The check prints `<archive>: OK`. If it prints `FAILED`, download again. A binary downloaded with a
+browser on macOS may be refused when you first run it: zoidberg's binaries are signed with an ad-hoc
+signature and are not notarized by Apple. Downloads with `gh` or `curl` aren't marked this way. If
+macOS refuses, remove the mark and run it again:
+
+```sh
+xattr -d com.apple.quarantine zoidberg
+```
+
+## Check it
+
+`zoidberg --version` prints the installed version, and `zoidberg init` requires that version in the
+projects it creates. Before moving a tool to a newer release, read [Upgrading](upgrading.md): what
+each release breaks or needs.

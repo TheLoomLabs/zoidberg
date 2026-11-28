@@ -104,20 +104,19 @@ is better.
 
 ## Install
 
-zoidberg runs on Linux and macOS, on amd64 and arm64. While the repository is private, every way
-of installing it needs your GitHub access, and Go needs to know the module is private:
+zoidberg runs on Linux and macOS, on amd64 and arm64. With Go 1.27.4 or later:
 
 ```sh
-go env -w GOPRIVATE="$(go env GOPRIVATE),github.com/TheLoomLabs/*"
 go install github.com/TheLoomLabs/zoidberg/cmd/zoidberg@latest
 ```
 
-Release archives and checksums are on the Releases page; the [install
-page](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/install.md) has the details.
+Without Go, download the archive for your system from the Releases page and check it against
+`checksums.txt`; the [install page](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/install.md)
+has the commands for macOS and Linux.
 
 ## Your first tool
 
-With the same GitHub access and `GOPRIVATE`, start a tool and add an action to it:
+Start a tool and add an action to it:
 
 ```sh
 zoidberg init ops
@@ -139,6 +138,7 @@ one.
 - [Organising your work](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/organising-work.md): one repository or many, shared steps, a team
 - [Upgrading](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/upgrading.md): what each release breaks or needs
 - [All documentation](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/README.md)
+- [Contributing](https://github.com/TheLoomLabs/zoidberg/blob/main/CONTRIBUTING.md) and [reporting a vulnerability](https://github.com/TheLoomLabs/zoidberg/blob/main/SECURITY.md)
 
 ## Status
 
