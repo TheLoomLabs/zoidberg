@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/TheLoomLabs/zoidberg/internal/mdfiles"
 )
 
 // docs are the documents whose Go blocks must be repository code, and the
@@ -39,19 +41,15 @@ var docs = map[string]int{
 var notChecked = map[string]bool{"../../docs/upgrading.md": true}
 
 // TestEveryDocumentIsChecked finds Markdown with Go blocks that docs doesn't
-// list, so a page added later can't show code nobody checks.
+// list, so a page added later can't show code nobody checks. It looks at the
+// files git tracks: a local note in docs/ that isn't committed isn't checked.
 func TestEveryDocumentIsChecked(t *testing.T) {
-	files := []string{"../../README.md"}
-	err := filepath.WalkDir("../../docs", func(path string, d fs.DirEntry, err error) error {
-		if err == nil && strings.HasSuffix(path, ".md") {
-			files = append(files, path)
-		}
-		return err
-	})
+	tracked, err := mdfiles.Tracked("../..")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range files {
+	for _, name := range tracked {
+		f := filepath.Join("../..", filepath.FromSlash(name))
 		text, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)

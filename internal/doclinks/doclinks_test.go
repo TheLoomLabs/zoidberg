@@ -5,9 +5,7 @@
 package doclinks
 
 import (
-	"io/fs"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -16,31 +14,23 @@ import (
 	"strings"
 	"testing"
 	"unicode"
+
+	"github.com/TheLoomLabs/zoidberg/internal/mdfiles"
 )
 
 // root is the repository root, seen from this package.
 const root = "../.."
 
-// pages lists README.md and every Markdown file under docs, as slash paths
-// from the repository root; files git ignores (local notes) are left out.
+// pages lists README.md and every Markdown file under docs that git tracks,
+// as slash paths from the repository root: a local note that isn't committed
+// isn't documentation.
 func pages(t *testing.T) []string {
 	t.Helper()
-	files := []string{"README.md"}
-	err := filepath.WalkDir(filepath.Join(root, "docs"), func(p string, d fs.DirEntry, err error) error {
-		if err == nil && strings.HasSuffix(p, ".md") {
-			rel, _ := filepath.Rel(root, p)
-			files = append(files, filepath.ToSlash(rel))
-		}
-		return err
-	})
+	files, err := mdfiles.Tracked(root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return slices.DeleteFunc(files, func(f string) bool {
-		cmd := exec.Command("git", "check-ignore", "-q", f)
-		cmd.Dir = root
-		return cmd.Run() == nil // exit 0: ignored
-	})
+	return files
 }
 
 // A fence opens with three or more backticks or tildes and closes with at
