@@ -2,7 +2,8 @@
 
 ## Parameters
 
-`Params` declares the action's parameters; each one becomes a flag, here `--version`. Before
+`Params` declares the action's parameters; each one becomes a flag, here `--version` of the deploy action in
+[`examples/guide`](../../examples/guide). Before
 `Build` runs, the cli checks every value, so a bad one never reaches a step:
 
 - `Required` parameters must be given and non-empty; the others take their `Default`.
@@ -96,9 +97,8 @@ values of `Int` and `Bool` parameters.
 - **`Build` rejects nothing.** `docs` calls it with placeholder values, such as `<version>`,
   and doesn't validate them. A `Build` that rejected them would leave the action's
   documentation without its steps.
-- **`Build` has no side effects:** no connections, files or commands. `docs` calls it with
-  placeholder values to list the steps, and `--help` must work without a server. Open
-  connections in the steps; the PostgreSQL example connects on a step's first use (see
+- **`Build` has no side effects:** no connections, files or commands, since `--help` must work
+  without a server. Open connections in the steps; the PostgreSQL example connects on a step's first use (see
   `connectOnUse` in [`examples/postgres/main.go`](../../examples/postgres/main.go)).
 - **`Build` reads no secrets.** `docs` shows what `Build` put in each step (see
   [Documenting an action](documenting-actions.md#documenting-an-action)), on whatever machine writes `DOCS.md`, so a

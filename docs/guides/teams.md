@@ -25,14 +25,14 @@ A target can say who may change things on it, with `rules`:
 - **`approve`** is who may `plan approve` a plan of the target, besides never the person who made
   it. `apply` checks it again: a plan whose approver isn't in `approve` now is refused (exit code 9).
 - **`override_window`** is who may run outside the target's maintenance window with
-  `--outside-window`. Without it anyone may, as before. It matters only when the window is closed.
+  `--outside-window`. Without it anyone may. It matters only when the window is closed.
 
 Reading stays open to everyone: a dry run, `--plan`, `plan show`, `check`, `runs`, `docs` and
-`config show` change nothing, and `config show` lists the rules. A target without `rules` behaves as it did.
+`config show` change nothing, and `config show` lists the rules. A target without `rules` lets anyone run, approve and override.
 
 A refused person gets exit code 9, and the message names the rule and the user:
 
-```
+```text
 $ tool --target prod postgres role create
 Error: rules.run of target prod doesn't let carol run postgres role create: it allows user alice and group dba; group ops
 exit 9
@@ -96,8 +96,8 @@ server that speaks its API, such as MinIO or Cloudflare R2). Then, across machin
 
 ### Turn it on
 
-The tool is built with the store, which keeps the AWS SDK out of tools that don't use it: its
-main package imports it, for its effect only: the line `import _ "github.com/TheLoomLabs/zoidberg/s3store"`.
+The store is opt-in, so that tools that don't use it don't carry the AWS SDK: add
+`import _ "github.com/TheLoomLabs/zoidberg/s3store"` to the tool's main package, for its effect only.
 
 The team's targets file says where the bucket is. It is shared with the team already, so keep
 it in the repository; it holds no credential.
@@ -163,7 +163,7 @@ a `DeleteObject`), which need no permission beyond these.
   `--resume` continues. **It holds the saved outputs of the steps that have run**, unredacted,
   exactly as the local `state.json` does, until the run finishes (a finished run's outputs are
   removed). A step that passes a value to a later step with an output puts that value in the
-  bucket. Keep secrets out of outputs, as the guide says elsewhere, and keep the bucket
+  bucket. Keep secrets out of [outputs](parameters-and-data.md#passing-data-between-steps), and keep the bucket
   private and encrypted: whoever can read the prefix can read them.
 - `audit/yyyy/mm/dd/…jsonl`: the audit lines, one object for each time a run was started,
   resumed, or refused. The lines are the redacted text the local audit log holds, nothing more:

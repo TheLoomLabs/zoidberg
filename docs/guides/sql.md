@@ -7,7 +7,7 @@ PostgreSQL with `sqlexec`, on MySQL and MariaDB with [`mysqlexec`](#mysql-and-ma
 Server with [`mssqlexec`](#sql-server). Package `sqlstep` has the steps and the fake with no
 database driver in it, and each executor package has its own database's driver, so a process
 that uses one database never downloads the others' drivers. `sqlexec.Step`, `Query`, `Executor`
-and `Fake` are the same types under their old names, so PostgreSQL code is unchanged. Never write
+and `Fake` are aliases of the types in `sqlstep`, so PostgreSQL code written with them still works. Never write
 a value into SQL text as it is:
 
 ```go
@@ -38,7 +38,7 @@ func grantStep(db sqlexec.Executor, role, user string) *sqlexec.Step {
   [Ready-made steps](ready-made-steps.md#ready-made-steps).
 - Checks run in a read-only transaction, so a check can't write data or schema. Functions with
   other side effects still run, so keep checks to plain queries.
-- `sqlexec.Open(dsn)` connects on first use; open it from a step, not in `Build`. PostgreSQL
+- `sqlexec.Open(dsn)` connects on first use; open it from a step, not in `Build`: its DSN comes from a secret, and `Build` must not read one. PostgreSQL
   keeps only the first 63 bytes of a name, in statements and in checks alike, so two longer
   names that start the same are one role; reject such names in the parameter's `Validate`, as the
   PostgreSQL example's `checkName` does.

@@ -4,7 +4,7 @@ Not every step can be automated today. A runbook can still become a process: wri
 nobody has automated yet as `engine.Manual`, and replace them one at a time. If the runbook is
 already written down in Markdown, [`zoidberg new ... --from`](from-a-runbook.md)
 makes the action with one manual step per runbook step. Ask before
-anything important with `engine.Gate`. From the example:
+anything important with `engine.Gate`. From the example tool, [`examples/guide`](../../examples/guide):
 
 ```go
 &engine.Gate{StepName: "go-live"},
@@ -22,9 +22,9 @@ anything important with `engine.Gate`. From the example:
   is its check: when it reports done, the step is skipped without asking. Give every manual
   step a `Done` you can check, so a run that finds the work done doesn't ask for it again.
 - A **gate** shows its `Summary` or, when that is empty as here, the plan of the steps up to
-  the next gate, from their checks. It asks on every run, except a resumed run that already
-  passed it with the same parameter values (they can differ only in [`SameRun`](parameters-and-data.md#parameters)
-  parameters).
+  the next gate, from their checks (set `Plan: true` to show the plan after a `Summary` too). It asks on every run, except a resumed run that already
+  passed it with the same parameter values: a gate passed with other values, even of a
+  [`SameRun`](parameters-and-data.md#parameters) parameter only, asks again.
 - Any answer but `yes` (or `y`) stops the run as a failure, and `--resume` asks again.
   Anything typed before the question appears is thrown away, so a `yes` typed early can't
   answer it.

@@ -11,6 +11,9 @@
 
 ## Guides
 
+Commands in the guides that start with `go run ./examples/...` run in a clone of zoidberg
+(`git clone https://github.com/TheLoomLabs/zoidberg.git`): the example tools are in its `examples` folder.
+
 Writing a process:
 
 - [Writing actions](guides/writing-actions.md): steps that check, then apply, and an action from start to finish.
@@ -50,5 +53,3 @@ Running it:
 - [Inventory output](reference/inventory-output.md): what an inventory command prints.
 - [Known limitations](reference/limitations.md)
 - [Upgrading](upgrading.md): what each release breaks or needs.
-
-The old guide, [Writing processes](writing-processes.md), is kept as a map from its sections to the pages above.

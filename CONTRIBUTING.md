@@ -33,6 +33,10 @@ go test -race ./...
 go test -tags integration ./... # the integration tests, without -race
 ```
 
+CI also checks the release setup with GoReleaser (`goreleaser check`), and one integration test builds a
+new project's release with it: install `goreleaser` and set `ZOIDBERG_TEST_GORELEASER=1` to run it
+rather than skip it.
+
 The documentation is tested too: every link and anchor in it, every Go block (it must be code that
 is in this repository), and the tables in the reference pages, which must match the code. If you
 change a flag, a field or a message, the test that fails says which page to update. Add a new page

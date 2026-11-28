@@ -44,7 +44,7 @@ continue it with: guide site release deploy --notice=5 --version=1.4.0 --resume
   the command that continues it: the run's values as flags, except those its target sets,
   and the `--state-dir` and `--config` that `runs` was given.
 - **A run is `unfinished`** when its last invocation started and wrote no end: it is still
-  running, or it was killed. Runs from before the audit log had start and end lines list with
+  running, or it was killed. A log written by an old version of zoidberg, before audit logs had start and end lines, lists with
   the user blank, and with no result unless a step failed.
 - **`runs show RUN --output markdown`** (or `md`) writes the run as a Markdown change record
   for a ticket, a wiki or a postmortem. It has the action and target, who started the run and
@@ -152,10 +152,10 @@ db orders restore  page-the-on-call             9     15m0s    1m40s    2m20s   
 - `--output json` writes one object per step: `action`, `step`, `runs`, `confirmed`,
   `total_seconds`, `typical_seconds`, `longest_seconds`, `users` (each with `user` and `count`),
   `first` and `last`.
-- Audit lines record whether a step was a manual step or a gate (`"kind"`) from this release on.
-  In older lines a gate is told apart only by `"yes":true`; the others are read as manual steps,
+- Audit lines record whether a step was a manual step or a gate (`"kind"`). In a log written by an
+  old version of zoidberg, a gate is told apart only by `"yes":true`; the others are read as manual steps,
   so a gate you answered at the prompt can be among them. The report says so on stderr, and
-  marks those rows `assumed_manual` in JSON. A run from before audit logs had start lines has no
+  marks those rows `assumed_manual` in JSON. An old log without start lines has no
   line to time its first step from, so that step counts as taking no time.
 - The window rests on the clock, as `runs` does: lines written after the clock was set back
   are placed by their time, so a window can miss runs written then; `--since all` finds them.

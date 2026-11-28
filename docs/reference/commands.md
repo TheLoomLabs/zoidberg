@@ -41,12 +41,12 @@ Every action takes these, besides its own parameters. A parameter can't have one
 |---|---|
 | `--allow-changed` | With `--resume`: continue even though the action's steps changed since the run started. |
 | `--canary` | With `--targets`: run these targets first, and the rest only if all of them succeeded. A number (the first N in name order), or names and patterns from the selection. |
-| `--concurrency` | With `--targets`: how many targets run at once. 1 is one after another, and a person can be asked. |
+| `--concurrency` | With `--targets`: how many targets run at once. 1 when left out: one after another, and a person can be asked. |
 | `--dry-run` | Run each step's check only and print the plan; change nothing. |
 | `--exit-code` | With `--dry-run`: exit with code 5 when a step would change something, 0 when none would. |
 | `--explain` | The same as `--dry-run`. |
 | `--fleet` | With `--targets` and `--resume`: the fleet run to continue, by ID or the start of one. |
-| `--max-failures` | With `--targets`: stop starting targets once more than this many failed. A number, or a percentage of the targets such as `10%`. 0 means the first failure stops it. |
+| `--max-failures` | With `--targets`: stop starting targets once more than this many failed. A number, or a percentage of the targets such as `10%`, which is rounded down. 0 means the first failure stops it. |
 | `--non-interactive` | Never ask: a manual step or gate that needs an answer fails with exit code 3. The default when stdin is not a terminal. |
 | `--output` | `text`, or `json` for one JSON event per line on stdout: see [JSON events](json-events.md). |
 | `--outside-window` | Run although the target's maintenance window is closed. Needs `--reason`, and is recorded. |
@@ -76,7 +76,7 @@ Every action takes these, besides its own parameters. A parameter can't have one
 | `plan show --output` | `text`, or `json` for the plan file's content. |
 | `runs --action` | Only runs of this action, or of the actions under a system or resource. |
 | `runs --fleet` | Only the runs of this fleet run, by ID or the start of one. |
-| `runs --limit` | Show at most this many runs. 0 shows all. |
+| `runs --limit` | Show at most this many runs. 20 when left out; 0 shows all. |
 | `runs --output` | `text`, or `json` for one JSON object per run. |
 | `runs --result` | Only runs with this result: `ok`, `failed` or `unfinished`. |
 | `runs --target` | Only runs against this target. |
@@ -87,9 +87,9 @@ Every action takes these, besides its own parameters. A parameter can't have one
 | `runs clean --older-than` | Remove the runs that ended longer ago than this, such as `90d` or `12h`. |
 | `runs clean --target` | Only runs against this target. |
 | `runs report --action` | Only steps of this action, or of the actions under a system or resource. |
-| `runs report --limit` | Show at most this many steps. 0 shows all. |
+| `runs report --limit` | Show at most this many steps. 20 when left out; 0 shows all. |
 | `runs report --output` | `text`, or `json` for one JSON object per step. |
-| `runs report --since` | From this time: a date, an RFC 3339 time, how long before `--until` (`30d`, `2w`, `36h`), or `all`. |
+| `runs report --since` | From this time: a date, an RFC 3339 time, how long before `--until` (`30d`, `2w`, `36h`), or `all`. 30 days (`30d`) when left out. |
 | `runs report --target` | Only runs against this target. |
-| `runs report --until` | Up to this time: a date, an RFC 3339 time, how long ago, or `now`. |
+| `runs report --until` | Up to this time: a date, an RFC 3339 time, how long ago, or `now`. `now` when left out. |
 | `runs show --output` | `text`, `json` for the run as one JSON object, or `markdown` (`md`) for a change record to paste into a ticket. |

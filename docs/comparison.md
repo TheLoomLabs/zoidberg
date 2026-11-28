@@ -55,7 +55,7 @@ apply)
 esac
 ```
 
-Put that in an executable file that starts with `#!/bin/sh` and use it as the step's `Path`.
+The check writes `tf.plan`, a local file that the apply then uses; it changes no infrastructure. Put that in an executable file that starts with `#!/bin/sh` and use it as the step's `Path`.
 `-input=false` makes a missing variable fail the check, since a script step has no one to answer
 Terraform's prompt.
 

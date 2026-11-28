@@ -3,9 +3,9 @@
 ## Reporting a vulnerability
 
 Please report a vulnerability privately, not in a public issue or pull request. Use GitHub's private
-vulnerability reporting: on the repository's Security tab, choose "Report a vulnerability". (The
-repository owner turns this on in the repository's settings; if you don't see the button, open an
-issue that asks for a private way to report, and say nothing about the problem itself.)
+vulnerability reporting: on the repository's Security tab, choose "Report a vulnerability". If you
+don't see the button, open an issue that asks for a private way to report, and say nothing about the
+problem itself.
 
 Say which version you found it in (`zoidberg --version`, or the module version in your `go.mod`),
 what you did, what happened and what you expected. A way to reproduce it is the most useful part.

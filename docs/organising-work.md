@@ -10,7 +10,7 @@ with several clients, and a platform team that looks after its own company's sys
 **One repository and one tool for each client (or each team or product), not for each system.** The
 client's database, servers and APIs are the systems and resources of that one tool:
 
-```
+```text
 acme db orders backup
 acme db orders restore
 acme web site deploy
@@ -185,14 +185,13 @@ this step, after the checkout and before the first `go` command:
 - A fine-grained token covers the repositories of one owner, so `--private` takes modules of one owner
   and refuses a mix. If your private modules have more than one owner, give the flag one owner's, and
   add a step like this one by hand for each other owner, with a secret of its own.
-- The `http.<url>.extraheader` setting matches whole path segments, so the token goes to that
-  repository and not to one whose name only starts the same way.
 - `GOPRIVATE` is a comma-separated list, and a line written to `$GITHUB_ENV` replaces the variable for
   the steps after it. The step adds its paths to what an earlier step set (`${GOPRIVATE:+$GOPRIVATE,}`),
   so it must come after them.
 
-Operators need the same on their machines: access to the repository with their own GitHub login, and the
-module marked private for Go:
+Operators need the same on their machines: access to the repository with their own GitHub login (`gh auth
+login` followed by `gh auth setup-git` lets git use it over HTTPS; an ssh key works with `git config --global
+url."git@github.com:".insteadOf "https://github.com/"`), and the module marked private for Go:
 
 ```sh
 go env -w GOPRIVATE="$(go env GOPRIVATE),github.com/acme-consulting/steps"
@@ -202,7 +201,8 @@ go env -w GOPRIVATE="$(go env GOPRIVATE),github.com/acme-consulting/steps"
 
 The example is a consultancy, `acme-consulting`, with a client Acme. The code is in this repository:
 the shared module is [`examples/shared`](../examples/shared), and Acme's tool is
-[`examples/acme`](../examples/acme), which a test runs.
+[`examples/acme`](../examples/acme), which a test runs. To keep the example short, `examples/acme` is
+one `main.go` and not the files `zoidberg new` writes.
 
 ### The client's repository
 
@@ -225,7 +225,7 @@ acme/
 └── web_site_deploy_action.go
 ```
 
-`.github/workflows` holds the CI and release workflows. `DOCS.md` is the tool's documentation, kept
+`.github/workflows` holds the CI and release workflows. `go mod tidy` adds a `go.sum`. `DOCS.md` is the tool's documentation, kept
 current by `go run . docs > DOCS.md`. `todo.go` is the step that stands in for steps not yet written.
 
 ### The shared steps module

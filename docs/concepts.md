@@ -11,12 +11,13 @@ goes into detail.
 A tool is a Go program that calls `cli.New` with one or more systems. Its commands have one
 shape:
 
-```
+```text
 <tool> <system> <resource> <action>
 ```
 
 A system is a thing you operate (`postgres`, `app`), a resource is a kind of thing in it (`role`,
-`backup`), and an action is something you do to it (`create`, `restore`). Because the command
+`backup`), and an action is something you do to it (`create`, `restore`). A process is what a runbook
+describes; an action is that process written in the tool, as an ordered list of steps. Because the command
 line is built from the code, the code is the process, and `<tool> docs` prints the process as
 Markdown that reads like a runbook. See [Getting started](getting-started.md) and
 [Documenting an action](guides/documenting-actions.md).

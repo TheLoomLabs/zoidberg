@@ -4,29 +4,38 @@ package mdfiles
 
 import (
 	"io/fs"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 )
 
-// Tracked returns README.md and the Markdown files under docs in the git
+// rootDocs are the documents at the root of the repository.
+var rootDocs = map[string]bool{"README.md": true, "CONTRIBUTING.md": true, "SECURITY.md": true}
+
+// Tracked returns the root documents (README.md, CONTRIBUTING.md, SECURITY.md) and the Markdown files under docs in the git
 // repository at root, as slash paths from root, in the order git lists them.
 // Only files git tracks count: a note someone keeps in docs/ and doesn't
 // commit isn't documentation and must not fail the tests. Outside a git
 // repository (a source archive) it returns every such file on disk.
 func Tracked(root string) ([]string, error) {
-	cmd := exec.Command("git", "ls-files", "-z", "--", "README.md", "docs")
+	cmd := exec.Command("git", "ls-files", "-z", "--", "README.md", "CONTRIBUTING.md", "SECURITY.md", "docs")
 	cmd.Dir = root
 	if out, err := cmd.Output(); err == nil {
 		var files []string
 		for f := range strings.SplitSeq(string(out), "\x00") {
-			if f == "README.md" || strings.HasPrefix(f, "docs/") && strings.HasSuffix(f, ".md") {
+			if rootDocs[f] || strings.HasPrefix(f, "docs/") && strings.HasSuffix(f, ".md") {
 				files = append(files, f)
 			}
 		}
 		return files, nil
 	}
-	files := []string{"README.md"}
+	var files []string
+	for _, f := range []string{"README.md", "CONTRIBUTING.md", "SECURITY.md"} {
+		if _, err := os.Stat(filepath.Join(root, f)); err == nil {
+			files = append(files, f)
+		}
+	}
 	err := filepath.WalkDir(filepath.Join(root, "docs"), func(p string, d fs.DirEntry, err error) error {
 		if err == nil && strings.HasSuffix(p, ".md") {
 			rel, _ := filepath.Rel(root, p)

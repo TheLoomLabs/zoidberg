@@ -18,7 +18,7 @@
   one second after its command exits, and the process keeps running. Its output pipes are
   closed at that point, so a leftover process that writes to stdout or stderr is killed by
   SIGPIPE. Redirect a service's output, for example to a log file.
-- **Secrets.** `Config` is for non-secret settings only; resolve secrets from references in
+- **Secrets.** A system's `Config` (a field of `cli.System`) is for non-secret settings only; resolve secrets from references in
   steps. `op://` references need the 1Password CLI (`op`), and have only been tested against
   a stand-in for it so far. `vault:` references need the Vault CLI (`vault`) and are tested
   against a real Vault dev server.

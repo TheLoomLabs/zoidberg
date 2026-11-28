@@ -1,7 +1,7 @@
 # Script steps
 
 `script.Step` turns a script you already have into a step, in any language, as long as it
-answers `check` and `apply`. In the example:
+answers `check` and `apply`. In the example tool, [`examples/guide`](../../examples/guide):
 
 ```go
 engine.Purpose(&script.Step{
@@ -55,7 +55,7 @@ it inherited, plus:
 | `ZOIDBERG_OUTPUT_FILE` | a file to write this step's outputs to |
 | each name in `Secrets` | the secret its reference resolves to |
 
-Names are upper-cased, with every character other than letters, digits and `_` replaced by
+Names are upper-cased, with every character other than ASCII letters, digits and `_` replaced by
 `_`: the build step's output `dir` is `ZOIDBERG_OUTPUT_BUILD_DIR`, and the parameter `version` is
 `ZOIDBERG_PARAM_VERSION`. Two names that end up the same are an error.
 

@@ -13,7 +13,8 @@ The idea comes from Maximos Nikiforakis's post
 ## An example
 
 An action that publishes a small site: make a directory, write a page into it, and publish it
-with a script the team already has. Each step says how to tell that it is already done. In
+with a script the team already has. Each step says how to tell that it is already done; `dir`, `page`
+and `published` are paths, the site's directory, its page and the file that marks it published. In
 `ops site page publish`, `site` is the system (what you operate), `page` the resource (a kind of thing
 in it) and `publish` the action (what you do).
 
@@ -91,18 +92,12 @@ The [guides](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/README.md#gu
 
 ## Why not Terraform, Ansible or a script?
 
-They are good at other work, and zoidberg works with them. [How zoidberg
-compares](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/comparison.md) says where each
-is better.
-
-| | Made for | Reach for zoidberg when |
-|---|---|---|
-| Terraform, OpenTofu | Declaring infrastructure and converging it | the work is a procedure, with order, pauses and people |
-| Ansible | Configuring many machines the same way | the process crosses systems, asks a person, or must resume |
-| Rundeck | A shared place to run and schedule jobs | you want the process in Go, with tests, and no server |
-| Temporal, Airflow | Long-running workflows and data pipelines | an operator runs it a few times a year from a terminal |
-| A shell script | Quick glue | it must be safe to run twice and leave a record |
-| A wiki runbook | Explaining what to do | you want the runbook to run, and to stay true |
+They are good at other work, and zoidberg works with them. Terraform converges infrastructure,
+Ansible configures many machines, Rundeck and Temporal run shared jobs and long workflows. zoidberg
+is for the procedure that crosses systems, asks a person, runs a few times a year from a terminal, and
+must be safe to repeat and leave a record. [How zoidberg
+compares](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/comparison.md) says where each is
+better.
 
 ## Install
 

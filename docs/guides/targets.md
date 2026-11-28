@@ -32,7 +32,7 @@ targets file, `~/.config/<tool>/targets.json` (or `$XDG_CONFIG_HOME/<tool>/targe
   `target-<name>/`, and the audit log and the JSON start event record the target. Target
   names are lowercase letters, digits and `-`.
 - **No target, no change.** Without `--target` and without a default target, or without the
-  file, an action runs as it always has.
+  file, an action runs with its parameters' own values.
 
 `--target` picks a target, and the default one is used without it:
 

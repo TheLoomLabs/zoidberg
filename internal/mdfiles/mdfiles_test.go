@@ -33,7 +33,7 @@ func git(t *testing.T, root string, args ...string) {
 func TestTrackedSkipsUntrackedFiles(t *testing.T) {
 	root := t.TempDir()
 	git(t, root, "init", "-q")
-	for _, f := range []string{"README.md", "docs/a.md", "docs/guides/b.md", "docs/notes.txt", "other/c.md"} {
+	for _, f := range []string{"README.md", "SECURITY.md", "docs/a.md", "docs/guides/b.md", "docs/notes.txt", "other/c.md", "NOTES.md"} {
 		write(t, root, f)
 	}
 	git(t, root, "add", ".")
@@ -47,7 +47,7 @@ func TestTrackedSkipsUntrackedFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	slices.Sort(got)
-	if want := []string{"README.md", "docs/a.md", "docs/guides/b.md"}; !slices.Equal(got, want) {
+	if want := []string{"README.md", "SECURITY.md", "docs/a.md", "docs/guides/b.md"}; !slices.Equal(got, want) {
 		t.Errorf("Tracked = %q, want %q", got, want)
 	}
 }

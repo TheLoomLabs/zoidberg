@@ -2,7 +2,7 @@
 
 A process never holds a secret in its code, config, parameters, outputs or state. It holds a
 **reference** that names where the secret lives, and a step resolves it when it needs the
-value:
+value.
 
 [Secret references](../reference/secret-references.md) lists the four forms: `env:GUIDE_UPLOAD_TOKEN` (an
 environment variable), `keychain:pgops/admin` (the macOS Keychain, service `pgops`, account `admin`),

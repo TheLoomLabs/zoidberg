@@ -42,8 +42,6 @@ The output itself must be less than 1 MiB.
 
 ## The checks
 
-**The output is checked as untrusted input,** before anything starts, and an error names the inventory and the target and
-never shows a value: JSON of that shape only, less than 1 MiB, at most 10 000 targets, 50 settings each, values of at most 4 KiB
-with no control characters, names such as a hand-written target's (`web-1`, lowercase, at most 100 bytes), each setting a
-parameter of some action (with a `did you mean`), no setting that holds a password, and no name twice in one output. Several
-problems are named together, up to five.
+The output is checked as untrusted input, before anything starts. An error names the inventory and the
+target and never shows a value, and several problems are named together, up to five. The tables above are
+the checks and the limits.

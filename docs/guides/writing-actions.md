@@ -1,21 +1,19 @@
 # Writing actions
 
-This guide shows how to write a process with zoidberg that is safe to run, safe to run again, and
+This page shows how to write a process with zoidberg that is safe to run, safe to run again, and
 safe to stop halfway. It is for anyone writing one: an operator turning a runbook into code, or a
 developer adding an action to a team's tool.
 
-The [install page](../install.md) covers installing zoidberg and [starting a new
-tool](../getting-started.md#make-a-tool). This guide starts from a tool that builds and covers
-what goes inside an action. Its worked example is [`examples/guide`](../../examples/guide), a
+[Getting started](../getting-started.md) makes a tool and writes an action's first steps. This page starts
+from a tool that builds and covers what goes inside an action. Its worked example is [`examples/guide`](../../examples/guide), a
 small tool whose `site release deploy` action builds a release of a website, uploads it with a
 script, asks before going live, waits for a person to announce it, and makes it the current
 release. Every Go snippet below is code from that example or from the zoidberg source, and a
-test checks that it still is. Every command was run, and its output is pasted as it came.
+test checks that it still is. The commands' output is what the tool printed.
 
 The snippets leave out `package` and `import` lines. The packages they use are all under
-`github.com/TheLoomLabs/zoidberg/`: `cli`, `engine`, `shell`, `script`, `secret`, `sqlstep`, `sqlexec`,
-`httpexec` and `sshexec`. When you test with secrets, use values of realistic length: a
-one-letter secret gets redacted wherever that letter appears.
+`github.com/TheLoomLabs/zoidberg/`: `cli`, `engine`, `shell` and `files` here, and the others where a page
+uses them.
 
 ## Steps: check, then apply
 
@@ -178,8 +176,12 @@ func newTool() *cobra.Command {
 }
 ```
 
-The rest of this guide goes through each part. First, see it run. These commands run from the
-repository root; the example works in `$TMPDIR/zoidberg-guide`. A dry run calls only the
+The rest of this page goes through each part; [Parameters and passing
+data](parameters-and-data.md), [Manual steps and gates](manual-steps.md), [Timeouts and
+retries](timeouts-and-retries.md), [Script steps](script-steps.md), [Secrets](secrets.md) and the
+[executors](executors.md) have their own pages. First, see it run. To follow along, clone zoidberg (`git clone
+https://github.com/TheLoomLabs/zoidberg.git && cd zoidberg`); the examples are in its `examples` folder. These commands run from the
+repository root of that clone; the example works in `${TMPDIR:-/tmp}/zoidberg-guide`. A dry run calls only the
 checks:
 
 ```console

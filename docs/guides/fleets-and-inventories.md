@@ -44,7 +44,7 @@ so, at most 10 minutes), after which it and what it started are stopped; Ctrl-C 
 the last 2 KiB of what it wrote to standard error; a command that prints a secret there prints it, so don't.
 
 **What an inventory can say is where a run goes, not whether it may.** The output holds names and `settings`,
-and only the settings the inventory's **`output_settings`** lists (required: `["host", "region"]`, or `[]` for an inventory that gives only names), so a CMDB entry or an
+and only the settings the inventory's **`output_settings`** lists (the list is required: `["host", "region"]` for example, or `[]` for an inventory that gives only names), so a CMDB entry or an
 instance tag can't set a parameter such as `force` or `skip_backup` for its host; any other key in the output is refused by
 name (the file's `defaults.settings` can set anything). Each one names a parameter of some action. The file's `defaults` for the inventory give every one of its targets the rest:
 `confirm`, `require_reason`, `require_plan`, `plan_expires_after`, `windows`, `rules` and `webhook`, as for a hand-written target,
@@ -158,7 +158,7 @@ summary says how each target ended:
 
 The summary ends with `fleet` and the fleet's ID, which `--resume --fleet` and `runs --fleet` take.
 
-With `--output json`, stdout is JSON lines as before: every event of a target's run, with the
+With `--output json`, stdout is JSON lines: every event of a target's run, with the
 target's name in `target`, then each target's own `end` event (with `target`), then one `fleet`
 event with the fleet's ID and a result for every target (`target`, `result`, `exit_code`, `run_id`,
 `error`, and a `note` for a target that wasn't started, saying why, or that was left alone by a resume; a target that
@@ -276,8 +276,7 @@ with `--concurrency` above 1 on a resume, even if a manual step was done already
 `runs --fleet ID` lists the runs of a fleet (the ID or its start), newest first, as `runs` does, and with
 `--output json` the same objects. A fleet's ID has no time in it, so it reads every log unless
 `--action`, `--target` or `--limit` narrow it. A start that is the start of several fleets lists them all and
-warns. `runs show RUN` says which fleet a run was part of. A target that never started has no run: the summary
-and the `fleet` event say which targets were in the fleet.
+warns. `runs show RUN` says which fleet a run was part of.
 
 **Not yet.** `--plan`, `--revert`, `--unlock` and `--exit-code` are refused with `--targets`: a plan is for
 one target's values, and the others work on one target at a time (`--target`). Undoing a whole fleet comes later.

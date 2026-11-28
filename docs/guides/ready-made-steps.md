@@ -35,7 +35,7 @@ steps := []engine.Step{
 The files steps use Go's `os` package rather than commands, so they need no shell and no quoting.
 Their checks only read, and all of these are ordinary steps: they take parameters' values like any other,
 and [timeouts and retries](timeouts-and-retries.md#timeouts-and-retries). A step that needs more, such as a file built
-from an earlier step's output, implements `engine.Step` itself, as `buildStep` does. Such a
+from an earlier step's output, implements `engine.Step` itself, as `buildStep` in [`examples/guide`](../../examples/guide) does. Such a
 step can also implement `engine.Describer`: `Describe(ctx, env) (string, error)` returns what
 its `Apply` would change, one line each, and the dry run shows it under the step. Like
 `Check`, it must only read, and it must not show content that may be secret: say that it

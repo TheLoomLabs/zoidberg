@@ -12,6 +12,9 @@ ended. To see the codes, build the tool rather than using `go run`:
 | 4 | Another run of the same action, with the same parameters (`SameRun` ones aside), is in progress. | Try again later. |
 | 129, 130, 143 | SIGHUP, SIGINT or SIGTERM stopped the run. | `--resume`. |
 
+Codes 5 to 10 are for drift, a failed check, a closed maintenance window, a refused plan or rule, and a
+fleet that ended in different ways: [Exit codes](../reference/exit-codes.md) lists them all.
+
 `--output json` writes the run to stdout as JSON, one event per line, and everything a person
 reads to stderr. Here a CI job deploys 1.5.0 and passes the gate with `--yes`. The manual
 step still needs a person, so the run stops there with code 3, and its `ask` event says what
@@ -64,7 +67,7 @@ exit 3
 Someone edits a server by hand, a file is deleted, a role is dropped: the system no longer
 is what the process leaves. `--dry-run --exit-code` finds that without changing anything: it
 exits 0 when no step would change anything, 5 when one would, and 1 when a check fails, as
-any run does. After the 1.4.0 deploy above, nothing has drifted. The gate still would ask,
+any run does. Once 1.4.0 is deployed, nothing has drifted. The gate still would ask,
 since a gate asks on every run, but that isn't a change, and neither is a manual step that
 would ask. Then a release directory is deleted:
 
@@ -128,7 +131,7 @@ gives its targets the settings they need. `deploy` needs `--version`, which no f
 a check, so without a target it is reported as not checked. That isn't a failure of the
 action, so beside actions that were checked it leaves the exit code alone; but a check that
 verified nothing exits 6, so a job can't pass on it. With a
-targets file that gives the `prod` target `{"settings": {"version": "1.4.0"}}`, the same
+[targets file](targets.md) that gives the `prod` target `{"settings": {"version": "1.4.0"}}`, the same
 check, before 1.4.0 was deployed:
 
 ```console

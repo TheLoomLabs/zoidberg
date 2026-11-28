@@ -41,7 +41,7 @@ page is an error, not something ignored, so a misspelled key can't quietly do no
 | `webhook` | A reference to a URL that gets a JSON message when a run against the target starts and when it ends. The URL is a secret, so it must be a reference. |
 | `windows` | When runs that change things are allowed: a list of [windows](#a-window). None means always. A dry run, `check` and the commands that only read are allowed at any time. |
 | `require_plan` | `true` refuses a run that changes things unless it carries out an approved plan. |
-| `plan_expires_after` | How long a plan of the target can be approved and applied, as a duration such as `8h`. A day when left out. |
+| `plan_expires_after` | How long a plan of the target can be approved and applied, as a duration of a minute to 90 days, written in hours or minutes, such as `8h` or `2160h` (there is no `d`, unlike `runs clean` and `runs report`). A day when left out. |
 | `rules` | Who may run, approve and override a window: [rules](#rules). Without them anyone may. |
 
 ## A window

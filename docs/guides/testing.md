@@ -34,12 +34,14 @@ step.Exec = api
 step.Secrets = secret.Fake{"env:DNS_TOKEN": "tok-dns"}
 ```
 
-- `shell.Fake` answers commands, `sqlstep.Fake` queries, `httpexec.Fake` requests and
+- When you test with secrets, use values of realistic length: a one-letter secret is redacted
+  wherever that letter appears.
+- `shell.Fake` answers commands, `sqlstep.Fake` queries (`sqlexec.Fake` is the same type), `httpexec.Fake` requests and
   `sshexec.Fake` remote commands. A script step takes a `shell.Fake` in its `Exec`.
 - Test checks both ways: one test where the work is already done (expect no apply), and one
   where it isn't. Test a `Done` function on its own, with each response it can get, as
-  `TestDNSStepDone` does.
-- Steps that work on files can run for real in a temporary directory. `TestDeploy` runs the
+  `TestDNSStepDone` in [`examples/guide/executors_test.go`](../../examples/guide/executors_test.go) does.
+- Steps that work on files can run for real in a temporary directory. `TestDeploy` in [`examples/guide/main_test.go`](../../examples/guide/main_test.go) runs the
   whole deploy, script included, and answers the gate and the manual step from a string:
 
 ```go
@@ -161,7 +163,7 @@ action this way: a run and a second one that finds everything done, a failure an
 changes nothing, a gate and a manual step answered yes and no, and a run in a job that stops at the gate.
 
 **Keep the docs current.** `guide docs` prints the Markdown documentation
-[described above](documenting-actions.md#documenting-an-action). This is why `Build` rejects nothing (see [Parameters](parameters-and-data.md#parameters)): `docs` builds each action
+([Documenting an action](documenting-actions.md#documenting-an-action)). This is why `Build` rejects nothing (see [Parameters](parameters-and-data.md#parameters)): `docs` builds each action
 with placeholder values, and an action whose `Build` fails is documented without its steps.
 Commit the output, and add a test that fails when it no longer matches the code:
 
