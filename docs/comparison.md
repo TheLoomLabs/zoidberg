@@ -46,7 +46,7 @@ anything else as an error, so a small script can map Terraform's codes onto thos
 ```sh
 case "$1" in
 check)
-	terraform plan -detailed-exitcode -out=tf.plan
+	terraform plan -input=false -detailed-exitcode -out=tf.plan
 	case $? in 0) exit 0 ;; 2) exit 1 ;; *) exit 3 ;; esac
 	;;
 apply)
@@ -56,12 +56,15 @@ esac
 ```
 
 Put that in an executable file that starts with `#!/bin/sh` and use it as the step's `Path`.
+`-input=false` makes a missing variable fail the check, since a script step has no one to answer
+Terraform's prompt.
 
 ## Ansible
 
 Ansible runs tasks, written as YAML playbooks, on many machines over SSH, with no agent to
-install on them (they need Python, which most systems have). Its modules are designed to be idempotent where possible, so a playbook can be run
-again. It is a good fit for configuring and patching a fleet.
+install on them (they need Python, which most systems have). Its modules are designed to be
+idempotent where possible, so a playbook can be run again. It is a good fit for configuring and
+patching a fleet.
 
 **Where it is better.** Configuring many hosts. It has modules for a very large range of
 software and systems, an inventory of hosts, and a community that has solved most host-level
