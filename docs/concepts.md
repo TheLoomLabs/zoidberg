@@ -60,14 +60,15 @@ and [Which manual step to automate next](getting-started.md#which-manual-step-to
 ## Parameters
 
 An action can declare parameters. Each becomes a flag, is checked before any step runs, and gives
-the action's steps their values. A different set of values is a different run, with its own state
-and lock. See [Parameters](guides/parameters-and-data.md#parameters).
+the action's steps their values. Different values of the parameters that name a run are a
+different run, with its own state and lock; a parameter marked `SameRun` only adjusts a run. See
+[Parameters](guides/parameters-and-data.md#parameters).
 
 ## State, locks and resume
 
-A run saves its progress after every step, in a state directory (`--state-dir`, by default under
-`$XDG_STATE_HOME/<tool>`). If a run fails, `--resume` skips the steps that were done and carries
-on from the one that failed. A second run of the same action on the same target while one is in
+A run saves its progress after every step, in a state directory (`--state-dir`, by default
+`$XDG_STATE_HOME/<tool>`, or `~/.local/state/<tool>` when that is unset). If a run fails,
+`--resume` skips the steps that were done and carries on from the one that failed. A second run of the same action on the same target while one is in
 progress fails at once with a clear message, instead of interleaving with the first.
 
 ## History and audit

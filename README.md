@@ -45,14 +45,15 @@ applied     create-dir
 applied     write-page
 failed      publish
 Error: step "publish": apply: publish-site /srv/site: exit status 1: publish target unavailable
-$ PUBLISH_OK=1 ops site page publish --resume
+$ ops site page publish --resume
 resumed     create-dir
 resumed     write-page
 applied     publish
 ```
 
 Run it again and every check says done, so nothing happens. Every run is recorded: who started
-it, why, and each step's result.
+it, the reason if one was given with `--reason`, and each step's result. The whole example tool
+is [`examples/readme/site.go`](https://github.com/TheLoomLabs/zoidberg/blob/main/examples/readme/site.go).
 
 ## What you get
 

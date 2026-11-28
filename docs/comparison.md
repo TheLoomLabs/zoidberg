@@ -35,15 +35,32 @@ exist. zoidberg has no model of desired state. It only runs the checks you write
 That is an ordered procedure with decisions, pauses and side effects that no plan can describe,
 and it can fail halfway. zoidberg is for that.
 
-**Together.** A step can run Terraform. Use `terraform plan -detailed-exitcode` as the check (it
-exits 0 when nothing would change and 2 when something would) and `terraform apply` as the
-apply, inside a [shell step](guides/executors.md#shell-commands). Then the infrastructure change
-is one step in a process that also has a gate before it and a manual step after it.
+**Together.** A step can run Terraform, so that an infrastructure change is one step in a process
+that also has a gate before it and a manual step after it. The check needs care.
+`terraform plan -detailed-exitcode` exits 0 when nothing would change, 2 when something would,
+and 1 on an error. A [shell step](guides/executors.md#shell-commands) reads every non-zero exit
+as "not done", so it would take an error, such as expired credentials, for pending changes and
+go on to apply. A [script step](guides/script-steps.md) reads 0 as done, 1 as not done and
+anything else as an error, so a small script can map Terraform's codes onto those:
+
+```sh
+case "$1" in
+check)
+	terraform plan -detailed-exitcode -out=tf.plan
+	case $? in 0) exit 0 ;; 2) exit 1 ;; *) exit 3 ;; esac
+	;;
+apply)
+	terraform apply tf.plan
+	;;
+esac
+```
+
+Put that in an executable file that starts with `#!/bin/sh` and use it as the step's `Path`.
 
 ## Ansible
 
-Ansible runs tasks, written as YAML playbooks, on many machines over SSH, with nothing to install
-on them. Its modules are designed to be idempotent where possible, so a playbook can be run
+Ansible runs tasks, written as YAML playbooks, on many machines over SSH, with no agent to
+install on them (they need Python, which most systems have). Its modules are designed to be idempotent where possible, so a playbook can be run
 again. It is a good fit for configuring and patching a fleet.
 
 **Where it is better.** Configuring many hosts. It has modules for a very large range of

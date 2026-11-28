@@ -73,7 +73,7 @@ func TestReadmeExample(t *testing.T) {
 	step("ops site page publish --dry-run", "site", "page", "publish", "--dry-run")
 	step("ops site page publish", "site", "page", "publish")
 	t.Setenv("PUBLISH_OK", "1")
-	step("PUBLISH_OK=1 ops site page publish --resume", "site", "page", "publish", "--resume")
+	step("ops site page publish --resume", "site", "page", "publish", "--resume")
 
 	readme, err := os.ReadFile("../../README.md")
 	if err != nil {
