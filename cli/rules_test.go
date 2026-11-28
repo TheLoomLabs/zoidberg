@@ -519,13 +519,13 @@ func rulesFlow(t *testing.T) string {
 // The guide shows the targets file it tests, and what the tool says.
 func TestRulesDocsExample(t *testing.T) {
 	flow := rulesFlow(t)
-	doc, err := os.ReadFile("../docs/writing-processes.md")
+	doc, err := os.ReadFile("../docs/guides/teams.md")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{rulesExample, flow} {
 		if !strings.Contains(string(doc), want) {
-			t.Errorf("the guide lacks:\n%s", want)
+			t.Errorf("the teams guide lacks:\n%s", want)
 		}
 	}
 	if !strings.HasPrefix(flow, "$ tool --target prod postgres role create\nError: rules.run of target prod doesn't let carol run postgres role create: it allows user alice and group dba; group ops\n") {

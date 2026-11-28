@@ -1,4 +1,4 @@
-// Command guide is the worked example of docs/writing-processes.md.
+// Command guide is the worked example of docs/guides/writing-actions.md.
 // `guide site release deploy --version 1.4.0` builds a release of a small
 // website, uploads it with a script, asks before going live, waits for a
 // person to announce it, and then makes it the current release. Run it from

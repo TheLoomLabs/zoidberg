@@ -651,17 +651,18 @@ func planFlow(t *testing.T) string {
 	return strings.ReplaceAll(b.String(), file, "change.plan")
 }
 
-// The README and the guide show what the tool says.
+// The automation page and the safe-production-changes guide show what the
+// tool says.
 func TestPlanDocsExample(t *testing.T) {
 	flow := planFlow(t)
-	for _, file := range []string{"../README.md", "../docs/writing-processes.md"} {
+	for _, file := range []string{"../docs/guides/automation.md", "../docs/guides/safe-production-changes.md"} {
 		doc, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatal(err)
 		}
-		// Each document shows it indented as its list needs.
+		// The automation page shows it indented as its list needs.
 		indent := ""
-		if strings.HasSuffix(file, "README.md") {
+		if strings.HasSuffix(file, "automation.md") {
 			indent = "  "
 		}
 		var want strings.Builder

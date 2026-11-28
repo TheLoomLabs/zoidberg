@@ -1,6 +1,6 @@
-// Command readme holds the code the README shows, so that it compiles: main
-// is the README's first tool, and steps.go has its other examples. A test
-// checks that the README's Go blocks are still this code.
+// Command readme holds the code docs/getting-started.md shows, so that it compiles: main
+// is its first tool, and steps.go has its other examples. A test
+// checks that that page's Go blocks are still this code.
 package main
 
 import (

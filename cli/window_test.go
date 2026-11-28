@@ -434,7 +434,7 @@ func readAudits(t *testing.T, dir string) string {
 	return all.String()
 }
 
-// The refusal the README and the guide show is what the tool says.
+// The refusal the automation page and the safe-production-changes guide show is what the tool says.
 func TestWindowDocsExample(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	setClock(t, utcTime("2026-11-24 18:40"), "Europe/Berlin") // Tuesday 19:40 in Berlin
@@ -444,7 +444,7 @@ func TestWindowDocsExample(t *testing.T) {
 		t.Fatal("the run wasn't refused")
 	}
 	shown := "Error: " + err.Error()
-	for _, file := range []string{"../README.md", "../docs/writing-processes.md"} {
+	for _, file := range []string{"../docs/guides/automation.md", "../docs/guides/safe-production-changes.md"} {
 		doc, rerr := os.ReadFile(file)
 		if rerr != nil {
 			t.Fatal(rerr)

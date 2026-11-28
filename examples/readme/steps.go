@@ -13,7 +13,7 @@ import (
 	"github.com/TheLoomLabs/zoidberg/sshexec"
 )
 
-// The README's parameters example.
+// The parameters example.
 var tenantAdd = cli.Action{
 	Name:  "add",
 	Short: "Create a tenant's data directory",
@@ -34,7 +34,7 @@ var tenantAdd = cli.Action{
 	},
 }
 
-// The README's HTTP example.
+// The HTTP example.
 func httpSteps() []engine.Step {
 	auth := []httpexec.SecretHeader{{Name: "Authorization", Prefix: "Bearer ", Ref: "keychain:dns-api/ops"}}
 	record := "https://dns.example.com/v1/zones/example.com/records/www"
@@ -55,7 +55,7 @@ func httpSteps() []engine.Step {
 	return steps
 }
 
-// The README's SSH example.
+// The SSH example.
 func sshSteps() []engine.Step {
 	web1 := &sshexec.Client{
 		Addr:          "web1.example.com",

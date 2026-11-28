@@ -1,0 +1,41 @@
+# Documentation
+
+## Start here
+
+- [Getting started](getting-started.md): start a new tool, write a first process, import a runbook.
+- [Concepts](concepts.md): the ideas, and where each is explained.
+
+## Guides
+
+Writing a process:
+
+- [Writing actions](guides/writing-actions.md): steps that check, then apply, and an action from start to finish.
+- [Parameters and passing data](guides/parameters-and-data.md)
+- [Manual steps and gates](guides/manual-steps.md)
+- [Timeouts and retries](guides/timeouts-and-retries.md)
+- [Script steps](guides/script-steps.md)
+- [Secrets](guides/secrets.md)
+- [Ready-made steps](guides/ready-made-steps.md)
+- [The executors](guides/executors.md): shell commands; then [SQL and other databases](guides/sql.md), [HTTP](guides/http.md) and [SSH](guides/ssh.md).
+- [Documenting an action](guides/documenting-actions.md)
+- [Testing a process](guides/testing.md)
+- [Checklist](guides/checklist.md)
+
+Running it:
+
+- [Targets](guides/targets.md): environments, reasons and webhooks.
+- [Safe production changes](guides/safe-production-changes.md): maintenance windows and approved plans.
+- [Undoing a run](guides/rollback.md)
+- [Working in a team](guides/teams.md): who may change what, and sharing state between machines.
+- [Fleets and inventories](guides/fleets-and-inventories.md): one action on many targets, and targets from a command.
+- [Running from CI, cron and bots](guides/ci-cron-and-bots.md)
+- [Run history](guides/run-history.md)
+- [Automation](guides/automation.md): exit codes, JSON events, drift checks, change records, rollback and plans, in short.
+- [Example: PostgreSQL](guides/example-postgresql.md)
+
+## Reference
+
+- [Known limitations](reference/limitations.md)
+- [Upgrading](upgrading.md): what each release breaks or needs.
+
+The old guide, [Writing processes](writing-processes.md), is kept as a map from its sections to the pages above.

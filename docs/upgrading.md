@@ -28,7 +28,7 @@ command exits with that code. The start event and audit start line of such a run
 target's run; `runs show` and `runs --output json` give it), and with `--output json` every event has `target`, each target
 ends with its own `end` event, and a `fleet` event comes before the command's `end` event: a script that reads the last `end`
 event is unchanged. A step shared by every target's run must be safe to run at once; an action built with `Build` gets new
-steps for each target. See [Running on many targets](writing-processes.md#running-on-many-targets).
+steps for each target. See [Running on many targets](guides/fleets-and-inventories.md#running-on-many-targets).
 
 **New:** a fleet run can be made safe and finished. `--canary N|a,b` runs some targets first and the rest only if all of them
 succeeded; `--max-failures N|N%` stops starting targets once more than N have failed (a percentage rounds down; a target
@@ -39,7 +39,7 @@ alone); and `runs --fleet ID` lists a fleet's runs. The summary ends with the fl
 summary and in the `fleet` event (`stopped`, and a `note` on a result), and a refusal line in the history carries the fleet ID, and the start and refusal lines of a fleet's runs carry `fleet_targets`, the names the fleet selected, which a resume checks (`engine.Options` has `FleetTargets`).
 Exit codes are the rule they were: a fleet stopped by a rule never exits 0. Package `store` has `ErrNotAnswering`, which a
 store of another kind wraps (`%w`) when it didn't answer its first request in time, to stop a fleet that shares it. See
-[Running on many targets](writing-processes.md#running-on-many-targets).
+[Running on many targets](guides/fleets-and-inventories.md#running-on-many-targets).
 
 **New:** the targets file can name **inventories**, commands whose JSON output lists targets (`{"targets": {"web-1": {"settings":
 {...}}}}`), so a fleet of forty hosts need not be written out: `"inventories": {"hosts": {"command": ["./hosts.sh"], "output_settings":
@@ -48,7 +48,7 @@ no cache; its output is checked (size, names, parameters, references only) and c
 `require_reason`, `require_plan`, `windows`, `webhook` and `secrets` come from the inventory's `defaults` in the file (a secret
 reference there may hold `{target}`). A name in the file and in an inventory is an error. `config show` lists the inventory's targets
 and where each came from, and a fleet resume says when the inventory changed and refuses a target whose values changed since its run.
-`shell.Exec` has a `Dir` field. See [Targets from an inventory](writing-processes.md#targets-from-an-inventory).
+`shell.Exec` has a `Dir` field. See [Targets from an inventory](guides/fleets-and-inventories.md#targets-from-an-inventory).
 
 **Needs:** `targets`, `concurrency`, `canary`, `max-failures` and `fleet` are flags of every action now, so an action with a
 parameter of one of those names is refused when the tool starts: rename the parameter.
@@ -61,7 +61,7 @@ the file. Without `state`, or with `--state-dir`, nothing changes. The lock is a
 holding after a minute without a renewal; another run takes it over after two and a half minutes by the bucket's clock.
 Package `store` has `Register`, `Open` and `Unlocker` for a store of another kind. Saved step outputs are stored in the
 bucket, so it must be private and encrypted; see
-[Sharing state between machines](writing-processes.md#sharing-state-between-machines).
+[Sharing state between machines](guides/teams.md#sharing-state-between-machines).
 
 **New:** `--unlock` on every action breaks the lock held on that action and target (needs `--reason`, covered by the target's
 `rules` like a run, recorded in the history as a run with the result `unlocked`), for a store with leases. A local state
@@ -92,13 +92,13 @@ action prefix such as `postgres role`), `approve` (who may approve its plans, ch
 and `config show` lists the rules. A refusal is recorded in the audit log (a line with `"run":"refused"`, listed by `runs`
 as `refused`) without starting a run. Bad rules are refused when the file is read; a user or group the machine doesn't know is
 a warning. This is a guard rail and an audit on machines the team trusts, not access control. See
-[Who may change what](writing-processes.md#who-may-change-what). Engine API: none; `cli.ExitNotAllowed` is the new code.
+[Who may change what](guides/teams.md#who-may-change-what). Engine API: none; `cli.ExitNotAllowed` is the new code.
 
 **New:** a fourth kind of secret reference, `vault:mount/path#field` (for example
 `vault:secret/pgops/admin#password`), read with the HashiCorp Vault CLI (`vault kv get -format=json`), so Vault's own
 login, `VAULT_ADDR` and namespace settings apply. It is accepted everywhere a reference is: the targets file,
 parameters and executors. Nothing changes for a tool that doesn't use one; `secret.IsRef` now says yes to
-`vault:`. See [Secrets in Vault](writing-processes.md#secrets-in-vault).
+`vault:`. See [Secrets in Vault](guides/secrets.md#secrets-in-vault).
 
 **Changed:** when a `mysqlexec` statement is cancelled (a step's timeout, Ctrl-C), the call now returns once the
 server has ended the statement, as `mssqlexec` and `sqlexec` already did, not as soon as `KILL QUERY` was sent. That
@@ -124,7 +124,7 @@ parameter called `undo-on-failure` is refused too.
 `engine` in a temporary state directory, as a run, a dry run or a resume, answers manual steps and gates by name,
 scripts steps that fail a number of times (`processtest.NewStep`), and asserts on each step's result, the exit
 code and the audit log. Nothing changes for a tool that doesn't use it. See [Testing a whole
-action](writing-processes.md#testing-a-whole-action).
+action](guides/testing.md#testing-a-whole-action).
 
 ## v0.9.0
 
@@ -162,7 +162,7 @@ before any step runs, with the new exit code 7 and a message that says when the 
 `--reason`, runs anyway. Dry runs, `check`, `runs`, `docs` and `config show` are always allowed. The override is recorded:
 `"outside_window":true` on the audit log's start line and the JSON start event, `outside_window` in `runs --output json`
 and the webhook message, `[outside the window]` in `runs`, and a `Window` row in the change record. See [Maintenance
-windows](writing-processes.md#maintenance-windows). In the engine, `Options.OutsideWindow` records it, and `Event` and the
+windows](guides/safe-production-changes.md#maintenance-windows). In the engine, `Options.OutsideWindow` records it, and `Event` and the
 audit record have the field. The cli now imports `time/tzdata`, so a window's zone works where the machine has no time zone
 database; it adds about 460 KB to a tool's binary.
 
@@ -174,7 +174,7 @@ the plan shows; `apply FILE --resume` continues an apply that failed part-way. A
 `plan_expires_after`; a target with `"require_plan": true` refuses a plain run. A refused plan, or a target that needs
 one, exits with the new code 8. The audit log's start line, the JSON start event, `runs show` and the change record say
 who planned and approved the plan, and `runs show --output json` has a `plan` object. It is a process control, not a
-cryptographic guarantee; see [Approved plans](writing-processes.md#approved-plans). In the engine, `Options.Plan` and
+cryptographic guarantee; see [Approved plans](guides/safe-production-changes.md#approved-plans). In the engine, `Options.Plan` and
 `Options.NoChange` carry a plan's reference and the steps it found done, `ErrNotApproved` is what a step in `NoChange`
 fails with, and `Env.Observe` receives every event even when the results are printed.
 
@@ -234,11 +234,11 @@ From v0.6.0.
 
 **New:** `zoidberg new <system> <resource> <action> --from runbook.md` makes the action from a
 Markdown runbook, with one manual step for each step of it. See
-[Start from a runbook](../README.md#start-from-a-runbook). Check the instructions it copies
+[Start from a runbook](getting-started.md#start-from-a-runbook). Check the instructions it copies
 for secrets before you commit them.
 
 **New:** `<tool> runs report` ranks the manual steps by the time people spent on them. See
-[Which manual step to automate next](../README.md#which-manual-step-to-automate-next).
+[Which manual step to automate next](getting-started.md#which-manual-step-to-automate-next).
 
 **Changes:** the audit line of a manual step or gate that asked has a `kind` field, `manual` or
 `gate`. Anything that reads `audit.jsonl` and rejects unknown fields needs to allow it. Lines
@@ -268,7 +268,7 @@ From v0.5.0.
 
 **New, nothing to change:** `--reason` on every action, and two keys for a target in the
 targets file: `require_reason` and `webhook` (see [Reasons and
-webhooks](writing-processes.md#reasons-and-webhooks)). `engine.Options.Reason` records a
+webhooks](guides/targets.md#reasons-and-webhooks)). `engine.Options.Reason` records a
 reason, `engine.Options.Started` is called once a run holds its lock, and `engine.Operator`
 names the user the audit log records. `engine.Limits` has `Poll` and `Within` for a step that
 waits for a job to finish, and `engine.RetryAfter` sets the wait before the next attempt. An
@@ -280,9 +280,9 @@ don't retry. An HTTP step gets an OAuth2 token with client credentials
 or body (`Request.SecretRefs`, `Request.Secret`), redacted wherever the request's secrets are,
 the URL included.
 `mysqlexec` runs SQL steps on MySQL and MariaDB (see [MySQL and
-MariaDB](writing-processes.md#mysql-and-mariadb)). Its driver,
+MariaDB](guides/sql.md#mysql-and-mariadb)). Its driver,
 `github.com/go-sql-driver/mysql`, is downloaded only by a process that imports `mysqlexec`.
-`mssqlexec` runs them on SQL Server (see [SQL Server](writing-processes.md#sql-server)); its
+`mssqlexec` runs them on SQL Server (see [SQL Server](guides/sql.md#sql-server)); its
 driver, `github.com/microsoft/go-mssqldb`, is downloaded only by a process that imports it.
 
 ## v0.5.0

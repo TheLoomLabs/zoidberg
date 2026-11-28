@@ -24,7 +24,7 @@ func TestDocs(t *testing.T) {
 	}
 }
 
-// TestReadmeCheckExample holds the README's `check` transcript to what the
+// TestReadmeCheckExample holds the `check` transcript in docs/guides/automation.md to what the
 // demo prints.
 func TestReadmeCheckExample(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
@@ -60,11 +60,11 @@ func TestReadmeCheckExample(t *testing.T) {
 	b.WriteString("  $ rm /tmp/zoidberg-demo/PUBLISHED\n")
 	shown(`./demo check --action "notes site publish"; echo "exit $?"`, "check", "--action", "notes site publish")
 
-	readme, err := os.ReadFile("../../README.md")
+	readme, err := os.ReadFile("../../docs/guides/automation.md")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(readme), b.String()) {
-		t.Errorf("the README lacks this transcript of check:\n%s", b.String())
+		t.Errorf("the automation page lacks this transcript of check:\n%s", b.String())
 	}
 }

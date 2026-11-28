@@ -143,11 +143,11 @@ func TestDocsCheckExample(t *testing.T) {
 	shown(`./guide check; echo "exit $?"`, "check")
 	shown(`./guide check --target prod; echo "exit $?"`, "check", "--target", "prod")
 
-	doc, err := os.ReadFile("../../docs/writing-processes.md")
+	doc, err := os.ReadFile("../../docs/guides/ci-cron-and-bots.md")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(doc), b.String()) {
-		t.Errorf("the guide lacks this transcript of check:\n%s", b.String())
+		t.Errorf("the CI guide lacks this transcript of check:\n%s", b.String())
 	}
 }

@@ -1,0 +1,115 @@
+# Run history
+
+Every run of every action is in its audit log, and `runs` lists them, newest first. Here are
+two failed deploys, each started with a `--reason`: a run that failed at `upload` and was
+resumed with the token and `--yes`, and a deploy of 1.3.9 (your login appears where these show
+`you`):
+
+```console
+$ go run ./examples/guide runs
+STARTED              ACTION               TARGET  RESULT              USER  RUN       VALUES                  REASON
+2026-11-22 19:39:22  site release deploy  -       failed at announce  you   fc2b0a17  notice=5 version=1.3.9  CHG-1230 roll back
+2026-11-22 19:39:20  site release deploy  -       failed at announce  you   d2e68430  notice=5 version=1.4.0  CHG-1234 release 1.4.0
+$ go run ./examples/guide runs show d2e68430
+run      d2e68430-b18a-4eb1-938d-ed6d7c50db72
+action   site release deploy
+values   notice=5 version=1.4.0
+started  2026-11-22 19:39:20 by you
+reason   CHG-1234 release 1.4.0
+result   failed at announce
+steps:
+  19:39:20  started     by you: CHG-1234 release 1.4.0
+  19:39:20  applied     releases-dir
+  19:39:20  applied     build
+  19:39:20  failed      upload: env:GUIDE_UPLOAD_TOKEN: the variable is not set
+  19:39:20  ended       failed
+  19:39:21  resumed     by you: CHG-1234 with the token
+  19:39:21  resumed     releases-dir
+  19:39:21  resumed     build
+  19:39:21  applied     upload
+  19:39:21  confirmed   go-live (--yes, you)
+  19:39:21  failed      announce: a manual step needs a person to confirm it, but this run can't ask (input is not a terminal, or --non-interactive)
+  19:39:21  ended       failed
+continue it with: guide site release deploy --notice=5 --version=1.4.0 --resume
+```
+
+- **`runs`** shows when each run started, the action, the target, the result and the step it
+  failed at, who started it, the start of its ID, its values and its first `--reason`.
+  `--action` keeps the runs of one action, or of all actions under a system or resource
+  (`--action "site release"`); `--target` and `--result` (`ok`, `failed` or `unfinished`)
+  filter too, and `--limit` (20 by default, 0 for all) caps the list.
+- **`runs show RUN`** takes an ID, or enough of its start to name one run. It shows each
+  invocation's start (who started it, and why), every step's result with its error and who
+  answered, and how each invocation ended. When the run's state still holds it, it ends with
+  the command that continues it: the run's values as flags, except those its target sets,
+  and the `--state-dir` and `--config` that `runs` was given.
+- **A run is `unfinished`** when its last invocation started and wrote no end: it is still
+  running, or it was killed. Runs from before the audit log had start and end lines list with
+  the user blank, and with no result unless a step failed.
+- **`runs show RUN --output markdown`** (or `md`) writes the run as a Markdown change record
+  for a ticket, a wiki or a postmortem. It has the action and target, who started the run and
+  why (`--reason`), when it started and ended (in UTC), its result, the run's ID and the
+  fingerprint of its steps, and the values. Each step is a row: its result in words (`done`,
+  `already done`, `done in an earlier attempt`, `failed`, `refused`, `confirmed`), how long it
+  took, and who confirmed a manual step or gate. A resumed run has a section for each attempt,
+  with who started or resumed it and when, and the errors are listed at the end. For a change
+  ticket, run `./guide runs show d2e68430 --output markdown` after the deploy and paste the
+  output. The audit log has no step outputs, so the record has none, and a dry run writes no
+  audit log, so it has no record. What came from the log is shown, not interpreted: names,
+  values and errors are code spans, the rest is escaped, and invisible characters are escapes,
+  so a step name or an error can't add a heading, a link or a table cell. The README shows a
+  record.
+- **Both take `--output json`**: `runs` writes one object per run, `runs show` the run with its
+  audit lines. A line in an audit log that isn't an audit record, or a log that can't be read,
+  is skipped with a warning on stderr, and the rest still list.
+
+They read the audit logs and state files and nothing else, so they show only what the audit
+log holds: parameter values and secret references. An error or value there can hold a remote server's text;
+both print its control characters as escapes such as `\x1b`, so it can't move the cursor,
+change colours or retitle the terminal. So are the characters that print as nothing or change
+how the text around them reads: the zero-width and bidirectional controls such as `\u200b` and
+`\u202e`, the other Unicode format characters, and the line and paragraph separators. A manual
+step's instruction, a gate's plan and the text of `docs` are printed the same way, so text
+copied from a runbook can't hide anything. The zero-width joiner and non-joiner (`\u200d`,
+`\u200c`) stay, since emoji sequences and Persian and Indic scripts need them. `--output json` keeps the text exact.
+
+## Removing old runs
+
+Audit logs and state grow with every run. `runs clean` removes old runs, their audit lines and
+their state: `--older-than 90d` (or a duration such as `12h`) removes the runs that ended longer
+ago than that, and `--keep 50` keeps the newest 50 and removes the rest. Given both, a run goes
+only when it is old and not among the newest. `--action` and `--target` pick the runs it looks
+at, as for `runs`, and `--keep` counts only those. `--dry-run` lists what would go and changes
+nothing. Here, with the two failed deploys above, keeping the newer one:
+
+```console
+$ go run ./examples/guide runs clean --keep 1 --dry-run
+would remove 0 runs
+kept 1 run that --resume can continue; --include-resumable removes them too
+$ go run ./examples/guide runs clean --keep 1 --include-resumable
+STARTED              ACTION               TARGET  RESULT              RUN
+2026-11-22 19:39:20  site release deploy  -       failed at announce  d2e68430
+removed 1 run
+$ go run ./examples/guide runs
+STARTED              ACTION               TARGET  RESULT              USER  RUN       VALUES                  REASON
+2026-11-22 19:39:22  site release deploy  -       failed at announce  you   fc2b0a17  notice=5 version=1.3.9  CHG-1230 roll back
+```
+
+- **A run `--resume` can continue stays**, and so does its state, unless `--include-resumable`
+  is given: above, the 1.4.0 deploy could still be resumed.
+- **An action that is running is left alone.** `runs clean` takes the lock a run holds, one run
+  directory at a time, and skips a directory whose lock a run holds, with a warning. A run
+  started in the moment its directory is being cleaned fails at once with exit code 4, as when
+  another run is in progress, and changes nothing; start it again. When `runs clean` is
+  scheduled next to scheduled runs, run it when they don't, or have the runs retry on exit
+  code 4.
+- **The audit log stays whole.** A run only appends to its log, and only while holding its
+  lock. `runs clean` holds the same lock while it writes a new log without the removed runs'
+  lines and renames it over the old one, so no line a run writes is lost, and a reader sees the
+  old log or the new one, never part of each. The new log keeps the old one's owner, group and
+  mode, so the runs can go on writing it; a clean that can't give it them (run by another user,
+  not root) leaves that log alone. A line that isn't an audit record stays. A directory left with no runs
+  is removed.
+- **A directory it can't clean** is reported with a warning, the others are still cleaned, and
+  `runs clean` exits with code 1. Two cleans at once each leave the other's directories alone,
+  as they would a running action's, and between them remove everything.

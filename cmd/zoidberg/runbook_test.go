@@ -394,10 +394,10 @@ func TestRunbookMarkerLine(t *testing.T) {
 	}
 }
 
-// The README's runbook and run must stay true: the console block names every
+// The getting-started page's runbook and run must stay true: the console block names every
 // step of the runbook shown above it, with its text.
 func TestReadmeRunbookExample(t *testing.T) {
-	b, err := os.ReadFile("../../README.md")
+	b, err := os.ReadFile("../../docs/getting-started.md")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -408,18 +408,18 @@ func TestReadmeRunbookExample(t *testing.T) {
 	console, _, _ = strings.Cut(console, "\n```")
 	rb, err := parseRunbook("restore-orders.md", []byte(md))
 	if err != nil || len(rb.Steps) == 0 {
-		t.Fatalf("README runbook: %v", err)
+		t.Fatalf("getting-started runbook: %v", err)
 	}
 	if !strings.Contains(console, "with "+plural(len(rb.Steps), "manual step")+" from restore-orders.md") {
-		t.Errorf("README says another number of steps than %d", len(rb.Steps))
+		t.Errorf("getting-started says another number of steps than %d", len(rb.Steps))
 	}
 	for _, s := range rb.Steps {
 		if !strings.Contains(console, "asking      "+s.Name+"\n") {
-			t.Errorf("README run doesn't ask %s", s.Name)
+			t.Errorf("getting-started run doesn't ask %s", s.Name)
 		}
 		for l := range strings.SplitSeq(s.Text, "\n") {
 			if l != "" && !strings.Contains(console, "\n    "+l+"\n") {
-				t.Errorf("README run doesn't show %q", l)
+				t.Errorf("getting-started run doesn't show %q", l)
 			}
 		}
 	}
