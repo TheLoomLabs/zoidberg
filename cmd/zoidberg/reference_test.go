@@ -104,3 +104,33 @@ func TestOrganisingWorkLayout(t *testing.T) {
 		t.Errorf("organising-work.md: the client's module is %q, but the page makes the tool with --module github.com/acme-consulting/acme", got)
 	}
 }
+
+// TestPrivateStepOnPage holds the step shown in docs/organising-work.md to
+// the step init --private writes into both workflows.
+func TestPrivateStepOnPage(t *testing.T) {
+	const page = "../../docs/organising-work.md"
+	repos, err := privateRepos([]string{"github.com/acme-consulting/steps"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(t.TempDir(), "acme")
+	if err := initProject(dir, project{Tool: "acme", Module: "github.com/acme-consulting/acme", Private: repos}); err != nil {
+		t.Fatal(err)
+	}
+	onPage := docrows.Block(t, page, "If a shared module is private", "yaml")
+	for _, name := range []string{ciFile, ".github/workflows/release.yml"} {
+		var step []string
+		in := false
+		for _, l := range strings.Split(read(t, dir, name), "\n") {
+			if strings.HasPrefix(l, "      # Go fetches the private modules") {
+				in = true
+			} else if in && strings.HasPrefix(l, "      - uses:") {
+				break
+			}
+			if in {
+				step = append(step, l)
+			}
+		}
+		docrows.Compare(t, "organising-work.md, the access step", "line of "+name, step, onPage)
+	}
+}

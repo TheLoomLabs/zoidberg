@@ -105,6 +105,9 @@ type project struct {
 	// Replace, when set, is a zoidberg checkout to build against instead of
 	// a published version.
 	Replace string
+	// Private is the repositories of the tool's private modules, from
+	// privateRepos.
+	Private []string
 }
 
 // initProject creates a new tool project in dir, which must be missing or
@@ -189,10 +192,10 @@ func initProject(dir string, p project) error {
 	if err := os.WriteFile(filepath.Join(dir, "DOCS.md"), doc.Bytes(), 0o644); err != nil {
 		return err
 	}
-	if err := writeCI(dir, p.Tool); err != nil {
+	if err := writeCI(dir, p.Tool, p.Private); err != nil {
 		return err
 	}
-	return writeRelease(dir, p.Tool)
+	return writeRelease(dir, p.Tool, p.Private)
 }
 
 // newAction adds a stub action to the project in dir and rewrites its

@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 func TestInitWritesRelease(t *testing.T) {
@@ -162,44 +164,64 @@ func stepScript(t *testing.T, workflow, name string) (string, int) {
 	return strings.Join(script, "\n"), start
 }
 
-// Both workflows give git the read token for zoidberg's repository before
-// the go command needs the module, and fail at once, saying what to add,
-// without it. The token is never printed.
+// With --private, both workflows give git the token for each private
+// repository before the go command needs the modules, and fail at once,
+// saying what to add, without it. The token is never printed, and GOPRIVATE
+// keeps what an earlier step set.
 func TestPrivateAccessStep(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "ops")
-	if err := initProject(dir, project{Tool: "ops", Module: "example.com/ops"}); err != nil {
+	repos, err := privateRepos([]string{"github.com/acme-consulting/steps", "github.com/acme-consulting/other/v2"})
+	if err != nil {
 		t.Fatal(err)
 	}
+	if err := initProject(dir, project{Tool: "ops", Module: "example.com/ops", Private: repos}); err != nil {
+		t.Fatal(err)
+	}
+	const step = "Access to private modules"
 	for _, name := range []string{ciFile, ".github/workflows/release.yml"} {
 		workflow := read(t, dir, name)
-		script, at := stepScript(t, workflow, "Access to the private zoidberg module")
+		script, at := stepScript(t, workflow, step)
 		if goAt := strings.Index(workflow, "run: go "); goAt < 0 || strings.Count(workflow[:goAt], "\n") < at {
 			t.Errorf("%s: the go command runs before the access step", name)
 		}
-		bash := func(token string) (string, string, error) {
+		if n := strings.Count(workflow, "- name: "+step); n != 1 {
+			t.Errorf("%s has %d access steps, want 1", name, n)
+		}
+		bash := func(token, goprivate string) (string, string, error) {
 			home := t.TempDir()
 			envFile := filepath.Join(home, "github_env")
 			cmd := exec.Command("bash", "-e", "-c", script)
-			cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "GIT_CONFIG_NOSYSTEM=1", "GITHUB_ENV=" + envFile, readSecret + "=" + token}
+			cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "GIT_CONFIG_NOSYSTEM=1", "GITHUB_ENV=" + envFile, privateSecret + "=" + token}
+			if goprivate != "" {
+				cmd.Env = append(cmd.Env, "GOPRIVATE="+goprivate)
+			}
 			out, err := cmd.CombinedOutput()
 			return string(out), home, err
 		}
 
-		out, _, err := bash(" \n")
-		if err == nil || !strings.Contains(out, "::error::Add the repository secret ZOIDBERG_READ_TOKEN: a fine-grained token with read-only access to the contents of TheLoomLabs/zoidberg.") {
+		out, _, err := bash(" \n", "")
+		if err == nil || !strings.Contains(out, "::error::Add the repository secret PRIVATE_MODULES_TOKEN: a token with read-only access to the contents of github.com/acme-consulting/steps,github.com/acme-consulting/other.") {
 			t.Errorf("%s without the secret: %v\n%s", name, err, out)
 		}
 
 		const token = "tok-not-a-real-one"
-		// Pasted with a newline, as a secret often is: it is trimmed.
-		out, home, err := bash(token + "\n")
+		// Pasted with a newline and spaces, as a secret often is: it is trimmed.
+		out, home, err := bash(" "+token+" \n", "")
 		if err != nil || strings.Contains(out, token) {
 			t.Errorf("%s with the secret: %v\n%s", name, err, out)
 		}
-		if env, _ := os.ReadFile(filepath.Join(home, "github_env")); string(env) != "GOPRIVATE=github.com/TheLoomLabs/zoidberg\n" {
+		if env, _ := os.ReadFile(filepath.Join(home, "github_env")); string(env) != "GOPRIVATE=github.com/acme-consulting/steps,github.com/acme-consulting/other\n" {
 			t.Errorf("%s: GITHUB_ENV got %q", name, env)
 		}
-		// git now sends the token to zoidberg's repository, and to no other.
+		// An earlier step's GOPRIVATE is kept.
+		_, home2, err := bash(token, "github.com/earlier/one")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if env, _ := os.ReadFile(filepath.Join(home2, "github_env")); string(env) != "GOPRIVATE=github.com/earlier/one,github.com/acme-consulting/steps,github.com/acme-consulting/other\n" {
+			t.Errorf("%s: with GOPRIVATE set, GITHUB_ENV got %q", name, env)
+		}
+		// git now sends the token to each repository, and to no other.
 		gitOut := func(args ...string) string {
 			cmd := exec.Command("git", args...)
 			cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "GIT_CONFIG_NOSYSTEM=1"}
@@ -208,15 +230,149 @@ func TestPrivateAccessStep(t *testing.T) {
 		}
 		auth := "Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte("x-access-token:"+token))
 		for url, want := range map[string]string{
-			"https://github.com/TheLoomLabs/zoidberg":                                   auth,
-			"https://github.com/TheLoomLabs/zoidberg/info/refs?service=git-upload-pack": auth,
-			"https://github.com/TheLoomLabs/zoidberg-other":                             "",
-			"https://github.com/TheLoomLabs/other":                                      "",
+			"https://github.com/acme-consulting/steps":                                   auth,
+			"https://github.com/acme-consulting/other/info/refs?service=git-upload-pack": auth,
+			"https://github.com/acme-consulting/steps-other":                             "",
+			"https://github.com/acme-consulting/third":                                   "",
+			"https://github.com/TheLoomLabs/zoidberg":                                    "",
 		} {
 			if got := gitOut("config", "--get-urlmatch", "http.extraheader", url); got != want {
 				t.Errorf("%s: git sends %q to %s, want %q", name, got, url, want)
 			}
 		}
+	}
+}
+
+// Without --private the workflows have no access step, and say nothing of
+// private modules or tokens.
+func TestNoPrivateNoAccessStep(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "ops")
+	if err := initProject(dir, project{Tool: "ops", Module: "example.com/ops"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{ciFile, ".github/workflows/release.yml", ".goreleaser.yaml"} {
+		text := strings.ReplaceAll(read(t, dir, name), "GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}", "")
+		for _, word := range []string{"private", "token", "extraheader", "secrets."} {
+			if strings.Contains(strings.ToLower(text), word) {
+				t.Errorf("%s mentions %q:\n%s", name, word, text)
+			}
+		}
+	}
+}
+
+// The workflows init writes are valid YAML, with and without --private, and
+// the access step is a step of the job, before the go command.
+func TestWorkflowsAreYAML(t *testing.T) {
+	for _, private := range [][]string{nil, {"github.com/acme-consulting/steps"}} {
+		dir := filepath.Join(t.TempDir(), "ops")
+		repos, err := privateRepos(private)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := initProject(dir, project{Tool: "ops", Module: "example.com/ops", Private: repos}); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{ciFile, ".github/workflows/release.yml", ".goreleaser.yaml"} {
+			var doc map[string]any
+			if err := yaml.Unmarshal([]byte(read(t, dir, name)), &doc); err != nil {
+				t.Errorf("%s (private %v) is not YAML: %v", name, private, err)
+				continue
+			}
+			if name == ".goreleaser.yaml" {
+				continue
+			}
+			jobs, _ := doc["jobs"].(map[string]any)
+			for _, j := range jobs {
+				steps, _ := j.(map[string]any)["steps"].([]any)
+				var names []string
+				for _, st := range steps {
+					if n, ok := st.(map[string]any)["name"].(string); ok {
+						names = append(names, n)
+					}
+				}
+				if got := slices.Contains(names, "Access to private modules"); got != (len(private) > 0) {
+					t.Errorf("%s (private %v): steps %v", name, private, names)
+				}
+			}
+		}
+	}
+}
+
+func TestPrivateRepos(t *testing.T) {
+	got, err := privateRepos([]string{" github.com/acme-consulting/steps ", "github.com/acme-consulting/steps/v2", "github.com/Acme-Consulting/other/sub/dir"})
+	if err != nil || !slices.Equal(got, []string{"github.com/acme-consulting/steps", "github.com/Acme-Consulting/other"}) {
+		t.Errorf("privateRepos = %v, %v", got, err)
+	}
+	if got, err := privateRepos(nil); got != nil || err != nil {
+		t.Errorf("no paths: %v, %v", got, err)
+	}
+	for in, want := range map[string]string{
+		"gitlab.com/acme/steps":         `want a module on GitHub`,
+		"github.com/acme":               `want a module on GitHub`,
+		"https://github.com/acme/steps": `want a module on GitHub`,
+		"github.com/acme/steps;touch x": `want a module on GitHub`,
+		"github.com/acme/*":             `want a module on GitHub`,
+		"":                              `want a module on GitHub`,
+		"github.com/acme/steps,github.com/acme/other": `want a module on GitHub`,
+		"github.com/other-owner/steps":                `covers the repositories of one owner`,
+	} {
+		paths := []string{in}
+		if want == `covers the repositories of one owner` {
+			paths = []string{"github.com/acme/first", in}
+		}
+		if _, err := privateRepos(paths); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("privateRepos(%q) = %v, want an error with %q", in, err, want)
+		}
+	}
+}
+
+// --private is a flag of init and release-setup: init writes the step into
+// both workflows and says which secret to add; release-setup writes it into
+// release.yml only.
+func TestPrivateFlag(t *testing.T) {
+	zoidberg := func(args ...string) (string, error) {
+		var out strings.Builder
+		cmd := command()
+		cmd.SetOut(&out)
+		cmd.SetErr(&out)
+		cmd.SetArgs(args)
+		err := cmd.Execute()
+		return out.String(), err
+	}
+	t.Chdir(t.TempDir())
+	out, err := zoidberg("init", "ops", "--module", "example.com/ops", "--private", "github.com/acme-consulting/steps", "--private", "github.com/acme-consulting/other")
+	if err != nil || !strings.Contains(out, "add the secret PRIVATE_MODULES_TOKEN: a token with read-only access to github.com/acme-consulting/steps, github.com/acme-consulting/other") {
+		t.Fatalf("init: %v\n%s", err, out)
+	}
+	for _, name := range []string{ciFile, ".github/workflows/release.yml"} {
+		if wf := read(t, "ops", name); !strings.Contains(wf, "- name: Access to private modules") {
+			t.Errorf("%s has no access step:\n%s", name, wf)
+		}
+	}
+	if out, err := zoidberg("init", "bad", "--private", "gitlab.com/a/b"); err == nil || !strings.Contains(out, "want a module on GitHub") {
+		t.Errorf("init with a GitLab module: %v\n%s", err, out)
+	}
+	if _, err := os.Stat("bad"); err == nil {
+		t.Error("a refused init made the project")
+	}
+
+	// release-setup in a project that has none.
+	t.Chdir("ops")
+	for _, f := range []string{".goreleaser.yaml", ".github/workflows/release.yml"} {
+		if err := os.Remove(f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ci := read(t, ".", ciFile)
+	out, err = zoidberg("release-setup", "--private", "github.com/acme-consulting/steps/v2")
+	if err != nil || !strings.Contains(out, "add the secret PRIVATE_MODULES_TOKEN: a token with read-only access to github.com/acme-consulting/steps\n") {
+		t.Fatalf("release-setup: %v\n%s", err, out)
+	}
+	if wf := read(t, ".", ".github/workflows/release.yml"); !strings.Contains(wf, "GOPRIVATE=${GOPRIVATE:+$GOPRIVATE,}github.com/acme-consulting/steps\"") {
+		t.Errorf("release.yml:\n%s", wf)
+	}
+	if read(t, ".", ciFile) != ci {
+		t.Error("release-setup changed ci.yml")
 	}
 }
 

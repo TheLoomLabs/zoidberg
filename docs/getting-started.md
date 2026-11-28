@@ -89,19 +89,10 @@ The project has:
   They pin their actions and GoReleaser as zoidberg's own workflows do. If you ship the
   tool another way, delete `release.yml` and `.goreleaser.yaml`.
 
-zoidberg is a private module, so the workflows need a token to fetch it. In the tool's
-GitHub repository, add a secret named `ZOIDBERG_READ_TOKEN` (Settings, Secrets and
-variables, Actions) holding a fine-grained personal access token with TheLoomLabs as its
-resource owner, access to the `TheLoomLabs/zoidberg` repository only, and one permission:
-Contents, read-only. Each workflow's first step gives git that token for zoidberg's
-repository alone and sets `GOPRIVATE`; without the secret, it stops there and says which
-secret to add. A fine-grained token expires: once it has, CI fails at `go vet` with a git
-error instead, so note when to renew it. Pull requests from forks get no secrets and can't
-fetch zoidberg; Dependabot's get only Dependabot secrets, so if you use Dependabot, add the
-same secret there too. Publishing the release uses the default `GITHUB_TOKEN`, as before. If
-zoidberg becomes public, the secret isn't needed: delete the step "Access to the private
-zoidberg module" from both workflows. On your own machine, set `GOPRIVATE` as in
-[Install](install.md); git fetches with your own GitHub access.
+Publishing the release uses the repository's own `GITHUB_TOKEN`, so a tool whose modules are all
+public needs no secret. If the tool imports a private module of your own, say so when you make it
+with `--private`; see [If a shared module is
+private](organising-work.md#if-a-shared-module-is-private).
 
 To release, push a tag: `git tag v1.0.0 && git push origin v1.0.0`. A project made before
 `init` wrote the release setup gets it with `zoidberg release-setup`, which leaves the

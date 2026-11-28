@@ -16,6 +16,23 @@ Runs that a tool started before an upgrade can be continued with `--resume` afte
 release so far reads the state and audit files the earlier ones wrote. The exceptions are
 listed below.
 
+## Unreleased
+
+**Changed:** the workflows `zoidberg init` and `zoidberg release-setup` write no longer have the step
+"Access to the private zoidberg module", and nothing uses the secret `ZOIDBERG_READ_TOKEN`: zoidberg is
+a public repository. A tool made earlier keeps working with its old workflows, until you remove them
+(if its token expires, CI fails at `go vet`). To update one, delete the step "Access to the private
+zoidberg module" from `.github/workflows/ci.yml` and `.github/workflows/release.yml`, and the secret
+`ZOIDBERG_READ_TOKEN` from the repository's settings.
+
+**New:** `--private` on `init` and `release-setup` for a tool that imports private modules of its own,
+such as `zoidberg init ops --private github.com/acme-consulting/steps`. Each workflow gets one step,
+"Access to private modules", that gives git a read-only token for them and adds them to `GOPRIVATE`.
+The token is the repository secret `PRIVATE_MODULES_TOKEN`. For a tool that exists, add that step by hand:
+[If a shared module is private](organising-work.md#if-a-shared-module-is-private) shows it, and
+`zoidberg release-setup --private ...` writes it into a new `release.yml`. A step you wrote yourself keeps
+working.
+
 ## v0.10.0
 
 From v0.9.0.

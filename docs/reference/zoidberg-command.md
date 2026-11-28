@@ -18,5 +18,7 @@ and [Install](../install.md) show it in use.
 |---|---|
 | `--version` | Print the installed version. `init` requires that version in the `go.mod` of the projects it creates. |
 | `init --module` | The Go module path of the new tool. The tool's name when left out. |
+| `init --private` | A private module the tool imports, such as `github.com/acme-consulting/steps`; repeat the flag for more. Every one must be on GitHub and have the same owner. Both workflows get a step that gives git a token for each of them, from the repository secret `PRIVATE_MODULES_TOKEN`. See [If a shared module is private](../organising-work.md#if-a-shared-module-is-private). |
 | `init --replace` | Build the new project against the zoidberg checkout in this directory, not a published version. It writes the checkout's absolute path into `go.mod`, so that `go.mod` is for local testing, not for sharing. |
+| `release-setup --private` | The same as `init --private`, for `release.yml`, the only workflow `release-setup` writes. |
 | `new --from` | Make the action's manual steps from this Markdown runbook. |

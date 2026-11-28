@@ -116,28 +116,49 @@ When more than one person runs the tool, four things matter:
 ### If a shared module is private
 
 A tool that imports a private shared-steps module needs one more step in each workflow (CI and
-release), or `go mod download` fails. Add it after any step that already gives access to another
-module, and before the first `go` command. It gives git a read-only token for that one repository
-and adds the module to Go's list of private ones:
+release), or `go mod download` fails. Name the module when you make the tool, and `zoidberg init`
+writes the step; repeat the flag for more modules:
+
+```sh
+zoidberg init acme --module github.com/acme-consulting/acme --private github.com/acme-consulting/steps
+```
+
+For a tool that exists, `zoidberg release-setup --private ...` writes it into `release.yml`, the only
+workflow it writes; copy the step into your `ci.yml`. Each workflow gets this step, after the
+checkout and before the first `go` command:
 
 ```yaml
-      - name: Access to the shared steps module
+      # Go fetches the private modules with git, which sends a read-only token
+      # from the repository secret PRIVATE_MODULES_TOKEN to those repositories only.
+      - name: Access to private modules
         env:
-          SHARED_READ_TOKEN: ${{ secrets.SHARED_READ_TOKEN }}
+          PRIVATE_MODULES_TOKEN: ${{ secrets.PRIVATE_MODULES_TOKEN }}
         run: |
-          [ -n "$SHARED_READ_TOKEN" ] || { echo "::error::Add the repository secret SHARED_READ_TOKEN"; exit 1; }
-          auth=$(printf 'x-access-token:%s' "$SHARED_READ_TOKEN" | openssl base64 -A)
+          # A token pasted with a newline or spaces would break the header.
+          token=$(printf %s "$PRIVATE_MODULES_TOKEN" | tr -d ' \t\r\n')
+          if [ -z "$token" ]; then
+            echo "::error::Add the repository secret PRIVATE_MODULES_TOKEN: a token with read-only access to the contents of github.com/acme-consulting/steps."
+            exit 1
+          fi
+          auth=$(printf 'x-access-token:%s' "$token" | openssl base64 -A)
           echo "::add-mask::$auth"
+          # http.<url> matches whole path segments: the header goes to each
+          # repository and not to one whose name only starts the same way.
           git config --global "http.https://github.com/acme-consulting/steps.extraheader" "Authorization: Basic $auth"
           echo "GOPRIVATE=${GOPRIVATE:+$GOPRIVATE,}github.com/acme-consulting/steps" >> "$GITHUB_ENV"
 ```
 
-- `SHARED_READ_TOKEN` is a repository secret holding a token with read-only access to the contents of the
-  shared repository. A token can be set to expire; note when to renew it.
+- `PRIVATE_MODULES_TOKEN` is a repository secret (Settings, Secrets and variables, Actions) holding a
+  fine-grained personal access token, with the modules' owner as its resource owner, access to those
+  repositories, and one permission: Contents, read-only. A token can be set to expire; note when to
+  renew it. A pull request from a fork gets no secrets, and can't fetch the modules.
+- A fine-grained token covers the repositories of one owner, so `--private` takes modules of one owner
+  and refuses a mix. If your private modules have more than one owner, give the flag one owner's, and
+  add a step like this one by hand for each other owner, with a secret of its own.
 - The `http.<url>.extraheader` setting matches whole path segments, so the token goes to that
   repository and not to one whose name only starts the same way.
 - `GOPRIVATE` is a comma-separated list, and a line written to `$GITHUB_ENV` replaces the variable for
-  the steps after it. The step adds its path to what an earlier step set (`${GOPRIVATE:+$GOPRIVATE,}`),
+  the steps after it. The step adds its paths to what an earlier step set (`${GOPRIVATE:+$GOPRIVATE,}`),
   so it must come after them.
 
 Operators need the same on their machines: access to the repository with their own GitHub login, and the
