@@ -104,13 +104,15 @@ would-apply backups-dir
 would-apply archive
 ```
 
-Run it. There is no `data` folder yet, so `tar` fails, after the first step made its folder:
+Run it. There is no `data` folder yet, so `tar` fails, after the first step made its folder. The rest of
+the error line, and the lines after it, are what your `tar` said, and they differ between systems, so they are
+left out here:
 
 ```console
 $ go run . app backup run
 applied     backups-dir
 failed      archive
-Error: step "archive": apply: sh -c tar -czf "$1.tmp" data && mv "$1.tmp" "$1" sh backups/data.tar.gz: exit status 1: tar: data: Cannot stat: No such file or directory
+Error: step "archive": apply: sh -c tar -czf "$1.tmp" data && mv "$1.tmp" "$1" sh backups/data.tar.gz: ...
 ...
 exit status 1
 ```

@@ -55,7 +55,17 @@ func blocksBetween(t *testing.T, file, from, to string) []pageBlock {
 // difference is that the project is built against this checkout, since the
 // commit under test isn't published. Like TestEndToEnd, it runs the go command
 // with GOPROXY=off.
+//
+// The page doesn't show what tar says when it fails, since that differs between
+// systems: macOS's tar exits 1 with one line, GNU tar exits 2 and adds another.
+// The test runs the path twice, the second time with a tar that fails the way GNU
+// tar does, so that the page is held true for both.
 func TestGettingStartedPath(t *testing.T) {
+	t.Run("this system's tar", func(t *testing.T) { followGettingStarted(t, false) })
+	t.Run("a tar that fails as GNU tar does", func(t *testing.T) { followGettingStarted(t, true) })
+}
+
+func followGettingStarted(t *testing.T, gnuTar bool) {
 	const page = "../../docs/getting-started.md"
 	repo, err := filepath.Abs("../..")
 	if err != nil {
@@ -64,6 +74,20 @@ func TestGettingStartedPath(t *testing.T) {
 	blocks := blocksBetween(t, page, "Make a tool", "What is in the project")
 	t.Chdir(t.TempDir())
 	env := append(os.Environ(), "GOFLAGS=-mod=mod", "GOPROXY=off", "XDG_STATE_HOME="+t.TempDir())
+	if gnuTar {
+		// A tar that says what GNU tar says when a folder is missing, and is the
+		// real one otherwise.
+		realTar, err := exec.LookPath("tar")
+		if err != nil {
+			t.Fatal(err)
+		}
+		bin := t.TempDir()
+		script := "#!/bin/sh\nif [ ! -d data ]; then\n\techo \"tar: data: Cannot stat: No such file or directory\" >&2\n\techo \"tar: Exiting with failure status due to previous errors\" >&2\n\texit 2\nfi\nexec " + realTar + " \"$@\"\n"
+		if err := os.WriteFile(filepath.Join(bin, "tar"), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		env = append(env, "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	}
 
 	// What a command printed, against what the page shows: line for line, a
 	// line of "..." standing for any lines the page leaves out.
@@ -100,6 +124,10 @@ func TestGettingStartedPath(t *testing.T) {
 				for g < len(gotLines) && gotLines[g] != strings.TrimRight(want[i+1], " ") {
 					g++
 				}
+				continue
+			}
+			if prefix, ok := strings.CutSuffix(want[i], " ..."); ok && g < len(gotLines) && strings.HasPrefix(gotLines[g], prefix+" ") {
+				g++ // a line the page cuts short
 				continue
 			}
 			if g >= len(gotLines) || gotLines[g] != strings.TrimRight(want[i], " ") {
