@@ -4,7 +4,7 @@
 
 - [Install](install.md): the command, and the release archives with the commands to check them.
 - [Try the demo](try-the-demo.md): run a finished tool, see a failed run and a resume.
-- [Getting started](getting-started.md): start a new tool, write a first process, import a runbook.
+- [Getting started](getting-started.md): make a tool, write its first steps, run it, resume it, read its history.
 - [Concepts](concepts.md): the model in one page, with a link to the guide for each part.
 - [How zoidberg compares](comparison.md): Terraform, Ansible, Rundeck, workflow engines, scripts and runbooks.
 - [Organising your work](organising-work.md): one repository or many, shared steps, targets, and a team.
@@ -16,6 +16,7 @@ Writing a process:
 - [Writing actions](guides/writing-actions.md): steps that check, then apply, and an action from start to finish.
 - [Parameters and passing data](guides/parameters-and-data.md)
 - [Manual steps and gates](guides/manual-steps.md)
+- [Starting from a runbook](guides/from-a-runbook.md): one manual step for each step of a Markdown runbook.
 - [Timeouts and retries](guides/timeouts-and-retries.md)
 - [Script steps](guides/script-steps.md)
 - [Secrets](guides/secrets.md)

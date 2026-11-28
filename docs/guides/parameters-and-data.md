@@ -87,7 +87,11 @@ values of `Int` and `Bool` parameters.
   history, the `with notice=5 version=1.4.0` line and every audit line. Pass a secret as a
   [reference](secrets.md#secrets) instead.
 - **Each set of values has its own run.** State, the lock and `--resume` are kept per set of
-  values, so deploying 1.4.0 and 1.5.0 never resume each other's runs, and can run at once. Each
+  values, so deploying 1.4.0 and 1.5.0 never resume each other's runs, and can run at once. Values
+  are used exactly as given: `--root /srv/x` and `--root /srv/x/` are different sets, with separate
+  state and locks. A parameter that isn't `SameRun` counts, so a resume must repeat the values of the
+  run that failed. `Build` gets a copy of the values, so changing them there doesn't change which set
+  a run belongs to. Each
   set has its own subdirectory of the action's state directory, named by a hash of the values, and
   its `state.json` records them.
 - **Mark the parameters that only adjust a run with `SameRun`.** The notice is one: a deploy
@@ -163,7 +167,8 @@ func pointsAt(link, dir string) (bool, error) {
   state file, which is plain text, so that `--resume` has the outputs of the steps it skips.
   To pass a secret on, output its reference and let the step that needs it resolve it.
 - **Keep them small.** The state is rewritten after every step, and every output reaches
-  every later [script step](script-steps.md#script-steps) as an environment variable. A run that finishes
+  every later [script step](script-steps.md#script-steps) as an environment variable. Any string
+  round-trips, including file names that aren't valid UTF-8. A run that finishes
   drops them from the state.
 
 The state and every audit line also record the process's **fingerprint**: a hash of the step

@@ -332,7 +332,7 @@ func TestReportLargeHistory(t *testing.T) {
 	}
 }
 
-// readmeHistory writes the log behind the table in getting-started.md: nine runs of
+// readmeHistory writes the log behind the table in run-history.md: nine runs of
 // db orders restore, each confirming four steps after the waits below.
 func readmeHistory(t *testing.T) string {
 	t.Helper()
@@ -365,15 +365,15 @@ func readmeHistory(t *testing.T) string {
 	return base
 }
 
-// The table in getting-started.md is what the report prints for that log.
+// The table in run-history.md is what the report prints for that log.
 func TestReadmeReportExample(t *testing.T) {
-	b, err := os.ReadFile("../docs/getting-started.md")
+	b, err := os.ReadFile("../docs/guides/run-history.md")
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, rest, ok := strings.Cut(string(b), "$ ops runs report\n")
 	if !ok {
-		t.Fatal("getting-started.md has no runs report example")
+		t.Fatal("run-history.md has no runs report example")
 	}
 	table, _, _ := strings.Cut(rest, "```")
 	no := false
@@ -389,6 +389,6 @@ func TestReadmeReportExample(t *testing.T) {
 		return lines
 	}
 	if got, want := norm(out), norm(table); !slices.Equal(got, want) {
-		t.Errorf("the report prints\n%s\nbut getting-started.md shows\n%s", out, table)
+		t.Errorf("the report prints\n%s\nbut run-history.md shows\n%s", out, table)
 	}
 }

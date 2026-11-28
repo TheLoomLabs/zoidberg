@@ -251,11 +251,11 @@ From v0.6.0.
 
 **New:** `zoidberg new <system> <resource> <action> --from runbook.md` makes the action from a
 Markdown runbook, with one manual step for each step of it. See
-[Start from a runbook](getting-started.md#start-from-a-runbook). Check the instructions it copies
+[Start from a runbook](guides/from-a-runbook.md). Check the instructions it copies
 for secrets before you commit them.
 
 **New:** `<tool> runs report` ranks the manual steps by the time people spent on them. See
-[Which manual step to automate next](getting-started.md#which-manual-step-to-automate-next).
+[Which manual step to automate next](guides/run-history.md#which-manual-step-to-automate-next).
 
 **Changes:** the audit line of a manual step or gate that asked has a `kind` field, `manual` or
 `gate`. Anything that reads `audit.jsonl` and rejects unknown fields needs to allow it. Lines

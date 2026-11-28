@@ -2,7 +2,7 @@
 
 Not every step can be automated today. A runbook can still become a process: write the steps
 nobody has automated yet as `engine.Manual`, and replace them one at a time. If the runbook is
-already written down in Markdown, [`zoidberg new ... --from`](../getting-started.md#start-from-a-runbook)
+already written down in Markdown, [`zoidberg new ... --from`](from-a-runbook.md)
 makes the action with one manual step per runbook step. Ask before
 anything important with `engine.Gate`. From the example:
 
@@ -40,4 +40,4 @@ anything important with `engine.Gate`. From the example:
 - The audit log records who answered (the OS user), whether the step was a `manual` step or a
   `gate`, and, for gates passed by `--yes`, `"yes":true`. It doesn't record what was typed.
   `<tool> runs report` ranks the manual steps by the time people spent on them, so you know
-  which to [replace](../getting-started.md#which-manual-step-to-automate-next) first.
+  which to [replace](run-history.md#which-manual-step-to-automate-next) first.

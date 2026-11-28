@@ -13,7 +13,9 @@ The idea comes from Maximos Nikiforakis's post
 ## An example
 
 An action that publishes a small site: make a directory, write a page into it, and publish it
-with a script the team already has. Each step says how to tell that it is already done.
+with a script the team already has. Each step says how to tell that it is already done. In
+`ops site page publish`, `site` is the system (what you operate), `page` the resource (a kind of thing
+in it) and `publish` the action (what you do).
 
 ```go
 Steps: []engine.Step{
@@ -52,8 +54,9 @@ applied     publish
 ```
 
 Run it again and every check says done, so nothing happens. Every run is recorded: who started
-it, the reason if one was given with `--reason`, and each step's result. The whole example tool
-is [`examples/readme/site.go`](https://github.com/TheLoomLabs/zoidberg/blob/main/examples/readme/site.go).
+it, the reason if one was given with `--reason`, and each step's result. A test runs this code
+([`examples/readme/site.go`](https://github.com/TheLoomLabs/zoidberg/blob/main/examples/readme/site.go)) and holds the output above to it; [Try the
+demo](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/try-the-demo.md) runs a finished tool you can try yourself.
 
 ## What you get
 
@@ -111,7 +114,8 @@ go install github.com/TheLoomLabs/zoidberg/cmd/zoidberg@latest
 
 Without Go, download the archive for your system from the Releases page and check it against
 `checksums.txt`; the [install page](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/install.md)
-has the commands for macOS and Linux.
+has the commands for macOS and Linux. `go install` puts `zoidberg` in `$(go env GOPATH)/bin`; if the
+shell can't find it, add that folder to your `PATH`.
 
 ## Your first tool
 
@@ -124,9 +128,8 @@ zoidberg new app backup run
 ```
 
 [Getting started](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/getting-started.md)
-writes its steps, and [Try the
-demo](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/try-the-demo.md) runs a finished
-one.
+continues from here: it writes the action's steps in the file `zoidberg new` made, then runs them (a
+dry run, a failure, a resume) and reads the history.
 
 ## Documentation
 

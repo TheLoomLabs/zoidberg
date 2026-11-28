@@ -55,7 +55,7 @@ instruction and waits for the operator to type `yes`. A gate shows what is about
 asks before the run goes on. With no terminal to ask on, both stop the run at once instead of
 waiting. Manual steps can be replaced one at a time by automated ones, and `<tool> runs report`
 shows which manual step costs the most time. See [Manual steps and gates](guides/manual-steps.md)
-and [Which manual step to automate next](getting-started.md#which-manual-step-to-automate-next).
+and [Which manual step to automate next](guides/run-history.md#which-manual-step-to-automate-next).
 
 ## Parameters
 

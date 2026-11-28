@@ -109,9 +109,36 @@ When more than one person runs the tool, four things matter:
   approved, and allow changes only at agreed times. See [Working in a team](guides/teams.md) and [Safe
   production changes](guides/safe-production-changes.md).
 - **Building and releasing.** `zoidberg init` writes a CI workflow that tests every push and a
-  release workflow that builds the tool for Linux and macOS when you push a tag such as `v1.0.0`.
+  release workflow that builds the tool for Linux and macOS when you push a tag such as `v1.0.0`;
+  see [Building and releasing](#building-and-releasing).
 - **Installing.** Operators install a release: the archive from the repository's releases, or
   `go install github.com/acme-consulting/acme@latest` for a tool whose module has that path.
+
+## Building and releasing
+
+`zoidberg init` writes GitHub Actions workflows and a release setup like zoidberg's own:
+
+- `.github/workflows/ci.yml` runs `go vet` and the tests on every push to `main` and every pull
+  request, and checks the release config with GoReleaser, so a broken one fails on a normal push.
+- `.github/workflows/release.yml` tests a pushed tag such as `v1.0.0` and publishes a GitHub
+  release with GoReleaser. It uses the repository's own `GITHUB_TOKEN`, so a tool whose modules are
+  all public needs no secret.
+- `.goreleaser.yaml` builds the tool for Linux and macOS, amd64 and arm64, with `checksums.txt`,
+  and makes its `--version` print the tag.
+
+They pin their actions and GoReleaser as zoidberg's own workflows do. To release, push a tag:
+`git tag v1.0.0 && git push origin v1.0.0`. If you ship the tool another way, delete `release.yml`,
+`.goreleaser.yaml` and the GoReleaser step at the end of `ci.yml`.
+
+A project made before `init` wrote the release setup gets `release.yml` and `.goreleaser.yaml` with
+`zoidberg release-setup`. It works only when neither file exists, so it never replaces one; it leaves
+the project's own CI alone and adds `/dist/` to `.gitignore`:
+
+```console
+$ zoidberg release-setup
+created .goreleaser.yaml and .github/workflows/release.yml
+next: commit them, then release with: git tag v1.0.0 && git push origin v1.0.0
+```
 
 ### If a shared module is private
 
@@ -123,9 +150,10 @@ writes the step; repeat the flag for more modules:
 zoidberg init acme --module github.com/acme-consulting/acme --private github.com/acme-consulting/steps
 ```
 
-For a tool that exists, `zoidberg release-setup --private ...` writes it into `release.yml`, the only
-workflow it writes; copy the step into your `ci.yml`. Each workflow gets this step, after the
-checkout and before the first `go` command:
+`--private` is for a new tool. For a tool that exists, add the step by hand to `ci.yml` and
+`release.yml`: copy it from here, with your own repositories. (`zoidberg release-setup --private ...` also
+writes it, into the `release.yml` it creates when neither release file exists yet.) Each workflow has
+this step, after the checkout and before the first `go` command:
 
 ```yaml
       # Go fetches the private modules with git, which sends a read-only token

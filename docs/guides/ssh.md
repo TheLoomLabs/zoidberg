@@ -26,9 +26,17 @@ func webHost() *sshexec.Client {
 - Host keys are checked against `KnownHosts` (default `~/.ssh/known_hosts`). An unknown or
   changed key is an error; zoidberg never adds or accepts a key on its own. Ship a
   `known_hosts` file with the team's hosts.
-- The login uses the keys in ssh-agent first, then `KeyFile`, whose passphrase can come from
-  `PassphraseRef`.
+- The login offers the keys in ssh-agent (`SSH_AUTH_SOCK`) first, then `KeyFile`, so a key file
+  still works when the agent holds other keys (unless it holds more keys than the server allows
+  attempts: OpenSSH allows 6). The passphrase of an encrypted key comes from `PassphraseRef`, and is
+  read only when the server accepts that key.
 - Commands and the remote stderr appear in errors and the audit log: never put a secret in a
   command.
 - The client connects on its first command and keeps the connection; a run can share one
   client across its steps for a host.
+- `DialTimeout` (15 seconds by default) bounds connecting and the handshake. Cancelling the run closes
+  the session, which stops the command on OpenSSH servers, and also gives up on a connection that
+  stopped answering.
+- A non-zero exit gives an `*sshexec.ExitError` with the remote stderr. A command's stdout and stderr
+  keep their first 1 MiB each.
+- Not supported yet: copying files (SFTP), jump hosts, and reading `~/.ssh/config`.

@@ -55,6 +55,13 @@ xattr -d com.apple.quarantine zoidberg
 
 ## Check it
 
+`go install` puts `zoidberg` in `$(go env GOPATH)/bin` (or in `$GOBIN`, if it is set). If the shell says
+`zoidberg: command not found`, add that folder to your `PATH`:
+
+```sh
+export PATH="$PATH:$(go env GOPATH)/bin"
+```
+
 `zoidberg --version` prints the installed version, and `zoidberg init` requires that version in the
 projects it creates. Before moving a tool to a newer release, read [Upgrading](upgrading.md): what
 each release breaks or needs.

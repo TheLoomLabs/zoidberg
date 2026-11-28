@@ -217,7 +217,8 @@ var goreleaserTmpl = template.Must(template.New(".goreleaser.yaml").Delims("[[",
 #
 #	go run github.com/goreleaser/goreleaser/v2@v2.20.2 release --snapshot --clean
 #
-# If you ship [[.Tool]] another way, delete this file and release.yml.
+# If you ship [[.Tool]] another way, delete this file, release.yml and the
+# GoReleaser step at the end of ci.yml.
 version: 2
 
 builds:
@@ -310,7 +311,7 @@ var releaseTmpl = template.Must(template.New("release.yml").Delims("[[", "]]").P
 #
 # It tests the tagged commit, then GoReleaser (.goreleaser.yaml) builds it
 # and publishes a GitHub release. If you ship [[.Tool]] another way, delete
-# this file and .goreleaser.yaml.
+# this file and .goreleaser.yaml, and the GoReleaser step at the end of ci.yml.
 name: Release
 
 on:

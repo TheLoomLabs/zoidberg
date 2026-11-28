@@ -5,7 +5,7 @@ safe to stop halfway. It is for anyone writing one: an operator turning a runboo
 developer adding an action to a team's tool.
 
 The [install page](../install.md) covers installing zoidberg and [starting a new
-tool](../getting-started.md#start-a-new-tool). This guide starts from a tool that builds and covers
+tool](../getting-started.md#make-a-tool). This guide starts from a tool that builds and covers
 what goes inside an action. Its worked example is [`examples/guide`](../../examples/guide), a
 small tool whose `site release deploy` action builds a release of a website, uploads it with a
 script, asks before going live, waits for a person to announce it, and makes it the current

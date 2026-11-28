@@ -54,7 +54,13 @@ func dnsStep(name, ip string) (*httpexec.Step, error) {
   apply even with a `Done`; with [retries](timeouts-and-retries.md#timeouts-and-retries), the next attempt waits as
   long as `Retry-After` says.
 - By default, redirects are followed only to the same scheme and host, and each request times
-  out after 30 seconds. A step with its own `Exec` gets that executor's behaviour instead.
+  out after 30 seconds. A redirect anywhere else, even from `http` to `https` on the same host, is
+  an error, so that a header such as an API key never reaches another host: use the final URL
+  instead. A step with its own `Exec` gets that executor's behaviour instead.
+- A failed request's error has the status and the start of the body, and an apply prints the
+  response body. In both, every secret the request sent is replaced by `[redacted]`, also in its
+  common escaped forms (JSON, Go-quoted, URL-escaped), and terminal control characters other than
+  newline and tab are removed.
 - Build bodies with a JSON encoder, as above, not by joining strings, so a value can't change
   the request's structure.
 
@@ -307,7 +313,7 @@ func incidentSteps(title, assignee string) ([]engine.Step, error) {
   credentials, such as `Set-Cookie` or `Authorization`: the step fails at its check, before
   it sends anything. Nothing can tell a token in the body, such as `/access_token`, from an
   ID: never point an output at one. The apply's response body is printed with those
-  secrets redacted, as before.
+  secrets redacted.
 - `docs` lists each step's outputs, and says which URLs are filled in when the step runs.
 - Member names in JSON match exactly, as `encoding/json/v2` matches them: give a struct
   field a tag, as `Done` above does, when the API's names are lower case.

@@ -119,6 +119,49 @@ Here is the record of a publish that failed and was resumed:
 
 ```
 
+## Which manual step to automate next
+
+Once a runbook is a process, the audit log knows which steps still wait for a person, how
+often they run and how long people take. `<tool> runs report` ranks the manual steps of all
+actions by the time spent on them, over the last 30 days unless you say otherwise, so you
+automate the one that costs the most first:
+
+```console
+$ ops runs report
+ACTION             STEP                         RUNS  TOTAL    TYPICAL  LONGEST  CONFIRMED BY
+db orders restore  restore-the-latest-snapshot  9     4h20m0s  30m0s    40m0s    ana (5), ben (2), carl (2)
+db orders restore  stop-the-writers             9     34m0s    3m40s    5m0s     ana (5), ben (2), carl (2)
+db orders restore  confirm-the-row-count        9     18m0s    2m0s     3m0s     carl (9)
+db orders restore  page-the-on-call             9     15m0s    1m40s    2m20s    ana (5), ben (2), carl (2)
+```
+
+- A step's time is how long after the audit line before it, the previous step's result or the
+  run's start, the operator confirmed it. A resumed run starts with a line of its own, so the
+  pause between an interruption and the resume isn't counted. A person who leaves the prompt
+  open is: the total includes such a wait, and the typical time, the median, doesn't. Rows are
+  ranked by total time, then by how often the step was confirmed.
+- A row is a step of an action: its runs, how many times it was confirmed, the total, typical
+  and longest time, and who confirmed it and how often. A step is in the window when its
+  confirmation is: `--since` and `--until` take a date (`2026-10-01`), an RFC 3339 time, or how
+  long ago (`30d`, `2w`, `36h`); `--since all` reads the whole history. A start given as how long ago counts back from
+  `--until`, so `--until 2026-10-01` alone reports the 30 days before it. `--action`, `--target`
+  and `--limit` work as in `runs`.
+- Only steps that asked a person count: a manual step confirmed, not one whose `Done` said it
+  was done, one that was refused, or a gate. Steps you have automated since stop appearing
+  once the window has passed them.
+- `--output json` writes one object per step: `action`, `step`, `runs`, `confirmed`,
+  `total_seconds`, `typical_seconds`, `longest_seconds`, `users` (each with `user` and `count`),
+  `first` and `last`.
+- Audit lines record whether a step was a manual step or a gate (`"kind"`) from this release on.
+  In older lines a gate is told apart only by `"yes":true`; the others are read as manual steps,
+  so a gate you answered at the prompt can be among them. The report says so on stderr, and
+  marks those rows `assumed_manual` in JSON. A run from before audit logs had start lines has no
+  line to time its first step from, so that step counts as taking no time.
+- The window rests on the clock, as `runs` does: lines written after the clock was set back
+  are placed by their time, so a window can miss runs written then; `--since all` finds them.
+- It reads the audit logs as `runs` does, from the end of each log, and stops at the first run
+  from before the window, so a long history costs only the window.
+
 ## Removing old runs
 
 Audit logs and state grow with every run. `runs clean` removes old runs, their audit lines and
