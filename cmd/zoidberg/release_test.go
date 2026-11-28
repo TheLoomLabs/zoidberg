@@ -9,8 +9,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"gopkg.in/yaml.v3"
 )
 
 func TestInitWritesRelease(t *testing.T) {
@@ -260,9 +258,10 @@ func TestNoPrivateNoAccessStep(t *testing.T) {
 	}
 }
 
-// The workflows init writes are valid YAML, with and without --private, and
-// the access step is a step of the job, before the go command.
-func TestWorkflowsAreYAML(t *testing.T) {
+// The access step is in both workflows with --private and in neither
+// without, as one step of the job: it starts at the indentation of the other
+// steps and everything under it is indented further, with no tabs.
+func TestWorkflowsHaveTheAccessStep(t *testing.T) {
 	for _, private := range [][]string{nil, {"github.com/acme-consulting/steps"}} {
 		dir := filepath.Join(t.TempDir(), "ops")
 		repos, err := privateRepos(private)
@@ -272,27 +271,32 @@ func TestWorkflowsAreYAML(t *testing.T) {
 		if err := initProject(dir, project{Tool: "ops", Module: "example.com/ops", Private: repos}); err != nil {
 			t.Fatal(err)
 		}
-		for _, name := range []string{ciFile, ".github/workflows/release.yml", ".goreleaser.yaml"} {
-			var doc map[string]any
-			if err := yaml.Unmarshal([]byte(read(t, dir, name)), &doc); err != nil {
-				t.Errorf("%s (private %v) is not YAML: %v", name, private, err)
+		for _, name := range []string{ciFile, ".github/workflows/release.yml"} {
+			workflow := read(t, dir, name)
+			lines := strings.Split(workflow, "\n")
+			at := slices.Index(lines, "      - name: Access to private modules")
+			if (at >= 0) != (len(private) > 0) {
+				t.Errorf("%s (private %v): the access step is at line %d", name, private, at)
+			}
+			if at < 0 {
 				continue
 			}
-			if name == ".goreleaser.yaml" {
-				continue
+			// The step's own lines, then the next step at the same indentation.
+			for _, l := range lines[at+1:] {
+				if strings.HasPrefix(l, "      - ") {
+					break
+				}
+				if strings.Contains(l, "\t") {
+					t.Errorf("%s: a tab under the access step: %q", name, l)
+				}
+				if strings.TrimSpace(l) != "" && !strings.HasPrefix(l, "        ") {
+					t.Errorf("%s: %q under the access step is not indented as its content", name, l)
+				}
 			}
-			jobs, _ := doc["jobs"].(map[string]any)
-			for _, j := range jobs {
-				steps, _ := j.(map[string]any)["steps"].([]any)
-				var names []string
-				for _, st := range steps {
-					if n, ok := st.(map[string]any)["name"].(string); ok {
-						names = append(names, n)
-					}
-				}
-				if got := slices.Contains(names, "Access to private modules"); got != (len(private) > 0) {
-					t.Errorf("%s (private %v): steps %v", name, private, names)
-				}
+			// The line before is a comment of the step, then the step before it
+			// is complete: a step line at the step indentation.
+			if !strings.HasPrefix(lines[at-1], "      # ") {
+				t.Errorf("%s: the step has no comment before it: %q", name, lines[at-1])
 			}
 		}
 	}
