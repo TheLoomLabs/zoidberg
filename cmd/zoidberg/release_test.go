@@ -198,7 +198,7 @@ func TestPrivateAccessStep(t *testing.T) {
 		}
 
 		out, _, err := bash(" \n", "")
-		if err == nil || !strings.Contains(out, "::error::Add the repository secret PRIVATE_MODULES_TOKEN: a token with read-only access to the contents of github.com/acme-consulting/steps,github.com/acme-consulting/other.") {
+		if err == nil || !strings.Contains(out, "::error::Add the repository secret PRIVATE_MODULES_TOKEN: a token with read-only access to the contents of github.com/acme-consulting/steps, github.com/acme-consulting/other.") {
 			t.Errorf("%s without the secret: %v\n%s", name, err, out)
 		}
 
@@ -318,6 +318,7 @@ func TestPrivateRepos(t *testing.T) {
 		"github.com/acme/*":             `want a module on GitHub`,
 		"":                              `want a module on GitHub`,
 		"github.com/acme/steps,github.com/acme/other": `want a module on GitHub`,
+		"github.com/acme/steps.git":                   `without .git`,
 		"github.com/other-owner/steps":                `covers the repositories of one owner`,
 	} {
 		paths := []string{in}
@@ -327,6 +328,27 @@ func TestPrivateRepos(t *testing.T) {
 		if _, err := privateRepos(paths); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("privateRepos(%q) = %v, want an error with %q", in, err, want)
 		}
+	}
+}
+
+// The case check reads go.mod's require lines, and nothing else.
+func TestRequiredFromGitHub(t *testing.T) {
+	got := requiredFromGitHub(`module github.com/Me/tool // github.com/Comment/one
+
+go 1.27.4
+
+require github.com/a/single v1.0.0 // see github.com/Comment/two
+
+require (
+	github.com/b/block v1.0.0
+	example.com/x v1.0.0 // indirect, github.com/Comment/three
+	github.com/c/other/v2 v2.0.0
+)
+
+replace github.com/b/block => github.com/Fork/block v1.0.1
+`)
+	if want := []string{"github.com/a/single", "github.com/b/block", "github.com/c/other"}; !slices.Equal(got, want) {
+		t.Errorf("requiredFromGitHub = %v, want %v", got, want)
 	}
 }
 

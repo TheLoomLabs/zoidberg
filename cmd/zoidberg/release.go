@@ -46,6 +46,9 @@ func newWorkflowData(tool string, private []string) workflowData {
 // Paths is the repositories as a GOPRIVATE list.
 func (d workflowData) Paths() string { return strings.Join(d.Private, ",") }
 
+// Listed is the repositories as a list for a person to read.
+func (d workflowData) Listed() string { return strings.Join(d.Private, ", ") }
+
 var repoSegmentRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
 // privateRepos turns the module paths of a team's private modules, such as
@@ -61,6 +64,9 @@ func privateRepos(paths []string) ([]string, error) {
 		if len(parts) < 3 || parts[0] != "github.com" ||
 			!repoSegmentRE.MatchString(parts[1]) || !repoSegmentRE.MatchString(parts[2]) {
 			return nil, fmt.Errorf("--private %q: want a module on GitHub, such as github.com/acme-consulting/steps", p)
+		}
+		if strings.HasSuffix(parts[2], ".git") {
+			return nil, fmt.Errorf("--private %q: write the module path, without .git", p)
 		}
 		repo := strings.Join(parts[:3], "/")
 		if len(repos) > 0 && !strings.EqualFold(strings.Split(repos[0], "/")[1], parts[1]) {
@@ -155,6 +161,33 @@ func projectTool(dir string) (string, error) {
 
 var goModGitHubRE = regexp.MustCompile(`github\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+`)
 
+// requiredFromGitHub is the GitHub repositories that go.mod requires, as
+// written there: the require lines only, not comments or other directives.
+func requiredFromGitHub(gomod string) []string {
+	var used []string
+	inBlock := false
+	for line := range strings.Lines(gomod) {
+		line, _, _ = strings.Cut(line, "//")
+		line = strings.TrimSpace(line)
+		switch {
+		case inBlock && line == ")":
+			inBlock = false
+		case inBlock:
+		case line == "require (":
+			inBlock = true
+			continue
+		default:
+			rest, ok := strings.CutPrefix(line, "require ")
+			if !ok {
+				continue
+			}
+			line = rest
+		}
+		used = append(used, goModGitHubRE.FindAllString(line, -1)...)
+	}
+	return used
+}
+
 // checkPrivateCase refuses a private repository that the go.mod in dir
 // requires with different capital letters: Go's GOPRIVATE and git's http.<url>
 // setting both match the case exactly, so the step would not send the token.
@@ -163,10 +196,11 @@ func checkPrivateCase(dir string, repos []string) error {
 	if err != nil {
 		return nil // projectTool has already said this is not a project
 	}
+	used := requiredFromGitHub(string(mod))
 	for _, repo := range repos {
-		for _, used := range goModGitHubRE.FindAllString(string(mod), -1) {
-			if used != repo && strings.EqualFold(used, repo) {
-				return fmt.Errorf("--private %s: go.mod has %s, and the case must match exactly; write it as in go.mod", repo, used)
+		for _, u := range used {
+			if u != repo && strings.EqualFold(u, repo) {
+				return fmt.Errorf("--private %s: go.mod has %s, and the case must match exactly; write it as in go.mod", repo, u)
 			}
 		}
 	}
@@ -224,7 +258,7 @@ const privateAccess = `[[if .Private]]      # Go fetches the private modules wit
           # A token pasted with a newline or spaces would break the header.
           token=$(printf %s "$[[.Secret]]" | tr -d ' \t\r\n')
           if [ -z "$token" ]; then
-            echo "::error::Add the repository secret [[.Secret]]: a token with read-only access to the contents of [[.Paths]]."
+            echo "::error::Add the repository secret [[.Secret]]: a token with read-only access to the contents of [[.Listed]]."
             exit 1
           fi
           auth=$(printf 'x-access-token:%s' "$token" | openssl base64 -A)

@@ -45,8 +45,8 @@ sudo mv zoidberg /usr/local/bin/
 ```
 
 The check prints `<archive>: OK`. If it prints `FAILED`, download again. A binary downloaded with a
-browser on macOS may be refused when you first run it: zoidberg's binaries are signed with an ad-hoc
-signature and are not notarized by Apple. Downloads with `gh` or `curl` aren't marked this way. If
+browser on macOS may be refused when you first run it: neither macOS binary is notarized by Apple (the
+Apple-silicon one has an ad-hoc signature, the Intel one none). Downloads with `gh` or `curl` aren't marked this way. If
 macOS refuses, remove the mark and run it again:
 
 ```sh
