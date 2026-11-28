@@ -152,6 +152,8 @@ checkout and before the first `go` command:
   fine-grained personal access token, with the modules' owner as its resource owner, access to those
   repositories, and one permission: Contents, read-only. A token can be set to expire; note when to
   renew it. A pull request from a fork gets no secrets, and can't fetch the modules.
+- Write each module as it is in your `go.mod`, capital letters included: Go's `GOPRIVATE` and git's
+  `http.<url>` setting both match the case exactly.
 - A fine-grained token covers the repositories of one owner, so `--private` takes modules of one owner
   and refuses a mix. If your private modules have more than one owner, give the flag one owner's, and
   add a step like this one by hand for each other owner, with a secret of its own.

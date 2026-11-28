@@ -15,6 +15,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"runtime/debug"
 	"strings"
@@ -56,13 +57,13 @@ func command() *cobra.Command {
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "created %s\nnext: cd %s && go mod tidy\nthen add an action: zoidberg new <system> <resource> <action>\n", tool, tool)
 			if len(repos) > 0 {
-				fmt.Fprintf(cmd.OutOrStdout(), "and in the tool's GitHub repository add the secret %s: a token with read-only access to %s\n", privateSecret, strings.Join(repos, ", "))
+				privateNext(cmd.OutOrStdout(), repos)
 			}
 			return nil
 		},
 	}
 	initCmd.Flags().StringVar(&module, "module", "", "Go module path (default <tool>)")
-	initCmd.Flags().StringArrayVar(&private, "private", nil, "a private module the tool imports, such as github.com/acme-consulting/steps (repeatable; one owner): the workflows get a step that gives git a token for it")
+	initCmd.Flags().StringArrayVar(&private, "private", nil, "a private module the tool imports, as written in go.mod, such as github.com/acme-consulting/steps (repeatable; one owner): the workflows get a step that gives git a token for it")
 	initCmd.Flags().StringVar(&replace, "replace", "", "build against the zoidberg checkout in this directory, not a published version")
 
 	var from string
@@ -141,18 +142,21 @@ leaves the project's own CI alone, and replaces no file.`,
 			if err != nil {
 				return err
 			}
+			if err := checkPrivateCase(".", repos); err != nil {
+				return err
+			}
 			if err := writeRelease(".", tool, repos); err != nil {
 				return err
 			}
 			fmt.Fprintln(cmd.OutOrStdout(), "created .goreleaser.yaml and .github/workflows/release.yml\nnext: commit them, then release with: git tag v1.0.0 && git push origin v1.0.0")
 			if len(repos) > 0 {
-				fmt.Fprintf(cmd.OutOrStdout(), "and in the tool's GitHub repository add the secret %s: a token with read-only access to %s\n", privateSecret, strings.Join(repos, ", "))
+				privateNext(cmd.OutOrStdout(), repos)
 			}
 			return nil
 		},
 	}
 
-	releaseCmd.Flags().StringArrayVar(&releasePrivate, "private", nil, "a private module the tool imports, such as github.com/acme-consulting/steps (repeatable; one owner): release.yml gets a step that gives git a token for it")
+	releaseCmd.Flags().StringArrayVar(&releasePrivate, "private", nil, "a private module the tool imports, as written in go.mod, such as github.com/acme-consulting/steps (repeatable; one owner): release.yml gets a step that gives git a token for it")
 
 	root.AddCommand(initCmd, newCmd, releaseCmd)
 	return root
@@ -197,4 +201,10 @@ func plural(n int, noun string) string {
 		return "1 " + noun
 	}
 	return fmt.Sprintf("%d %ss", n, noun)
+}
+
+// privateNext says what a tool with private modules needs besides its
+// workflows: the secret in CI.
+func privateNext(w io.Writer, repos []string) {
+	fmt.Fprintf(w, "and in the tool's GitHub repository add the secret %s: a token with read-only access to %s\n", privateSecret, strings.Join(repos, ", "))
 }

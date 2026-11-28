@@ -345,7 +345,7 @@ func TestPrivateFlag(t *testing.T) {
 	}
 	t.Chdir(t.TempDir())
 	out, err := zoidberg("init", "ops", "--module", "example.com/ops", "--private", "github.com/acme-consulting/steps", "--private", "github.com/acme-consulting/other")
-	if err != nil || !strings.Contains(out, "add the secret PRIVATE_MODULES_TOKEN: a token with read-only access to github.com/acme-consulting/steps, github.com/acme-consulting/other") {
+	if err != nil || !strings.Contains(out, "add the secret PRIVATE_MODULES_TOKEN: a token with read-only access to github.com/acme-consulting/steps, github.com/acme-consulting/other\n") {
 		t.Fatalf("init: %v\n%s", err, out)
 	}
 	for _, name := range []string{ciFile, ".github/workflows/release.yml"} {
@@ -360,6 +360,15 @@ func TestPrivateFlag(t *testing.T) {
 		t.Error("a refused init made the project")
 	}
 
+	// release-setup refuses a case that differs from go.mod's.
+	gomod, err := os.ReadFile("ops/go.mod")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile("ops/go.mod", append(gomod, "\nrequire github.com/acme-consulting/steps v1.0.0\n"...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
 	// release-setup in a project that has none.
 	t.Chdir("ops")
 	for _, f := range []string{".goreleaser.yaml", ".github/workflows/release.yml"} {
@@ -368,6 +377,12 @@ func TestPrivateFlag(t *testing.T) {
 		}
 	}
 	ci := read(t, ".", ciFile)
+	if out, err := zoidberg("release-setup", "--private", "github.com/Acme-Consulting/steps"); err == nil || !strings.Contains(out, "go.mod has github.com/acme-consulting/steps, and the case must match exactly") {
+		t.Errorf("release-setup with another case: %v\n%s", err, out)
+	}
+	if _, err := os.Stat(".goreleaser.yaml"); err == nil {
+		t.Error("a refused release-setup wrote files")
+	}
 	out, err = zoidberg("release-setup", "--private", "github.com/acme-consulting/steps/v2")
 	if err != nil || !strings.Contains(out, "add the secret PRIVATE_MODULES_TOKEN: a token with read-only access to github.com/acme-consulting/steps\n") {
 		t.Fatalf("release-setup: %v\n%s", err, out)

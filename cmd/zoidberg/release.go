@@ -153,6 +153,26 @@ func projectTool(dir string) (string, error) {
 	return string(m[1]), nil
 }
 
+var goModGitHubRE = regexp.MustCompile(`github\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+`)
+
+// checkPrivateCase refuses a private repository that the go.mod in dir
+// requires with different capital letters: Go's GOPRIVATE and git's http.<url>
+// setting both match the case exactly, so the step would not send the token.
+func checkPrivateCase(dir string, repos []string) error {
+	mod, err := os.ReadFile(filepath.Join(dir, "go.mod"))
+	if err != nil {
+		return nil // projectTool has already said this is not a project
+	}
+	for _, repo := range repos {
+		for _, used := range goModGitHubRE.FindAllString(string(mod), -1) {
+			if used != repo && strings.EqualFold(used, repo) {
+				return fmt.Errorf("--private %s: go.mod has %s, and the case must match exactly; write it as in go.mod", repo, used)
+			}
+		}
+	}
+	return nil
+}
+
 // The templates use [[ ]], so that GoReleaser's and GitHub Actions' {{ }}
 // stay as they are.
 
