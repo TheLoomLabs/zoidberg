@@ -117,7 +117,11 @@ func TestGettingStartedPath(t *testing.T) {
 	for _, b := range blocks {
 		switch b.lang {
 		case "go":
-			// The page's edit of the action file.
+			// The page's edit of the action file is the file examples/firsttool
+			// holds, so that the docs' snippet check sees it as repository code.
+			if want, err := os.ReadFile(filepath.Join(repo, "examples", "firsttool", "app_backup_run_action.go")); err != nil || string(want) != strings.Join(b.lines, "\n")+"\n" {
+				t.Errorf("the page's Go block differs from examples/firsttool/app_backup_run_action.go (%v)", err)
+			}
 			if err := os.WriteFile("app_backup_run_action.go", []byte(strings.Join(b.lines, "\n")+"\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}

@@ -53,7 +53,8 @@ func dnsStep(name, ip string) (*httpexec.Step, error) {
 - 429 Too Many Requests, and 503 Service Unavailable with `Retry-After`, fail the check or the
   apply even with a `Done`; with [retries](timeouts-and-retries.md#timeouts-and-retries), the next attempt waits as
   long as `Retry-After` says.
-- By default, redirects are followed only to the same scheme and host, and each request times
+- By default, redirects are followed only to the same scheme and host, at most 9 as in Go's default
+  client, and each request times
   out after 30 seconds. A redirect anywhere else, even from `http` to `https` on the same host, is
   an error, so that a header such as an API key never reaches another host: use the final URL
   instead. A step with its own `Exec` gets that executor's behaviour instead.

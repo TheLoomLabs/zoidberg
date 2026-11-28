@@ -157,10 +157,11 @@ STARTED              ACTION          TARGET  RESULT          USER  RUN       VAL
 - `todo.go` is the failing stand-in step of a new action.
 - `DOCS.md` and its test, as above. After adding or changing actions, make it again with
   `go run . docs > DOCS.md`.
-- `--version`, which every tool has: the tag of a release build, the version `go install` was given,
-  the version Go made from the commit when it was built in a git checkout, or `(development build)`
-  for a plain `go build` with none of those.
 - GitHub Actions workflows and a release setup: see [Building and releasing](organising-work.md#building-and-releasing).
+
+Every tool has `--version`: the tag of a release build, the version `go install` was given, the version Go made
+from the commit when it was built in a git checkout, or `(development build)` for a plain `go build` with none
+of those.
 
 ## Where next
 

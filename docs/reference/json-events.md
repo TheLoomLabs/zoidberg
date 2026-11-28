@@ -24,7 +24,7 @@ redacted the same way.
 | `ask` | A step needs the operator's answer: before the question, or when the run can't ask and the step fails. Fields: `step`, `kind` (`manual` or `gate`), `text`. |
 | `step` | A step's result, with the same words the text output uses. Fields: `step`, `result`, and the others in [the fields](#the-fields-of-a-run-event). |
 | `fleet` | A fleet run's summary, after the targets' own events and before `end`. See [the fleet event](#the-fleet-event). |
-| `end` | The last line of a run of an action and of `apply`, unless the command line couldn't be parsed. `check`, `runs`, `runs report` and `plan show` write none. See [the end event](#the-end-event). |
+| `end` | The last line of a run of an action and of `apply`, unless the command line couldn't be parsed. `check`, `runs`, `runs show`, `runs report` and `plan show` write none. See [the end event](#the-end-event). |
 
 ## The fields of a run event
 

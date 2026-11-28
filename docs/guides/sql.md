@@ -6,7 +6,8 @@ A `sqlstep.Step` runs a check query, done when it returns a row, and an apply st
 PostgreSQL with `sqlexec`, on MySQL and MariaDB with [`mysqlexec`](#mysql-and-mariadb), or on SQL
 Server with [`mssqlexec`](#sql-server). Package `sqlstep` has the steps and the fake with no
 database driver in it, and each executor package has its own database's driver, so a process
-that uses one database never downloads the others' drivers. A MySQL or SQL Server tool that builds its steps with `sqlstep` neither compiles nor downloads pgx. `sqlexec.Step`, `Query`, `Executor`
+that uses one database never downloads the others' drivers. A MySQL or SQL Server tool that builds its steps with `sqlstep`
+neither compiles nor downloads pgx. `sqlexec.Step`, `Query`, `Executor`
 and `Fake` are aliases of the types in `sqlstep`, so PostgreSQL code written with them still works. Never write
 a value into SQL text as it is:
 

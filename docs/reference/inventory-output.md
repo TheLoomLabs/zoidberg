@@ -43,5 +43,6 @@ The output itself must be less than 1 MiB.
 ## The checks
 
 The output is checked as untrusted input, before anything starts. An error names the inventory and the
-target and never shows a value, and several problems are named together, up to five. The tables above are
-the checks and the limits.
+target and never shows a value, and several problems are named together, up to five. The tables above
+hold the limits and the name rule. Besides them, a value with a control character is refused, so is a
+setting that holds a password, and so is a name that appears twice in one output.

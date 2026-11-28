@@ -13,8 +13,8 @@ import (
 // rootDocs are the documents at the root of the repository.
 var rootDocs = map[string]bool{"README.md": true, "CONTRIBUTING.md": true, "SECURITY.md": true}
 
-// Tracked returns the root documents (README.md, CONTRIBUTING.md, SECURITY.md) and the Markdown files under docs in the git
-// repository at root, as slash paths from root, in the order git lists them.
+// Tracked returns the root documents (README.md, CONTRIBUTING.md,
+// SECURITY.md) and the Markdown files under docs in the git repository at root, as slash paths from root, in the order git lists them.
 // Only files git tracks count: a note someone keeps in docs/ and doesn't
 // commit isn't documentation and must not fail the tests. Outside a git
 // repository (a source archive) it returns every such file on disk.

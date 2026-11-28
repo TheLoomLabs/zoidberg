@@ -12,8 +12,7 @@ release. Every Go snippet below is code from that example or from the zoidberg s
 test checks that it still is. The commands' output is what the tool printed.
 
 The snippets leave out `package` and `import` lines. The packages they use are all under
-`github.com/TheLoomLabs/zoidberg/`: `cli`, `engine`, `shell` and `files` here, and the others where a page
-uses them.
+`github.com/TheLoomLabs/zoidberg/`: `cli`, `engine`, `files` and `script` here, and the others where a page uses them.
 
 ## Steps: check, then apply
 

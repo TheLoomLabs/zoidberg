@@ -148,12 +148,12 @@ site release deploy  would change: releases-dir, build, upload, make-current (a 
 exit 5
 ```
 
-The exit code is `--dry-run --exit-code`'s, except for a check that can't run, which a dry run
-exits 1 for and `check` exits 6 for: 0 when everything is in place, 5 when anything would change, 6
-when an action couldn't be checked, such as a host that
-is down or a secret that isn't set, or one whose run is in progress, or when nothing was
-checked at all. Its error is listed with
-the action and the others are still checked; 6 wins over 5 because the report is incomplete.
+The exit code is 0 when everything is in place and 5 when anything would change, as for
+`--dry-run --exit-code`. It is 6 when an action couldn't be checked, such as a host that is down or a
+secret that isn't set, or when nothing was checked at all. A dry run exits 1 for a check that can't run,
+where `check` exits 6. An action whose run is in progress is one `check` can't check (6), while a dry run takes
+no lock and exits 0 or 5. The error is listed with the action and the others are still checked; 6 wins over 5
+because the report is incomplete.
 `--action "site release"` checks only that system, resource or action, and `--output json`
 writes one object per action, with `status` `in-place`, `would-change`, `could-not-check` or
 `not-checked`, and for the steps that would change or ask, `steps`. A check keeps no record:

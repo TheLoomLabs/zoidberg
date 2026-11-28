@@ -34,8 +34,12 @@ go test -tags integration ./... # the integration tests, without -race
 ```
 
 CI also checks the release setup with GoReleaser (`goreleaser check`), and one integration test builds a
-new project's release with it: install `goreleaser` and set `ZOIDBERG_TEST_GORELEASER=1` to run it
-rather than skip it.
+new project's release with it: install `goreleaser` to run it. Without it the test is skipped (CI sets
+`ZOIDBERG_TEST_GORELEASER`, so that it fails instead).
+
+To try a change to zoidberg itself in a new tool, install the command from your clone
+(`go install ./cmd/zoidberg`) and make the tool with `zoidberg init ops --replace /path/to/your/clone`; that
+puts the clone's path in the tool's `go.mod`, so don't share it.
 
 The documentation is tested too: every link and anchor in it, every Go block (it must be code that
 is in this repository), and the tables in the reference pages, which must match the code. If you

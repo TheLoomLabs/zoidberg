@@ -7,7 +7,7 @@ a CI job or a cron job can tell the outcomes apart. A tool's `main` passes the e
 
 With `--output json` a run of an action, and `apply`, ends with an [`end` event](json-events.md), unless
 the command line couldn't be parsed, and its `result` names the code and its `exit_code` is the code
-itself. `check`, `runs`, `runs report` and `plan show` write no `end` event: their exit code is the
+itself. `check`, `runs`, `runs show`, `runs report` and `plan show` write no `end` event: their exit code is the
 only word on how they ended.
 
 ## The codes

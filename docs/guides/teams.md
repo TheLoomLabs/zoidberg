@@ -22,13 +22,13 @@ A target can say who may change things on it, with `rules`:
   with no `actions` covers every action. Without `run` anyone may run; with it, only what a
   grant allows is allowed. It covers a run, `--resume`, `apply`, `--revert` and the undo of
   `--undo-on-failure`, all of which change the target, and it is checked before any step.
-- **`approve`** is who may `plan approve` a plan of the target, besides never the person who made
+- **`approve`** is who may `plan approve` a plan of the target, other than the person who made
   it. `apply` checks it again: a plan whose approver isn't in `approve` now is refused (exit code 9).
 - **`override_window`** is who may run outside the target's maintenance window with
   `--outside-window`. Without it anyone may. It matters only when the window is closed.
 
 Reading stays open to everyone: a dry run, `--plan`, `plan show`, `check`, `runs`, `docs` and
-`config show` change nothing, and `config show` lists the rules. A target without `rules` lets anyone run, approve and override.
+`config show` change nothing, and `config show` lists the rules. A target without `rules` lets anyone run and override; anyone but the planner may approve.
 
 A refused person gets exit code 9, and the message names the rule and the user:
 

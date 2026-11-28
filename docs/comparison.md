@@ -138,8 +138,8 @@ often enough.
 that a step was done. You can start from the runbook you have: `zoidberg new ... --from` turns a
 Markdown runbook into an action with one manual step per step, which asks the operator, records
 the answer, and can be replaced one step at a time by code. `<tool> runs report` shows which
-manual step takes the most time, so you know what to automate next. See [Getting
-started](guides/from-a-runbook.md).
+manual step takes the most time, so you know what to automate next. See [Starting from a
+runbook](guides/from-a-runbook.md).
 
 ## What zoidberg does not do
 

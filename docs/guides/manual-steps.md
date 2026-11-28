@@ -35,8 +35,9 @@ anything important with `engine.Gate`. From the example tool, [`examples/guide`]
 - `--dry-run` never asks. It shows `would-ask` and the instruction.
 - When nobody can answer, because stdin isn't a terminal (a pipe, cron, CI) or the run was
   given `--non-interactive`, a gate without `--yes` and a manual step without a passing `Done`
-  fail at once, and the tool exits with code 3. The run never waits for an answer that can't
-  come.
+  fail at once, and the tool exits with code 3, before the checks that would build a gate's plan run:
+  they may resolve secrets and connect, for a question nobody can answer. The run never waits for an
+  answer that can't come.
 - The audit log records who answered (the OS user), whether the step was a `manual` step or a
   `gate`, and, for gates passed by `--yes`, `"yes":true`. It doesn't record what was typed.
   `<tool> runs report` ranks the manual steps by the time people spent on them, so you know

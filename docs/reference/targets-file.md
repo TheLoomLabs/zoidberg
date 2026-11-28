@@ -37,7 +37,7 @@ page is an error, not something ignored, so a misspelled key can't quietly do no
 | `settings` | Values for the action's parameters, as strings. Every key must name a parameter of one of the tool's actions. A flag for a parameter the target sets is refused. A value that looks like it holds a password is refused: use `secrets`. |
 | `secrets` | The same, as references only (`env:`, `keychain:`, `op://`, `vault:`: see [Secret references](secret-references.md)). A value that isn't a reference is refused. |
 | `confirm` | `true` makes every run against the target ask first, showing the target's values and the plan. |
-| `require_reason` | `true` refuses a run, but a dry run, without `--reason`. |
+| `require_reason` | `true` refuses a run without `--reason`; a dry run needs none. |
 | `webhook` | A reference to a URL that gets a JSON message when a run against the target starts and when it ends. The URL is a secret, so it must be a reference. |
 | `windows` | When runs that change things are allowed: a list of [windows](#a-window). None means always. A dry run, `check` and the commands that only read are allowed at any time. |
 | `require_plan` | `true` refuses a run that changes things unless it carries out an approved plan. |
@@ -58,7 +58,7 @@ page is an error, not something ignored, so a misspelled key can't quietly do no
 | Field | Meaning |
 |---|---|
 | `run` | Who may run actions on the target: a run, a resume, an apply, a revert and the undo of `--undo-on-failure`. A list of [grants](#a-grant). Without it anyone may; with it only what a grant allows is allowed. |
-| `approve` | Who may approve a plan of the target, besides never the person who made it: [people](#people). Without it anyone but the planner may. |
+| `approve` | Who may approve a plan of the target, other than the person who made it: [people](#people). Without it anyone but the planner may. |
 | `override_window` | Who may run outside the target's window with `--outside-window`: [people](#people). Without it anyone may. |
 
 ### A grant

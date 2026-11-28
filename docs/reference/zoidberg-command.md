@@ -17,7 +17,7 @@ and [Install](../install.md) show it in use.
 | Command and flag | Meaning |
 |---|---|
 | `--version` | Print the installed version. For a release or a `go install` build, `init` requires that version in the `go.mod` of the projects it creates; a build from a checkout has no version to require, and `go mod tidy` picks the latest published one. |
-| `init --module` | The Go module path of the new tool. The tool's name when left out. |
+| `init --module` | The Go module path of the new tool. The tool's name when left out. A name can't be a module path if it means something else to the go command (`all`, `cmd`, `main`, `std`, `tool` and `work`) or is a standard library package (such as `log` or `time`): `init` refuses it, and `--module example.com/tool` is the way out. A module path typed where the tool's name goes is refused too, with the command to use. |
 | `init --private` | A private module the tool imports, written as in `go.mod`, such as `github.com/acme-consulting/steps`; repeat the flag for more. Every one must be on GitHub and have the same owner. Both workflows get a step that gives git a token for each of them, from the repository secret `PRIVATE_MODULES_TOKEN`. See [If a shared module is private](../organising-work.md#if-a-shared-module-is-private). |
 | `init --replace` | Build the new project against the zoidberg checkout in this directory, not a published version. It writes the checkout's absolute path into `go.mod`, so that `go.mod` is for local testing, not for sharing. |
 | `release-setup --private` | The same as `init --private`, for `release.yml`, the only workflow `release-setup` writes. |
