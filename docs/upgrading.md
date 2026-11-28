@@ -16,7 +16,9 @@ Runs that a tool started before an upgrade can be continued with `--resume` afte
 release so far reads the state and audit files the earlier ones wrote. The exceptions are
 listed below.
 
-## Unreleased
+## v0.10.0
+
+From v0.9.0.
 
 **New:** `--targets` and `--concurrency` on every action run it on many targets with one command, such as
 `--targets 'web-*' --concurrency 4`: each target's run is the run `--target` makes (its own lock, state, history, rules,
