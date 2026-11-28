@@ -84,8 +84,7 @@ is [`examples/readme/site.go`](https://github.com/TheLoomLabs/zoidberg/blob/main
 - **Tests and generated docs.** Run an action in a Go test with no real system, and print the
   process as a runbook. [Testing](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/guides/testing.md)
 
-The [full feature list](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/features.md) has
-the rest.
+The [guides](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/README.md#guides) have the rest.
 
 ## Why not Terraform, Ansible or a script?
 

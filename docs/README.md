@@ -47,7 +47,6 @@ Running it:
 - [The audit log](reference/audit-log.md): what a run records.
 - [Secret references](reference/secret-references.md)
 - [Inventory output](reference/inventory-output.md): what an inventory command prints.
-- [Features](features.md): the full feature list, in one place.
 - [Known limitations](reference/limitations.md)
 - [Upgrading](upgrading.md): what each release breaks or needs.
 

@@ -87,7 +87,9 @@ values of `Int` and `Bool` parameters.
   history, the `with notice=5 version=1.4.0` line and every audit line. Pass a secret as a
   [reference](secrets.md#secrets) instead.
 - **Each set of values has its own run.** State, the lock and `--resume` are kept per set of
-  values, so deploying 1.4.0 and 1.5.0 never resume each other's runs, and can run at once.
+  values, so deploying 1.4.0 and 1.5.0 never resume each other's runs, and can run at once. Each
+  set has its own subdirectory of the action's state directory, named by a hash of the values, and
+  its `state.json` records them.
 - **Mark the parameters that only adjust a run with `SameRun`.** The notice is one: a deploy
   of 1.4.0 with 10 minutes of notice is still the deploy of 1.4.0. Runs that differ only in
   `SameRun` parameters are one run, so they share state and the lock, and
