@@ -413,6 +413,16 @@ func TestReadmeRunbookExample(t *testing.T) {
 	if !strings.Contains(console, "with "+plural(len(rb.Steps), "manual step")+" from restore-orders.md") {
 		t.Errorf("the from-a-runbook guide says another number of steps than %d", len(rb.Steps))
 	}
+	// Every step the page's runs confirm is a step of the runbook.
+	names := map[string]bool{}
+	for _, s := range rb.Steps {
+		names[s.Name] = true
+	}
+	for l := range strings.SplitSeq(readme, "\n") {
+		if name, ok := strings.CutPrefix(l, "confirmed   "); ok && !names[name] {
+			t.Errorf("the from-a-runbook guide confirms %q, which is not a step of its runbook", name)
+		}
+	}
 	for _, s := range rb.Steps {
 		if !strings.Contains(console, "asking      "+s.Name+"\n") {
 			t.Errorf("the from-a-runbook guide run doesn't ask %s", s.Name)
