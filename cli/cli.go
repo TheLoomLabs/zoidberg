@@ -863,7 +863,7 @@ func actionCmd(g *globals, path []string, act Action) *cobra.Command {
 	f.StringVar(&fleet.targets, "targets", "", "run the action on each of these targets, one run apiece: names and patterns separated by commas, such as web-1,web-2 or 'web-*'; a summary says how each ended")
 	f.StringVar(&fleet.canary, "canary", "", "with --targets: run these targets first, and the rest only if all of them succeeded: a number (the first N in name order) or names and patterns from the selection, such as web-1,web-2")
 	f.StringVar(&fleet.maxFailures, "max-failures", "", "with --targets: stop starting targets once more than this many failed (0: the first failure stops it): a number, or a percentage of the targets, such as 10% (rounded down); running targets finish")
-	f.StringVar(&fleet.fleetID, "fleet", "", "with --targets and --resume: the fleet run to continue, by ID or the start of one, from its summary or `runs --fleet`: failed and interrupted targets resume their runs, targets that didn't start start, targets that succeeded are left alone")
+	f.StringVar(&fleet.fleetID, "fleet", "", "with --targets and --resume: the fleet run to continue, by ID or the start of one, from its summary or 'runs --fleet': failed and interrupted targets resume their runs, targets that didn't start start, targets that succeeded are left alone")
 	f.IntVar(&fleet.concurrency, "concurrency", 1, "with --targets: how many targets run at once (1: one after another, and a person can be asked)")
 	f.StringVar(&reason, "reason", "", `why you run it, such as "CHG-1234 rotate the keys"; the audit log, runs and the target's webhook record it`)
 	for _, p := range act.Params {

@@ -64,7 +64,7 @@ Flags:
       --dry-run               run each step's Check only and print the plan; change nothing
       --exit-code             with --dry-run: exit with code 5 when a step would change something, 0 when none would
       --explain               same as --dry-run
-      --fleet runs --fleet    with --targets and --resume: the fleet run to continue, by ID or the start of one, from its summary or runs --fleet: failed and interrupted targets resume their runs, targets that didn't start start, targets that succeeded are left alone
+      --fleet string          with --targets and --resume: the fleet run to continue, by ID or the start of one, from its summary or 'runs --fleet': failed and interrupted targets resume their runs, targets that didn't start start, targets that succeeded are left alone
   -h, --help                  help for deploy
       --max-failures string   with --targets: stop starting targets once more than this many failed (0: the first failure stops it): a number, or a percentage of the targets, such as 10% (rounded down); running targets finish
       --non-interactive       never ask: a manual step or gate that needs an answer fails (exit code 3); the default when stdin is not a terminal
