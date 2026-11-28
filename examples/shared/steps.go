@@ -16,7 +16,8 @@ func DumpToFile(name, dest string, command ...string) engine.Step {
 		StepName:  name,
 		CheckArgv: []string{"test", "-f", dest},
 		// Write to a temporary file and rename it only on success, so a
-		// failed command never leaves a file the check accepts.
+		// failed command never leaves a file the check accepts (it leaves
+		// only the temporary one, which the check ignores).
 		ApplyArgv: append([]string{"sh", "-c", `"$@" > "$0.tmp" && mv "$0.tmp" "$0"`, dest}, command...),
 	}
 }

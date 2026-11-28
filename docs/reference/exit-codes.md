@@ -5,8 +5,8 @@ a CI job or a cron job can tell the outcomes apart. A tool's `main` passes the e
 `Execute` to `cli.ExitCode`, as the `main.go` that `zoidberg init` writes does:
 `os.Exit(cli.ExitCode(root.Execute()))`.
 
-With `--output json` the last line is an [`end` event](json-events.md) whose `result` names the
-code and whose `exit_code` is the code itself.
+With `--output json` the last line is an [`end` event](json-events.md), unless the command line
+couldn't be parsed, and its `result` names the code and its `exit_code` is the code itself.
 
 ## The codes
 

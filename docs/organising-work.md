@@ -115,28 +115,30 @@ When more than one person runs the tool, four things matter:
 
 ### If a shared module is private
 
-The workflows `zoidberg init` writes are for a project whose modules Go can fetch without a login. A
-tool that imports a private shared-steps module needs one more step, before the first `go` command in
-each workflow (CI and release), or `go mod download` fails. The step gives git a read-only token for
-that one repository and tells Go the module is private:
+A tool that imports a private shared-steps module needs one more step in each workflow (CI and
+release), or `go mod download` fails. Add it after any step that already gives access to another
+module, and before the first `go` command. It gives git a read-only token for that one repository
+and adds the module to Go's list of private ones:
 
 ```yaml
       - name: Access to the shared steps module
         env:
           SHARED_READ_TOKEN: ${{ secrets.SHARED_READ_TOKEN }}
         run: |
+          [ -n "$SHARED_READ_TOKEN" ] || { echo "::error::Add the repository secret SHARED_READ_TOKEN"; exit 1; }
           auth=$(printf 'x-access-token:%s' "$SHARED_READ_TOKEN" | openssl base64 -A)
           echo "::add-mask::$auth"
           git config --global "http.https://github.com/acme-consulting/steps.extraheader" "Authorization: Basic $auth"
-          echo "GOPRIVATE=github.com/acme-consulting/steps" >> "$GITHUB_ENV"
+          echo "GOPRIVATE=${GOPRIVATE:+$GOPRIVATE,}github.com/acme-consulting/steps" >> "$GITHUB_ENV"
 ```
 
 - `SHARED_READ_TOKEN` is a repository secret holding a token with read-only access to the contents of the
-  shared repository. A fine-grained token expires, so note when to renew it.
+  shared repository. A token can be set to expire; note when to renew it.
 - The `http.<url>.extraheader` setting matches whole path segments, so the token goes to that
   repository and not to one whose name only starts the same way.
-- If another step of the workflow already sets `GOPRIVATE`, list every private path in one line,
-  separated by commas: the last line written wins.
+- `GOPRIVATE` is a comma-separated list, and a line written to `$GITHUB_ENV` replaces the variable for
+  the steps after it. The step adds its path to what an earlier step set (`${GOPRIVATE:+$GOPRIVATE,}`),
+  so it must come after them.
 
 Operators need the same on their machines: access to the repository with their own GitHub login, and the
 module marked private for Go:
@@ -196,7 +198,8 @@ func DumpToFile(name, dest string, command ...string) engine.Step {
 		StepName:  name,
 		CheckArgv: []string{"test", "-f", dest},
 		// Write to a temporary file and rename it only on success, so a
-		// failed command never leaves a file the check accepts.
+		// failed command never leaves a file the check accepts (it leaves
+		// only the temporary one, which the check ignores).
 		ApplyArgv: append([]string{"sh", "-c", `"$@" > "$0.tmp" && mv "$0.tmp" "$0"`, dest}, command...),
 	}
 }
@@ -218,7 +221,9 @@ require (
 ```
 
 (In the example in this repository, the shared module's package is `examples/shared`, imported as
-`steps`.) The action gives the shared step Acme's database and paths:
+`steps`.) `zoidberg new` writes an action with a `Steps:` stub; here it is replaced by `Params` and
+`Build`, which give the shared step Acme's database and paths (`backups` is the directory Acme's backups
+are kept in):
 
 ```go
 Params: []cli.Param{
