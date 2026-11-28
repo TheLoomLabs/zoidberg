@@ -57,8 +57,8 @@ continue it with: guide site release deploy --notice=5 --version=1.4.0 --resume
   output. The audit log has no step outputs, so the record has none, and a dry run writes no
   audit log, so it has no record. What came from the log is shown, not interpreted: names,
   values and errors are code spans, the rest is escaped, and invisible characters are escapes,
-  so a step name or an error can't add a heading, a link or a table cell. [Automation](automation.md#automation) shows a
-  record.
+  so a step name or an error can't add a heading, a link or a table cell. [A change record](#a-change-record)
+  shows one.
 - **Both take `--output json`**: `runs` writes one object per run, `runs show` the run with its
   audit lines. A line in an audit log that isn't an audit record, or a log that can't be read,
   is skipped with a warning on stderr, and the rest still list.
@@ -72,6 +72,52 @@ how the text around them reads: the zero-width and bidirectional controls such a
 step's instruction, a gate's plan and the text of `docs` are printed the same way, so text
 copied from a runbook can't hide anything. The zero-width joiner and non-joiner (`\u200d`,
 `\u200c`) stay, since emoji sequences and Persian and Indic scripts need them. `--output json` keeps the text exact.
+
+## A change record
+
+Change management wants every production change in a ticket, and an incident wants a timeline.
+Here is the record of a publish that failed and was resumed:
+
+```markdown
+# Change record: notes site publish
+
+| | |
+|---|---|
+| Action | `notes site publish` |
+| Started | 2026-03-02 14:05:12 UTC by `you` |
+| Reason | CHG-1234 publish the notes |
+| Ended | 2026-03-02 14:19:44 UTC |
+| Result | `ok` |
+| Run | `d2e68430-5d1e-4a0b-9c7a-3f1b9f6c2a10` |
+| Process | `a5d3e85416315390` |
+
+## Attempt 1
+
+2026-03-02 14:05:12 UTC by `you`: CHG-1234 publish the notes
+
+| Time | Step | Result | Took | By |
+|---|---|---|---|---|
+| 14:05:13 | `create-dir` | done | under 1s |  |
+| 14:05:14 | `write-page` | done | 1s |  |
+| 14:05:17 | `publish` | failed | 4s |  |
+| 14:05:17 | | ended: failed | | |
+
+## Attempt 2, resumed
+
+2026-03-02 14:19:40 UTC by `you`: CHG-1234 publish target is up
+
+| Time | Step | Result | Took | By |
+|---|---|---|---|---|
+| 14:19:40 | `create-dir` | done in an earlier attempt | under 1s |  |
+| 14:19:40 | `write-page` | done in an earlier attempt | under 1s |  |
+| 14:19:44 | `publish` | done | 5s |  |
+| 14:19:44 | | ended: ok | | |
+
+## Errors
+
+- 14:05:17, `publish`: `publish target unavailable (set DEMO_PUBLISH_OK=1)`
+
+```
 
 ## Removing old runs
 

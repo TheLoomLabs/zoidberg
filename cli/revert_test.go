@@ -528,7 +528,7 @@ func fixAudit(t *testing.T, dir string, ids []string, user string, at map[int]st
 	}
 }
 
-// revertFlow is the transcript the automation page and the rollback guide show: a run, and the
+// revertFlow is the transcript the rollback guide shows: a run, and the
 // revert of it, with the IDs, users and times of its history fixed.
 func revertFlow(t *testing.T) string {
 	t.Helper()
@@ -573,26 +573,13 @@ func revertFlow(t *testing.T) string {
 
 func TestRevertDocsExample(t *testing.T) {
 	flow := revertFlow(t)
-	for _, file := range []string{"../docs/guides/automation.md", "../docs/guides/rollback.md"} {
-		doc, err := os.ReadFile(file)
-		if err != nil {
-			t.Fatal(err)
-		}
-		indent := ""
-		if strings.HasSuffix(file, "automation.md") {
-			indent = "  "
-		}
-		var want strings.Builder
-		for line := range strings.Lines(flow) {
-			if strings.TrimSpace(line) == "" {
-				want.WriteString("\n")
-			} else {
-				want.WriteString(indent + line)
-			}
-		}
-		if !strings.Contains(string(doc), want.String()) {
-			t.Errorf("%s lacks this revert transcript:\n%s", file, want.String())
-		}
+	const file = "../docs/guides/rollback.md"
+	doc, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(doc), flow) {
+		t.Errorf("%s lacks this revert transcript:\n%s", file, flow)
 	}
 }
 

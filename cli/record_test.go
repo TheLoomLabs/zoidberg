@@ -350,7 +350,7 @@ func withoutCode(line string) string {
 	return b.String()
 }
 
-// TestReadmeRecordExample holds the automation page's change record to what runs show
+// TestReadmeRecordExample holds the run history guide's change record to what runs show
 // writes for an audit log like the demo's, with the login shown as you.
 func TestReadmeRecordExample(t *testing.T) {
 	dir := t.TempDir()
@@ -373,20 +373,12 @@ func TestReadmeRecordExample(t *testing.T) {
 		t.Fatal(err)
 	}
 	var b strings.Builder
-	b.WriteString("  ```markdown\n")
-	for line := range strings.Lines(out) {
-		if strings.TrimSpace(line) == "" {
-			b.WriteString("\n")
-		} else {
-			b.WriteString("  " + line)
-		}
-	}
-	b.WriteString("  ```\n")
-	readme, err := os.ReadFile("../docs/guides/automation.md")
+	b.WriteString("```markdown\n" + out + "```\n")
+	readme, err := os.ReadFile("../docs/guides/run-history.md")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(readme), b.String()) {
-		t.Errorf("the automation page lacks this change record:\n%s", b.String())
+		t.Errorf("the run history guide lacks this change record:\n%s", b.String())
 	}
 }

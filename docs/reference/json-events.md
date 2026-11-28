@@ -1,8 +1,14 @@
 # JSON events
 
 With `--output json` a command writes one JSON object per line to stdout and nothing else. Everything a
-person reads (the steps' own output, questions, the error) goes to stderr. [Automation](../guides/automation.md#automation)
-shows one in use.
+person reads (the steps' own output, questions, the error) goes to stderr. [Running from CI, cron and
+bots](../guides/ci-cron-and-bots.md) shows a run in use. In a shell, [jq](https://jqlang.org) picks out
+what you need, such as each step's result of a dry run:
+
+```sh
+./tool notes site publish --dry-run --output json 2>/dev/null |
+  jq -r 'select(.event == "step") | "\(.step): \(.result)"'
+```
 
 Each object has `v`, the schema version, and `event`, its kind. Fields with no value are left out.
 `v` changes only when a change could break a reader: a field removed, renamed or given a new meaning.

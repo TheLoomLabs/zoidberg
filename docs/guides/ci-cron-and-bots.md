@@ -55,7 +55,7 @@ exit 3
 - Pass `--yes` only from a job that is meant to go past gates unattended. It never answers
   manual steps.
 - The last JSON line is always the `end` event, unless the command line couldn't be parsed.
-  The [README](automation.md#automation) lists every event and field.
+  [JSON events](../reference/json-events.md) lists every event and field.
 - A run started with `nohup`, or in the background of a script, keeps the signals it was
   started with ignored, so it isn't stopped when the session ends.
 
