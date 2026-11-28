@@ -1,6 +1,6 @@
 # Getting started
 
-This page is the tour that used to be in the README: starting a tool, then writing a process. The [guides](README.md#guides) go deeper.
+This page starts a tool and then writes a process. [Concepts](concepts.md) is the short version of the ideas, and the [guides](README.md#guides) go deeper.
 
 ## Start a new tool
 
@@ -101,7 +101,7 @@ fetch zoidberg; Dependabot's get only Dependabot secrets, so if you use Dependab
 same secret there too. Publishing the release uses the default `GITHUB_TOKEN`, as before. If
 zoidberg becomes public, the secret isn't needed: delete the step "Access to the private
 zoidberg module" from both workflows. On your own machine, set `GOPRIVATE` as in
-[Install](../README.md#install); git fetches with your own GitHub access.
+[Install](install.md); git fetches with your own GitHub access.
 
 To release, push a tag: `git tag v1.0.0 && git push origin v1.0.0`. A project made before
 `init` wrote the release setup gets it with `zoidberg release-setup`, which leaves the
@@ -113,7 +113,7 @@ created .goreleaser.yaml and .github/workflows/release.yml
 next: commit them, then release with: git tag v1.0.0 && git push origin v1.0.0
 ```
 
-With the command installed as in [Install](../README.md#install), `zoidberg init ops` without
+With the command installed as in [Install](install.md), `zoidberg init ops` without
 `--replace` makes a project you can share: its `go.mod` requires the zoidberg version you
 installed.
 

@@ -57,7 +57,7 @@ continue it with: guide site release deploy --notice=5 --version=1.4.0 --resume
   output. The audit log has no step outputs, so the record has none, and a dry run writes no
   audit log, so it has no record. What came from the log is shown, not interpreted: names,
   values and errors are code spans, the rest is escaped, and invisible characters are escapes,
-  so a step name or an error can't add a heading, a link or a table cell. The README shows a
+  so a step name or an error can't add a heading, a link or a table cell. [Automation](automation.md#automation) shows a
   record.
 - **Both take `--output json`**: `runs` writes one object per run, `runs show` the run with its
   audit lines. A line in an audit log that isn't an audit record, or a log that can't be read,

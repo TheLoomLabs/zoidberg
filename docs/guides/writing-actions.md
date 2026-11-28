@@ -4,7 +4,7 @@ This guide shows how to write a process with zoidberg that is safe to run, safe 
 safe to stop halfway. It is for anyone writing one: an operator turning a runbook into code, or a
 developer adding an action to a team's tool.
 
-The README covers [installing zoidberg](../../README.md#install) and [starting a new
+The [install page](../install.md) covers installing zoidberg and [starting a new
 tool](../getting-started.md#start-a-new-tool). This guide starts from a tool that builds and covers
 what goes inside an action. Its worked example is [`examples/guide`](../../examples/guide), a
 small tool whose `site release deploy` action builds a release of a website, uploads it with a

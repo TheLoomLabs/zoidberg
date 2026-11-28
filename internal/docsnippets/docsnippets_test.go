@@ -19,7 +19,7 @@ import (
 // empty. A document that has a Go block and isn't here is an error too: see
 // TestEveryDocumentIsChecked.
 var docs = map[string]int{
-	"../../README.md":                           0,
+	"../../README.md":                           1,
 	"../../docs/getting-started.md":             9,
 	"../../docs/guides/documenting-actions.md":  1,
 	"../../docs/guides/executors.md":            1,

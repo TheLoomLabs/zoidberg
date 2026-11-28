@@ -2,8 +2,11 @@
 
 ## Start here
 
+- [Install](install.md): the command, the release archives, and the private-repository setup.
+- [Try the demo](try-the-demo.md): run a finished tool, see a failed run and a resume.
 - [Getting started](getting-started.md): start a new tool, write a first process, import a runbook.
-- [Concepts](concepts.md): the ideas, and where each is explained.
+- [Concepts](concepts.md): the model in one page, with a link to the guide for each part.
+- [How zoidberg compares](comparison.md): Terraform, Ansible, Rundeck, workflow engines, scripts and runbooks.
 
 ## Guides
 
@@ -35,6 +38,7 @@ Running it:
 
 ## Reference
 
+- [Features](features.md): the full feature list, in one place.
 - [Known limitations](reference/limitations.md)
 - [Upgrading](upgrading.md): what each release breaks or needs.
 

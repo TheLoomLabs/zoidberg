@@ -108,14 +108,30 @@ type link struct {
 	line         int
 }
 
-// links returns the relative links of a document: not those to a website or
-// a mail address, and not those in code (fenced, or in backticks).
+// blob is where the repository's files are on GitHub. The README links there
+// instead of to relative paths, since the release archive holds only the
+// README and the licence; such a link must still name a file of the
+// repository, and a heading of it.
+const blob = "https://github.com/TheLoomLabs/zoidberg/blob/main/"
+
+// links returns the links of a document that point into the repository: the
+// relative ones, and those that start with blob, as relative ones. Not those
+// to other websites or a mail address, and not those in code (fenced, or in
+// backticks).
 func links(from, doc string) []link {
 	var res []link
 	for _, line := range text(doc) {
 		for _, m := range linkRE.FindAllStringSubmatch(spanRE.ReplaceAllString(line, ""), -1) {
-			if m[1] != "" && !schemeRE.MatchString(m[1]) {
-				res = append(res, link{from: from, target: m[1]})
+			target := m[1]
+			if rest, ok := strings.CutPrefix(target, blob); ok {
+				rel, err := filepath.Rel(path.Dir(from), rest)
+				if err != nil {
+					rel = rest
+				}
+				target = filepath.ToSlash(rel)
+			}
+			if target != "" && !schemeRE.MatchString(target) {
+				res = append(res, link{from: from, target: target})
 			}
 		}
 	}
@@ -255,7 +271,7 @@ func TestSlugAndLinks(t *testing.T) {
 			t.Errorf("slug(%q) = %q, want %q", in, got, want)
 		}
 	}
-	doc := "# A\n\n## B\n```\n## not a heading\n[x](gone.md)\n```\n## B\n[ok](#b-1), `[no](gone.md)`, [web](https://x.example/y), [bad](#c)\n"
+	doc := "# A\n\n## B\n```\n## not a heading\n[x](gone.md)\n```\n## B\n[ok](#b-1), `[no](gone.md)`, [web](https://x.example/y), [bad](#c), [here](" + blob + "docs/y.md#h), [issues](https://github.com/TheLoomLabs/zoidberg/issues)\n"
 	a := anchors(doc)
 	if !a["a"] || !a["b"] || !a["b-1"] || a["not-a-heading"] {
 		t.Errorf("anchors = %v", a)
@@ -264,7 +280,7 @@ func TestSlugAndLinks(t *testing.T) {
 	for _, l := range links("docs/x.md", doc) {
 		got = append(got, l.target)
 	}
-	if !slices.Equal(got, []string{"#b-1", "#c"}) {
+	if !slices.Equal(got, []string{"#b-1", "#c", "y.md#h"}) {
 		t.Errorf("links = %q", got)
 	}
 }
