@@ -1,6 +1,6 @@
 # The audit log
 
-Every run appends to a JSON Lines file, `audit.jsonl`, in the action's state directory
+Every run that changes something, which is every run but a dry run (`--dry-run`, `--plan`, `check`), appends to a JSON Lines file, `audit.jsonl`, in the action's state directory
 (`<state-dir>/<system>/<resource>/<action>/`, and under `target-<name>/` for a run against a target).
 With [shared state](../guides/teams.md#sharing-state-between-machines) the same lines are kept in the
 bucket. A run only ever appends to it; `runs clean` removes old runs from it while holding the run's lock.

@@ -75,7 +75,8 @@ down, only the runs that need it stop: exit code 2, its error, nothing started. 
 the file that an inventory also lists is found when the command runs, not for a hand-written `--target` that never runs it.
 
 **Seeing the targets.** `tool <system> config show` lists the file's targets and the inventories', each inventory target with where it
-came from: `web-1 (from inventory hosts, needs --reason): host=10.0.0.1`. If an inventory fails, the file's targets are shown and
+came from, its rules and its settings, such as `web-1 (from inventory hosts, needs --reason): host=10.0.0.1` for an
+inventory whose only default is `require_reason`. If an inventory fails, the file's targets are shown and
 the error comes after, with exit code 2.
 
 **A fleet and an inventory that changed.** A fleet records the targets it selected (see [resuming](#resuming-a-fleet)), and a resume
@@ -149,8 +150,8 @@ summary says how each target ended:
 - `ok`, or what the single run's exit code means: `failed`, `locked` (another run of the action
   holds that target's lock), `needs-person`, `outside-window`, `plan-refused`, `not-allowed`,
   `usage` (a missing value for that target, `require_reason` without `--reason`, or a state store that
-  didn't answer), counted on its own in the summary,
-  `interrupted`;
+  didn't answer), counted on its own in the summary, or `interrupted`, `hangup` or `terminated`
+  (the signal that stopped it);
 - `not-started`: the target never started, because the command was stopped first, by Ctrl-C or by one
   of the stopping rules below; its detail says which. (A step line `web-2 | skipped create-dir` is
   something else: that step was already done.)
@@ -218,7 +219,7 @@ What counts as a failure, side by side:
 |---|---|---|
 | `failed`, `locked`, `needs-person`, `usage` | yes | stops the fleet |
 | `outside-window`, `plan-refused`, `not-allowed` (refused before it began) | no: nothing ran, and it can't hurt the others | stops the fleet: a canary must succeed |
-| `interrupted` (Ctrl-C) | no: Ctrl-C stops the fleet anyway | stops the fleet |
+| `interrupted`, `hangup`, `terminated` (a signal) | no: Ctrl-C stops the fleet anyway | stops the fleet |
 
 A refused target is still listed as refused in the summary and makes the exit code; it only doesn't
 count toward the limit.

@@ -3,10 +3,12 @@
 A tool built with zoidberg ends with an exit code that says how the command ended, so a script,
 a CI job or a cron job can tell the outcomes apart. A tool's `main` passes the error from
 `Execute` to `cli.ExitCode`, as the `main.go` that `zoidberg init` writes does:
-`os.Exit(cli.ExitCode(root.Execute()))`.
+`os.Exit(cli.ExitCode(cli.New(name, systems()...).Execute()))`.
 
-With `--output json` the last line is an [`end` event](json-events.md), unless the command line
-couldn't be parsed, and its `result` names the code and its `exit_code` is the code itself.
+With `--output json` a run of an action, and `apply`, ends with an [`end` event](json-events.md), unless
+the command line couldn't be parsed, and its `result` names the code and its `exit_code` is the code
+itself. `check`, `runs`, `runs report` and `plan show` write no `end` event: their exit code is the
+only word on how they ended.
 
 ## The codes
 
@@ -36,5 +38,5 @@ exits 2.
   One that reacts differently can test for 5 (drift), 7 (outside the window) or 8 and 9 (a plan or
   the rules refused it); see [Automation](../guides/automation.md#automation) and
   [Running from CI, cron and bots](../guides/ci-cron-and-bots.md).
-- Codes 1, 129, 130 and 143 leave a run that `--resume` can continue.
+- Codes 1, 3, 129, 130 and 143 leave a run that `--resume` can continue.
 - Every tool prints this table in its own `docs` output.

@@ -46,7 +46,7 @@ yours:
 
 ```console
 $ ./guide --target prod site release deploy --version 1.4.0 --reason "CHG-1234 release 1.4.0"
-Error: target prod is outside its maintenance window (mon-fri 22:00-05:00 Europe/Berlin); the next one opens Tue 2026-11-24 22:00 CET; to run now anyway, give --outside-window and --reason
+Error: target prod is outside its maintenance window (mon-fri 22:00-05:00 Europe/Berlin; sat,sun 08:00-12:00 Europe/Berlin); the next one opens Tue 2026-11-24 22:00 CET; to run now anyway, give --outside-window and --reason
 ```
 
 - **`--outside-window` runs anyway,** and only together with `--reason`, which says why the run

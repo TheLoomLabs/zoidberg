@@ -40,8 +40,8 @@ func grantStep(db sqlexec.Executor, role, user string) *sqlexec.Step {
   other side effects still run, so keep checks to plain queries.
 - `sqlexec.Open(dsn)` connects on first use; open it from a step, not in `Build`. PostgreSQL
   keeps only the first 63 bytes of a name, in statements and in checks alike, so two longer
-  names that start the same are one role; reject such names in `Build`, as the PostgreSQL
-  example's `checkName` does.
+  names that start the same are one role; reject such names in the parameter's `Validate`, as the
+  PostgreSQL example's `checkName` does.
 
 [`examples/postgres`](../../examples/postgres) is a complete tool for roles, users and extensions,
 with tests against a real server.
@@ -88,7 +88,8 @@ func databaseStep(db sqlstep.Executor, name string) *sqlstep.Step {
   says. Character sets in which quoting values isn't safe (`big5`, `cp932`, `gb18030`, `gbk`,
   `sjis`) are refused, however the session gets one: the DSN's `charset`, a parameter such as
   `character_set_client`, or `SET NAMES` in an earlier statement. Use `utf8mb4`.
-- The tests run against MySQL 8.4, from the official tarball, which they download once.
+- The tests run against MySQL 8.4, from the official tarball, which they download once. They are behind
+  the `integration` build tag: `go test -tags integration ./mysqlexec/...`.
   MariaDB has the same statements but isn't tested.
 
 ### SQL Server
@@ -153,10 +154,10 @@ func (s splitExecutor) Exec(ctx context.Context, stmt string, args ...any) error
   `QUOTED_IDENTIFIER OFF`), a server error's message is cut at its first quote or parenthesis,
   keeping its number.
 - When a step's timeout or Ctrl-C ends a statement, the driver asks the server to stop it and
-  waits up to 5 seconds for the server to confirm, so a statement waiting for a lock doesn't
-  run once it gets it.
+  waits for the server to confirm, so a statement waiting for a lock doesn't run once it gets it.
 - SQL Server doesn't run on macOS, so its tests run in CI, against SQL Server 2022 in a
-  container; elsewhere they skip unless `ZOIDBERG_TEST_MSSQL_DSN` names a server.
+  container; elsewhere they skip unless `ZOIDBERG_TEST_MSSQL_DSN` names a server. They are behind the `integration`
+  build tag too: `go test -tags integration ./mssqlexec/...`.
 
 ## Other databases
 

@@ -151,3 +151,24 @@ func TestDocsCheckExample(t *testing.T) {
 		t.Errorf("the CI guide lacks this transcript of check:\n%s", b.String())
 	}
 }
+
+// TestHelpOnTheParametersPage holds the --help output shown in
+// docs/guides/parameters-and-data.md to what the tool prints.
+func TestHelpOnTheParametersPage(t *testing.T) {
+	root := newTool()
+	var out bytes.Buffer
+	root.SetOut(&out)
+	root.SetErr(&out)
+	root.SetArgs([]string{"site", "release", "deploy", "--help"})
+	if err := root.ExecuteContext(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	doc, err := os.ReadFile("../../docs/guides/parameters-and-data.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shown := "$ go run ./examples/guide site release deploy --help\n" + out.String() + "```"
+	if !strings.Contains(string(doc), shown) {
+		t.Errorf("the parameters page lacks this --help output:\n%s", shown)
+	}
+}

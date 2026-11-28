@@ -33,7 +33,7 @@ upload := engine.Limit(&shell.Step{
 - The output shows each attempt that failed, and the attempt that ended it:
 
   ```text
-  retrying    upload (attempt 1 failed: connection reset by peer; next in 10ms)
+  retrying    upload (attempt 1 failed: connection reset by peer; next in 10s)
   applied     upload (attempt 2)
   ```
 

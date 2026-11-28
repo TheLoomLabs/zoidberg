@@ -78,7 +78,7 @@ would-ask   go-live
 would-skip  announce
 would-skip  make-current
 exit 0
-$ rm -r "$TMPDIR/zoidberg-guide/releases/1.4.0"
+$ rm -r "${TMPDIR:-/tmp}/zoidberg-guide/releases/1.4.0"
 $ ./guide site release deploy --version 1.4.0 --dry-run --exit-code; echo "exit $?"
 with notice=5 version=1.4.0
 would-skip  releases-dir
@@ -145,8 +145,9 @@ site release deploy  would change: releases-dir, build, upload, make-current (a 
 exit 5
 ```
 
-The exit code is the one `--dry-run --exit-code` gives, with one more: 0 when everything is in
-place, 5 when anything would change, 6 when an action couldn't be checked, such as a host that
+The exit code is `--dry-run --exit-code`'s, except for a check that can't run, which a dry run
+exits 1 for and `check` exits 6 for: 0 when everything is in place, 5 when anything would change, 6
+when an action couldn't be checked, such as a host that
 is down or a secret that isn't set, or one whose run is in progress, or when nothing was
 checked at all. Its error is listed with
 the action and the others are still checked; 6 wins over 5 because the report is incomplete.

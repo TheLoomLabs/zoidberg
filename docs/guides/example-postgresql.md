@@ -138,5 +138,5 @@ the PostgreSQL binaries on first use and caches them in `~/.embedded-postgres-go
 behind a build tag, so `go test ./...` doesn't run them:
 
 ```sh
-go test -tags integration ./...
+go test -tags integration ./examples/postgres/...
 ```

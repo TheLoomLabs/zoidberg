@@ -32,8 +32,8 @@ steps := []engine.Step{
   dry run shows the statement each would run. A `sqlexec.Step` of your own shows its `Change`,
   if you set one; it is shown as it is, so never put a secret in it.
 
-They use Go's `os` package rather than commands, so they need no shell and no quoting. Their
-checks only read, and they are ordinary steps: they take parameters' values like any other,
+The files steps use Go's `os` package rather than commands, so they need no shell and no quoting.
+Their checks only read, and all of these are ordinary steps: they take parameters' values like any other,
 and [timeouts and retries](timeouts-and-retries.md#timeouts-and-retries). A step that needs more, such as a file built
 from an earlier step's output, implements `engine.Step` itself, as `buildStep` does. Such a
 step can also implement `engine.Describer`: `Describe(ctx, env) (string, error)` returns what

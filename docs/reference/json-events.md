@@ -24,7 +24,7 @@ redacted the same way.
 | `ask` | A step needs the operator's answer: before the question, or when the run can't ask and the step fails. Fields: `step`, `kind` (`manual` or `gate`), `text`. |
 | `step` | A step's result, with the same words the text output uses. Fields: `step`, `result`, and the others in [the fields](#the-fields-of-a-run-event). |
 | `fleet` | A fleet run's summary, after the targets' own events and before `end`. See [the fleet event](#the-fleet-event). |
-| `end` | Always the last line, unless the command line couldn't be parsed. See [the end event](#the-end-event). |
+| `end` | The last line of a run of an action and of `apply`, unless the command line couldn't be parsed. `check`, `runs`, `runs report` and `plan show` write none. See [the end event](#the-end-event). |
 
 ## The fields of a run event
 
@@ -50,7 +50,7 @@ targets interleave, and every one carries `target`.
 | `result` | The step's [result](#step-results), on `step`. |
 | `kind` | `manual` or `gate`, on `ask`. |
 | `text` | The instruction of a manual step or the summary of a gate, on `ask`; for a gate without a summary, the plan of the steps up to the next gate, when the run can ask. On `step`, the question of a dry run's `would-ask`. |
-| `error` | Why a step failed, or why an attempt that will be repeated failed, on `step`. |
+| `error` | Why a step failed, or why an attempt that will be repeated failed, on `step`; why a step is `unknown`, that is, what output its check is waiting for. |
 | `changes` | What a dry run's `would-apply` would change, one change a line, when the step can say. |
 | `attempt` | The number of the attempt, from 1, on a step whose [retries](../guides/timeouts-and-retries.md#timeouts-and-retries) allow more than one. Each attempt that failed but the last has a `retrying` result with `error` and `wait`. |
 | `wait` | How long the runner waits before the next attempt, on `retrying`; how often it checks, on `waiting` and `would-wait`. |
@@ -72,7 +72,8 @@ The `plan` of a `start` event names the approved plan the run carries out.
 
 ## Step results
 
-The `result` of a `step` event, and of the same line in the [audit log](audit-log.md).
+The `result` of a `step` event, and of the same line in the [audit log](audit-log.md), except that a dry run
+(`would-apply`, `would-skip`, `would-ask`, `would-wait`, `unknown`) writes no audit log, and `waiting` is an event only.
 
 | Result | Meaning |
 |---|---|

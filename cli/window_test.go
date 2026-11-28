@@ -438,7 +438,7 @@ func readAudits(t *testing.T, dir string) string {
 func TestWindowDocsExample(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	setClock(t, utcTime("2026-11-24 18:40"), "Europe/Berlin") // Tuesday 19:40 in Berlin
-	cfg := writeConfig(t, `{"targets": {"prod": {"windows": [{"days": "mon-fri", "from": "22:00", "to": "05:00", "zone": "Europe/Berlin"}]}}}`)
+	cfg := writeConfig(t, `{"targets": {"prod": {"windows": [{"days": "mon-fri", "from": "22:00", "to": "05:00", "zone": "Europe/Berlin"}, {"days": "sat,sun", "from": "08:00", "to": "12:00", "zone": "Europe/Berlin"}]}}}`)
 	_, _, err := execute(t.Context(), t.TempDir(), newReasonTool().systems(), strings.NewReader(""), "--config", cfg, "--target", "prod", "s", "r", "deploy", "--reason", "CHG-1234 release 1.4.0")
 	if err == nil {
 		t.Fatal("the run wasn't refused")
