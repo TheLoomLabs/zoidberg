@@ -65,7 +65,8 @@ read one before writing your own.
    script file, a step of your own when none fits ([writing actions](../../docs/guides/writing-actions.md)).
    One step has one effect: a step that renews a certificate and reloads the server has a check for
    one of them, and a rerun after a failure between them skips the other. Make two steps, each with
-   its own check, so a rerun finishes what is left. The check only reads and says "done" only when
+   its own check, so a rerun finishes what is left: the reload's check is that the certificate nginx
+   serves (read with `openssl s_client -servername <name>`) has the expiry of the one on disk. The check only reads and says "done" only when
    the whole effect is in place. The apply that can
    fail halfway builds its result elsewhere and moves it into place last. The action is built with
    the real executor for the host, database or API, from the ready-made packages and never `os/exec`
@@ -77,7 +78,9 @@ read one before writing your own.
 5. **Parameters, secrets and targets.** A value that changes between runs is a parameter with
    `Type`, `Choices` or `Validate` ([parameters](../../docs/guides/parameters-and-data.md)); every value
    that ends up in a command, statement or request has a `Validate` that refuses what doesn't belong
-   (a `Choices` parameter needs none). A secret is
+   (a `Choices` parameter needs none). `Choices` is for a fixed set of options such as `staging` or
+   `prod`; a host, port or user comes from the target and gets a `Validate` that checks its shape,
+   never a `Choices` list of the example values you were given. A secret is
    only ever a reference such as `env:NAME`, resolved inside a step ([secrets](../../docs/guides/secrets.md)).
    What differs by environment (hosts, secret references) comes from a target, not from flags typed
    each time ([targets](../../docs/guides/targets.md)). Each key of a target's `settings` or `secrets`
@@ -124,7 +127,8 @@ read one before writing your own.
     action reads only local files. In any other case don't run it: put the exact command in the report for
     the person to run.
 12. **Report**, plainly and briefly:
-    - what you built: the actions, and for each step what its check looks at;
+    - what you built: the actions, and for each step what its check looks at; when you added to an
+      existing tool, the whole targets file with the old and the new entries, not only the new keys;
     - what is automated and what is still manual (and why), and each manual step that has no `Done`
       because no check can see its effect: the person confirms it;
     - what you assumed (defaults you chose, values you could not infer);

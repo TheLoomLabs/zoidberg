@@ -54,6 +54,9 @@ needs your own reading for them.
   statement or request has a `Validate` (a `Choices` parameter needs none), and goes through `sshexec.Quote`, bind parameters or an encoder.
   A version value such as `1.4; rm -rf /` must be refused, and a version check compares the
   whole version, not `strings.Contains`.
+- **`Choices` that pin a parameter to the example values.** A host, port or user given as the only
+  allowed values works for the example names and refuses a real one. A target supplies it, and a
+  `Validate` checks its shape; `Choices` is for a fixed set of options.
 - **Rewriting an existing tool.** Adding an action means adding keys to its targets and files, never
   removing what is there; the report lists what you changed that already existed. `Examples` name
   only targets that exist.
