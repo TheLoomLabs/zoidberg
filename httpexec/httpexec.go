@@ -399,12 +399,21 @@ type urlHiddenError struct {
 func (e urlHiddenError) Error() string { return e.msg }
 func (e urlHiddenError) Unwrap() error { return e.err }
 
-// Lint says what is wrong with how the step is written: no check request,
+func init() {
+	engine.RegisterLinter(func(s engine.Step) ([]engine.Finding, bool) {
+		if st, ok := s.(*Step); ok { // this exact type, not one that embeds it
+			return st.lint(), true
+		}
+		return nil, false
+	})
+}
+
+// lint says what is wrong with how the step is written: no check request,
 // so apply runs every time; a check that is the apply request; or a check
 // method that isn't GET or HEAD, which the run refuses. A check request with a
 // Prepare is left alone: its URL and method are only known when it is sent,
 // as in a step that waits on an ID an earlier step saved.
-func (s *Step) Lint() []engine.Finding {
+func (s *Step) lint() []engine.Finding {
 	c, a := s.CheckRequest, s.ApplyRequest
 	if c.Prepare != nil {
 		return nil

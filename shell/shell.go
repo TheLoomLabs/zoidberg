@@ -189,9 +189,18 @@ func (s *Step) Doc() string {
 	return "check: " + check + "\napply: " + shellquote.Join(s.ApplyArgv...)
 }
 
-// Lint says what is wrong with how the step is written: no check, so apply
+func init() {
+	engine.RegisterLinter(func(s engine.Step) ([]engine.Finding, bool) {
+		if st, ok := s.(*Step); ok { // this exact type, not one that embeds it
+			return st.lint(), true
+		}
+		return nil, false
+	})
+}
+
+// lint says what is wrong with how the step is written: no check, so apply
 // runs every time, or a check that is the apply.
-func (s *Step) Lint() []engine.Finding {
+func (s *Step) lint() []engine.Finding {
 	switch {
 	case len(s.CheckArgv) == 0:
 		return []engine.Finding{{Rule: engine.RuleNoCheck, Message: "CheckArgv is empty, so the apply runs on every run and a dry run can't tell whether it would change anything"}}
