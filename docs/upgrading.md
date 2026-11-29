@@ -18,7 +18,18 @@ listed below.
 
 ## Unreleased
 
-Nothing to do. Releases are now made as drafts and published after their files are attested: each
+**New:** `plan_expires_after` and an inventory's `timeout` in the targets file, and `runs clean --older-than`,
+take days and weeks (`30d`, `2w`) as well as hours and minutes, as `runs report --since` does
+([lengths of time](reference/commands.md#lengths-of-time)). `zoidberg release-setup --private` now works on a
+tool that exists: it adds the step that gives git a token for the private modules to `ci.yml` and `release.yml`
+in place, or replaces zoidberg's own step there, and changes nothing else ([If a shared module is
+private](organising-work.md#if-a-shared-module-is-private)). The modules you give are all of them, so a shorter
+list removes one.
+
+**Changed:** a window's `zone` written as `Europe//Berlin`, `./Europe/Berlin` or `Europe/./Berlin` is refused,
+as `Europe/Berlin` is the name.
+
+**Releases** are now made as drafts and published after their files are attested: each
 archive, `checksums.txt` and the new `<archive>.sbom.json` (an SPDX list of the modules in the binary)
 has build provenance that `gh attestation verify` checks. [Install](install.md) shows how. A release is
 immutable once published (the repository's setting is on): from v0.11.1 on, its files and tag can't be
