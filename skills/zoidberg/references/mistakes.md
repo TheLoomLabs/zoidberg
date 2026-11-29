@@ -54,7 +54,7 @@ needs your own reading for them.
   tests pass, a dry run passes, and it does nothing on the real host. The action is built with the real
   executor; only a test passes a fake. [shapes](shapes.md#real-executors-and-fakes)
 - **A stub left from `zoidberg new`.** Its step is called `todo`; it fails a run, and vet, tests and
-  lint don't see it. None may remain: `grep -rn 'todo(' .`.
+  lint don't see it. None may remain: `grep -rn 'todo("' .` finds a call; `todo.go`, which defines it, stays.
 - **A check that pretends** for a value that can't be read back (a new password, a token): "the role
   exists" is always done, so nothing rotates. Read what can be seen (a version, a fingerprint, a
   timestamp, a login with the new value), or use a gate or a manual confirmation with no `Done`, and
