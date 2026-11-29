@@ -62,7 +62,8 @@ read one before writing your own.
    values into steps: no commands, no files, no network, no secrets resolved, no refusing a value
    (that is `Validate`).
 7. **Put a person where a person decides.** A `Gate` before anything that changes production; a
-   manual step for work nobody has automated yet, each with a `Done` that can tell it is done
+   manual step for work nobody has automated yet, with a `Done` only where the work can be read back
+   reliably (without one it asks every run, which is right for a step a person does)
    ([manual steps](../../docs/guides/manual-steps.md)). Replace manual steps with real ones one at a
    time; never leave a runbook step out.
 8. **Limits where a step can hang or blip.** `engine.Limit` gives a step a `Timeout` and
@@ -81,13 +82,17 @@ read one before writing your own.
     - `go run . docs > DOCS.md`, then `go test ./...` again
 
     A `--dry-run` is not harmless: it runs every check, and checks connect to hosts, databases and
-    APIs and resolve secrets (Keychain, 1Password, Vault). Run
-    `go run . <system> <resource> <action> --dry-run` yourself only when it touches nothing real: no
-    `--target` (or a target the person named as a test one) and only checks that read local files. In
-    any other case don't run it: put the exact command in the report for the person to run.
+    APIs and resolve secrets (Keychain, 1Password, Vault). Without `--target` it uses the targets
+    file's `default` target, if the file has one. Run
+    `go run . <system> <resource> <action> --dry-run` yourself only when both hold: there is no
+    targets file at all (`go run . <system> config show` prints the targets), so there is no default
+    target, or you pass `--target` with a target the person named as a test one; and every check of the
+    action reads only local files. In any other case don't run it: put the exact command in the report for
+    the person to run.
 12. **Report**, plainly and briefly:
     - what you built: the actions, and for each step what its check looks at;
-    - what is automated and what is still manual (and why);
+    - what is automated and what is still manual (and why), and each manual step that has no `Done`
+      because no check can see its effect: the person confirms it;
     - what you assumed (defaults you chose, values you could not infer);
     - what you ran, with its result, and what you did not run (a real target, a dry run against one);
     - the exact commands to run it for real: the `--dry-run` first, then the run, with the
@@ -98,8 +103,8 @@ read one before writing your own.
 
 Read [mistakes](references/mistakes.md) before step 11 at the latest. The short list: a step
 with no check, a check that is the apply, a check that changes things, work done in `Build`, a secret
-in a parameter or a flag, a gate that comes after the change, a manual step with no `Done`, steps
-that share a name, and a `LintIgnore` with no reason.
+in a parameter or a flag, a gate that comes after the change, a manual step whose `Done` can say done wrongly,
+steps that share a name, and a `LintIgnore` with no reason.
 
 ## Do not
 

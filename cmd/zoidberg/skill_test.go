@@ -48,7 +48,7 @@ func skillFiles(t *testing.T) map[string]string {
 	return files
 }
 
-// The format of agentskills.io: a name that is the folder's, lower case with
+// The skill format (its specification is linked from skills/README.md): a name that is the folder's, lower case with
 // single hyphens, a description of what and when, a body under 500 lines, and
 // files that SKILL.md links, one folder down.
 func TestSkillFormat(t *testing.T) {
