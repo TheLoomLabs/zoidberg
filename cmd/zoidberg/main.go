@@ -172,7 +172,7 @@ time, since the list replaces the step's; a shorter list removes a module.`,
 				} else {
 					printPrivateEdits(cmd.OutOrStdout(), changed, repos)
 				}
-				privateNext(cmd.OutOrStdout(), repos)
+				fmt.Fprintf(cmd.OutOrStdout(), "next: commit the workflows, and in the tool's GitHub repository add the secret %s: a token with read-only access to %s\n", privateSecret, strings.Join(repos, ", "))
 				return nil
 			}
 			if err := writeRelease(".", tool, repos); err != nil {
