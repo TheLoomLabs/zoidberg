@@ -51,7 +51,7 @@ needs your own reading for them.
   passes next time and the second effect never happens. Two steps, each with its own check.
 - **`os/exec`, or a command built by joining values.** The action uses `shell`, `sshexec` and the other
   ready-made steps, never `os/exec` or the `ssh` binary; every parameter that goes into a command,
-  statement or request has a `Validate`, and goes through `sshexec.Quote`, bind parameters or an encoder.
+  statement or request has a `Validate` (a `Choices` parameter needs none), and goes through `sshexec.Quote`, bind parameters or an encoder.
   A version value such as `1.4; rm -rf /` must be refused, and a version check compares the
   whole version, not `strings.Contains`.
 - **Rewriting an existing tool.** Adding an action means adding keys to its targets and files, never

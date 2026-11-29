@@ -246,8 +246,9 @@ A step that renews a certificate and reloads the server has one check, and it ca
 them. If certbot succeeds and the reload fails, or the run stops between them, the check ("the
 certificate is valid for 30 days") passes next time, the step is skipped and nginx never reloads. Write
 two `sshexec.Step`s per host: `renew-cert`, whose check is the certificate's expiry on disk, and
-`reload-nginx`, whose check is that the certificate nginx serves (`openssl s_client` to 127.0.0.1:443)
-has the same expiry as the one on disk. A rerun then does only what is left. The same holds for
+`reload-nginx`, whose check is that the certificate nginx serves (`openssl s_client -servername <the
+site's name>` to 127.0.0.1:443, so a server with several names answers with the right certificate) has
+the same expiry as the one on disk. A rerun then does only what is left. The same holds for
 "change the password, then restart the app" and any other pair.
 
 ## Something else: a step of your own
