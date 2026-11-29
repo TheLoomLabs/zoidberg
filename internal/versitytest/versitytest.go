@@ -95,7 +95,7 @@ func Start(t testing.TB) *Server {
 	if err := server.Start(); err != nil {
 		t.Fatal(err)
 	}
-	guard(os.Getpid(), server.Process.Pid)
+	guard("sh", os.Getpid(), server.Process.Pid)
 	exited := make(chan error, 1)
 	go func() { exited <- server.Wait() }()
 	t.Cleanup(func() {
@@ -131,20 +131,28 @@ func Start(t testing.TB) *Server {
 	}
 }
 
+// guardScript waits until $1, the test process, or $2, the server, is gone;
+// if the server is still there, it signals the server's process group.
+const guardScript = `while kill -0 "$1" 2>/dev/null && kill -0 "$2" 2>/dev/null; do sleep 0.5; done
+if kill -0 "$2" 2>/dev/null; then
+  kill -s TERM -- "-$2"
+  n=0; while kill -0 "$2" 2>/dev/null && [ "$n" -lt 10 ]; do sleep 0.5; n=$((n+1)); done
+  kill -s KILL -- "-$2" 2>/dev/null
+fi`
+
 // guard stops the server, a process group of its own, when the process that
 // started it is gone, however that happened: the cleanup in Start doesn't run
 // when a test run is killed (SIGKILL, or the timeout of go test). It is a
 // separate shell, since a process can't act after SIGKILL and macOS has no
 // parent-death signal. The shell ends by itself when either process is gone,
 // so a server the cleanup stopped leaves no guard behind.
-func guard(parent, server int) {
-	script := `while kill -0 "$1" 2>/dev/null && kill -0 "$2" 2>/dev/null; do sleep 0.5; done
-if kill -0 "$2" 2>/dev/null; then
-  kill -TERM -- "-$2"
-  n=0; while kill -0 "$2" 2>/dev/null && [ "$n" -lt 10 ]; do sleep 0.5; n=$((n+1)); done
-  kill -KILL -- "-$2" 2>/dev/null
-fi`
-	g := exec.Command("sh", "-c", script, "sh", strconv.Itoa(parent), strconv.Itoa(server))
+//
+// The script must run in any POSIX shell: on Debian and Ubuntu sh is dash, whose
+// kill rejects "kill -TERM -- -pgid" ("Illegal number") but takes
+// "kill -s TERM -- -pgid", which bash and macOS's sh take too. The test runs
+// it under each shell the machine has.
+func guard(shell string, parent, server int) {
+	g := exec.Command(shell, "-c", guardScript, "sh", strconv.Itoa(parent), strconv.Itoa(server))
 	g.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // not stopped by the test run's own group
 	if err := g.Start(); err != nil {
 		return // the cleanup still stops the server when the test ends normally
