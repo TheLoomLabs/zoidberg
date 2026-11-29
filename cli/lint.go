@@ -118,6 +118,18 @@ func lintValues(params []Param) Values {
 	return values
 }
 
+// distinctValues reports whether lintValues gives every parameter a value of
+// its own: a string with no choices does, while two numbers, two yes/no
+// parameters or two with the same first choice share one.
+func distinctValues(params []Param) bool {
+	for _, p := range params {
+		if p.Type == Bool || p.Type == Int || len(p.Choices) > 0 {
+			return false
+		}
+	}
+	return true
+}
+
 // lintAction says what is wrong with how one action is written. checked is
 // false when its steps couldn't be built, and why is the reason.
 func lintAction(it checkItem) (found []lintFinding, checked bool, why string) {
@@ -129,7 +141,15 @@ func lintAction(it checkItem) (found []lintFinding, checked bool, why string) {
 			return nil, false, "Build needs real values: " + err.Error()
 		}
 	}
+	// check-is-apply compares what a step does with what it checks, which
+	// may be built from parameters that share a placeholder and differ for
+	// real values, so a built action has it only when every placeholder is
+	// its own.
+	skipIsApply := !fixed && !distinctValues(it.act.Params)
 	add := func(step, rule, message string) {
+		if rule == engine.RuleCheckIsApply && skipIsApply {
+			return
+		}
 		found = append(found, lintFinding{Type: "finding", Action: name, Step: step, Rule: rule, Message: message, Link: lintGuide + "#" + rule})
 	}
 	// Rules about the action as a whole. An action built from parameters may

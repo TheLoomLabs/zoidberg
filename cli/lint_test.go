@@ -111,6 +111,37 @@ func TestLintDuplicateNamesAreForFixedActions(t *testing.T) {
 	}
 }
 
+// check-is-apply compares a check with an apply that may be built from
+// parameters. Under the placeholders two Int, Bool or Choices parameters are
+// the same, so for an action that is right it isn't reported; with plain
+// string parameters, whose placeholders differ, it still is.
+func TestLintCheckIsApplyNeedsDistinctPlaceholders(t *testing.T) {
+	step := func(from, to string) engine.Step {
+		return &shell.Step{StepName: "move", CheckArgv: []string{"get", from}, ApplyArgv: []string{"get", to}}
+	}
+	act := func(params ...Param) Action {
+		return Action{Name: "a", Params: params, Build: func(v Values) ([]engine.Step, error) {
+			return []engine.Step{step(v["from"], v["to"])}, nil
+		}}
+	}
+	for name, params := range map[string][]Param{
+		"two numbers": {{Name: "from", Type: Int}, {Name: "to", Type: Int}},
+		"two yes/no":  {{Name: "from", Type: Bool}, {Name: "to", Type: Bool}},
+		"two choices": {{Name: "from", Choices: []string{"p", "q"}}, {Name: "to", Choices: []string{"p", "q"}}},
+	} {
+		if out, code := lintRun(t, lintTool(act(params...))); code != ExitOK {
+			t.Errorf("%s: exit %d\n%s", name, code, out)
+		}
+	}
+	// The same check and apply, from one string parameter, is a mistake.
+	same := Action{Name: "a", Params: []Param{{Name: "p"}}, Build: func(v Values) ([]engine.Step, error) {
+		return []engine.Step{step(v["p"], v["p"])}, nil
+	}}
+	if out, code := lintRun(t, lintTool(same)); code != ExitFailed || !strings.Contains(out, "check-is-apply") {
+		t.Errorf("string parameters: exit %d\n%s", code, out)
+	}
+}
+
 // The rules the steps report show through every wrapper, and the undo of a
 // step is checked as the step is. Manual steps and gates, which can't be
 // wrapped, don't break it.
