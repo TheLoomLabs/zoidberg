@@ -228,6 +228,10 @@ func TestWindowFileErrors(t *testing.T) {
 		{`{"from": "22:00", "to": "05:00", "zone": "europe/berlin"}`, `zone "europe/berlin" is not a time zone name`},
 		{`{"from": "22:00", "to": "05:00", "zone": "EUROPE/BERLIN"}`, `zone "EUROPE/BERLIN" is not a time zone name`},
 		{`{"from": "22:00", "to": "05:00", "zone": "Europe/berlin"}`, `zone "Europe/berlin" is not a time zone name`},
+		// A path that reaches the file but isn't the name.
+		{`{"from": "22:00", "to": "05:00", "zone": "Europe//Berlin"}`, `zone "Europe//Berlin" is not a time zone name`},
+		{`{"from": "22:00", "to": "05:00", "zone": "./Europe/Berlin"}`, `zone "./Europe/Berlin" is not a time zone name`},
+		{`{"from": "22:00", "to": "05:00", "zone": "Europe/./Berlin"}`, `zone "Europe/./Berlin" is not a time zone name`},
 		{`{"from": "22:00", "to": "05:00", "zone": "UTC", "weekday": "mon"}`, `weekday`},
 	} {
 		cfg := writeConfig(t, `{"targets": {"prod": {"windows": [`+tt.window+`]}}}`)
