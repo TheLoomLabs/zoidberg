@@ -26,6 +26,9 @@ func TestLint(t *testing.T) {
 		{"a POST check", &Step{CheckRequest: Request{Method: "POST", URL: "https://x/a"}, ApplyRequest: Request{Method: "PUT", URL: "https://x/a"}}, []string{engine.RuleCheckMethod}},
 		{"the check is the apply", &Step{CheckRequest: Request{URL: "https://x/a"}, ApplyRequest: Request{URL: "https://x/a"}}, []string{engine.RuleCheckIsApply}},
 		{"a POST check that is the apply", &Step{CheckRequest: Request{Method: "POST", URL: "https://x/a", Body: []byte("{}")}, ApplyRequest: Request{Method: "POST", URL: "https://x/a", Body: []byte("{}")}}, []string{engine.RuleCheckMethod, engine.RuleCheckIsApply}},
+		{"a PUT check", &Step{CheckRequest: Request{Method: "PUT", URL: "https://x/a"}, ApplyRequest: Request{URL: "https://x/b"}}, []string{engine.RuleCheckMethod}},
+		{"a DELETE check", &Step{CheckRequest: Request{Method: "DELETE", URL: "https://x/a"}, ApplyRequest: Request{URL: "https://x/b"}}, []string{engine.RuleCheckMethod}},
+		{"the same request, another header", &Step{CheckRequest: Request{URL: "https://x/a", Header: map[string]string{"Accept": "a"}}, ApplyRequest: Request{URL: "https://x/a", Header: map[string]string{"Accept": "b"}}}, nil},
 		{"the same URL, another body", &Step{CheckRequest: Request{URL: "https://x/a", Body: []byte("a")}, ApplyRequest: Request{URL: "https://x/a", Body: []byte("b")}}, nil},
 	} {
 		tc.step.StepName = "s"

@@ -87,6 +87,30 @@ func TestLintPlaceholdersAreDistinct(t *testing.T) {
 	}
 }
 
+// A duplicate step name is for a fixed action: names built from two Int, two
+// Bool or two Choices parameters are the same under the placeholders and
+// different for real values, so an action that is right isn't reported. An
+// empty name is reported either way.
+func TestLintDuplicateNamesAreForFixedActions(t *testing.T) {
+	build := func(a, b string) Action {
+		return Action{Name: "a", Params: []Param{{Name: "from", Type: Int}, {Name: "to", Type: Int},
+			{Name: "x", Type: Bool}, {Name: "y", Type: Bool},
+			{Name: "m", Choices: []string{"p", "q"}}, {Name: "n", Choices: []string{"p", "q"}}},
+			Build: func(v Values) ([]engine.Step, error) {
+				return []engine.Step{goodStep(a + v["from"] + v["m"] + v["x"]), goodStep(b + v["to"] + v["n"] + v["y"])}, nil
+			}}
+	}
+	if out, code := lintRun(t, lintTool(build("set-", "set-"))); code != ExitOK {
+		t.Errorf("two Int, Bool and Choices parameters: exit %d\n%s", code, out)
+	}
+	empty := Action{Name: "a", Params: []Param{{Name: "n", Type: Int}}, Build: func(Values) ([]engine.Step, error) {
+		return []engine.Step{goodStep("")}, nil
+	}}
+	if out, code := lintRun(t, lintTool(empty)); code != ExitFailed || !strings.Contains(out, "step-name") {
+		t.Errorf("an empty name in a built action: exit %d\n%s", code, out)
+	}
+}
+
 // The rules the steps report show through every wrapper, and the undo of a
 // step is checked as the step is. Manual steps and gates, which can't be
 // wrapped, don't break it.
@@ -130,6 +154,11 @@ func TestLintIgnore(t *testing.T) {
 	out, code := lintRun(t, lintTool(Action{Name: "a", Steps: two, LintIgnore: []LintIgnore{ignore}}))
 	if code != ExitFailed || !strings.Contains(out, "s r a: other: no-check") || strings.Contains(out, "s r a: sync: no-check") || !strings.Contains(out, "1 finding") {
 		t.Errorf("another step of the action:\nexit %d\n%s", code, out)
+	}
+	// An ignore with no Name is for the action as a whole, not for every step.
+	out, code = lintRun(t, lintTool(Action{Name: "a", Steps: two, LintIgnore: []LintIgnore{{Rule: "no-check", Reason: "r"}}}))
+	if code != ExitFailed || !strings.Contains(out, "s r a: sync: no-check") || !strings.Contains(out, "s r a: other: no-check") {
+		t.Errorf("an ignore with no Name:\nexit %d\n%s", code, out)
 	}
 	wrongRule := LintIgnore{Rule: "check-is-apply", Name: "sync", Reason: "r"}
 	out, code = lintRun(t, lintTool(Action{Name: "a", Steps: []engine.Step{noCheckStep("sync")}, LintIgnore: []LintIgnore{wrongRule}}))

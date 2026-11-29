@@ -142,6 +142,10 @@ func lintAction(it checkItem) (found []lintFinding, checked bool, why string) {
 			add(g.Name(), ruleGateLast, "the gate is the last step, so it asks before nothing")
 		}
 	}
+	// A duplicate name is for a fixed action: two names built from two Int or
+	// Bool parameters, or two Choices, can get the same placeholder and be
+	// different for every real value. An empty or invalid name is the same for
+	// any value, so it is checked either way.
 	seen := make(map[string]bool, len(steps)) // step names, for duplicates
 	ranOn := map[string]bool{}                // what a rule looked at, for a LintIgnore to name
 	for _, s := range steps {
@@ -151,7 +155,7 @@ func lintAction(it checkItem) (found []lintFinding, checked bool, why string) {
 			add("", ruleStepName, "a step has an empty name")
 		case !utf8.ValidString(n):
 			add(printable.Line(n), ruleStepName, "the step's name is not valid UTF-8")
-		case seen[n]:
+		case seen[n] && fixed:
 			add(n, ruleStepName, "another step has the same name, and a resume identifies steps by name")
 		}
 		seen[n], ranOn[n] = true, true

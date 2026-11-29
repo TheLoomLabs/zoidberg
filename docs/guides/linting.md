@@ -32,8 +32,7 @@ A finding is a fact about the code, never a guess. A rule that can't be sure say
 better to miss a mistake than to report a step that is right, because a tool that cries wolf gets
 turned off. That is why some rules only look at an action whose steps are fixed, and why a request
 whose URL is only known when it is sent is left alone. An action with parameters is built with a
-placeholder for each (so that two names made from two optional parameters can't both come out empty and
-look the same); one that can't be built that way, such as a `Build` that parses a value, is reported as
+placeholder for each, so that a name built from a parameter is not empty; one that can't be built that way, such as a `Build` that parses a value, is reported as
 "not checked", which isn't a finding.
 
 Lint sees a step that is one of the ready-made steps itself, or that says what is wrong with itself
@@ -98,7 +97,9 @@ parameters isn't checked for this: for some values it may have none.
 
 A step has an empty name, a name that isn't valid UTF-8, or the same name as another step of the action.
 A run refuses these, and a resume identifies steps by name, so a duplicate can't be told apart. Lint finds
-them before the run.
+them before the run. An action built from parameters is checked for an empty or invalid name only, not for
+a duplicate: two names made from two number or yes/no parameters, or two choices, get the same placeholder
+under lint and are different for the values a run gets, so lint can't say they are the same.
 
 ## gate-last
 
