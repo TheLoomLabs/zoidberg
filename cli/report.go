@@ -5,9 +5,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -150,8 +148,6 @@ func manualReport(ctx context.Context, st store.Store, q runQuery, until time.Ti
 	return rows, nil
 }
 
-var agoRE = regexp.MustCompile(`^(\d+)([dw])$`)
-
 // parseWhen is a point in time: a date such as 2026-10-01 (midnight, local),
 // a full RFC 3339 time, or how long ago, such as 30d, 2w or 36h. "now" and
 // "all" (no start) are words for now and for zero.
@@ -162,18 +158,12 @@ func parseWhen(s string, now time.Time) (time.Time, error) {
 	case "all":
 		return time.Time{}, nil
 	}
-	if m := agoRE.FindStringSubmatch(s); m != nil {
-		n, err := strconv.Atoi(m[1])
-		if err != nil {
-			return time.Time{}, err
-		}
-		days := 1
-		if m[2] == "w" {
-			days = 7
-		}
-		return now.AddDate(0, 0, -n*days), nil
+	// Days and weeks count in calendar days, so 30d back from a summer date
+	// is the same time of day across a clock change; the rest are exact.
+	if days, ok := spanDays(s); ok {
+		return now.AddDate(0, 0, -days), nil
 	}
-	if d, err := time.ParseDuration(s); err == nil && d >= 0 {
+	if d, err := parseSpan(s); err == nil && d >= 0 {
 		return now.Add(-d), nil
 	}
 	if t, err := time.ParseInLocation(time.DateOnly, s, time.Local); err == nil {

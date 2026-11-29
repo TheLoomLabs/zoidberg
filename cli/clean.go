@@ -142,20 +142,11 @@ A directory that can't be cleaned is reported, and the exit code is 1.`,
 	return cmd
 }
 
-// parseAge reads an age: a number of days, such as 90d, or a duration,
-// such as 12h.
+// parseAge reads an age, such as 90d, 2w or 12h.
 func parseAge(s string) (time.Duration, error) {
-	var d time.Duration
-	var err error
-	if days, ok := strings.CutSuffix(s, "d"); ok {
-		var n int
-		n, err = strconv.Atoi(days)
-		d = time.Duration(n) * 24 * time.Hour
-	} else {
-		d, err = time.ParseDuration(s)
-	}
+	d, err := parseSpan(s)
 	if err != nil || d <= 0 {
-		return 0, fmt.Errorf(`--older-than must be a number of days, such as "90d", or a duration, such as "12h", not %q`, s)
+		return 0, fmt.Errorf(`--older-than must be a length of time, such as "90d", "2w" or "12h", not %q`, s)
 	}
 	return d, nil
 }

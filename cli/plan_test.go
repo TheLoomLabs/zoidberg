@@ -306,6 +306,30 @@ func TestPlanExpiry(t *testing.T) {
 	}
 }
 
+// plan_expires_after takes the forms every duration people write takes: days
+// and weeks as well as hours and minutes.
+func TestPlanExpiresAfterInDaysAndWeeks(t *testing.T) {
+	for _, tc := range []struct{ after, expires string }{
+		{"2d", "2026-03-04 10:00"},
+		{"1w", "2026-03-09 10:00"},
+		{"36h", "2026-03-03 22:00"},
+		{"90d", "2026-05-31 10:00"},
+	} {
+		p := newPctx(t, `{"targets": {"prod": {"settings": {"host": "h"}, "plan_expires_after": "`+tc.after+`"}}}`)
+		setClock(t, utcTime("2026-03-02 10:00"), "UTC")
+		as(t, "alice")
+		p.makePlan()
+		if got := p.read().Expires; !got.Equal(utcTime(tc.expires)) {
+			t.Errorf("plan_expires_after %q: expires = %s, want %s", tc.after, got, tc.expires)
+		}
+	}
+	for _, bad := range []string{`"91d"`, `"13w"`, `"0d"`, `"-1d"`, `"1.5d"`, `"d"`, `"1d12h"`} {
+		cfg := writeConfig(t, `{"targets": {"prod": {"plan_expires_after": `+bad+`}}}`)
+		_, _, err := execute(t.Context(), t.TempDir(), newPctx(t, planConfig).tool.systems(), strings.NewReader(""), "--config", cfg, "--target", "prod", "s", "r", "ship", "--dry-run")
+		wantCode(t, err, ExitUsage, "plan_expires_after")
+	}
+}
+
 func TestPlanTampering(t *testing.T) {
 	for _, tt := range []struct {
 		name     string

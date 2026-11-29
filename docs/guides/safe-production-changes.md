@@ -142,8 +142,8 @@ A target can ask for all of this, and set how long a plan can be used:
 ```
 
 `"require_plan": true` makes a plain run, or a `--resume`, against the target exit with code 8 and
-a hint; a dry run and `--plan` are allowed. `"plan_expires_after"` is a duration between a minute
-and 90 days, written in hours or minutes (`"36h"`, `"2160h"`; there is no `d`); a day when left out. The audit log's start line has a `plan` object (`id`,
+a hint; a dry run and `--plan` are allowed. `"plan_expires_after"` is a length of time between a minute
+and 90 days (`"36h"`, `"30d"`; see [lengths of time](../reference/commands.md#lengths-of-time)); a day when left out. The audit log's start line has a `plan` object (`id`,
 `planned_by`, `planned_at`, `approved_by`, `approved_at`) for a run that carried out a plan, the JSON
 start event has it too, `runs show` has a `plan` line and the [change record](run-history.md#run-history) a
 `Plan` row; who applied it is the run's user.

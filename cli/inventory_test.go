@@ -326,7 +326,7 @@ func TestInventoryIsChecked(t *testing.T) {
 		{`{"output_settings": ["host"], "command": ["./h"], "timeout": "soon"}`, "timeout"},
 		{`{"output_settings": ["host"], "command": ["./h"], "defaults": {"settings": {"nope": "x"}}}`, "the defaults of inventory hosts"},
 		{`{"output_settings": ["host"], "command": ["./h"], "defaults": {"secrets": {"token": "plain"}}}`, "not a reference"},
-		{`{"output_settings": ["host"], "command": ["./h"], "defaults": {"plan_expires_after": "1d"}}`, "plan_expires_after"},
+		{`{"output_settings": ["host"], "command": ["./h"], "defaults": {"plan_expires_after": "soon"}}`, "plan_expires_after"},
 		{`{"output_settings": ["host"], "command": ["./h"], "bogus": 1}`, "bogus"},
 	} {
 		cfg := inventoryDir(t, `{"a": {}}`, tt.inv, `{}`)

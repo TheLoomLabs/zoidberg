@@ -206,9 +206,9 @@ func checkTarget(name string, t *target, params map[string]bool, actions map[str
 		return fmt.Errorf("target %s: webhook is not a reference such as env:NAME, keychain:item, op://vault/item/field or vault:mount/path#field; the URL is a secret, so put it there, not in this file", name)
 	}
 	if t.PlanExpiresAfter != "" {
-		d, err := time.ParseDuration(t.PlanExpiresAfter)
+		d, err := parseSpan(t.PlanExpiresAfter)
 		if err != nil || d < time.Minute || d > 90*24*time.Hour {
-			return fmt.Errorf("target %s: plan_expires_after %q is not a time between a minute and 90 days, written in hours or minutes, such as \"8h\", \"36h\" or \"2160h\" (there is no \"d\")", name, t.PlanExpiresAfter)
+			return fmt.Errorf("target %s: plan_expires_after %q is not a length of time between a minute and 90 days, such as \"8h\", \"36h\" or \"30d\"", name, t.PlanExpiresAfter)
 		}
 		t.planTTL = d
 	}
