@@ -203,6 +203,10 @@ type Action struct {
 
 	// Examples are ways to run the action, which --help and docs show.
 	Examples []Example
+
+	// LintIgnore silences findings of the lint command for this action, each
+	// with the reason it is fine here. See LintIgnore.
+	LintIgnore []LintIgnore
 }
 
 // Example is one way to run an action, such as {"--name app --target prod",
@@ -324,10 +328,11 @@ func New(tool string, systems ...System) *cobra.Command {
 	g.target = root.PersistentFlags().String("target", "",
 		"the target to run against, from the targets file (default: its default target, if any)")
 
-	sysNames := names(tool, "help", "completion", "docs", "runs", "check", "plan", "apply") // cobra adds help and completion
+	sysNames := names(tool, "help", "completion", "docs", "runs", "check", "lint", "plan", "apply") // cobra adds help and completion
 	root.AddCommand(docsCmd(tool, systems))
 	root.AddCommand(runsCmd(g))
 	root.AddCommand(checkCmd(g))
+	root.AddCommand(lintCmd(g))
 	root.AddCommand(planCmd(g))
 	root.AddCommand(applyCmd(g))
 	for _, sys := range systems {
@@ -891,6 +896,7 @@ func checkAction(name string, act Action) {
 	case act.Build == nil && len(act.Params) > 0:
 		panic(fmt.Sprintf("cli: %s: Params need Build", name))
 	}
+	checkIgnores(name, act.LintIgnore)
 	params := names(name, sharedFlags...)
 	for _, p := range act.Params {
 		params.add(p.Name)

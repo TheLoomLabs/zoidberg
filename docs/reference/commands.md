@@ -15,6 +15,7 @@ the name of one of the tool's systems.
 | `apply` | Run an approved plan, and nothing else. |
 | `check` | Check that every action's steps are still in place, changing nothing. |
 | `docs` | Print Markdown documentation for every command. |
+| `lint` | Say what is wrong with how the actions are written, before any run. |
 | `plan` | Show and approve a saved plan. |
 | `plan approve` | Approve a plan, as someone other than the person who planned it. |
 | `plan show` | Show a plan: what was planned, by whom, and what the steps would do. |
@@ -73,6 +74,8 @@ Every action takes these, besides its own parameters. A parameter can't have one
 | `check --action` | Only this action, such as `"site release deploy"`, or all the actions under `"site release"` or `"site"`. |
 | `check --output` | `text`, or `json` for one JSON object per action. |
 | `docs --check` | Compare with this file instead of printing, and fail if they differ. |
+| `lint --action` | Only this action, such as `"site release deploy"`, or all the actions under `"site release"` or `"site"`. |
+| `lint --output` | `text`, or `json` for one JSON object per finding and a summary. |
 | `plan show --output` | `text`, or `json` for the plan file's content. |
 | `runs --action` | Only runs of this action, or of the actions under a system or resource. |
 | `runs --fleet` | Only the runs of this fleet run, by ID or the start of one. |

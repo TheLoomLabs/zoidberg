@@ -1,0 +1,272 @@
+package cli
+
+import (
+	"bytes"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/TheLoomLabs/zoidberg/engine"
+	"github.com/TheLoomLabs/zoidberg/shell"
+)
+
+// goodStep is a step that is written right: it has a check, and the check is
+// not the apply.
+func goodStep(name string) *shell.Step {
+	return &shell.Step{StepName: name, CheckArgv: []string{"test", "-f", "/x"}, ApplyArgv: []string{"touch", "/x"}}
+}
+
+// noCheckStep has no check.
+func noCheckStep(name string) *shell.Step {
+	return &shell.Step{StepName: name, ApplyArgv: []string{"touch", "/x"}}
+}
+
+func lintTool(acts ...Action) []System {
+	return []System{{Name: "s", Resources: []Resource{{Name: "r", Actions: acts}}}}
+}
+
+// lintRun runs the tool's lint command and returns its output and exit code.
+func lintRun(t *testing.T, systems []System, args ...string) (string, int) {
+	t.Helper()
+	root := New("tool", systems...)
+	var out, errOut bytes.Buffer
+	root.SetOut(&out)
+	root.SetErr(&errOut)
+	root.SetArgs(append([]string{"lint"}, args...))
+	err := root.ExecuteContext(t.Context())
+	return out.String(), ExitCode(err)
+}
+
+// A tool written right has nothing to report, which is what a team puts in CI.
+func TestLintCleanTool(t *testing.T) {
+	out, code := lintRun(t, lintTool(Action{Name: "a", Steps: []engine.Step{goodStep("one"), &engine.Gate{StepName: "sure"}, goodStep("two")}}))
+	if code != ExitOK || !strings.Contains(out, "1 action: 0 findings, 0 not checked") {
+		t.Errorf("exit %d\n%s", code, out)
+	}
+}
+
+// Each rule the cli owns: a case that fires, and the nearby correct code that
+// doesn't.
+func TestLintActionRules(t *testing.T) {
+	buildGateLast := func(Values) ([]engine.Step, error) {
+		return []engine.Step{goodStep("one"), &engine.Gate{StepName: "last"}}, nil
+	}
+	for _, tc := range []struct {
+		name string
+		act  Action
+		want string // the finding's rule, or "" for none
+	}{
+		{"no steps, fixed", Action{Name: "a", Steps: []engine.Step{}}, ruleNoSteps},
+		{"no steps, a Build that may depend on values", Action{Name: "a", Build: func(Values) ([]engine.Step, error) { return nil, nil }}, ""},
+		{"a duplicate step name", Action{Name: "a", Steps: []engine.Step{goodStep("x"), goodStep("x")}}, ruleStepName},
+		{"an empty step name", Action{Name: "a", Steps: []engine.Step{goodStep("")}}, ruleStepName},
+		{"a name that isn't UTF-8", Action{Name: "a", Steps: []engine.Step{goodStep("\xff")}}, ruleStepName},
+		{"a gate last, fixed", Action{Name: "a", Steps: []engine.Step{goodStep("one"), &engine.Gate{StepName: "last"}}}, ruleGateLast},
+		{"a gate last, built: it may depend on the values", Action{Name: "a", Build: buildGateLast}, ""},
+		{"a gate first", Action{Name: "a", Steps: []engine.Step{&engine.Gate{StepName: "g"}, goodStep("one")}}, ""},
+		{"a manual step last", Action{Name: "a", Steps: []engine.Step{goodStep("one"), &engine.Manual{StepName: "by-hand", Instruction: "do it"}}}, ""},
+	} {
+		out, code := lintRun(t, lintTool(tc.act))
+		switch {
+		case tc.want == "" && (code != ExitOK || strings.Contains(out, "(https://")):
+			t.Errorf("%s: exit %d, want a clean run\n%s", tc.name, code, out)
+		case tc.want != "" && (code != ExitFailed || !strings.Contains(out, ": "+tc.want+": ") || !strings.Contains(out, "linting.md#"+tc.want)):
+			t.Errorf("%s: exit %d, want %s\n%s", tc.name, code, tc.want, out)
+		}
+	}
+}
+
+// Names built from parameters that are optional and empty by default don't
+// collide: every parameter gets a placeholder of its own.
+func TestLintPlaceholdersAreDistinct(t *testing.T) {
+	act := Action{Name: "a", Params: []Param{{Name: "a"}, {Name: "b"}}, Build: func(v Values) ([]engine.Step, error) {
+		return []engine.Step{goodStep("open " + v["a"]), goodStep("open " + v["b"])}, nil
+	}}
+	if out, code := lintRun(t, lintTool(act)); code != ExitOK {
+		t.Errorf("exit %d\n%s", code, out)
+	}
+}
+
+// The rules the steps report show through every wrapper, and the undo of a
+// step is checked as the step is. Manual steps and gates, which can't be
+// wrapped, don't break it.
+func TestLintSeesThroughWrappersAndUndo(t *testing.T) {
+	act := Action{Name: "a", Steps: []engine.Step{
+		engine.Purpose(noCheckStep("purposeful"), "why"),
+		engine.Limit(noCheckStep("limited"), engine.Limits{Attempts: 2}),
+		engine.Undo(goodStep("undoable"), noCheckStep("remove")),
+		engine.Undo(goodStep("undone-right"), goodStep("remove-right")),
+		&engine.Manual{StepName: "by-hand", Instruction: "do it", Undo: noCheckStep("undo-by-script")},
+		&engine.Gate{StepName: "g"},
+		goodStep("end"),
+	}}
+	out, code := lintRun(t, lintTool(act))
+	if code != ExitFailed {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+	for _, want := range []string{"s r a: purposeful: no-check", "s r a: limited: no-check", "s r a: undoable (undo): no-check", "s r a: by-hand (undo): no-check"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q in\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "undone-right") || strings.Contains(out, ": end:") {
+		t.Errorf("a step that is written right was reported:\n%s", out)
+	}
+	if !strings.Contains(out, "4 findings") {
+		t.Errorf("the summary:\n%s", out)
+	}
+}
+
+// A finding can be silenced for the action it is about, with a reason; a
+// silence that silences nothing is a finding.
+func TestLintIgnore(t *testing.T) {
+	ignore := LintIgnore{Rule: "no-check", Name: "sync", Reason: "rsync is safe to repeat"}
+	steps := []engine.Step{noCheckStep("sync"), goodStep("verify")}
+	if out, code := lintRun(t, lintTool(Action{Name: "a", Steps: steps, LintIgnore: []LintIgnore{ignore}})); code != ExitOK {
+		t.Errorf("an ignored finding: exit %d\n%s", code, out)
+	}
+	// An ignore silences the step it names, and that rule, and nothing else.
+	two := []engine.Step{noCheckStep("sync"), noCheckStep("other")}
+	out, code := lintRun(t, lintTool(Action{Name: "a", Steps: two, LintIgnore: []LintIgnore{ignore}}))
+	if code != ExitFailed || !strings.Contains(out, "s r a: other: no-check") || strings.Contains(out, "s r a: sync: no-check") || !strings.Contains(out, "1 finding") {
+		t.Errorf("another step of the action:\nexit %d\n%s", code, out)
+	}
+	wrongRule := LintIgnore{Rule: "check-is-apply", Name: "sync", Reason: "r"}
+	out, code = lintRun(t, lintTool(Action{Name: "a", Steps: []engine.Step{noCheckStep("sync")}, LintIgnore: []LintIgnore{wrongRule}}))
+	if code != ExitFailed || !strings.Contains(out, "s r a: sync: no-check") || !strings.Contains(out, "s r a: sync: stale-ignore") {
+		t.Errorf("another rule:\nexit %d\n%s", code, out)
+	}
+	// Another action isn't covered: there is no global silence.
+	out, code = lintRun(t, lintTool(
+		Action{Name: "a", Steps: steps, LintIgnore: []LintIgnore{ignore}},
+		Action{Name: "b", Steps: steps}))
+	if code != ExitFailed || !strings.Contains(out, "s r b: sync: no-check") || strings.Contains(out, "s r a: sync") {
+		t.Errorf("the second action:\nexit %d\n%s", code, out)
+	}
+	// Stale: the step is right, so the rule has nothing to silence.
+	out, code = lintRun(t, lintTool(Action{Name: "a", Steps: []engine.Step{goodStep("sync")}, LintIgnore: []LintIgnore{ignore}}))
+	if code != ExitFailed || !strings.Contains(out, "s r a: sync: stale-ignore") {
+		t.Errorf("a stale ignore:\nexit %d\n%s", code, out)
+	}
+	// Stale: a fixed action that has no such step.
+	out, code = lintRun(t, lintTool(Action{Name: "a", Steps: []engine.Step{goodStep("verify")}, LintIgnore: []LintIgnore{ignore}}))
+	if code != ExitFailed || !strings.Contains(out, "stale-ignore") {
+		t.Errorf("an ignore of a step that isn't there:\nexit %d\n%s", code, out)
+	}
+	// Not stale when lint can't tell: an action built from parameters has the
+	// step only for some values, and an action that wasn't built wasn't looked at.
+	build := Action{Name: "a", Params: []Param{{Name: "x"}}, LintIgnore: []LintIgnore{ignore},
+		Build: func(Values) ([]engine.Step, error) { return []engine.Step{goodStep("verify")}, nil }}
+	broken := Action{Name: "b", LintIgnore: []LintIgnore{ignore},
+		Build: func(Values) ([]engine.Step, error) { return nil, errors.New("needs a real value") }}
+	if out, code := lintRun(t, lintTool(build, broken, Action{Name: "c", Steps: []engine.Step{goodStep("ok")}})); code != ExitOK || strings.Contains(out, "stale-ignore") {
+		t.Errorf("an ignore lint couldn't judge: exit %d\n%s", code, out)
+	}
+	// An ignore of the whole-action rules.
+	if out, code := lintRun(t, lintTool(Action{Name: "a", Steps: []engine.Step{}, LintIgnore: []LintIgnore{{Rule: "no-steps", Reason: "filled in later"}}})); code != ExitOK {
+		t.Errorf("no-steps ignored: exit %d\n%s", code, out)
+	}
+	// The undo of a step is named as lint shows it.
+	undoer := Action{Name: "a", Steps: []engine.Step{engine.Undo(goodStep("x"), noCheckStep("y"))},
+		LintIgnore: []LintIgnore{{Rule: "no-check", Name: "x (undo)", Reason: "the undo is safe to repeat"}}}
+	if out, code := lintRun(t, lintTool(undoer)); code != ExitOK {
+		t.Errorf("an ignored undo: exit %d\n%s", code, out)
+	}
+}
+
+// A LintIgnore that can't work is a mistake in the registration, as the other
+// ones are.
+func TestLintIgnoreIsChecked(t *testing.T) {
+	for name, ig := range map[string]LintIgnore{
+		"no reason":    {Rule: "no-check", Name: "x"},
+		"blank reason": {Rule: "no-check", Name: "x", Reason: "  "},
+		"unknown rule": {Rule: "no-such-rule", Name: "x", Reason: "r"},
+		"stale-ignore": {Rule: "stale-ignore", Name: "x", Reason: "r"},
+	} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("%s: New didn't panic", name)
+				}
+			}()
+			New("tool", lintTool(Action{Name: "a", Steps: []engine.Step{goodStep("x")}, LintIgnore: []LintIgnore{ig}})...)
+		}()
+	}
+}
+
+// An action whose steps can't be built with placeholders is reported as not
+// checked, and a tool where none could be built doesn't pass.
+func TestLintNotChecked(t *testing.T) {
+	// Build parses the value, so a placeholder fails: Validate isn't called.
+	parses := Action{Name: "p", Params: []Param{{Name: "version", Required: true, Validate: func(string) error { return nil }}},
+		Build: func(v Values) ([]engine.Step, error) {
+			if v["version"] == "<version>" {
+				return nil, errors.New("not a version")
+			}
+			return []engine.Step{goodStep("x")}, nil
+		}}
+	out, code := lintRun(t, lintTool(parses, Action{Name: "ok", Steps: []engine.Step{goodStep("x")}}))
+	if code != ExitOK || !strings.Contains(out, "s r p: not checked: Build needs real values: not a version") || !strings.Contains(out, "2 actions: 0 findings, 1 not checked") {
+		t.Errorf("exit %d\n%s", code, out)
+	}
+	if out, code := lintRun(t, lintTool(parses)); code != ExitCouldntCheck {
+		t.Errorf("nothing linted: exit %d\n%s", code, out)
+	}
+	// A Build that is given a parameter with Choices, a Bool and an Int gets values of each type.
+	typed := Action{Name: "t", Params: []Param{{Name: "env", Choices: []string{"prod", "dev"}}, {Name: "n", Type: Int}, {Name: "f", Type: Bool}},
+		Build: func(v Values) ([]engine.Step, error) {
+			if v["env"] != "prod" || v["n"] != "1" || v["f"] != "false" {
+				return nil, errors.New("wrong placeholders: " + v["env"] + v["n"] + v["f"])
+			}
+			return []engine.Step{goodStep("x")}, nil
+		}}
+	if out, code := lintRun(t, lintTool(typed)); code != ExitOK || strings.Contains(out, "not checked:") {
+		t.Errorf("typed placeholders: exit %d\n%s", code, out)
+	}
+}
+
+// --output json is one object per finding and a summary, and --action picks.
+func TestLintOutputAndSelection(t *testing.T) {
+	systems := lintTool(
+		Action{Name: "a", Steps: []engine.Step{noCheckStep("x")}},
+		Action{Name: "b", Steps: []engine.Step{noCheckStep("y"), noCheckStep("z")}},
+		Action{Name: "c", Steps: []engine.Step{goodStep("w")}})
+	out, code := lintRun(t, systems, "--output", "json")
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if code != ExitFailed || len(lines) != 4 || !strings.HasPrefix(lines[0], `{"type":"finding","action":"s r a","step":"x","rule":"no-check"`) ||
+		lines[3] != `{"type":"summary","actions":3,"findings":3,"not_checked":0}` {
+		t.Errorf("json: exit %d\n%s", code, out)
+	}
+	// The order is the registration's, then the steps': it doesn't churn.
+	first, _ := lintRun(t, systems)
+	for range 5 {
+		if again, _ := lintRun(t, systems); again != first {
+			t.Fatalf("the output changed between runs:\n%s\nthen\n%s", first, again)
+		}
+	}
+	if i, j := strings.Index(first, "s r a:"), strings.Index(first, "s r b:"); i < 0 || j < i {
+		t.Errorf("order:\n%s", first)
+	}
+	out, code = lintRun(t, systems, "--action", "s r c")
+	if code != ExitOK || !strings.Contains(out, "1 action: 0 findings") {
+		t.Errorf("--action: exit %d\n%s", code, out)
+	}
+	out, code = lintRun(t, systems, "--action", "s r b")
+	if code != ExitFailed || strings.Contains(out, "s r a") || !strings.Contains(out, "2 findings") {
+		t.Errorf("--action b: exit %d\n%s", code, out)
+	}
+	if _, code := lintRun(t, systems, "--action", "nope"); code != ExitUsage {
+		t.Errorf("--action nope: exit %d", code)
+	}
+	if _, code := lintRun(t, systems, "--output", "xml"); code != ExitUsage {
+		t.Errorf("--output xml: exit %d", code)
+	}
+}
+
+// A step name with a control character is shown escaped.
+func TestLintEscapesNames(t *testing.T) {
+	out, _ := lintRun(t, lintTool(Action{Name: "a", Steps: []engine.Step{noCheckStep("x\x1b[31m")}}))
+	if strings.Contains(out, "\x1b") {
+		t.Errorf("an escape sequence reached the output: %q", out)
+	}
+}
