@@ -49,6 +49,16 @@ needs your own reading for them.
 - **A script that ignores `check`.** A `script.Step` runs `<script> check` and `<script> apply`; a script
   that does the work for any argument changes things in its check, on every run and in a dry run.
   [script steps](../../../docs/guides/script-steps.md)
+- **A fake in the action's code.** A `sshexec.Fake`, `sqlexec.Fake` or `httpexec.Fake` (or a `Func`)
+  answers every check "done" or "not done" as it was told and sends nothing: the tool lints clean, its
+  tests pass, a dry run passes, and it does nothing on the real host. The action is built with the real
+  executor; only a test passes a fake. [shapes](shapes.md#real-executors-and-fakes)
+- **A stub left from `zoidberg new`.** Its step is called `todo`; it fails a run, and vet, tests and
+  lint don't see it. None may remain: `grep -rn 'todo(' .`.
+- **A check that pretends** for a value that can't be read back (a new password, a token): "the role
+  exists" is always done, so nothing rotates. Read what can be seen (a version, a fingerprint, a
+  timestamp, a login with the new value), or use a gate or a manual confirmation with no `Done`, and
+  say so in the report. [shapes](shapes.md#a-value-you-cant-read-back)
 - **A check that says "not done" when it can't tell.** Return the error. Reporting "not done" for a
   server that did not answer runs the apply blind.
 - **An apply that can fail halfway** and leaves what the check accepts. Build the result next to
