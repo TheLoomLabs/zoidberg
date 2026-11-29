@@ -63,9 +63,10 @@ the Go modules the binary is built from. It is attested too, and listed in `chec
 
 Releases are made as drafts and published only when every file is attached and attested. Releases
 from v0.11.1 on are immutable (GitHub's "Immutable releases" setting): once published, their files and
-tag can't be changed or deleted. Earlier releases, and the pre-release v0.11.1-rc.1, aren't, so
-someone with write access to the repository could replace a file of one of them, which is what the
-attestation check above catches.
+tag can't be changed or deleted. The setting was turned on after the pre-release v0.11.1-rc.1, so that
+and the earlier releases aren't, and someone with write access to the repository could replace a file
+of one of them, which is what the attestation check above catches. A release's page says whether it
+is immutable.
 
 A binary downloaded with a browser on macOS may be refused when you first run it: neither macOS
 binary is notarized by Apple (the Apple-silicon one has an ad-hoc signature, the Intel one none).
