@@ -20,7 +20,9 @@ listed below.
 
 Nothing to do. Releases are now made as drafts and published after their files are attested: each
 archive, `checksums.txt` and the new `<archive>.sbom.json` (an SPDX list of the modules in the binary)
-has build provenance that `gh attestation verify` checks. [Install](install.md) shows how.
+has build provenance that `gh attestation verify` checks. [Install](install.md) shows how. A release is
+immutable once published (the repository's setting is on): from v0.11.1 on, its files and tag can't be
+changed afterwards.
 
 ## v0.11.0
 
