@@ -26,6 +26,7 @@ Writing a process:
 - [Ready-made steps](guides/ready-made-steps.md)
 - [The executors](guides/executors.md): shell commands; then [SQL and other databases](guides/sql.md), [HTTP](guides/http.md) and [SSH](guides/ssh.md).
 - [Documenting an action](guides/documenting-actions.md)
+- [Linting a tool](guides/linting.md): what is wrong with how the actions are written, before any run.
 - [Testing a process](guides/testing.md)
 - [Checklist](guides/checklist.md)
 
