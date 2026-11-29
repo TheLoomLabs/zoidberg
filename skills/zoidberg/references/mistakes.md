@@ -46,11 +46,16 @@ needs your own reading for them.
 - **A check that changes something.** A shell check that writes, restarts or sends; a SQL check
   that is not a `SELECT`; a check that reports done when the work only started. A check runs on every
   run, in `--dry-run` and in a gate's plan.
+- **A script that ignores `check`.** A `script.Step` runs `<script> check` and `<script> apply`; a script
+  that does the work for any argument changes things in its check, on every run and in a dry run.
+  [script steps](../../../docs/guides/script-steps.md)
 - **A check that says "not done" when it can't tell.** Return the error. Reporting "not done" for a
   server that did not answer runs the apply blind.
 - **An apply that can fail halfway** and leaves what the check accepts. Build the result next to
   its place and rename it into place last. [writing actions](../../../docs/guides/writing-actions.md)
-- **A manual step with no `Done`** where the work can be seen. It asks every run. `Done` is its check.
+- **A manual step with no `Done`** where the work can be read back reliably. It asks every run;
+  `Done` is its check. Where it can't be read back, no `Done` is right: a `Done` that says done wrongly
+  skips the person's step.
   [manual steps](../../../docs/guides/manual-steps.md)
 - **No gate before what changes production**, or a gate after the change. Set `"confirm": true` on a
   production target as well. [targets](../../../docs/guides/targets.md)

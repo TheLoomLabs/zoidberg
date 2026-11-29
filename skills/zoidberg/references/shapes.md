@@ -117,8 +117,33 @@ func dnsStep(name, ip string) (*httpexec.Step, error) {
 
 ## A script file: `script.Step`
 
-The script is a file in the project; secrets reach it as environment variables from references.
-[script steps](../../../docs/guides/script-steps.md)
+The script is a file in the project; secrets reach it as environment variables from references. It is
+run as `<script> check` (exit 0: done, 1: not done, anything else: an error) and `<script> apply`
+(exit 0: success). The word is its last argument, and on `check` it must only read. It must act on it: a script that does its work whatever the word is
+makes its check change things on every run, dry runs included. A team's existing script usually needs a
+small wrapper that answers `check` and `apply`. [script steps](../../../docs/guides/script-steps.md)
+
+```sh
+#!/bin/sh
+# Uploads the release the build step made. A real script would send it with
+# curl and the token; this one copies it to $TMPDIR/zoidberg-guide/uploaded.
+set -eu
+dest="${TMPDIR:-/tmp}/zoidberg-guide/uploaded/$ZOIDBERG_PARAM_VERSION"
+case "$1" in
+check)
+	[ -f "$dest/index.html" ] || exit 1
+	echo "url=file://$dest" >>"$ZOIDBERG_OUTPUT_FILE"
+	;;
+apply)
+	: "${UPLOAD_TOKEN:?set GUIDE_UPLOAD_TOKEN}"
+	mkdir -p "$dest.tmp"
+	cp "$ZOIDBERG_OUTPUT_BUILD_DIR/index.html" "$dest.tmp/"
+	rm -rf "$dest" && mv "$dest.tmp" "$dest"
+	echo "uploaded $ZOIDBERG_PARAM_VERSION"
+	echo "url=file://$dest" >>"$ZOIDBERG_OUTPUT_FILE"
+	;;
+esac
+```
 
 ```go
 engine.Purpose(&script.Step{
