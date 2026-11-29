@@ -74,7 +74,9 @@ jobs:
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
-      # The API finds a draft by tag; gh release download doesn't.
+      # The API finds a draft by tag; gh release download doesn't. It lists
+      # the newest 100 releases, drafts first, which is enough for the one
+      # this run made.
       - name: Download the draft's files
         run: |
           id=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
