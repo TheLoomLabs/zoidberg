@@ -44,7 +44,27 @@ tar -xzf zoidberg_*_linux_amd64.tar.gz zoidberg
 sudo mv zoidberg /usr/local/bin/
 ```
 
-The check prints `<archive>: OK`. If it prints `FAILED`, download again. A binary downloaded with a
+The check prints `<archive>: OK`. If it prints `FAILED`, download again.
+
+The checksum only shows that the download is whole. To check that the archive is the one this
+repository's release workflow built, verify its build provenance with the GitHub CLI (releases after
+v0.11.0 carry it):
+
+```sh
+gh attestation verify zoidberg_*_darwin_arm64.tar.gz --repo TheLoomLabs/zoidberg \
+  --signer-workflow TheLoomLabs/zoidberg/.github/workflows/release.yml
+```
+
+`--signer-workflow` makes it fail for an archive built by any other workflow of the repository.
+`checksums.txt` is attested the same way.
+
+Each archive also has `<archive>.sbom.json`: its software bill of materials, in SPDX format, a list of
+the Go modules the binary is built from. It is attested too, and listed in `checksums.txt`.
+
+A published release is not changed afterwards: the releases are made as drafts and published only
+when every file is attached and attested.
+
+A binary downloaded with a
 browser on macOS may be refused when you first run it: neither macOS binary is notarized by Apple (the
 Apple-silicon one has an ad-hoc signature, the Intel one none). Downloads with `gh` or `curl` aren't marked this way. If
 macOS refuses, remove the mark and run it again:
