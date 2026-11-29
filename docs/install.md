@@ -63,8 +63,8 @@ the Go modules the binary is built from. It is attested too, and listed in `chec
 
 Releases are made as drafts and published only when every file is attached and attested. Releases
 from v0.11.1 on are immutable (GitHub's "Immutable releases" setting): once published, their files and
-tag can't be changed or deleted. The setting was turned on after the pre-release v0.11.1-rc.1, so that
-and the earlier releases aren't, and someone with write access to the repository could replace a file
+tag can't be changed or deleted. The setting was turned on after the pre-release v0.11.1-rc.1, so neither it
+nor the earlier releases are, and someone with write access to the repository could replace a file
 of one of them, which is what the attestation check above catches. A release's page says whether it
 is immutable.
 

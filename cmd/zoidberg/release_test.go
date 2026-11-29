@@ -164,18 +164,24 @@ func TestReleasePinsMatchOurs(t *testing.T) {
 	if err := initProject(dir, project{Tool: "ops", Module: "example.com/ops"}); err != nil {
 		t.Fatal(err)
 	}
+	drift := false
 	for _, name := range []string{".goreleaser.yaml", ciFile, ".github/workflows/release.yml"} {
 		text := read(t, dir, name)
 		for _, m := range uses.FindAllStringSubmatch(text, -1) {
 			if !slices.Contains(ours[m[1]], m[2]+" "+m[3]) {
-				t.Errorf("%s: %s@%s # %s, zoidberg's own: %v%s", name, m[1], m[2], m[3], ours[m[1]], updateHint)
+				t.Errorf("%s: %s@%s # %s, zoidberg's own: %v", name, m[1], m[2], m[3], ours[m[1]])
+				drift = true
 			}
 		}
 		for _, m := range goreleaser.FindAllStringSubmatch(text, -1) {
 			if v := m[1] + m[2]; !slices.Contains(ourGoreleaser, v) {
-				t.Errorf("%s: GoReleaser %s, zoidberg's own: %v%s", name, v, ourGoreleaser, updateHint)
+				t.Errorf("%s: GoReleaser %s, zoidberg's own: %v", name, v, ourGoreleaser)
+				drift = true
 			}
 		}
+	}
+	if drift {
+		t.Error(updateHint)
 	}
 }
 
