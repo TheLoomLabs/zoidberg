@@ -1,6 +1,7 @@
 package httpexec
 
 import (
+	"context"
 	"slices"
 	"testing"
 
@@ -29,11 +30,24 @@ func TestLint(t *testing.T) {
 	} {
 		tc.step.StepName = "s"
 		var got []string
-		for _, f := range tc.step.Lint() {
+		for _, f := range engine.LintOf(tc.step) {
 			got = append(got, f.Rule)
 		}
 		if !slices.Equal(got, tc.want) {
 			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
 		}
+	}
+}
+
+type embeds struct{ *Step }
+
+func (embeds) Check(context.Context, *engine.Env) (bool, error) { return false, nil }
+func (embeds) Apply(context.Context, *engine.Env) error         { return nil }
+
+// A step of your own that embeds this one, with its own Check and Apply, isn't
+// judged by the fields it no longer uses.
+func TestLintLeavesAnEmbeddingStepAlone(t *testing.T) {
+	if got := engine.LintOf(embeds{&Step{StepName: "mine"}}); len(got) != 0 {
+		t.Errorf("an embedding step: %v", got)
 	}
 }

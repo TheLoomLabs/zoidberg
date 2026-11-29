@@ -92,14 +92,23 @@ type Step struct {
 	Change string
 }
 
-// Lint says what is wrong with how the step is written: no check query, so
+func init() {
+	engine.RegisterLinter(func(s engine.Step) ([]engine.Finding, bool) {
+		if st, ok := s.(*Step); ok { // this exact type, not one that embeds it
+			return st.lint(), true
+		}
+		return nil, false
+	})
+}
+
+// lint says what is wrong with how the step is written: no check query, so
 // apply runs every time, or a check that is the apply statement.
-func (s *Step) Lint() []engine.Finding {
+func (s *Step) lint() []engine.Finding {
 	check, apply := strings.TrimSpace(s.CheckQuery.SQL), strings.TrimSpace(s.ApplyQuery.SQL)
 	switch {
 	case check == "":
 		return []engine.Finding{{Rule: engine.RuleNoCheck, Message: "CheckQuery is empty, so the apply runs on every run and a dry run can't tell whether it would change anything"}}
-	case check == apply && reflect.DeepEqual(s.CheckQuery.Args, s.ApplyQuery.Args):
+	case check == apply && (len(s.CheckQuery.Args) == 0 && len(s.ApplyQuery.Args) == 0 || reflect.DeepEqual(s.CheckQuery.Args, s.ApplyQuery.Args)):
 		return []engine.Finding{{Rule: engine.RuleCheckIsApply, Message: "CheckQuery is the same statement as ApplyQuery, so the check makes the change"}}
 	}
 	return nil

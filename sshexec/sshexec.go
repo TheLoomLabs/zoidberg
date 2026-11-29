@@ -516,9 +516,18 @@ type Step struct {
 
 var errNoExec = errors.New("no Exec: set the Step's Exec, usually to a *Client")
 
-// Lint says what is wrong with how the step is written: no check, so apply
+func init() {
+	engine.RegisterLinter(func(s engine.Step) ([]engine.Finding, bool) {
+		if st, ok := s.(*Step); ok { // this exact type, not one that embeds it
+			return st.lint(), true
+		}
+		return nil, false
+	})
+}
+
+// lint says what is wrong with how the step is written: no check, so apply
 // runs every time, or a check that is the apply.
-func (s *Step) Lint() []engine.Finding {
+func (s *Step) lint() []engine.Finding {
 	switch {
 	case strings.TrimSpace(s.CheckCommand) == "":
 		return []engine.Finding{{Rule: engine.RuleNoCheck, Message: "CheckCommand is empty, so the apply runs on every run and a dry run can't tell whether it would change anything"}}

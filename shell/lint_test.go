@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"context"
 	"testing"
 
 	"github.com/TheLoomLabs/zoidberg/engine"
@@ -27,13 +28,29 @@ func TestLint(t *testing.T) {
 		{"the check is the apply", &Step{CheckArgv: []string{"touch", "/x"}, ApplyArgv: []string{"touch", "/x"}}, []string{engine.RuleCheckIsApply}},
 	} {
 		tc.step.StepName = "s"
-		got := rules(tc.step.Lint())
+		got := rules(engine.LintOf(tc.step))
 		if len(got) != len(tc.want) || (len(got) == 1 && got[0] != tc.want[0]) {
 			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
 		}
 	}
-	// It is what lint sees through engine.LintOf.
-	if got := engine.LintOf(&Step{StepName: "s", ApplyArgv: []string{"x"}}); len(got) != 1 {
-		t.Errorf("LintOf: %v", got)
+}
+
+// A step of your own that embeds a ready-made one and has its own Check and
+// Apply isn't judged by the fields it no longer uses.
+type embeds struct{ *Step }
+
+func (embeds) Check(context.Context, *engine.Env) (bool, error) { return false, nil }
+func (embeds) Apply(context.Context, *engine.Env) error         { return nil }
+
+func TestLintLeavesAnEmbeddingStepAlone(t *testing.T) {
+	mine := embeds{&Step{StepName: "mine"}} // the embedded step has no check, and isn't what runs
+	if got := engine.LintOf(mine); len(got) != 0 {
+		t.Errorf("an embedding step: %v", got)
+	}
+	if got := engine.LintOf(engine.Purpose(mine, "why")); len(got) != 0 {
+		t.Errorf("an embedding step with a purpose: %v", got)
+	}
+	if got := engine.LintOf(mine.Step); len(got) != 1 {
+		t.Errorf("the ready-made step itself: %v", got)
 	}
 }
