@@ -21,7 +21,7 @@ func TestInitWritesRelease(t *testing.T) {
 		!strings.Contains(cfg, "-X github.com/TheLoomLabs/zoidberg/cli.Version={{ if .IsSnapshot }}") {
 		t.Errorf(".goreleaser.yaml:\n%s", cfg)
 	}
-	if wf := read(t, dir, ".github/workflows/ci.yml"); !strings.Contains(wf, "args: check") || strings.Contains(wf, "release --clean") {
+	if wf := read(t, dir, ".github/workflows/ci.yml"); !strings.Contains(wf, "args: check") || strings.Contains(wf, "release --clean") || !strings.Contains(wf, "- run: go run . lint\n") {
 		t.Errorf("ci.yml:\n%s", wf)
 	}
 	if wf := read(t, dir, ".github/workflows/release.yml"); !strings.Contains(wf, "args: release --clean") || !strings.Contains(wf, "GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}") {
