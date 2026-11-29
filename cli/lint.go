@@ -38,13 +38,16 @@ const lintGuide = "https://github.com/TheLoomLabs/zoidberg/blob/main/docs/guides
 // the finding is about, with the reason it is fine there: a step that is safe
 // to repeat by nature and needs no check, for example. There is no way to
 // silence a rule for every action, so a finding can't hide by accident.
-// A LintIgnore that silences nothing is a finding itself (stale-ignore), so
-// the ones in a tool's code can't go out of date unseen.
+// In an action with fixed Steps, a LintIgnore that silences nothing is a
+// finding itself (stale-ignore), so the ones in a tool's code can't go out of
+// date unseen. In one built from parameters it never is: what a step has can
+// depend on a value, so lint can't say the ignore is not needed.
 type LintIgnore struct {
 	// Rule is the rule's name, as lint shows it: "no-check", for example.
 	Rule string
-	// Name is the step the finding is about. Leave it empty for a finding
-	// about the action as a whole, such as no-steps.
+	// Name is the step the finding is about; for what a step's undo says,
+	// the step's name and " (undo)", as lint shows it. Leave it empty for a
+	// finding about the action as a whole, such as no-steps.
 	Name string
 	// Reason says why this is fine: it is required, and shown in the
 	// tool's docs by whoever reads the code, not by lint.
@@ -167,7 +170,9 @@ func lintAction(it checkItem) (found []lintFinding, checked bool, why string) {
 	}
 
 	// Silenced findings go; a LintIgnore that silenced nothing is a finding
-	// when its rule ran on its step and found nothing there.
+	// in a fixed action. In one built from parameters it never is: whether a
+	// step has the mistake, as whether it exists, may depend on a value, so
+	// "found nothing under the placeholders" doesn't say the ignore is stale.
 	used := make([]bool, len(it.act.LintIgnore))
 	kept := found[:0]
 	for _, f := range found {
@@ -183,7 +188,7 @@ func lintAction(it checkItem) (found []lintFinding, checked bool, why string) {
 	}
 	found = kept
 	for i, ig := range it.act.LintIgnore {
-		if used[i] {
+		if used[i] || !fixed {
 			continue
 		}
 		ranHere := false // the rule ran on the step it names
@@ -193,9 +198,8 @@ func lintAction(it checkItem) (found []lintFinding, checked bool, why string) {
 		case ig.Name != "":
 			ranHere = ranOn[ig.Name]
 		}
-		// A step that isn't in the action at all is stale for a fixed action;
-		// for one built from parameters it may exist for other values.
-		missing := fixed && ig.Name != "" && !ranOn[ig.Name] && ig.Rule != ruleNoSteps
+		// A step that isn't in the action at all is stale too.
+		missing := ig.Name != "" && !ranOn[ig.Name] && ig.Rule != ruleNoSteps
 		if ranHere || missing {
 			target := "the action"
 			if ig.Name != "" {
