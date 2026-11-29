@@ -456,8 +456,10 @@ func TestPrivateFlag(t *testing.T) {
 	if wf := read(t, ".", ".github/workflows/release.yml"); !strings.Contains(wf, "GOPRIVATE=${GOPRIVATE:+$GOPRIVATE,}github.com/acme-consulting/steps\"") {
 		t.Errorf("release.yml:\n%s", wf)
 	}
-	if read(t, ".", ciFile) != ci {
-		t.Error("release-setup changed ci.yml")
+	// The project's CI gets the step too, with the list given: init wrote it
+	// for two modules, and release-setup was given one.
+	if got := read(t, ".", ciFile); got == ci || !strings.Contains(got, "GOPRIVATE=${GOPRIVATE:+$GOPRIVATE,}github.com/acme-consulting/steps\"") || strings.Contains(got, "other") {
+		t.Errorf("ci.yml:\n%s", got)
 	}
 }
 
@@ -470,5 +472,206 @@ func TestReleaseTemplatesUseModulePath(t *testing.T) {
 	}
 	if strings.Contains(string(src), "TheLoomLabs") {
 		t.Error("release.go names zoidberg's repository itself; use modulePath")
+	}
+}
+
+// runIn runs zoidberg with args in dir and returns its output.
+func runIn(t *testing.T, dir string, args ...string) (string, error) {
+	t.Helper()
+	t.Chdir(dir)
+	var out strings.Builder
+	cmd := command()
+	cmd.SetOut(&out)
+	cmd.SetErr(&out)
+	cmd.SetArgs(args)
+	err := cmd.Execute()
+	return out.String(), err
+}
+
+// newTool makes a project with init, with the private modules, if any.
+func newTool(t *testing.T, private ...string) string {
+	t.Helper()
+	repos, err := privateRepos(private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(t.TempDir(), "ops")
+	if err := initProject(dir, project{Tool: "ops", Module: "example.com/ops", Private: repos}); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+const (
+	repoSteps = "github.com/acme/steps"
+	repoMore  = "github.com/acme/more"
+)
+
+var workflows = []string{".github/workflows/ci.yml", ".github/workflows/release.yml"}
+
+// release-setup --private on a tool that exists gives its workflows the step
+// the way init --private writes it, byte for byte: a tool that took its
+// private module later is the tool that had it from the start.
+func TestReleaseSetupPrivateOnAnExistingTool(t *testing.T) {
+	want := newTool(t, repoSteps)
+	dir := newTool(t)
+	out, err := runIn(t, dir, "release-setup", "--private", repoSteps)
+	if err != nil || strings.Count(out, "added the step") != 2 || !strings.Contains(out, "PRIVATE_MODULES_TOKEN") {
+		t.Fatalf("release-setup --private: %v\n%s", err, out)
+	}
+	for _, f := range workflows {
+		if got, w := read(t, dir, f), read(t, want, f); got != w {
+			t.Errorf("%s differs from what init --private writes:\n%s\nwant:\n%s", f, got, w)
+		}
+	}
+	// The same list again changes nothing.
+	out, err = runIn(t, dir, "release-setup", "--private", repoSteps)
+	if err != nil || !strings.Contains(out, "nothing to change") {
+		t.Errorf("again: %v\n%s", err, out)
+	}
+	// Another list replaces the step's list, which the message says, and the
+	// files are what init with that list writes.
+	other := newTool(t, repoSteps, repoMore)
+	out, err = runIn(t, dir, "release-setup", "--private", repoSteps, "--private", repoMore)
+	if err != nil || strings.Count(out, "covers "+repoSteps+", "+repoMore+" (it covered "+repoSteps+";") != 2 {
+		t.Fatalf("a longer list: %v\n%s", err, out)
+	}
+	for _, f := range workflows {
+		if got, w := read(t, dir, f), read(t, other, f); got != w {
+			t.Errorf("%s with two modules differs from init's", f)
+		}
+	}
+	// A shorter list removes one.
+	if _, err := runIn(t, dir, "release-setup", "--private", repoMore); err != nil {
+		t.Fatal(err)
+	}
+	only := newTool(t, repoMore)
+	for _, f := range workflows {
+		if got, w := read(t, dir, f), read(t, only, f); got != w {
+			t.Errorf("%s with the shorter list differs from init's", f)
+		}
+	}
+}
+
+// Only the step changes: what a team added to the workflow around it stays.
+func TestReleaseSetupPrivateLeavesTheRestOfAFileAlone(t *testing.T) {
+	dir := newTool(t)
+	f := filepath.Join(dir, ".github/workflows/release.yml")
+	edited := strings.Replace(read(t, dir, ".github/workflows/release.yml"), "      - run: go vet ./...", "      # our own note\n      - run: go vet ./...\n      - run: ./scripts/extra.sh", 1)
+	edited += "# a comment at the end\n"
+	if err := os.WriteFile(f, []byte(edited), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runIn(t, dir, "release-setup", "--private", repoSteps); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Replace(read(t, dir, ".github/workflows/release.yml"), privateStep([]string{repoSteps}), "", 1); got != edited {
+		t.Errorf("more than the step changed:\n%s\nwas:\n%s", got, edited)
+	}
+}
+
+// A step that was edited, or a file with no place for it, is not changed, nor
+// is any other file: the error says which and shows the step to paste.
+func TestReleaseSetupPrivateRefusesWhatItCannotChangeSafely(t *testing.T) {
+	for _, tc := range []struct {
+		name, want string
+		break_     func(text string) string
+	}{
+		{"an edited step", "differs from the step this version writes (edited by hand, or written by an older zoidberg)", func(s string) string {
+			return strings.Replace(s, "tr -d ' \\t\\r\\n'", "tr -d ' '", 1)
+		}},
+		{"no setup-go step to put it before", "no step \"actions/setup-go\" at the indentation init writes", func(s string) string {
+			return strings.ReplaceAll(s, "      - uses: actions/setup-go@", "    - uses: actions/setup-go@")
+		}},
+	} {
+		dir := newTool(t)
+		withStep := newTool(t, repoSteps)
+		// release.yml is the one that can't be changed; ci.yml could be, and must stay as it was.
+		bad := "release.yml"
+		path := ".github/workflows/" + bad
+		src := read(t, dir, path)
+		if tc.name == "an edited step" {
+			src = read(t, withStep, path)
+		}
+		broken := tc.break_(src)
+		if broken == src {
+			t.Fatalf("%s: the file wasn't changed to break it", tc.name)
+		}
+		if err := os.WriteFile(filepath.Join(dir, path), []byte(broken), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		ciBefore := read(t, dir, ".github/workflows/ci.yml")
+		out, err := runIn(t, dir, "release-setup", "--private", repoSteps)
+		if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "nothing was changed") ||
+			!strings.Contains(err.Error(), "- name: Access to private modules") {
+			t.Errorf("%s: %v\n%s", tc.name, err, out)
+		}
+		if read(t, dir, path) != broken || read(t, dir, ".github/workflows/ci.yml") != ciBefore {
+			t.Errorf("%s: a file was changed", tc.name)
+		}
+	}
+}
+
+// A project from before init wrote the release files gets them with the
+// step, and its CI gets the step too, in place: without it the CI fails at the
+// first download of the private module.
+func TestReleaseSetupPrivateWithoutReleaseFiles(t *testing.T) {
+	dir := newTool(t)
+	for _, f := range []string{".goreleaser.yaml", ".github/workflows/release.yml"} {
+		if err := os.Remove(filepath.Join(dir, f)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := newTool(t, repoSteps)
+	out, err := runIn(t, dir, "release-setup", "--private", repoSteps)
+	if err != nil || !strings.Contains(out, "created .goreleaser.yaml") || !strings.Contains(out, "updated .github/workflows/ci.yml") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	for _, f := range append(workflows, ".goreleaser.yaml") {
+		if got, w := read(t, dir, f), read(t, want, f); got != w {
+			t.Errorf("%s differs from init --private's", f)
+		}
+	}
+	// A CI that can't take the step stops it before any release file is written.
+	dir = newTool(t)
+	for _, f := range []string{".goreleaser.yaml", ".github/workflows/release.yml"} {
+		os.Remove(filepath.Join(dir, f))
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".github/workflows/ci.yml"), []byte("ours\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runIn(t, dir, "release-setup", "--private", repoSteps); err == nil || !strings.Contains(err.Error(), "nothing was changed") {
+		t.Errorf("a CI with no place for the step: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".github/workflows/release.yml")); err == nil {
+		t.Error("release.yml was written although the CI couldn't take the step")
+	}
+}
+
+// The step's script is POSIX shell, so it runs under dash, which is sh on
+// Debian and Ubuntu, as well as under bash.
+func TestPrivateStepScriptIsPOSIXShell(t *testing.T) {
+	step := privateStep([]string{repoSteps, repoMore})
+	_, script, ok := strings.Cut(step, "        run: |\n")
+	if !ok {
+		t.Fatalf("no run: | in the step:\n%s", step)
+	}
+	var b strings.Builder
+	for line := range strings.Lines(script) {
+		b.WriteString(strings.TrimPrefix(line, "          "))
+	}
+	file := filepath.Join(t.TempDir(), "step.sh")
+	if err := os.WriteFile(file, []byte(b.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, sh := range []string{"sh", "/bin/dash", "/bin/bash"} {
+		path, err := exec.LookPath(sh)
+		if err != nil {
+			t.Logf("no %s here", sh)
+			continue
+		}
+		if out, err := exec.Command(path, "-n", file).CombinedOutput(); err != nil {
+			t.Errorf("%s -n: %v\n%s", sh, err, out)
+		}
 	}
 }

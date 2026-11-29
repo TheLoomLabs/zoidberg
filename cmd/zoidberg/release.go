@@ -116,6 +116,125 @@ func writeRelease(dir, tool string, private []string) error {
 	return ignore(dir, "/dist/")
 }
 
+// privateStepTmpl is the access step alone, as the workflows have it.
+var privateStepTmpl = template.Must(template.New("private").Delims("[[", "]]").Parse(privateAccess))
+
+// privateStep is the access step for repos, as init writes it: the lines that
+// begin at its comment and end with the line that sets GOPRIVATE. Every
+// release that writes it (v0.11.0 on) writes this text; if it changes, keep
+// recognising the old text in withPrivateStep, so that a workflow written by
+// an older zoidberg is still taken as ours.
+func privateStep(repos []string) string {
+	var b strings.Builder
+	if err := privateStepTmpl.Execute(&b, newWorkflowData("", repos)); err != nil {
+		panic(err) // the template and its data are ours
+	}
+	return b.String()
+}
+
+const (
+	privateStepFirstLine = "      # Go fetches the private modules with git, which sends a read-only token\n"
+	privateStepName      = "- name: Access to private modules"
+	setupGoLine          = "      - uses: actions/setup-go@"
+)
+
+var goPrivateRE = regexp.MustCompile(`(?m)^          echo "GOPRIVATE=\$\{GOPRIVATE:\+\$GOPRIVATE,\}([^"]*)" >> "\$GITHUB_ENV"\n`)
+
+// withPrivateStep returns the workflow with its access step covering repos:
+// the step added before each setup-go step when the file has none, or
+// replaced when the file has zoidberg's own step, byte for byte, for some list
+// of repositories. changed is false when it already covers repos. A file
+// where neither is so (a hand-edited step, or no setup-go step at the
+// indentation init writes) is a problem: why is a sentence, and the file
+// is left alone.
+func withPrivateStep(text string, repos []string) (out string, changed bool, was []string, why string) {
+	want := privateStep(repos)
+	if !strings.Contains(text, privateStepName) {
+		n := strings.Count(text, "\n"+setupGoLine) + btoi(strings.HasPrefix(text, setupGoLine))
+		if n == 0 {
+			return "", false, nil, "it has no step \"actions/setup-go\" at the indentation init writes, to put the step before"
+		}
+		return strings.ReplaceAll("\n"+text, "\n"+setupGoLine, "\n"+want+setupGoLine)[1:], true, nil, ""
+	}
+	// Our block: from its first comment line to the line that sets GOPRIVATE.
+	start := strings.Index(text, privateStepFirstLine)
+	if start < 0 || strings.Count(text, privateStepName) != 1 {
+		return "", false, nil, "its step \"Access to private modules\" differs from the step this version writes (edited by hand, or written by an older zoidberg)"
+	}
+	m := goPrivateRE.FindStringSubmatchIndex(text[start:])
+	if m == nil {
+		return "", false, nil, "its step \"Access to private modules\" differs from the step this version writes (edited by hand, or written by an older zoidberg)"
+	}
+	end := start + m[1]
+	was = strings.Split(text[start+m[2]:start+m[3]], ",")
+	if text[start:end] != privateStep(was) {
+		return "", false, nil, "its step \"Access to private modules\" differs from the step this version writes (edited by hand, or written by an older zoidberg)"
+	}
+	if text[start:end] == want {
+		return text, false, was, ""
+	}
+	return text[:start] + want + text[end:], true, was, ""
+}
+
+func btoi(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// privateEdit is a workflow file with its access step in place.
+type privateEdit struct {
+	name, text string
+	was        []string // the repositories its step covered; nil when it had none
+}
+
+// planPrivate works out the edits that make the workflows of the project in
+// dir give git a token for repos, for ci.yml and release.yml, whichever of
+// them there are. It writes nothing. When one needs a hand edit, it is an
+// error that says which and shows the step to paste.
+func planPrivate(dir string, repos []string) ([]privateEdit, error) {
+	var edits []privateEdit
+	var problems []string
+	for _, name := range []string{ciFile, ".github/workflows/release.yml"} {
+		b, err := os.ReadFile(filepath.Join(dir, name))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		text, changed, was, why := withPrivateStep(string(b), repos)
+		switch {
+		case why != "":
+			problems = append(problems, name+": "+why)
+		case changed:
+			edits = append(edits, privateEdit{name, text, was})
+		}
+	}
+	if len(problems) > 0 {
+		return nil, fmt.Errorf("nothing was changed: %s\nPut this step in the job, before the step that runs actions/setup-go, in each workflow that builds the tool (replacing the old step if it has one):\n\n%s", strings.Join(problems, "; "), privateStep(repos))
+	}
+	return edits, nil
+}
+
+// applyPrivate writes the edits, and returns the ones it wrote.
+func applyPrivate(dir string, edits []privateEdit) ([]privateEdit, error) {
+	var written []privateEdit
+	for _, e := range edits {
+		path := filepath.Join(dir, e.name)
+		info, err := os.Stat(path)
+		if err != nil {
+			return written, err
+		}
+		if err := os.WriteFile(path, []byte(e.text), info.Mode().Perm()); err != nil {
+			return written, err
+		}
+		written = append(written, e)
+	}
+	return written, nil
+}
+
 // ignore adds pattern to dir's .gitignore unless a line there already is
 // pattern.
 func ignore(dir, pattern string) error {
