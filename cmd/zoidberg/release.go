@@ -141,39 +141,58 @@ const (
 var goPrivateRE = regexp.MustCompile(`(?m)^          echo "GOPRIVATE=\$\{GOPRIVATE:\+\$GOPRIVATE,\}([^"]*)" >> "\$GITHUB_ENV"\n`)
 
 // withPrivateStep returns the workflow with its access step covering repos:
-// the step added before each setup-go step when the file has none, or
-// replaced when the file has zoidberg's own step, byte for byte, for some list
-// of repositories. changed is false when it already covers repos. A file
-// where neither is so (a hand-edited step, or no setup-go step at the
-// indentation init writes) is a problem: why is a sentence, and the file
-// is left alone.
+// the step added before each setup-go step when the file has none, or, when
+// the file has zoidberg's own step (in every job that has it), each replaced.
+// "Zoidberg's own" is byte for byte, for some list of repositories. changed
+// is false when it already covers repos. A file where neither is so (a
+// hand-edited step, no setup-go step at the indentation init writes, or
+// Windows line endings) is a problem: why is a sentence, and the file is left
+// alone. A job added to a file that has the step in another gets none: run it
+// by hand there.
 func withPrivateStep(text string, repos []string) (out string, changed bool, was []string, why string) {
 	want := privateStep(repos)
-	if !strings.Contains(text, privateStepName) {
+	differs := "its step \"Access to private modules\" differs from the step this version writes (edited by hand, or written by an older zoidberg)"
+	if strings.Contains(text, "\r\n") {
+		return "", false, nil, "it has Windows line endings (CRLF), which the step this version writes doesn't"
+	}
+	type block struct{ start, end int }
+	var blocks []block
+	for pos := 0; ; {
+		i := strings.Index(text[pos:], privateStepFirstLine)
+		if i < 0 {
+			break
+		}
+		start := pos + i
+		m := goPrivateRE.FindStringSubmatchIndex(text[start:])
+		if m == nil {
+			return "", false, nil, differs
+		}
+		end := start + m[1]
+		blockWas := strings.Split(text[start+m[2]:start+m[3]], ",")
+		if text[start:end] != privateStep(blockWas) {
+			return "", false, nil, differs
+		}
+		if was == nil {
+			was = blockWas
+		}
+		blocks = append(blocks, block{start, end})
+		pos = end
+	}
+	if len(blocks) != strings.Count(text, privateStepName) {
+		return "", false, nil, differs // a step with that name whose comment lines were changed
+	}
+	if len(blocks) == 0 {
 		n := strings.Count(text, "\n"+setupGoLine) + btoi(strings.HasPrefix(text, setupGoLine))
 		if n == 0 {
 			return "", false, nil, "it has no step \"actions/setup-go\" at the indentation init writes, to put the step before"
 		}
 		return strings.ReplaceAll("\n"+text, "\n"+setupGoLine, "\n"+want+setupGoLine)[1:], true, nil, ""
 	}
-	// Our block: from its first comment line to the line that sets GOPRIVATE.
-	start := strings.Index(text, privateStepFirstLine)
-	if start < 0 || strings.Count(text, privateStepName) != 1 {
-		return "", false, nil, "its step \"Access to private modules\" differs from the step this version writes (edited by hand, or written by an older zoidberg)"
+	out = text
+	for k := len(blocks) - 1; k >= 0; k-- { // from the end, so the offsets before stay right
+		out = out[:blocks[k].start] + want + out[blocks[k].end:]
 	}
-	m := goPrivateRE.FindStringSubmatchIndex(text[start:])
-	if m == nil {
-		return "", false, nil, "its step \"Access to private modules\" differs from the step this version writes (edited by hand, or written by an older zoidberg)"
-	}
-	end := start + m[1]
-	was = strings.Split(text[start+m[2]:start+m[3]], ",")
-	if text[start:end] != privateStep(was) {
-		return "", false, nil, "its step \"Access to private modules\" differs from the step this version writes (edited by hand, or written by an older zoidberg)"
-	}
-	if text[start:end] == want {
-		return text, false, was, ""
-	}
-	return text[:start] + want + text[end:], true, was, ""
+	return out, out != text, was, ""
 }
 
 func btoi(b bool) int {
@@ -218,16 +237,34 @@ func planPrivate(dir string, repos []string) ([]privateEdit, error) {
 	return edits, nil
 }
 
-// applyPrivate writes the edits, and returns the ones it wrote.
+// applyPrivate writes the edits, and returns the ones it wrote. Each file is
+// written beside itself first and the files are renamed over the originals
+// once all are written, so a failed write leaves every workflow as it was.
 func applyPrivate(dir string, edits []privateEdit) ([]privateEdit, error) {
-	var written []privateEdit
+	var tmps []string
+	cleanup := func() {
+		for _, t := range tmps {
+			os.Remove(t)
+		}
+	}
 	for _, e := range edits {
 		path := filepath.Join(dir, e.name)
 		info, err := os.Stat(path)
 		if err != nil {
-			return written, err
+			cleanup()
+			return nil, err
 		}
-		if err := os.WriteFile(path, []byte(e.text), info.Mode().Perm()); err != nil {
+		tmp := path + ".zoidberg-new"
+		tmps = append(tmps, tmp)
+		if err := os.WriteFile(tmp, []byte(e.text), info.Mode().Perm()); err != nil {
+			cleanup()
+			return nil, err
+		}
+	}
+	var written []privateEdit
+	for k, e := range edits {
+		if err := os.Rename(tmps[k], filepath.Join(dir, e.name)); err != nil {
+			cleanup()
 			return written, err
 		}
 		written = append(written, e)

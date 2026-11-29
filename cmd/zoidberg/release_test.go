@@ -675,3 +675,54 @@ func TestPrivateStepScriptIsPOSIXShell(t *testing.T) {
 		}
 	}
 }
+
+// A workflow with two jobs that run Go gets the step in each, and a second run
+// finds both steps as its own: with the same list there is nothing to do, with
+// another it replaces both. (A rerun refused its own output once.)
+func TestReleaseSetupPrivateWithTwoGoJobs(t *testing.T) {
+	dir := newTool(t)
+	ci := read(t, dir, ".github/workflows/ci.yml")
+	_, steps, ok := strings.Cut(ci, "    steps:\n")
+	if !ok {
+		t.Fatalf("no steps in ci.yml:\n%s", ci)
+	}
+	two := ci + "\n  second:\n    runs-on: ubuntu-latest\n    steps:\n" + steps
+	if err := os.WriteFile(filepath.Join(dir, ".github/workflows/ci.yml"), []byte(two), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	count := func() int {
+		return strings.Count(read(t, dir, ".github/workflows/ci.yml"), "- name: Access to private modules")
+	}
+	out, err := runIn(t, dir, "release-setup", "--private", repoSteps)
+	if err != nil || count() != 2 || !strings.Contains(out, "updated .github/workflows/ci.yml: added the step") {
+		t.Fatalf("add: %v, %d steps\n%s", err, count(), out)
+	}
+	after := read(t, dir, ".github/workflows/ci.yml")
+	out, err = runIn(t, dir, "release-setup", "--private", repoSteps)
+	if err != nil || !strings.Contains(out, "nothing to change") || read(t, dir, ".github/workflows/ci.yml") != after {
+		t.Fatalf("the same list again: %v\n%s", err, out)
+	}
+	out, err = runIn(t, dir, "release-setup", "--private", repoSteps, "--private", repoMore)
+	if err != nil || count() != 2 || strings.Count(read(t, dir, ".github/workflows/ci.yml"), "GOPRIVATE=${GOPRIVATE:+$GOPRIVATE,}"+repoSteps+","+repoMore+"\"") != 2 {
+		t.Fatalf("another list: %v, %d steps\n%s", err, count(), out)
+	}
+	if !strings.Contains(out, "next: commit the workflows, and in the tool's GitHub repository add the secret PRIVATE_MODULES_TOKEN") {
+		t.Errorf("the in-place path's last line:\n%s", out)
+	}
+}
+
+// A workflow with Windows line endings is not given a block with Unix ones.
+func TestReleaseSetupPrivateRefusesCRLF(t *testing.T) {
+	dir := newTool(t)
+	path := filepath.Join(dir, ".github/workflows/release.yml")
+	crlf := strings.ReplaceAll(read(t, dir, ".github/workflows/release.yml"), "\n", "\r\n")
+	if err := os.WriteFile(path, []byte(crlf), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runIn(t, dir, "release-setup", "--private", repoSteps); err == nil || !strings.Contains(err.Error(), "Windows line endings") || !strings.Contains(err.Error(), "nothing was changed") {
+		t.Errorf("CRLF: %v", err)
+	}
+	if read(t, dir, ".github/workflows/release.yml") != crlf {
+		t.Error("the file was changed")
+	}
+}
