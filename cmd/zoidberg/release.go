@@ -501,6 +501,8 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go vet ./...
+      # What is wrong with how the actions are written, before any run.
+      - run: go run . lint
       - run: go test -race ./...
       # A broken release config fails here, before anything is tagged.
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0

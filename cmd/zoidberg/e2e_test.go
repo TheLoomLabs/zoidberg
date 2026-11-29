@@ -109,6 +109,12 @@ func TestEndToEnd(t *testing.T) {
 	goCmd(false, "run", ".", "docs", "--check", "DOCS.md")
 	goCmd(false, "test", ".")
 
+	// A tool just made is written right: the CI step that runs lint passes on
+	// the todo steps, which are the tool's own.
+	if out := goCmd(false, "run", ".", "lint"); !strings.Contains(out, "3 actions: 0 findings, 0 not checked") {
+		t.Errorf("lint of a new tool:\n%s", out)
+	}
+
 	// Every generated file is gofmt-clean.
 	if out := goCmd(false, "fmt", "./..."); out != "" {
 		t.Errorf("go fmt changed: %s", out)
