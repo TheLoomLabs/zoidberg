@@ -127,5 +127,5 @@ steps that share a name, and a `LintIgnore` with no reason.
 - Run the tool, or a dry run, against a real system, or print or store a secret, to see if it works.
 - Guess a value the runbook does not give (a host, a path, a role): make it a parameter or a target
   setting, and say so in the report.
-- Edit `registry.go` by hand; `zoidberg new` makes it.
+- Edit `registry.go` by hand; `zoidberg new` makes it. Never delete `todo.go`: every stub `zoidberg new` writes calls it.
 - Change a step's meaning and keep its name: change `Version` on the action.
