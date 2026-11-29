@@ -195,6 +195,9 @@ func withPrivateStep(text string, repos []string) (out string, changed bool, was
 	return out, out != text, was, ""
 }
 
+// jobHeaderRE is the line that starts a job: two spaces and a name, as init
+// writes them. A job whose name is quoted isn't found, and a job added after
+// it gets no step of its own.
 var jobHeaderRE = regexp.MustCompile(`(?m)^  [A-Za-z0-9_-]+:\n`)
 
 // coverLateJobs adds the step before the setup-go step of each job that has
@@ -255,6 +258,11 @@ func planPrivate(dir string, repos []string) ([]privateEdit, error) {
 		case why != "":
 			problems = append(problems, name+": "+why)
 		case changed:
+			// Before anything is written, since release-setup may write the
+			// release files next: a file that can't be written stops it all.
+			if info, err := os.Stat(filepath.Join(dir, name)); err == nil && info.Mode().Perm()&0o200 == 0 {
+				problems = append(problems, name+": it is read-only")
+			}
 			edits = append(edits, privateEdit{name, text, was})
 		}
 	}

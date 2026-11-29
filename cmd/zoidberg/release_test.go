@@ -822,4 +822,28 @@ func TestReleaseSetupPrivateKeepsLinksAndModes(t *testing.T) {
 	if read(t, dir, ".github/workflows/ci.yml") != ciBefore {
 		t.Error("ci.yml was changed although release.yml is read-only")
 	}
+
+	// A read-only ci.yml with the release files missing stops release-setup
+	// before it writes them: "nothing was changed" is true.
+	dir = newTool(t)
+	for _, f := range []string{".goreleaser.yaml", ".github/workflows/release.yml"} {
+		if err := os.Remove(filepath.Join(dir, f)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chmod(filepath.Join(dir, ".github/workflows/ci.yml"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	ignoreBefore, ignoreErr := os.ReadFile(filepath.Join(dir, ".gitignore"))
+	if _, err := runIn(t, dir, "release-setup", "--private", repoSteps); err == nil || !strings.Contains(err.Error(), "read-only") || !strings.Contains(err.Error(), "nothing was changed") {
+		t.Errorf("a read-only ci.yml, no release files: %v", err)
+	}
+	for _, f := range []string{".goreleaser.yaml", ".github/workflows/release.yml"} {
+		if _, err := os.Stat(filepath.Join(dir, f)); err == nil {
+			t.Errorf("%s was written although release-setup stopped", f)
+		}
+	}
+	if got, err := os.ReadFile(filepath.Join(dir, ".gitignore")); string(got) != string(ignoreBefore) || (err == nil) != (ignoreErr == nil) {
+		t.Errorf(".gitignore changed although release-setup stopped: %q, %v", got, err)
+	}
 }
