@@ -153,8 +153,32 @@ func TestLintIgnore(t *testing.T) {
 	if code != ExitFailed || !strings.Contains(out, "stale-ignore") {
 		t.Errorf("an ignore of a step that isn't there:\nexit %d\n%s", code, out)
 	}
-	// Not stale when lint can't tell: an action built from parameters has the
-	// step only for some values, and an action that wasn't built wasn't looked at.
+	// Never stale in an action built from parameters: the step has the mistake,
+	// or exists, only for some values (a Bool, or a choice); an action that
+	// wasn't built wasn't looked at.
+	force := Action{Name: "f", Params: []Param{{Name: "force", Type: Bool}}, LintIgnore: []LintIgnore{{Rule: "no-check", Name: "copy", Reason: "with --force the copy runs every time, on purpose"}},
+		Build: func(v Values) ([]engine.Step, error) {
+			if v["force"] == "true" {
+				return []engine.Step{noCheckStep("copy")}, nil
+			}
+			return []engine.Step{goodStep("copy")}, nil
+		}}
+	mode := Action{Name: "m", Params: []Param{{Name: "mode", Choices: []string{"safe", "fast"}}}, LintIgnore: []LintIgnore{{Rule: "no-check", Name: "copy", Reason: "the fast mode has no check, on purpose"}},
+		Build: func(v Values) ([]engine.Step, error) {
+			if v["mode"] == "fast" {
+				return []engine.Step{noCheckStep("copy")}, nil
+			}
+			return []engine.Step{goodStep("copy")}, nil
+		}}
+	if out, code := lintRun(t, lintTool(force, mode)); code != ExitOK || strings.Contains(out, "stale-ignore") {
+		t.Errorf("an ignore of what depends on a value: exit %d\n%s", code, out)
+	}
+	// Its findings are still silenced when they match: the ignore is used.
+	mustFire := Action{Name: "g", Params: []Param{{Name: "x"}}, LintIgnore: []LintIgnore{ignore},
+		Build: func(Values) ([]engine.Step, error) { return []engine.Step{noCheckStep("sync")}, nil }}
+	if out, code := lintRun(t, lintTool(mustFire)); code != ExitOK {
+		t.Errorf("a matching ignore in a built action: exit %d\n%s", code, out)
+	}
 	build := Action{Name: "a", Params: []Param{{Name: "x"}}, LintIgnore: []LintIgnore{ignore},
 		Build: func(Values) ([]engine.Step, error) { return []engine.Step{goodStep("verify")}, nil }}
 	broken := Action{Name: "b", LintIgnore: []LintIgnore{ignore},
