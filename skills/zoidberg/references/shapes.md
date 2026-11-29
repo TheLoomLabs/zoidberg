@@ -198,10 +198,13 @@ func webHost() *sshexec.Client {
 }
 ```
 
-An action doesn't make its executor inside `Build`: it takes a function that makes one (as `connect`
-below, or `func(host string) sshexec.Executor` for an SSH host), which `main` gives the real client and a
-test gives a fake. A test then runs the action's own steps and checks; a test that swaps the steps for
-`processtest.NewStep` stubs would pass with every command replaced by `true`.
+An action's executor comes from a package-level variable in the action's file, the real client by
+default, such as `var sshHost = func(host string) sshexec.Executor { return &sshexec.Client{Addr: host
++ ":22", ...} }`; `Build` calls it, which assembles and does no work. `zoidberg new` calls an action with
+no arguments and `registry.go` is not edited, so it can't be an argument. A test sets the variable to
+a fake and restores the old value with `t.Cleanup`, and then runs the action's own steps and checks. A
+test that swaps the steps for `processtest.NewStep` stubs would pass with every command replaced by
+`true`.
 
 A SQL executor is opened from a step, not in `Build`, because its connection string is a secret: the
 tool receives a function that opens it, and a test passes its own. This is `main` of `examples/postgres`,
