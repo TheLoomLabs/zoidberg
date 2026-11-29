@@ -169,6 +169,10 @@ func TestHelpOnTheParametersPage(t *testing.T) {
 	}
 	shown := "$ go run ./examples/guide site release deploy --help\n" + out.String() + "```"
 	if !strings.Contains(string(doc), shown) {
-		t.Errorf("the parameters page lacks this --help output:\n%s", shown)
+		t.Errorf("the parameters page lacks this --help output:\n%s\n"+
+			"If a dependency (pflag, cobra) changed how --help is printed, every tool built with zoidberg now prints it that way: "+
+			"first decide whether that is acceptable. If not, hold the dependency (an ignore entry in .github/dependabot.yml, "+
+			"as for pflag v1.1.0, which adds [=true|false] to every boolean flag). If so, replace the output on docs/guides/parameters-and-data.md "+
+			"with the text above, and say so in docs/upgrading.md.", shown)
 	}
 }
