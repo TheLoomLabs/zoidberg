@@ -290,9 +290,22 @@ func TestCancelStopsStatementOnServer(t *testing.T) {
 		}
 		t.Logf("cancelled: %v", err)
 	}
-	// Nothing of ours is left running on the server.
-	if found, err := db.Exists(t.Context(), "SELECT 1 FROM information_schema.processlist WHERE info LIKE '%waits%' AND info NOT LIKE '%processlist%'"); err != nil || found {
-		t.Errorf("a cancelled statement is still on the server: %v, %v", found, err)
+	// Nothing of ours is left running on the server. The kill is sent as the
+	// cancelled call returns, and the server takes a moment to end the
+	// statement, so look until it is gone, for up to ten seconds.
+	var found bool
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		var err error
+		found, err = db.Exists(t.Context(), "SELECT 1 FROM information_schema.processlist WHERE info LIKE '%waits%' AND info NOT LIKE '%processlist%'")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !found || time.Now().After(deadline) {
+			break
+		}
+	}
+	if found {
+		t.Error("a cancelled statement is still on the server ten seconds after the cancel")
 	}
 	if _, err := holder.ExecContext(t.Context(), "UNLOCK TABLES"); err != nil {
 		t.Fatal(err)
