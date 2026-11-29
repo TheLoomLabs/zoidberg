@@ -78,8 +78,8 @@ read one before writing your own.
 5. **Parameters, secrets and targets.** A value that changes between runs is a parameter with
    `Type`, `Choices` or `Validate` ([parameters](../../docs/guides/parameters-and-data.md)); every value
    that ends up in a command, statement or request has a `Validate` that refuses what doesn't belong
-   (a `Choices` parameter needs none). `Choices` is for a fixed set of options such as `staging` or
-   `prod`; a host, port or user comes from the target and gets a `Validate` that checks its shape,
+   (a `Choices` parameter needs none). `Choices` is for a fixed set of options such as `reload` or
+   `restart`; a host, port or user comes from the target and gets a `Validate` that checks its shape,
    never a `Choices` list of the example values you were given. A secret is
    only ever a reference such as `env:NAME`, resolved inside a step ([secrets](../../docs/guides/secrets.md)).
    What differs by environment (hosts, secret references) comes from a target, not from flags typed
