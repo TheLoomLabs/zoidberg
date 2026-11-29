@@ -46,6 +46,17 @@ needs your own reading for them.
 - **A check that changes something.** A shell check that writes, restarts or sends; a SQL check
   that is not a `SELECT`; a check that reports done when the work only started. A check runs on every
   run, in `--dry-run` and in a gate's plan.
+- **One step with two effects.** A step that renews a certificate and reloads the server (or changes a
+  password and restarts the app) has a check for one effect: if the run stops between them, the check
+  passes next time and the second effect never happens. Two steps, each with its own check.
+- **`os/exec`, or a command built by joining values.** The action uses `shell`, `sshexec` and the other
+  ready-made steps, never `os/exec` or the `ssh` binary; every parameter that goes into a command,
+  statement or request has a `Validate`, and goes through `sshexec.Quote`, bind parameters or an encoder.
+  A version value such as `1.4; rm -rf /` must be refused, and a version check compares the
+  whole version, not `strings.Contains`.
+- **Rewriting an existing tool.** Adding an action means adding keys to its targets and files, never
+  removing what is there; the report lists what you changed that already existed. `Examples` name
+  only targets that exist.
 - **A script that ignores `check`.** A `script.Step` runs `<script> check` and `<script> apply`; a script
   that does the work for any argument changes things in its check, on every run and in a dry run.
   [script steps](../../../docs/guides/script-steps.md)
@@ -67,8 +78,8 @@ needs your own reading for them.
   `Done` is its check. Where it can't be read back, no `Done` is right: a `Done` that says done wrongly
   skips the person's step.
   [manual steps](../../../docs/guides/manual-steps.md)
-- **No gate before what changes production**, or a gate after the change. Set `"confirm": true` on a
-  production target as well. [targets](../../../docs/guides/targets.md)
+- **No `Gate` step before what changes production**, or a gate after the change. A target's
+  `"confirm": true` alone is not enough: a `Gate` in the action, and `confirm` on the production target. [targets](../../../docs/guides/targets.md)
 - **A step that can hang with no `Timeout`**: a shell or SSH command, a script, a statement stuck
   on a lock. An HTTP request has a 30 second timeout already. A retried step needs a check that
   sees its whole effect. [timeouts](../../../docs/guides/timeouts-and-retries.md)
