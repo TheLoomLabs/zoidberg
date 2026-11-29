@@ -199,16 +199,20 @@ func webHost() *sshexec.Client {
 ```
 
 An action's executor comes from a package-level variable in the action's file, the real client by
-default, such as `var sshHost = func(host string) sshexec.Executor { return &sshexec.Client{Addr: host
-+ ":22", ...} }`; `Build` calls it, which assembles and does no work. `zoidberg new` calls an action with
-no arguments and `registry.go` is not edited, so it can't be an argument. A test sets the variable to
-a fake and restores the old value with `t.Cleanup`, and then runs the action's own steps and checks. A
-test that swaps the steps for `processtest.NewStep` stubs would pass with every command replaced by
-`true`.
+default, such as `var sshHost = func(host string) sshexec.Executor { return &sshexec.Client{Addr: host,
+...} }` (`Addr` is a host or `host:port` and the client adds port 22 when there is none, so pass the
+target's value as it is); `Build` calls it, which assembles and does no work. `zoidberg new` calls an
+action with no arguments and `registry.go` is not edited, so it can't be an argument. A test sets the
+variable to a fake and restores the old value with `t.Cleanup`, and then runs the action's own steps and
+checks. A test that swaps the steps for `processtest.NewStep` stubs would pass with every command
+replaced by `true`.
 
-A SQL executor is opened from a step, not in `Build`, because its connection string is a secret: the
-tool receives a function that opens it, and a test passes its own. This is `main` of `examples/postgres`,
-to learn the shape from; a tool made by `init` keeps its own `main.go`
+A SQL executor is opened from a step, not in `Build`, because its connection string is a secret. In a
+tool made by `init` the opener is a package-level variable in the action's file too, real by default,
+such as `var openDB = func(dsn string) (sqlexec.Executor, error) { return sqlexec.Open(dsn) }`; a step
+calls it when it runs, and a test sets it to return a `sqlexec.Fake` and restores it with `t.Cleanup`.
+A hand-written tool can pass the opener in instead: this is `main` of `examples/postgres`, to learn the
+shape from; a tool made by `init` keeps its own `main.go` and does not change it
 ([sql](../../../docs/guides/sql.md)):
 
 ```go
