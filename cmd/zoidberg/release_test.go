@@ -730,3 +730,96 @@ func TestReleaseSetupPrivateRefusesCRLF(t *testing.T) {
 		t.Error("the file was changed")
 	}
 }
+
+// Both workflows are changed or neither: when the second can't be written, the
+// first is as it was, and no scratch file is left.
+func TestReleaseSetupPrivateWritesBothOrNeither(t *testing.T) {
+	dir := newTool(t)
+	ci := read(t, dir, ".github/workflows/ci.yml")
+	release := read(t, dir, ".github/workflows/release.yml")
+	// A directory where release.yml's scratch file goes: writing it fails.
+	if err := os.Mkdir(filepath.Join(dir, ".github/workflows/release.yml.zoidberg-new"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runIn(t, dir, "release-setup", "--private", repoSteps); err == nil {
+		t.Fatal("release-setup succeeded although release.yml could not be written")
+	}
+	if read(t, dir, ".github/workflows/ci.yml") != ci || read(t, dir, ".github/workflows/release.yml") != release {
+		t.Error("a workflow was changed although the other could not be")
+	}
+	if _, err := os.Lstat(filepath.Join(dir, ".github/workflows/ci.yml.zoidberg-new")); err == nil {
+		t.Error("a scratch file was left")
+	}
+}
+
+// A Go job added after the step was has no step of its own, and gets one: it
+// is not "nothing to change".
+func TestReleaseSetupPrivateCoversAJobAddedLater(t *testing.T) {
+	dir := newTool(t)
+	path := filepath.Join(dir, ".github/workflows/ci.yml")
+	ci := read(t, dir, ".github/workflows/ci.yml")
+	_, steps, _ := strings.Cut(ci, "    steps:\n")
+	if _, err := runIn(t, dir, "release-setup", "--private", repoSteps); err != nil {
+		t.Fatal(err)
+	}
+	// Now a second job, written by hand, with no step.
+	withStep := read(t, dir, ".github/workflows/ci.yml")
+	if err := os.WriteFile(path, []byte(withStep+"\n  second:\n    runs-on: ubuntu-latest\n    steps:\n"+steps), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runIn(t, dir, "release-setup", "--private", repoSteps)
+	got := read(t, dir, ".github/workflows/ci.yml")
+	if err != nil || strings.Contains(out, "nothing to change") || strings.Count(got, "- name: Access to private modules") != 2 {
+		t.Fatalf("%v, %d steps\n%s", err, strings.Count(got, "- name: Access to private modules"), out)
+	}
+	// And then it is done.
+	if out, err := runIn(t, dir, "release-setup", "--private", repoSteps); err != nil || !strings.Contains(out, "nothing to change") {
+		t.Errorf("again: %v\n%s", err, out)
+	}
+}
+
+// A workflow that is a symlink is written through, not replaced by a file; a
+// file keeps its mode; a read-only one is left alone, with nothing changed.
+func TestReleaseSetupPrivateKeepsLinksAndModes(t *testing.T) {
+	dir := newTool(t)
+	ci := filepath.Join(dir, ".github/workflows/ci.yml")
+	real := filepath.Join(dir, "shared-ci.yml")
+	if err := os.Rename(ci, real); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, ci); err != nil {
+		t.Fatal(err)
+	}
+	release := filepath.Join(dir, ".github/workflows/release.yml")
+	if err := os.Chmod(release, 0o664); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runIn(t, dir, "release-setup", "--private", repoSteps); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Lstat(ci); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Errorf("ci.yml is no longer a symlink: %v, %v", info, err)
+	}
+	if !strings.Contains(read(t, dir, "shared-ci.yml"), "- name: Access to private modules") {
+		t.Error("the file the link points to has no step")
+	}
+	if info, _ := os.Stat(release); info.Mode().Perm() != 0o664 {
+		t.Errorf("release.yml mode = %v, want 0664", info.Mode().Perm())
+	}
+	if _, err := os.Stat(real + ".zoidberg-new"); err == nil {
+		t.Error("a scratch file was left")
+	}
+
+	// Read-only: refused, and the other file isn't changed either.
+	dir = newTool(t)
+	if err := os.Chmod(filepath.Join(dir, ".github/workflows/release.yml"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	ciBefore := read(t, dir, ".github/workflows/ci.yml")
+	if _, err := runIn(t, dir, "release-setup", "--private", repoSteps); err == nil || !strings.Contains(err.Error(), "read-only") {
+		t.Errorf("a read-only workflow: %v", err)
+	}
+	if read(t, dir, ".github/workflows/ci.yml") != ciBefore {
+		t.Error("ci.yml was changed although release.yml is read-only")
+	}
+}
