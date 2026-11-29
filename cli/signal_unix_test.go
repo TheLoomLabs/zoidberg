@@ -4,6 +4,7 @@ package cli
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"os/signal"
 	"strings"
 	"syscall"
 	"testing"
@@ -18,6 +20,20 @@ import (
 
 	"github.com/TheLoomLabs/zoidberg/engine"
 )
+
+// startWithDefaultSignals starts cmd so that SIGINT and SIGHUP are not
+// ignored in it, as they are in a test run started with nohup or in the
+// background of a shell, which the child inherits: a tool rightly keeps
+// ignoring a signal it was started with ignored (see
+// TestIgnoredSignalStaysIgnored), and these tests send the signals expecting
+// the default handling. A signal that is caught while the child starts is
+// reset to the default by exec.
+func startWithDefaultSignals(cmd *exec.Cmd) error {
+	c := make(chan os.Signal, 1)
+	signal.Notify(c, syscall.SIGINT, syscall.SIGHUP)
+	defer signal.Stop(c)
+	return cmd.Start()
+}
 
 // stuckStep ignores its context, like a Go step that doesn't watch ctx.
 type stuckStep struct{}
@@ -48,7 +64,7 @@ func TestSecondSignalKills(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := cmd.Start(); err != nil {
+	if err := startWithDefaultSignals(cmd); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { cmd.Process.Kill() })
@@ -112,29 +128,58 @@ func TestSignalExitCode(t *testing.T) {
 		t.Run(tc.sig.String(), func(t *testing.T) {
 			cmd := exec.Command(os.Args[0], "-test.run=^TestSignalExitCode$")
 			cmd.Env = append(os.Environ(), "ZOIDBERG_SIGNAL_CHILD=exit-code", "ZOIDBERG_STATE_DIR="+t.TempDir())
+			var stderr bytes.Buffer
+			cmd.Stderr = &stderr
 			stdout, err := cmd.StdoutPipe()
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := cmd.Start(); err != nil {
+			if err := startWithDefaultSignals(cmd); err != nil {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { cmd.Process.Kill() })
-			// The events come first, on the same stdout as "ready".
-			sc := bufio.NewScanner(stdout)
-			for sc.Scan() && sc.Text() != "ready" {
+			// The events come first, on the same stdout as "ready". The child's
+			// lines are read in a goroutine so that a child that hangs fails
+			// the test, with what it said, instead of hanging the whole run.
+			lines := make(chan string)
+			go func() {
+				defer close(lines)
+				for sc := bufio.NewScanner(stdout); sc.Scan(); {
+					lines <- sc.Text()
+				}
+			}()
+			timeout := time.After(60 * time.Second)
+			hung := func(what string) {
+				cmd.Process.Kill()
+				t.Fatalf("the child tool %s within 60s; its stderr:\n%s", what, stderr.String())
 			}
-			if sc.Text() != "ready" {
-				t.Fatal("child didn't start its step")
+			for ready := false; !ready; {
+				select {
+				case l, ok := <-lines:
+					if !ok {
+						t.Fatalf("child ended before its step started; its stderr:\n%s", stderr.String())
+					}
+					ready = l == "ready"
+				case <-timeout:
+					hung("didn't start its step")
+				}
 			}
 			cmd.Process.Signal(tc.sig)
 			var last string
-			for sc.Scan() {
-				last = sc.Text()
+			for open := true; open; {
+				select {
+				case l, ok := <-lines:
+					if ok {
+						last = l
+					}
+					open = ok
+				case <-timeout:
+					hung("didn't end after " + tc.sig.String())
+				}
 			}
 			err = cmd.Wait()
 			if ee, ok := errors.AsType[*exec.ExitError](err); !ok || ee.ExitCode() != tc.code {
-				t.Fatalf("tool ended with %v, want exit code %d", err, tc.code)
+				t.Fatalf("tool ended with %v, want exit code %d; its stderr:\n%s", err, tc.code, stderr.String())
 			}
 			if want := fmt.Sprintf(`"result":%q,"exit_code":%d`, tc.result, tc.code); !strings.Contains(last, want) {
 				t.Errorf("last line %q lacks %s", last, want)
