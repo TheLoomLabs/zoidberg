@@ -74,6 +74,11 @@ A tag with a suffix such as `v1.2.0-rc.1` becomes a pre-release.
 
 Dependabot proposes one grouped pull request a week for Go modules and one for the GitHub Actions
 (`.github/dependabot.yml`). Actions are pinned by commit SHA with the version in a comment; keep that
-form. Dependabot can't update two pins: GoReleaser's `version:` (in `release.yml` and `ci.yml`) and the
+form. The workflows `zoidberg init` writes take the same pins, which Dependabot doesn't see: on its
+Actions pull request, `TestReleasePinsMatchOurs` fails and says so; run
+`go test ./cmd/zoidberg -run TestReleasePinsMatchOurs -update-pins` on the branch and commit what it
+changes in `cmd/zoidberg/release.go`. A Go module update that changes what a tool prints (the `--help`
+test on the parameters page fails) isn't taken until someone has decided it is acceptable: pflag v1.1.0
+is ignored for that reason. Dependabot can't update two pins: GoReleaser's `version:` (in `release.yml` and `ci.yml`) and the
 syft version in the "Install syft" steps of those two files. Change them by hand, together, and run the
 snapshot.

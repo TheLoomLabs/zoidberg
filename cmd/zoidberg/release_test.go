@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/base64"
+	"flag"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -98,6 +99,38 @@ func TestReleaseSetup(t *testing.T) {
 	}
 }
 
+var updatePins = flag.Bool("update-pins", false, "rewrite the pins in release.go to zoidberg's own (TestReleasePinsMatchOurs)")
+
+// updateHint says what to do when the pins differ. Dependabot updates the
+// actions in .github/workflows and nothing else, so its pull requests fail here
+// until the templates follow.
+const updateHint = "\nDependabot updated zoidberg's own workflows; the ones zoidberg init writes (the templates in release.go) take the same pins. Run\n\tgo test ./cmd/zoidberg -run TestReleasePinsMatchOurs -update-pins\nand commit the change to cmd/zoidberg/release.go."
+
+// updateReleasePins rewrites release.go, which holds the templates, to use
+// the pins zoidberg's own workflows have.
+func updateReleasePins(t *testing.T, ours map[string][]string, goreleaser string) {
+	t.Helper()
+	b, err := os.ReadFile("release.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Not anchored to the start of the line: a template line can follow a
+	// Go string concatenation, as the setup-go line after privateAccess does.
+	inSource := regexp.MustCompile(`- uses: (\S+)@(\S+) # (\S+)`)
+	text := inSource.ReplaceAllStringFunc(string(b), func(use string) string {
+		m := inSource.FindStringSubmatch(use)
+		if pins := ours[m[1]]; len(pins) > 0 {
+			sha, version, _ := strings.Cut(pins[0], " ")
+			return "- uses: " + m[1] + "@" + sha + " # " + version
+		}
+		return use
+	})
+	text = regexp.MustCompile(`(version: |goreleaser/v2@)v\d\S*`).ReplaceAllString(text, "${1}"+goreleaser)
+	if err := os.WriteFile("release.go", []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // The release setup pins the same actions and GoReleaser as zoidberg's own
 // workflows and release config.
 func TestReleasePinsMatchOurs(t *testing.T) {
@@ -122,6 +155,11 @@ func TestReleasePinsMatchOurs(t *testing.T) {
 	if len(ours) == 0 || len(ourGoreleaser) == 0 {
 		t.Fatal("found no pins in zoidberg's own workflows")
 	}
+	if *updatePins {
+		updateReleasePins(t, ours, ourGoreleaser[0])
+		t.Log("release.go now has zoidberg's own pins; commit it, and run the tests again")
+		return
+	}
 	dir := filepath.Join(t.TempDir(), "ops")
 	if err := initProject(dir, project{Tool: "ops", Module: "example.com/ops"}); err != nil {
 		t.Fatal(err)
@@ -130,12 +168,12 @@ func TestReleasePinsMatchOurs(t *testing.T) {
 		text := read(t, dir, name)
 		for _, m := range uses.FindAllStringSubmatch(text, -1) {
 			if !slices.Contains(ours[m[1]], m[2]+" "+m[3]) {
-				t.Errorf("%s: %s@%s # %s, zoidberg's own: %v", name, m[1], m[2], m[3], ours[m[1]])
+				t.Errorf("%s: %s@%s # %s, zoidberg's own: %v%s", name, m[1], m[2], m[3], ours[m[1]], updateHint)
 			}
 		}
 		for _, m := range goreleaser.FindAllStringSubmatch(text, -1) {
 			if v := m[1] + m[2]; !slices.Contains(ourGoreleaser, v) {
-				t.Errorf("%s: GoReleaser %s, zoidberg's own: %v", name, v, ourGoreleaser)
+				t.Errorf("%s: GoReleaser %s, zoidberg's own: %v%s", name, v, ourGoreleaser, updateHint)
 			}
 		}
 	}
