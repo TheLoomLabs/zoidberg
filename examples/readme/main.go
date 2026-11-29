@@ -13,10 +13,15 @@ import (
 )
 
 func main() {
+	os.Exit(cli.ExitCode(cli.New("ops", backupSystem()).Execute()))
+}
+
+// backupSystem is the tool's app system, with the backup action.
+func backupSystem() cli.System {
 	const dir = "/var/backups/app"
 	archive := dir + "/data.tar.gz"
 
-	app := cli.System{
+	return cli.System{
 		Name:   "app",
 		Short:  "The application server",
 		Config: map[string]string{"backup_dir": dir},
@@ -41,6 +46,4 @@ func main() {
 			}},
 		}},
 	}
-
-	os.Exit(cli.ExitCode(cli.New("ops", app).Execute()))
 }
