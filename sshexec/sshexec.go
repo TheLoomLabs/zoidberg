@@ -516,6 +516,18 @@ type Step struct {
 
 var errNoExec = errors.New("no Exec: set the Step's Exec, usually to a *Client")
 
+// Lint says what is wrong with how the step is written: no check, so apply
+// runs every time, or a check that is the apply.
+func (s *Step) Lint() []engine.Finding {
+	switch {
+	case strings.TrimSpace(s.CheckCommand) == "":
+		return []engine.Finding{{Rule: engine.RuleNoCheck, Message: "CheckCommand is empty, so the apply runs on every run and a dry run can't tell whether it would change anything"}}
+	case strings.TrimSpace(s.CheckCommand) == strings.TrimSpace(s.ApplyCommand):
+		return []engine.Finding{{Rule: engine.RuleCheckIsApply, Message: "CheckCommand is the same command as ApplyCommand, so the check makes the change"}}
+	}
+	return nil
+}
+
 func (s *Step) Name() string { return s.StepName }
 
 // Doc returns the host, when Exec is a *Client, and the check and apply
