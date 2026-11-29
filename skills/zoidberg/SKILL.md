@@ -33,15 +33,16 @@ read one before writing your own.
    (what is operated, a kind of thing in it, what is done): `db orders restore`. List for each step
    what changes, how to see that it is already done, what it needs from the person (values, secrets,
    a decision) and what must not happen twice.
-2. **Ask only when an answer changes what you build, once, in one message of at most four short
-   questions,** each with your default, so the person can reply "defaults". The questions worth
-   asking: which environments or targets exist, where secrets live (which reference scheme: `env:`,
-   `keychain:`, `op://`, `vault:`), what proves a step done when you can't tell from the request,
-   and where a person must decide. If you can build without an answer, don't ask: build, and list
-   the choice under "assumed" in the report. Never ask what the repo, the runbook or the existing tool
-   already answers, and never ask about names, the module path or how to lay out the code. Ask in
-   plain text and stop; if nobody can answer (a run with no person), build on your defaults and say
-   so in the report. Never make a step manual only because you weren't told how to automate it.
+2. **Ask first, unless the request already answers all four of these:** which environments or
+   targets exist, where secrets live (which reference scheme: `env:`, `keychain:`, `op://`,
+   `vault:`), what proves each step done, and where a person must decide. For any of the four that
+   neither the request nor the repo answers, ask once, in plain text, at most four short questions,
+   each with a suggested default so the person can reply "defaults", and stop: build only after the
+   answer. Build straight away only when all four are answered. Never ask what the repo, the runbook
+   or the existing tool already answers, and never ask about names, the module path or how to lay
+   out the code. Anything else you decide yourself and list under "assumed" in the report. Only if
+   the tool you run in says it can't ask, build on your defaults and say so in the report. Never make
+   a step manual only because you weren't told how to automate it.
 3. **Find where the work goes.** Look for a `go.mod` that requires `github.com/TheLoomLabs/zoidberg`.
    None: `zoidberg init <name>` (the module path is the name unless it is obvious from the repo or
    the person gives one with `--module`), then `go mod tidy`. A tool exists: add an action to it and
