@@ -198,6 +198,11 @@ func webHost() *sshexec.Client {
 }
 ```
 
+An action doesn't make its executor inside `Build`: it takes a function that makes one (as `connect`
+below, or `func(host string) sshexec.Executor` for an SSH host), which `main` gives the real client and a
+test gives a fake. A test then runs the action's own steps and checks; a test that swaps the steps for
+`processtest.NewStep` stubs would pass with every command replaced by `true`.
+
 A SQL executor is opened from a step, not in `Build`, because its connection string is a secret: the
 tool receives a function that opens it, and a test passes its own. This is `main` of `examples/postgres`,
 to learn the shape from; a tool made by `init` keeps its own `main.go`

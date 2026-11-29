@@ -109,8 +109,12 @@ read one before writing your own.
    has no `Done`), make a step fail and `Resume`; a failure that happens between two steps of a
    change is a case to test. A step's retry `Wait` runs for real in a test: take it from a field that
    the test sets to zero. Each check both ways, with the executors' fakes or a temporary
-   folder ([testing](../../docs/guides/testing.md)). Never run against anything real in a test. A step of your own takes its executor as a field, so
-    a test passes a fake ([shapes](references/shapes.md#a-step-of-your-own-that-a-test-can-fake)).
+   folder ([testing](../../docs/guides/testing.md)). Never run against anything real in a test. The action takes the way to make its executor as an
+    argument (a function such as `func(host string) sshexec.Executor`), real in `main` and a fake in
+    the test, so the test runs the action's own steps and checks: never replace `Build` or the steps
+    with `processtest.NewStep` stubs in a test of the action, which tests `processtest` and not your
+    code. A test of the action must fail when one of its steps' check or apply is made a no-op: try
+    it on your own tests before you say they pass. A step of your own takes its executor as a field, so a test passes a fake ([shapes](references/shapes.md#a-step-of-your-own-that-a-test-can-fake)).
 11. **Check, in this order, and read the output.** These are safe anywhere: they run no real step.
     - `gofmt -l .` prints nothing, `go vet ./...`, `go test ./...`
     - `go run . lint`: every finding is fixed, or silenced with a `LintIgnore` that has a real reason
@@ -128,7 +132,9 @@ read one before writing your own.
     the person to run.
 12. **Report**, plainly and briefly:
     - what you built: the actions, and for each step what its check looks at; when you added to an
-      existing tool, the whole targets file with the old and the new entries, not only the new keys;
+      existing tool, the whole targets file with the old and the new entries, not only the new keys
+      (if its old file is not in the repo, name the old targets and tell the person to add the new
+      ones beside them, never to create the file);
     - what is automated and what is still manual (and why), and each manual step that has no `Done`
       because no check can see its effect: the person confirms it;
     - what you assumed (defaults you chose, values you could not infer);
