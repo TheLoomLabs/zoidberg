@@ -31,6 +31,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"sync"
 	"syscall"
 	"testing"
@@ -66,6 +67,7 @@ type Server struct {
 	// Endpoint is its URL.
 	Endpoint string
 	dir      string
+	pid      int
 }
 
 // Start starts a server on 127.0.0.1 and a free port, stops it when the test
@@ -87,9 +89,13 @@ func Start(t testing.TB) *Server {
 	server := exec.Command(bin, "--access", AccessKey, "--secret", SecretKey, "--port", addr, "posix", data)
 	server.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir()}
 	server.Stdout, server.Stderr = &log, &log
+	// Its own process group, so that the guard below can stop it and anything
+	// it started.
+	server.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := server.Start(); err != nil {
 		t.Fatal(err)
 	}
+	guard(os.Getpid(), server.Process.Pid)
 	exited := make(chan error, 1)
 	go func() { exited <- server.Wait() }()
 	t.Cleanup(func() {
@@ -111,7 +117,7 @@ func Start(t testing.TB) *Server {
 		cancel()
 		if err == nil {
 			resp.Body.Close() // any answer, even 403 for no signature: it is up
-			return &Server{Endpoint: "http://" + addr, dir: data}
+			return &Server{Endpoint: "http://" + addr, dir: data, pid: server.Process.Pid}
 		}
 		select {
 		case werr := <-exited:
@@ -123,6 +129,23 @@ func Start(t testing.TB) *Server {
 			t.Fatalf("versitygw didn't answer within 60s: %v\n%s", err, log.String())
 		}
 	}
+}
+
+// guard stops the server, a process group of its own, when the process that
+// started it is gone, however that happened: the cleanup in Start doesn't run
+// when a test run is killed (SIGKILL, or the timeout of go test). It is a
+// separate shell, since a process can't act after SIGKILL and macOS has no
+// parent-death signal. The shell ends by itself when either process is gone,
+// so a server the cleanup stopped leaves no guard behind.
+func guard(parent, server int) {
+	script := `while kill -0 "$1" 2>/dev/null && kill -0 "$2" 2>/dev/null; do sleep 0.5; done
+if kill -0 "$2" 2>/dev/null; then kill -TERM -- "-$2"; sleep 5; kill -KILL -- "-$2" 2>/dev/null; fi`
+	g := exec.Command("sh", "-c", script, "sh", strconv.Itoa(parent), strconv.Itoa(server))
+	g.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // not stopped by the test run's own group
+	if err := g.Start(); err != nil {
+		return // the cleanup still stops the server when the test ends normally
+	}
+	go g.Wait()
 }
 
 // Dir is the directory the server keeps its buckets in, whose files are the
