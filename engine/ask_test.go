@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -188,19 +189,20 @@ func TestNoInputFailsFast(t *testing.T) {
 	wantResults(t, r, Failed)
 }
 
-// cancelOnQuestion cancels shortly after the run has written its question,
-// so the cancel comes while the run waits for the answer. A timer started
-// with the test can fire before a loaded machine has started the run, and a
-// run cancelled before its first step writes no step line; and a cancel from
-// inside Write would come before the run starts to read, never testing that
-// a read in progress stops.
-type cancelOnQuestion struct{ cancel func() }
+// cancelOnRead cancels when the run starts to read the answer, so the cancel
+// comes while a read is in progress, whatever the machine's load: no timer, so
+// no cancel that fires before the run has started, and no cancel before the
+// run asks, which would end it before its first step writes a line. The read
+// itself carries on, blocked, as a person who hasn't answered would.
+type cancelOnRead struct {
+	in     io.Reader
+	cancel func()
+	once   sync.Once
+}
 
-func (c cancelOnQuestion) Write(p []byte) (int, error) {
-	if strings.Contains(string(p), "stops the run: ") {
-		time.AfterFunc(20*time.Millisecond, c.cancel)
-	}
-	return len(p), nil
+func (c *cancelOnRead) Read(p []byte) (int, error) {
+	c.once.Do(c.cancel)
+	return c.in.Read(p)
 }
 
 func TestCancelWhileAsking(t *testing.T) {
@@ -210,13 +212,13 @@ func TestCancelWhileAsking(t *testing.T) {
 	defer cancel()
 	r := runner(t, &Manual{StepName: "by-hand"})
 	done := make(chan error)
-	go func() { done <- r.Run(ctx, &Env{In: pr, Prompt: cancelOnQuestion{cancel}}) }()
+	go func() { done <- r.Run(ctx, &Env{In: &cancelOnRead{in: pr, cancel: cancel}}) }()
 	select {
 	case err := <-done:
 		if !errors.Is(err, context.Canceled) {
 			t.Errorf("err = %v, want context.Canceled", err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("Run didn't return after cancel")
 	}
 	wantResults(t, r, Failed)
