@@ -16,7 +16,9 @@ Runs that a tool started before an upgrade can be continued with `--resume` afte
 release so far reads the state and audit files the earlier ones wrote. The exceptions are
 listed below.
 
-## Unreleased
+## v0.11.0
+
+From v0.10.0.
 
 **Changed:** the workflows `zoidberg init` and `zoidberg release-setup` write no longer have the step
 "Access to the private zoidberg module", and nothing uses the secret `ZOIDBERG_READ_TOKEN`: zoidberg is
