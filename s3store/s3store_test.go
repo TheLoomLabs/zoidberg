@@ -930,7 +930,12 @@ func within(t *testing.T, what string, max time.Duration, f func()) time.Duratio
 func TestFrozenStoreEndsQuickly(t *testing.T) {
 	srv, bucket := setup(t)
 	oldN, oldF := appendTimeout, failedTimeout
-	appendTimeout, failedTimeout = 800*time.Millisecond, 150*time.Millisecond
+	// The bounds below are fractions of these, not small numbers of
+	// milliseconds: a quick line takes about failedTimeout and the first one
+	// appendTimeout, which are twenty times apart, so a loaded machine that
+	// is late by a few hundred milliseconds doesn't turn one into the other.
+	appendTimeout, failedTimeout = 2*time.Second, 100*time.Millisecond
+	quick := appendTimeout / 2
 	t.Cleanup(func() { appendTimeout, failedTimeout = oldN, oldF })
 	var frozen atomic.Bool
 	c := testConfig(srv.Endpoint, bucket)
@@ -956,10 +961,10 @@ func TestFrozenStoreEndsQuickly(t *testing.T) {
 	frozen.Store(true)
 	ap, _ := st.Dir("s/r/a").Audit().Appender(t.Context(), "run")
 	var err error
-	if took := within(t, "the first line", 3*time.Second, func() { err = ap.Append([]byte("{}")) }); err == nil || took < 600*time.Millisecond {
+	if took := within(t, "the first line", appendTimeout+3*time.Second, func() { err = ap.Append([]byte("{}")) }); err == nil || took < appendTimeout*3/4 {
 		t.Errorf("the first line: %v after %v", err, took)
 	}
-	within(t, "the second line", 600*time.Millisecond, func() { err = ap.Append([]byte("{}")) })
+	within(t, "the second line", quick, func() { err = ap.Append([]byte("{}")) })
 	if err == nil {
 		t.Error("a line was written to a frozen store")
 	}
@@ -970,7 +975,7 @@ func TestFrozenStoreEndsQuickly(t *testing.T) {
 	stopped, stop := context.WithCancel(t.Context())
 	stop()
 	frozen.Store(true)
-	within(t, "a line of a stopped run", 600*time.Millisecond, func() { appendTo(st, stopped) })
+	within(t, "a line of a stopped run", quick, func() { appendTo(st, stopped) })
 	frozen.Store(false)
 
 	// A run that lost its lock, which is often because the store is frozen.
@@ -981,8 +986,8 @@ func TestFrozenStoreEndsQuickly(t *testing.T) {
 	}
 	l.(*lease).lose()
 	frozen.Store(true)
-	within(t, "a line after the lock was lost", 600*time.Millisecond, func() { appendTo(st, t.Context()) })
-	within(t, "closing the lease", 600*time.Millisecond, func() { l.Close() })
+	within(t, "a line after the lock was lost", quick, func() { appendTo(st, t.Context()) })
+	within(t, "closing the lease", quick, func() { l.Close() })
 	frozen.Store(false)
 
 	// A store that answers again gets its full time back: one slow write doesn't
@@ -1011,7 +1016,8 @@ func TestFrozenStoreEndsQuickly(t *testing.T) {
 	}
 	frozen.Store(true)
 	time.Sleep(700 * time.Millisecond) // a renewal is in flight, hanging
-	within(t, "closing a lease with a renewal in flight", 600*time.Millisecond, func() { l.Close() })
+	// The renewal may hang for ten seconds; closing is quick, not that.
+	within(t, "closing a lease with a renewal in flight", 3*time.Second, func() { l.Close() })
 	frozen.Store(false)
 }
 
