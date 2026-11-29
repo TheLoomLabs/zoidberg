@@ -143,15 +143,27 @@ func TestUnlockOfALocalStore(t *testing.T) {
 	wantCode(t, err, ExitUsage, "nothing to unlock")
 }
 
+var (
+	registerTestStore sync.Once
+	testStoreOpen     store.Opener
+)
+
 // The targets file names the store, and --state-dir still means a directory.
 func TestStateStoreFromTheTargetsFile(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	var gotSettings, gotWho string
 	shared := t.TempDir()
-	store.Register("zoidbergtest", func(_ context.Context, settings []byte, who string) (store.Store, error) {
+	// A kind can be registered once per process, so under -count the test
+	// registers it the first time and points it at this run's variables.
+	registerTestStore.Do(func() {
+		store.Register("zoidbergtest", func(ctx context.Context, settings []byte, who string) (store.Store, error) {
+			return testStoreOpen(ctx, settings, who)
+		})
+	})
+	testStoreOpen = func(_ context.Context, settings []byte, who string) (store.Store, error) {
 		gotSettings, gotWho = string(settings), who
 		return store.Local(shared), nil
-	})
+	}
 	as(t, "alice")
 	rt := newRuleTool()
 	cfg := writeConfig(t, `{"state": {"zoidbergtest": {"bucket": "b"}}, "targets": {"prod": {}}}`)
