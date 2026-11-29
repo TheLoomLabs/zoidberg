@@ -91,7 +91,7 @@ func (c *config) checkInventories(params map[string]bool, actions map[string][]P
 		}
 		inv.timeout = inventoryTimeout
 		if inv.Timeout != "" {
-			d, err := time.ParseDuration(inv.Timeout)
+			d, err := parseSpan(inv.Timeout)
 			if err != nil || d < time.Second || d > inventoryMaxTimeout {
 				return fmt.Errorf("inventory %s: timeout %q is not a time between a second and 10 minutes, such as \"30s\"", name, inv.Timeout)
 			}

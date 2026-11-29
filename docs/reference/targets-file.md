@@ -41,7 +41,7 @@ page is an error, not something ignored, so a misspelled key can't quietly do no
 | `webhook` | A reference to a URL that gets a JSON message when a run against the target starts and when it ends. The URL is a secret, so it must be a reference. |
 | `windows` | When runs that change things are allowed: a list of [windows](#a-window). None means always. A dry run, `check` and the commands that only read are allowed at any time. |
 | `require_plan` | `true` refuses a run that changes things unless it carries out an approved plan. |
-| `plan_expires_after` | How long a plan of the target can be approved and applied, as a duration of a minute to 90 days, written in hours or minutes, such as `8h` or `2160h` (there is no `d`, unlike `runs clean` and `runs report`). A day when left out. |
+| `plan_expires_after` | How long a plan of the target can be approved and applied, as a [length of time](commands.md#lengths-of-time) of a minute to 90 days, such as `8h`, `36h` or `30d`. A day when left out. |
 | `rules` | Who may run, approve and override a window: [rules](#rules). Without them anyone may. |
 
 ## A window
@@ -86,7 +86,7 @@ what the command prints.
 | `command` | The command, as a list of arguments, run with no shell, in the directory of the targets file. Give `command` or `shell`, not both. |
 | `shell` | The command as a string run by `sh -c`, for a pipeline. |
 | `output_settings` | The settings the output may set, such as `["host", "region"]`. Required; `[]` for an inventory that gives only names. Any other key in the output is refused. |
-| `timeout` | How long the command may take, as a duration such as `30s`. 30 seconds when left out, at most 10 minutes. |
+| `timeout` | How long the command may take, as a [length of time](commands.md#lengths-of-time) such as `30s`. 30 seconds when left out, at most 10 minutes. |
 | `defaults` | The fields every target of the inventory starts from, as in [a target](#a-target): `confirm`, `require_reason`, `require_plan`, `plan_expires_after`, `windows`, `rules`, `webhook`, `settings` and `secrets`. In `secrets`, `{target}` stands for the target's name, and `{TARGET}` for the name in capitals with `-` as `_`. |
 
 ## The s3 state

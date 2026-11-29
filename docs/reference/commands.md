@@ -84,7 +84,7 @@ Every action takes these, besides its own parameters. A parameter can't have one
 | `runs clean --dry-run` | Show the runs that would be removed; change nothing. |
 | `runs clean --include-resumable` | Also remove runs that `--resume` could continue. |
 | `runs clean --keep` | Keep the newest runs, this many, and remove the others. |
-| `runs clean --older-than` | Remove the runs that ended longer ago than this, such as `90d` or `12h`. |
+| `runs clean --older-than` | Remove the runs that ended longer ago than this, a [length of time](#lengths-of-time) such as `90d`, `2w` or `12h`. |
 | `runs clean --target` | Only runs against this target. |
 | `runs report --action` | Only steps of this action, or of the actions under a system or resource. |
 | `runs report --limit` | Show at most this many steps. 20 when left out; 0 shows all. |
@@ -93,3 +93,11 @@ Every action takes these, besides its own parameters. A parameter can't have one
 | `runs report --target` | Only runs against this target. |
 | `runs report --until` | Up to this time: a date, an RFC 3339 time, how long ago, or `now`. `now` when left out. |
 | `runs show --output` | `text`, `json` for the run as one JSON object, or `markdown` (`md`) for a change record to paste into a ticket. |
+
+## Lengths of time
+
+Wherever a flag or a field of the targets file takes a length of time (`runs clean --older-than`, `runs report --since` when
+given as how long ago, `plan_expires_after`, an inventory's `timeout`), it is written the same way: a whole number of days or
+weeks, such as `30d` or `2w` (a day is 24 hours, a week 7 days), or a Go duration such as `36h`, `90m` or `30s`. A length such
+as `1d12h` isn't read; write `36h`. Each flag and field has its own range, in its own row. `runs report --since` counts days and
+weeks as calendar days, so `30d` ago is the same time of day across a clock change.

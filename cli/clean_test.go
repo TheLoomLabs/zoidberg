@@ -56,6 +56,23 @@ func newest(prefix string, from, to int) []string {
 	return out
 }
 
+// --older-than reads the same durations as the rest: days and weeks, hours
+// and minutes.
+func TestParseAge(t *testing.T) {
+	for in, want := range map[string]time.Duration{
+		"90d": 90 * 24 * time.Hour, "2w": 14 * 24 * time.Hour, "12h": 12 * time.Hour, "30m": 30 * time.Minute, "1d": 24 * time.Hour,
+	} {
+		if got, err := parseAge(in); err != nil || got != want {
+			t.Errorf("parseAge(%q) = %v, %v; want %v", in, got, err, want)
+		}
+	}
+	for _, bad := range []string{"", "0d", "-1d", "1.5d", "d", "w", "soon", "0s", "99999999999999d"} {
+		if _, err := parseAge(bad); err == nil {
+			t.Errorf("parseAge(%q) succeeded", bad)
+		}
+	}
+}
+
 func TestRunsClean(t *testing.T) {
 	allB, allA := newest("b", 0, 4), newest("a", 0, 9)
 	for _, c := range []struct {
