@@ -10,6 +10,12 @@ updates:
       interval: weekly
     cooldown:
       default-days: 7
+    # pflag v1.1.0 prints every boolean flag in --help as --flag[=true|false],
+    # in every tool built with zoidberg (and cobra's own -h), and has no way to
+    # turn that off. Stay on v1.0.9 until it has one.
+    ignore:
+      - dependency-name: github.com/spf13/pflag
+        versions: [">=1.1.0"]
     groups:
       go-modules:
         patterns: ["*"]
