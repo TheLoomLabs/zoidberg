@@ -47,7 +47,7 @@ read one before writing your own.
    manual step per runbook step ([from a runbook](../../docs/guides/from-a-runbook.md)), to replace
    one at a time (read its instructions for secrets before committing them). Keep the
    `// zoidberg:action` comment line. [Getting started](../../docs/getting-started.md) shows the path.
-   No stub may remain: `new` writes a step called `todo` (`todo(` in the action's file), which fails a
+   No stub may remain: `new` writes a step called `todo` (a `todo("<system> <resource> <action>")` call in the action's file; `todo.go` itself stays), which fails a
    run, and `go vet`, `go test` and `lint` don't notice it.
    If `go run . lint` says `unknown command "lint"`, the tool is on an older zoidberg: run
    `go get github.com/TheLoomLabs/zoidberg@latest && go mod tidy`, read `docs/upgrading.md` in the new
@@ -93,7 +93,7 @@ read one before writing your own.
     - `go run . lint`: every finding is fixed, or silenced with a `LintIgnore` that has a real reason
       ([linting](../../docs/guides/linting.md)); never silence one to get a green run
     - `go run . docs > DOCS.md`, then `go test ./...` again
-    - no `todo(` is left (`grep -rn 'todo(' .`), and no `Fake` outside `_test.go` files
+    - no `todo("` call is left (`grep -rn 'todo("' .`; the definition in `todo.go` is not a call), and no `Fake` outside `_test.go` files
 
     A `--dry-run` is not harmless: it runs every check, and checks connect to hosts, databases and
     APIs and resolve secrets (Keychain, 1Password, Vault). Without `--target` it uses the targets

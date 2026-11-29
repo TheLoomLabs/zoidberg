@@ -199,8 +199,9 @@ func webHost() *sshexec.Client {
 ```
 
 A SQL executor is opened from a step, not in `Build`, because its connection string is a secret: the
-tool receives a function that opens it, and a test passes its own
-([sql](../../../docs/guides/sql.md), and `examples/postgres`):
+tool receives a function that opens it, and a test passes its own. This is `main` of `examples/postgres`,
+to learn the shape from; a tool made by `init` keeps its own `main.go`
+([sql](../../../docs/guides/sql.md)):
 
 ```go
 func main() {
