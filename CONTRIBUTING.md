@@ -46,7 +46,9 @@ To try a change to zoidberg itself in a new tool, install the command from your 
 puts the clone's path in the tool's `go.mod`, so don't share it.
 
 The documentation is tested too: every link and anchor in it, every Go block (it must be code that
-is in this repository), and the tables in the reference pages, which must match the code. If you
+is in this repository), and the tables in the reference pages, which must match the code. The skill
+in `skills/` is held to the code the same way: `cmd/zoidberg/skill_test.go` checks its format, the
+commands, flags and names it uses, and the lint rules it lists. If you
 change a flag, a field or a message, the test that fails says which page to update. Add a new page
 to git before running the tests, since they read tracked files.
 
