@@ -61,9 +61,10 @@ gh attestation verify zoidberg_*_darwin_arm64.tar.gz --repo TheLoomLabs/zoidberg
 Each archive also has `<archive>.sbom.json`: its software bill of materials, in SPDX format, a list of
 the Go modules the binary is built from. It is attested too, and listed in `checksums.txt`.
 
-Releases are made as drafts and published only when every file is attached and attested, so that
-the repository can make them immutable (GitHub's "Immutable releases" setting). Until that is on,
-someone with write access to the repository could still replace a published file, which is what the
+Releases are made as drafts and published only when every file is attached and attested. Releases
+from v0.11.1 on are immutable (GitHub's "Immutable releases" setting): once published, their files and
+tag can't be changed or deleted. Earlier releases, and the pre-release v0.11.1-rc.1, aren't, so
+someone with write access to the repository could replace a file of one of them, which is what the
 attestation check above catches.
 
 A binary downloaded with a browser on macOS may be refused when you first run it: neither macOS
