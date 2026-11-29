@@ -16,6 +16,17 @@ Runs that a tool started before an upgrade can be continued with `--resume` afte
 release so far reads the state and audit files the earlier ones wrote. The exceptions are
 listed below.
 
+## Unreleased
+
+**New:** `<tool> lint` reads every action of a tool and says what is wrong with how it is written, before any
+run: a step with no check, a check that is the apply, an HTTP check that isn't `GET` or `HEAD`, a duplicate
+step name, an action with no steps, a gate that asks before nothing. A finding is a fact about the code, and
+one that is intended is silenced in the action's code with a reason (`cli.LintIgnore`). Exit code 1 when it
+found something ([Linting a tool](guides/linting.md)). `zoidberg init` puts `go run . lint` in a new tool's CI
+workflow; a tool made earlier adds the step by hand, after `go vet ./...` in `.github/workflows/ci.yml`. A step
+of your own can say what is wrong with itself with a `Lint` method (`engine.Linter`). A tool that has a system
+named `lint` must rename it: the command is reserved, as `check` and `docs` are.
+
 ## v0.12.0
 
 From v0.11.0.
