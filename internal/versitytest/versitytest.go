@@ -139,7 +139,11 @@ func Start(t testing.TB) *Server {
 // so a server the cleanup stopped leaves no guard behind.
 func guard(parent, server int) {
 	script := `while kill -0 "$1" 2>/dev/null && kill -0 "$2" 2>/dev/null; do sleep 0.5; done
-if kill -0 "$2" 2>/dev/null; then kill -TERM -- "-$2"; sleep 5; kill -KILL -- "-$2" 2>/dev/null; fi`
+if kill -0 "$2" 2>/dev/null; then
+  kill -TERM -- "-$2"
+  n=0; while kill -0 "$2" 2>/dev/null && [ "$n" -lt 10 ]; do sleep 0.5; n=$((n+1)); done
+  kill -KILL -- "-$2" 2>/dev/null
+fi`
 	g := exec.Command("sh", "-c", script, "sh", strconv.Itoa(parent), strconv.Itoa(server))
 	g.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // not stopped by the test run's own group
 	if err := g.Start(); err != nil {
