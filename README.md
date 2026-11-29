@@ -134,6 +134,7 @@ dry run, a failure, a resume) and reads the history.
 - [Reference](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/README.md#reference): commands, exit codes, the targets file, JSON events, limitations
 - [Organising your work](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/organising-work.md): one repository or many, shared steps, a team
 - [Upgrading](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/upgrading.md): what each release breaks or needs
+- [skills/](https://github.com/TheLoomLabs/zoidberg/blob/main/skills/README.md): a skill for coding assistants that turns a description of a procedure into a tool
 - [All documentation](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/README.md)
 - [Contributing](https://github.com/TheLoomLabs/zoidberg/blob/main/CONTRIBUTING.md) and [reporting a vulnerability](https://github.com/TheLoomLabs/zoidberg/blob/main/SECURITY.md)
 

@@ -1,0 +1,165 @@
+# Which step for which job
+
+Each block is code from this repository's examples and docs, so it compiles and its fields are real.
+Change names and values, not the shape. In your tool the packages are under
+`github.com/TheLoomLabs/zoidberg/`.
+
+## A file or folder: `files`
+
+`files.Dir`, `files.File` and `files.Absent` are checks and applies in one line, and show a diff in a
+dry run. Use `.WithMode(0o600)` for anything that holds credentials.
+[ready-made steps](../../../docs/guides/ready-made-steps.md)
+
+```go
+steps := []engine.Step{
+	files.Dir("site-dir", site),
+	files.File("maintenance-page", filepath.Join(site, "maintenance.html"), "<h1>Back soon</h1>\n"),
+	files.Absent("old-cache", filepath.Join(root, "cache")),
+}
+```
+
+## A local command: `shell.Step`
+
+The check is a command that exits 0 when the work is done. A command that writes builds a temporary
+file and renames it only on success.
+
+```go
+&shell.Step{
+	StepName:  "archive",
+	CheckArgv: []string{"test", "-f", archive},
+	// Write to a temporary file and rename it only on success, so a
+	// failed tar never leaves a file the check accepts.
+	ApplyArgv: []string{"sh", "-c", `tar -czf "$1.tmp" data && mv "$1.tmp" "$1"`, "sh", archive},
+},
+```
+
+## A remote command: `sshexec.Step`
+
+`sshexec.Quote` quotes each word, so a value can't become another command. The host is an executor
+you pass in, which tests replace with `sshexec.Fake`. [ssh](../../../docs/guides/ssh.md)
+
+```go
+func enableStep(host sshexec.Executor, unit string) *sshexec.Step {
+	return &sshexec.Step{
+		StepName:     "enable-" + unit,
+		CheckCommand: sshexec.Quote("systemctl", "is-enabled", "--quiet", unit),
+		ApplyCommand: sshexec.Quote("sudo", "systemctl", "enable", "--now", unit),
+		Exec:         host,
+	}
+}
+```
+
+## SQL: `sqlexec.Step` (PostgreSQL) and `sqlstep.Step` (others)
+
+The check is a `SELECT` with bind parameters; names go through `sqlexec.Ident`, never into the
+string. [sql](../../../docs/guides/sql.md)
+
+```go
+func grantStep(db sqlexec.Executor, role, user string) *sqlexec.Step {
+	return &sqlexec.Step{
+		StepName: "grant-" + role,
+		CheckQuery: sqlexec.Query{
+			SQL: `SELECT 1 FROM pg_auth_members m
+				JOIN pg_roles r ON r.oid = m.roleid
+				JOIN pg_roles u ON u.oid = m.member
+				WHERE r.rolname = $1 AND u.rolname = $2`,
+			Args: []any{role, user},
+		},
+		ApplyQuery: sqlexec.Query{SQL: "GRANT " + sqlexec.Ident(role) + " TO " + sqlexec.Ident(user)},
+		Exec:       db,
+	}
+}
+```
+
+## An HTTP API: `httpexec.Step`
+
+The check is a `GET` and `Done` decides from the status and body whether the change is in place. The
+token is a reference in `SecretHeaders`, never a value. [http](../../../docs/guides/http.md)
+
+```go
+// dnsStep points name at ip through a DNS provider's API. The token is a
+// secret reference, resolved each time a request is sent.
+func dnsStep(name, ip string) (*httpexec.Step, error) {
+	body, err := json.Marshal(dnsRecord{Type: "A", Value: ip})
+	if err != nil {
+		return nil, err
+	}
+	url := "https://dns.example.com/v1/records/" + name
+	auth := []httpexec.SecretHeader{{Name: "Authorization", Prefix: "Bearer ", Ref: "env:DNS_TOKEN"}}
+	return &httpexec.Step{
+		StepName:     "dns-" + name,
+		CheckRequest: httpexec.Request{URL: url, SecretHeaders: auth},
+		ApplyRequest: httpexec.Request{
+			Method:        http.MethodPut,
+			URL:           url,
+			Header:        map[string]string{"Content-Type": "application/json"},
+			SecretHeaders: auth,
+			Body:          body,
+		},
+		// Done only when the record points at ip: one that exists with
+		// another address still needs the PUT.
+		Done: func(status int, body []byte) (bool, error) {
+			if status == http.StatusNotFound {
+				return false, nil
+			}
+			if status != http.StatusOK {
+				return false, &httpexec.StatusError{Method: http.MethodGet, URL: url, StatusCode: status, Status: fmt.Sprint(status, " ", http.StatusText(status))}
+			}
+			var rec dnsRecord
+			if err := json.Unmarshal(body, &rec); err != nil {
+				return false, err
+			}
+			return rec.Type == "A" && rec.Value == ip, nil
+		},
+	}, nil
+}
+```
+
+## A script file: `script.Step`
+
+The script is a file in the project; secrets reach it as environment variables from references.
+[script steps](../../../docs/guides/script-steps.md)
+
+```go
+engine.Purpose(&script.Step{
+	StepName: "upload",
+	Path:     filepath.Join(stepsDir, "upload.sh"),
+	Secrets:  map[string]string{"UPLOAD_TOKEN": "env:GUIDE_UPLOAD_TOKEN"},
+}, "the CDN serves the release from its upload"),
+```
+
+## A person decides, or does it by hand: `Gate` and `Manual`
+
+```go
+&engine.Gate{StepName: "go-live"},
+&engine.Manual{
+	StepName:    "announce",
+	Instruction: "Post in #releases that " + version + " goes live in " + v["notice"] + " minutes.",
+	// A release that is already current was announced.
+	Done: func(context.Context, *engine.Env) (bool, error) {
+		return pointsAt(current, dir)
+	},
+},
+```
+
+## A timeout and attempts: `engine.Limit`
+
+```go
+upload := engine.Limit(&shell.Step{
+	StepName:  "upload",
+	ApplyArgv: []string{"rsync", "-a", "site/", "web1:/srv/site/"},
+}, engine.Limits{
+	Timeout:  5 * time.Minute,  // for each check and each apply
+	Attempts: 3,                // in all
+	Wait:     10 * time.Second, // before the second attempt; 20s before the third
+})
+```
+
+This step has no check because `rsync` copies only what differs: lint reports it, and a `LintIgnore`
+with that reason says it is intended ([linting](../../../docs/guides/linting.md#no-check)).
+
+## Something else: a step of your own
+
+Implement `engine.Step` (`Name`, `Check`, `Apply`) and give it a `Doc`. `buildStep` in
+[`examples/guide`](../../../examples/guide) is the model: its check treats only a missing file as not
+done, and its apply builds elsewhere and renames last.

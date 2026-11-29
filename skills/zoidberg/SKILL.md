@@ -1,0 +1,110 @@
+---
+name: zoidberg
+description: Automate an operations procedure as a zoidberg tool in Go, from a plain description ("rotate the database password on staging and prod", "drain a node and upgrade it"), a runbook, notes or a shell script. The steps check before they act, can be repeated and resumed, ask where a person must decide, and keep an audit log. Use it when asked to automate, codify or script an ops task or runbook, to use zoidberg, and when adding an action to an existing zoidberg tool.
+---
+
+# Writing a zoidberg tool
+
+zoidberg is a Go library. A process is an action made of steps; every step has a check
+("is this already done?") and an apply, so a run can be repeated, stopped and resumed. You write the
+Go; the library runs it, asks, records and reports. The person tells you in plain words what they
+need; you build it and report. Do the work in the order below and tick each line off before you say
+it is done. Never run the tool against a real system yourself.
+
+## Where the guides are
+
+The guides ship inside the zoidberg module the tool uses, so they match its version and need no
+network. From the tool's folder (after `go mod tidy`):
+
+```sh
+go list -m -f '{{.Dir}}' github.com/TheLoomLabs/zoidberg
+```
+
+The links below are relative to this skill inside that folder (`skills/zoidberg/`), so they land in
+the same module. If there is no tool yet, open the same paths at
+`https://github.com/TheLoomLabs/zoidberg/blob/main/`. `examples/` in the module has complete tools:
+read one before writing your own.
+
+## Workflow
+
+1. **Work out what you were given, and what the procedure is.** A plain description, a runbook
+   (Markdown), notes, or a shell script: all are inputs, and a description is the usual one. Split it
+   into actions, one per procedure someone runs on its own, named `<system> <resource> <action>`
+   (what is operated, a kind of thing in it, what is done): `db orders restore`. List for each step
+   what changes, how to see that it is already done, what it needs from the person (values, secrets,
+   a decision) and what must not happen twice.
+2. **Ask once, only what you can't infer and what changes the result,** in one short batch: which
+   environments or targets, where secrets live (which reference scheme: `env:`, `keychain:`,
+   `op://`, `vault:`), what proves each step done, and where a person must decide. For everything
+   else take a sensible default and list it under "assumed" in the report. Don't ask what the repo,
+   the runbook or the existing tool already answers.
+3. **Find where the work goes.** Look for a `go.mod` that requires `github.com/TheLoomLabs/zoidberg`.
+   None: `zoidberg init <name>` (the module path is the name unless it is obvious from the repo or
+   the person gives one with `--module`), then `go mod tidy`. A tool exists: add an action to it and
+   reuse its targets, settings and secret setup; don't start a second tool. Then
+   `zoidberg new <system> <resource> <action>` makes a stub whose one step fails until you replace it;
+   with a Markdown runbook `zoidberg new <system> <resource> <action> --from runbook.md` makes one
+   manual step per runbook step ([from a runbook](../../docs/guides/from-a-runbook.md)), to replace
+   one at a time (read its instructions for secrets before committing them). Keep the
+   `// zoidberg:action` comment line. [Getting started](../../docs/getting-started.md) shows the path.
+4. **Write each step with a check and an apply**, and pick the ready-made step that fits
+   ([shapes](references/shapes.md)): `files` for files and folders, `shell` for a local command,
+   `sshexec` for a remote one, `sqlexec`/`sqlstep` for SQL, `httpexec` for an HTTP API, `script` for a
+   script file, a step of your own when none fits ([writing actions](../../docs/guides/writing-actions.md)).
+   The check only reads and says "done" only when the whole effect is in place. The apply that can
+   fail halfway builds its result elsewhere and moves it into place last.
+5. **Parameters, secrets and targets.** A value that changes between runs is a parameter with
+   `Type`, `Choices` or `Validate` ([parameters](../../docs/guides/parameters-and-data.md)). A secret is
+   only ever a reference such as `env:NAME`, resolved inside a step ([secrets](../../docs/guides/secrets.md)).
+   What differs by environment (hosts, secret references) comes from a target, not from flags typed
+   each time ([targets](../../docs/guides/targets.md)).
+6. **`Build` only assembles.** If an action has parameters it sets `Build`, which turns the
+   values into steps: no commands, no files, no network, no secrets resolved, no refusing a value
+   (that is `Validate`).
+7. **Put a person where a person decides.** A `Gate` before anything that changes production; a
+   manual step for work nobody has automated yet, each with a `Done` that can tell it is done
+   ([manual steps](../../docs/guides/manual-steps.md)). Replace manual steps with real ones one at a
+   time; never leave a runbook step out.
+8. **Limits where a step can hang or blip.** `engine.Limit` gives a step a `Timeout` and
+   `Attempts` ([timeouts](../../docs/guides/timeouts-and-retries.md)); use it for shell and SSH
+   commands that can hang, and for a call a blip can fail, with a check that sees the whole effect.
+   An HTTP request already has a 30 second timeout by default.
+9. **Say what each step is for.** A `Doc` on a step of your own, a `Purpose` where the reason is not
+   obvious, and `Examples` on an action ([documenting actions](../../docs/guides/documenting-actions.md)).
+10. **Test.** For each action a test with `processtest`: run it, run it again (every step skipped),
+   make a step fail and `Resume`. Each check both ways, with the executors' fakes or a temporary
+   folder ([testing](../../docs/guides/testing.md)). Never run against anything real in a test.
+11. **Check, in this order, and read the output.** These are safe anywhere: they run no real step.
+    - `gofmt -l .` prints nothing, `go vet ./...`, `go test ./...`
+    - `go run . lint`: every finding is fixed, or silenced with a `LintIgnore` that has a real reason
+      ([linting](../../docs/guides/linting.md)); never silence one to get a green run
+    - `go run . docs > DOCS.md`, then `go test ./...` again
+
+    A `--dry-run` is not harmless: it runs every check, and checks connect to hosts, databases and
+    APIs and resolve secrets (Keychain, 1Password, Vault). Run
+    `go run . <system> <resource> <action> --dry-run` yourself only when it touches nothing real: no
+    `--target` (or a target the person named as a test one) and only checks that read local files. In
+    any other case don't run it: put the exact command in the report for the person to run.
+12. **Report**, plainly and briefly:
+    - what you built: the actions, and for each step what its check looks at;
+    - what is automated and what is still manual (and why);
+    - what you assumed (defaults you chose, values you could not infer);
+    - what you ran, with its result, and what you did not run (a real target, a dry run against one);
+    - the exact commands to run it for real: the `--dry-run` first, then the run, with the
+      `--target` and the parameter flags the person must fill in, and where each secret reference
+      must point.
+
+## The mistakes to avoid
+
+Read [mistakes](references/mistakes.md) before step 11 at the latest. The short list: a step
+with no check, a check that is the apply, a check that changes things, work done in `Build`, a secret
+in a parameter or a flag, a gate that comes after the change, a manual step with no `Done`, steps
+that share a name, and a `LintIgnore` with no reason.
+
+## Do not
+
+- Run the tool, or a dry run, against a real system, or print or store a secret, to see if it works.
+- Guess a value the runbook does not give (a host, a path, a role): make it a parameter or a target
+  setting, and say so in the report.
+- Edit `registry.go` by hand; `zoidberg new` makes it.
+- Change a step's meaning and keep its name: change `Version` on the action.
