@@ -76,7 +76,8 @@ read one before writing your own.
    script and files.
 5. **Parameters, secrets and targets.** A value that changes between runs is a parameter with
    `Type`, `Choices` or `Validate` ([parameters](../../docs/guides/parameters-and-data.md)); every value
-   that ends up in a command, statement or request has a `Validate` that refuses what doesn't belong. A secret is
+   that ends up in a command, statement or request has a `Validate` that refuses what doesn't belong
+   (a `Choices` parameter needs none). A secret is
    only ever a reference such as `env:NAME`, resolved inside a step ([secrets](../../docs/guides/secrets.md)).
    What differs by environment (hosts, secret references) comes from a target, not from flags typed
    each time ([targets](../../docs/guides/targets.md)). Each key of a target's `settings` or `secrets`
@@ -87,8 +88,8 @@ read one before writing your own.
    (that is `Validate`).
 7. **Put a person where a person decides.** A `Gate` step in the action, right before the first
    step that changes production. Set `"confirm": true` on the production target too; it is an addition and never replaces the gate:
-   the gate is in the code, shows in `docs` and asks on every run, in every environment (`--yes`
-   passes it in automation). `Build` can't see which target a run is on, only the parameter values a
+   the gate is in the code, shows in `docs` and asks on every run, in every environment, except a
+   resumed run that already passed it with the same values (`--yes` passes it in automation). `Build` can't see which target a run is on, only the parameter values a
    target sets, so don't make the gate depend on the target's name. A
    manual step for work nobody has automated yet, with a `Done` only where the work can be read back
    reliably (without one it asks every run, which is right for a step a person does)
