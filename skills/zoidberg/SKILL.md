@@ -109,9 +109,11 @@ read one before writing your own.
    has no `Done`), make a step fail and `Resume`; a failure that happens between two steps of a
    change is a case to test. A step's retry `Wait` runs for real in a test: take it from a field that
    the test sets to zero. Each check both ways, with the executors' fakes or a temporary
-   folder ([testing](../../docs/guides/testing.md)). Never run against anything real in a test. The action takes the way to make its executor as an
-    argument (a function such as `func(host string) sshexec.Executor`), real in `main` and a fake in
-    the test, so the test runs the action's own steps and checks: never replace `Build` or the steps
+   folder ([testing](../../docs/guides/testing.md)). Never run against anything real in a test. The action makes its executor through a package-level variable in its
+    own file (`var sshHost = func(host string) sshexec.Executor { return &sshexec.Client{...} }`,
+    the real client by default; `zoidberg new` calls actions with no arguments, so don't change
+    their signature). `Build` calls it, and a test sets it to a fake and restores it with
+    `t.Cleanup`, so the test runs the action's own steps and checks: never replace `Build` or the steps
     with `processtest.NewStep` stubs in a test of the action, which tests `processtest` and not your
     code. A test of the action must fail when one of its steps' check or apply is made a no-op: try
     it on your own tests before you say they pass. A step of your own takes its executor as a field, so a test passes a fake ([shapes](references/shapes.md#a-step-of-your-own-that-a-test-can-fake)).
