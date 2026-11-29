@@ -33,15 +33,21 @@ read one before writing your own.
    (what is operated, a kind of thing in it, what is done): `db orders restore`. List for each step
    what changes, how to see that it is already done, what it needs from the person (values, secrets,
    a decision) and what must not happen twice.
-2. **Ask once, only what you can't infer and what changes the result,** in one short batch: which
-   environments or targets, where secrets live (which reference scheme: `env:`, `keychain:`,
-   `op://`, `vault:`), what proves each step done, and where a person must decide. For everything
-   else take a sensible default and list it under "assumed" in the report. Don't ask what the repo,
-   the runbook or the existing tool already answers.
+2. **Ask only when an answer changes what you build, once, in one message of at most four short
+   questions,** each with your default, so the person can reply "defaults". The questions worth
+   asking: which environments or targets exist, where secrets live (which reference scheme: `env:`,
+   `keychain:`, `op://`, `vault:`), what proves a step done when you can't tell from the request,
+   and where a person must decide. If you can build without an answer, don't ask: build, and list
+   the choice under "assumed" in the report. Never ask what the repo, the runbook or the existing tool
+   already answers, and never ask about names, the module path or how to lay out the code. Ask in
+   plain text and stop; if nobody can answer (a run with no person), build on your defaults and say
+   so in the report. Never make a step manual only because you weren't told how to automate it.
 3. **Find where the work goes.** Look for a `go.mod` that requires `github.com/TheLoomLabs/zoidberg`.
    None: `zoidberg init <name>` (the module path is the name unless it is obvious from the repo or
    the person gives one with `--module`), then `go mod tidy`. A tool exists: add an action to it and
-   reuse its targets, settings and secret setup; don't start a second tool. Then
+   reuse its targets, settings and secret setup; don't start a second tool, and never remove or
+   rewrite what is already there: add keys to its targets file, keep every action's settings under the
+   same targets, and list in the report what you changed that already existed. Then
    `zoidberg new <system> <resource> <action>` makes a stub whose one step fails until you replace it;
    with a Markdown runbook `zoidberg new <system> <resource> <action> --from runbook.md` makes one
    manual step per runbook step ([from a runbook](../../docs/guides/from-a-runbook.md)), to replace
@@ -56,15 +62,20 @@ read one before writing your own.
    ([shapes](references/shapes.md)): `files` for files and folders, `shell` for a local command,
    `sshexec` for a remote one, `sqlexec`/`sqlstep` for SQL, `httpexec` for an HTTP API, `script` for a
    script file, a step of your own when none fits ([writing actions](../../docs/guides/writing-actions.md)).
-   The check only reads and says "done" only when the whole effect is in place. The apply that can
+   One step has one effect: a step that renews a certificate and reloads the server has a check for
+   one of them, and a rerun after a failure between them skips the other. Make two steps, each with
+   its own check, so a rerun finishes what is left. The check only reads and says "done" only when
+   the whole effect is in place. The apply that can
    fail halfway builds its result elsewhere and moves it into place last. The action is built with
-   the real executor for the host, database or API; only tests pass a fake ([shapes](references/shapes.md#real-executors-and-fakes)).
+   the real executor for the host, database or API, from the ready-made packages and never `os/exec`
+   or a shell you call yourself; only tests pass a fake ([shapes](references/shapes.md#real-executors-and-fakes)).
    A value you can't read back (a new password) has a check that reads what can be seen, or no check
    that pretends ([shapes](references/shapes.md#a-value-you-cant-read-back)). Read the example nearest
    your job before writing a step of your own: `examples/postgres` for SQL, `examples/guide` for HTTP,
    script and files.
 5. **Parameters, secrets and targets.** A value that changes between runs is a parameter with
-   `Type`, `Choices` or `Validate` ([parameters](../../docs/guides/parameters-and-data.md)). A secret is
+   `Type`, `Choices` or `Validate` ([parameters](../../docs/guides/parameters-and-data.md)); every value
+   that ends up in a command, statement or request has a `Validate` that refuses what doesn't belong. A secret is
    only ever a reference such as `env:NAME`, resolved inside a step ([secrets](../../docs/guides/secrets.md)).
    What differs by environment (hosts, secret references) comes from a target, not from flags typed
    each time ([targets](../../docs/guides/targets.md)). Each key of a target's `settings` or `secrets`
@@ -73,7 +84,11 @@ read one before writing your own.
 6. **`Build` only assembles.** If an action has parameters it sets `Build`, which turns the
    values into steps: no commands, no files, no network, no secrets resolved, no refusing a value
    (that is `Validate`).
-7. **Put a person where a person decides.** A `Gate` before anything that changes production; a
+7. **Put a person where a person decides.** A `Gate` step in the action, right before the first
+   step that changes production. Set `"confirm": true` on the production target too; it is an addition and never replaces the gate:
+   the gate is in the code, shows in `docs` and asks on every run, in every environment (`--yes`
+   passes it in automation). `Build` can't see which target a run is on, only the parameter values a
+   target sets, so don't make the gate depend on the target's name. A
    manual step for work nobody has automated yet, with a `Done` only where the work can be read back
    reliably (without one it asks every run, which is right for a step a person does)
    ([manual steps](../../docs/guides/manual-steps.md)). Replace manual steps with real ones one at a
@@ -83,9 +98,12 @@ read one before writing your own.
    commands that can hang, and for a call a blip can fail, with a check that sees the whole effect.
    An HTTP request already has a 30 second timeout by default.
 9. **Say what each step is for.** A `Doc` on a step of your own, a `Purpose` where the reason is not
-   obvious, and `Examples` on an action ([documenting actions](../../docs/guides/documenting-actions.md)).
-10. **Test.** For each action a test with `processtest`: run it, run it again (every step skipped),
-   make a step fail and `Resume`. Each check both ways, with the executors' fakes or a temporary
+   obvious, and `Examples` on an action, using only targets and values that exist ([documenting actions](../../docs/guides/documenting-actions.md)).
+10. **Test, always, even when every step is manual.** For each action a test with `processtest`: run
+   it (`Answer` its gates and manual steps), run it again (every step skipped, or asked again when it
+   has no `Done`), make a step fail and `Resume`; a failure that happens between two steps of a
+   change is a case to test. A step's retry `Wait` runs for real in a test: take it from a field that
+   the test sets to zero. Each check both ways, with the executors' fakes or a temporary
    folder ([testing](../../docs/guides/testing.md)). Never run against anything real in a test. A step of your own takes its executor as a field, so
     a test passes a fake ([shapes](references/shapes.md#a-step-of-your-own-that-a-test-can-fake)).
 11. **Check, in this order, and read the output.** These are safe anywhere: they run no real step.
