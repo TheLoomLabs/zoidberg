@@ -33,7 +33,7 @@ func git(t *testing.T, root string, args ...string) {
 func TestTrackedSkipsUntrackedFiles(t *testing.T) {
 	root := t.TempDir()
 	git(t, root, "init", "-q")
-	for _, f := range []string{"README.md", "SECURITY.md", "docs/a.md", "docs/guides/b.md", "docs/notes.txt", "other/c.md", "NOTES.md"} {
+	for _, f := range []string{"README.md", "SECURITY.md", "docs/a.md", "docs/guides/b.md", "docs/notes.txt", "other/c.md", "NOTES.md", "skills/x/SKILL.md", "skills/x/references/r.md", "skills/x/run.sh"} {
 		write(t, root, f)
 	}
 	git(t, root, "add", ".")
@@ -47,7 +47,7 @@ func TestTrackedSkipsUntrackedFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	slices.Sort(got)
-	if want := []string{"README.md", "SECURITY.md", "docs/a.md", "docs/guides/b.md"}; !slices.Equal(got, want) {
+	if want := []string{"README.md", "SECURITY.md", "docs/a.md", "docs/guides/b.md", "skills/x/SKILL.md", "skills/x/references/r.md"}; !slices.Equal(got, want) {
 		t.Errorf("Tracked = %q, want %q", got, want)
 	}
 }
@@ -56,7 +56,7 @@ func TestTrackedSkipsUntrackedFiles(t *testing.T) {
 func TestTrackedOutsideARepository(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(root))
-	for _, f := range []string{"README.md", "docs/a.md", "docs/x/b.md", "docs/c.txt"} {
+	for _, f := range []string{"README.md", "docs/a.md", "docs/x/b.md", "docs/c.txt", "skills/s/SKILL.md"} {
 		write(t, root, f)
 	}
 	got, err := Tracked(root)
@@ -64,7 +64,7 @@ func TestTrackedOutsideARepository(t *testing.T) {
 		t.Fatal(err)
 	}
 	slices.Sort(got)
-	if want := []string{"README.md", "docs/a.md", "docs/x/b.md"}; !slices.Equal(got, want) {
+	if want := []string{"README.md", "docs/a.md", "docs/x/b.md", "skills/s/SKILL.md"}; !slices.Equal(got, want) {
 		t.Errorf("Tracked = %q, want %q", got, want)
 	}
 }
