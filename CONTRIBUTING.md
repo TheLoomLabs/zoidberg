@@ -37,6 +37,10 @@ CI also checks the release setup with GoReleaser (`goreleaser check`), and one i
 new project's release with it: install `goreleaser` to run it. Without it the test is skipped (CI sets
 `ZOIDBERG_TEST_GORELEASER`, so that it fails instead).
 
+To try the release build without publishing, install `goreleaser` and `syft` and run
+`goreleaser release --snapshot --clean`: CI does this on every pull request and checks that each
+archive gets an SBOM. It can't attest or publish; only a real tag does.
+
 To try a change to zoidberg itself in a new tool, install the command from your clone
 (`go install ./cmd/zoidberg`) and make the tool with `zoidberg init ops --replace /path/to/your/clone`; that
 puts the clone's path in the tool's `go.mod`, so don't share it.
@@ -58,3 +62,18 @@ to git before running the tests, since they read tracked files.
   something of a tool built with zoidberg, gets a note in [Upgrading](docs/upgrading.md).
 - Don't commit secrets, tokens or personal paths. Report a vulnerability as [SECURITY.md](SECURITY.md)
   says, not in a pull request.
+
+## How a release is made and verified
+
+A maintainer pushes a `v*` tag. `.github/workflows/release.yml` then runs three jobs: the unit tests
+(read-only token); GoReleaser, which uploads the archives, `checksums.txt` and one SBOM per archive to
+a **draft** release; and a last job, the only one that can sign, which downloads the draft's files,
+checks them with `sha256sum -c checksums.txt`, attests them (`actions/attest-build-provenance`) and
+publishes the release. Users verify with `gh attestation verify`, as [Install](docs/install.md) shows.
+A tag with a suffix such as `v1.2.0-rc.1` becomes a pre-release.
+
+Dependabot proposes one grouped pull request a week for Go modules and one for the GitHub Actions
+(`.github/dependabot.yml`). Actions are pinned by commit SHA with the version in a comment; keep that
+form. Dependabot can't update two pins: GoReleaser's `version:` (in `release.yml` and `ci.yml`) and the
+syft version in the "Install syft" steps of those two files. Change them by hand, together, and run the
+snapshot.

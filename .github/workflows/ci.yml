@@ -113,16 +113,43 @@ jobs:
           retention-days: 14
 
   # A broken release config fails here, on a normal push, rather than on a
-  # tag. Same action and GoReleaser version as the release workflow.
+  # tag. Same actions, GoReleaser and syft versions as the release workflow.
+  # The snapshot builds the archives and their SBOMs but publishes nothing: the
+  # draft, the attestations and the publishing only a real release exercises.
   release-config:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - name: Install syft
+        run: go install -ldflags "-X main.version=v1.57.2" github.com/anchore/syft/cmd/syft@v1.57.2
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           distribution: goreleaser
           version: v2.20.2
           args: check
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          distribution: goreleaser
+          version: v2.20.2
+          args: release --snapshot --clean
+      # Four archives, each with an SBOM that is SPDX JSON naming the syft
+      # version, and all of them listed in checksums.txt that matches them.
+      - name: Check the snapshot's files
+        working-directory: dist
+        run: |
+          test "$(ls *.tar.gz | wc -l)" = 4
+          test "$(ls *.sbom.json | wc -l)" = 4
+          for a in *.tar.gz; do
+            test -s "$a.sbom.json"
+            grep -q "  $a.sbom.json\$" checksums.txt
+            jq -e '.spdxVersion | startswith("SPDX-")' "$a.sbom.json" > /dev/null
+            jq -e '[.creationInfo.creators[] | select(. == "Tool: syft-v1.57.2")] | length == 1' "$a.sbom.json" > /dev/null
+          done
+          sha256sum -c checksums.txt

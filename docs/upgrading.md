@@ -16,6 +16,12 @@ Runs that a tool started before an upgrade can be continued with `--resume` afte
 release so far reads the state and audit files the earlier ones wrote. The exceptions are
 listed below.
 
+## Unreleased
+
+Nothing to do. Releases are now made as drafts and published after their files are attested: each
+archive, `checksums.txt` and the new `<archive>.sbom.json` (an SPDX list of the modules in the binary)
+has build provenance that `gh attestation verify` checks. [Install](install.md) shows how.
+
 ## v0.11.0
 
 From v0.10.0.
