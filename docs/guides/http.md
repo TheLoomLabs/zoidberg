@@ -158,6 +158,10 @@ func announceStep(text string) (*httpexec.Step, error) {
 }
 ```
 
+The step has no check: a webhook can't be read back to see whether the message was posted. `lint` reports a
+step with no check (`no-check`); an action that has it gives the step a `LintIgnore` with that reason (see
+[Linting a tool](linting.md#no-check)).
+
 - A secret goes in through `url.Values` for a query (`url.Values{"key": {r.Secret("key")}}.Encode()`)
   and a JSON encoder for a body, as for any value, so it can't change the request's structure.
 - Every value `SecretRefs` resolves is a secret of the request: in errors, the URL included,

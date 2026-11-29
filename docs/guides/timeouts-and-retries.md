@@ -15,6 +15,10 @@ upload := engine.Limit(&shell.Step{
 })
 ```
 
+This step has no check, because `rsync` copies only what differs and is safe to repeat. `lint` reports a
+step with no check (`no-check`); a `LintIgnore` with that reason says it is intended (see [Linting a
+tool](linting.md#no-check)).
+
 - **`Timeout`** bounds each check and each apply. When it runs out, the step's context ends,
   and the step fails with `timed out after 5m`: the run stops with exit code 1, as for any
   failed step, and `--resume` continues from that step. Ending the context stops a shell
