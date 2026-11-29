@@ -168,10 +168,12 @@ time, since the list replaces the step's; a shorter list removes a module.`,
 					return err
 				}
 				if len(changed) == 0 {
+					// Nothing to commit: only the secret is left to say.
 					fmt.Fprintf(cmd.OutOrStdout(), "the workflows already give git a token for %s; nothing to change\n", strings.Join(repos, ", "))
-				} else {
-					printPrivateEdits(cmd.OutOrStdout(), changed, repos)
+					fmt.Fprintf(cmd.OutOrStdout(), "next: check that the tool's GitHub repository has the secret %s: a token with read-only access to %s\n", privateSecret, strings.Join(repos, ", "))
+					return nil
 				}
+				printPrivateEdits(cmd.OutOrStdout(), changed, repos)
 				fmt.Fprintf(cmd.OutOrStdout(), "next: commit the workflows, and in the tool's GitHub repository add the secret %s: a token with read-only access to %s\n", privateSecret, strings.Join(repos, ", "))
 				return nil
 			}

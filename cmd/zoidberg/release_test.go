@@ -702,6 +702,10 @@ func TestReleaseSetupPrivateWithTwoGoJobs(t *testing.T) {
 	if err != nil || !strings.Contains(out, "nothing to change") || read(t, dir, ".github/workflows/ci.yml") != after {
 		t.Fatalf("the same list again: %v\n%s", err, out)
 	}
+	// With nothing changed there is nothing to commit, and the secret is all it says.
+	if strings.Contains(out, "commit") || !strings.Contains(out, "next: check that the tool's GitHub repository has the secret PRIVATE_MODULES_TOKEN") {
+		t.Errorf("the line after \"nothing to change\":\n%s", out)
+	}
 	out, err = runIn(t, dir, "release-setup", "--private", repoSteps, "--private", repoMore)
 	if err != nil || count() != 2 || strings.Count(read(t, dir, ".github/workflows/ci.yml"), "GOPRIVATE=${GOPRIVATE:+$GOPRIVATE,}"+repoSteps+","+repoMore+"\"") != 2 {
 		t.Fatalf("another list: %v, %d steps\n%s", err, count(), out)
