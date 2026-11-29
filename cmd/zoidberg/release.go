@@ -147,8 +147,7 @@ var goPrivateRE = regexp.MustCompile(`(?m)^          echo "GOPRIVATE=\$\{GOPRIVA
 // is false when it already covers repos. A file where neither is so (a
 // hand-edited step, no setup-go step at the indentation init writes, or
 // Windows line endings) is a problem: why is a sentence, and the file is left
-// alone. A job added to a file that has the step in another gets none: run it
-// by hand there.
+// alone. A job added later, with no step of its own, gets it too.
 func withPrivateStep(text string, repos []string) (out string, changed bool, was []string, why string) {
 	want := privateStep(repos)
 	differs := "its step \"Access to private modules\" differs from the step this version writes (edited by hand, or written by an older zoidberg)"
@@ -192,7 +191,35 @@ func withPrivateStep(text string, repos []string) (out string, changed bool, was
 	for k := len(blocks) - 1; k >= 0; k-- { // from the end, so the offsets before stay right
 		out = out[:blocks[k].start] + want + out[blocks[k].end:]
 	}
+	out = coverLateJobs(out, want)
 	return out, out != text, was, ""
+}
+
+var jobHeaderRE = regexp.MustCompile(`(?m)^  [A-Za-z0-9_-]+:\n`)
+
+// coverLateJobs adds the step before the setup-go step of each job that has
+// none: a job added to the workflow after the step was. text's steps are all
+// want; a job has the step when one lies between its header, a line of two
+// spaces and a name, and its setup-go step.
+func coverLateJobs(text, want string) string {
+	headers := jobHeaderRE.FindAllStringIndex(text, -1)
+	for from := len(text); ; {
+		a := strings.LastIndex(text[:from], "\n"+setupGoLine)
+		if a < 0 {
+			return text
+		}
+		a++ // the line's start
+		from = a
+		jobStart := 0
+		for _, h := range headers {
+			if h[0] < a {
+				jobStart = h[0]
+			}
+		}
+		if !strings.Contains(text[jobStart:a], privateStepName) {
+			text = text[:a] + want + text[a:]
+		}
+	}
 }
 
 func btoi(b bool) int {
@@ -247,23 +274,37 @@ func applyPrivate(dir string, edits []privateEdit) ([]privateEdit, error) {
 			os.Remove(t)
 		}
 	}
+	var targets []string // the files themselves: a workflow can be a symlink
 	for _, e := range edits {
-		path := filepath.Join(dir, e.name)
+		path, err := filepath.EvalSymlinks(filepath.Join(dir, e.name))
+		if err != nil {
+			cleanup()
+			return nil, err
+		}
 		info, err := os.Stat(path)
 		if err != nil {
 			cleanup()
 			return nil, err
 		}
+		if info.Mode().Perm()&0o200 == 0 {
+			cleanup()
+			return nil, fmt.Errorf("%s is read-only; nothing was changed", e.name)
+		}
 		tmp := path + ".zoidberg-new"
 		tmps = append(tmps, tmp)
+		targets = append(targets, path)
 		if err := os.WriteFile(tmp, []byte(e.text), info.Mode().Perm()); err != nil {
+			cleanup()
+			return nil, err
+		}
+		if err := os.Chmod(tmp, info.Mode().Perm()); err != nil { // the umask doesn't apply
 			cleanup()
 			return nil, err
 		}
 	}
 	var written []privateEdit
 	for k, e := range edits {
-		if err := os.Rename(tmps[k], filepath.Join(dir, e.name)); err != nil {
+		if err := os.Rename(tmps[k], targets[k]); err != nil {
 			cleanup()
 			return written, err
 		}
