@@ -132,7 +132,7 @@ They pin their actions and GoReleaser as zoidberg's own workflows do. To release
 
 A project made before `init` wrote the release setup gets `release.yml` and `.goreleaser.yaml` with
 `zoidberg release-setup`. It works only when neither file exists, so it never replaces one; it leaves
-the project's own CI alone and adds `/dist/` to `.gitignore`:
+the project's own CI alone (apart from `--private`, below) and adds `/dist/` to `.gitignore`:
 
 ```console
 $ zoidberg release-setup
@@ -150,10 +150,14 @@ writes the step; repeat the flag for more modules:
 zoidberg init acme --module github.com/acme-consulting/acme --private github.com/acme-consulting/steps
 ```
 
-`--private` is for a new tool. For a tool that exists, add the step by hand to `ci.yml` and
-`release.yml`: copy it from here, with your own repositories. (`zoidberg release-setup --private ...` also
-writes it, into the `release.yml` it creates when neither release file exists yet.) Each workflow has
-this step, after the checkout and before the first `go` command:
+For a tool that exists, run `zoidberg release-setup --private github.com/acme-consulting/steps` in it. It
+adds the step to `ci.yml` and `release.yml` in place, before the step that runs `actions/setup-go`, and
+changes nothing else in them; if the release files don't exist yet, it writes them as well, with the
+step. The list you give is the whole list: to add a module, give all of them again, and to remove one,
+give the shorter list (the output says what each workflow covered before). To remove them all, delete the
+step by hand. If a workflow's step was edited by hand, or the file has no `setup-go` step where `init`
+puts it, `release-setup` changes no file and shows the step to paste. Each workflow has this step, after
+the checkout and before the first `go` command:
 
 ```yaml
       # Go fetches the private modules with git, which sends a read-only token

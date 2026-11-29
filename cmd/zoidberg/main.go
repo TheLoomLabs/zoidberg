@@ -131,7 +131,16 @@ instructions for secrets before committing them.`,
 directory: .goreleaser.yaml, which builds the tool for Linux and macOS with
 --version showing the tag, and .github/workflows/release.yml, which tests a
 pushed tag such as v1.2.0 and releases it. It adds /dist/ to .gitignore,
-leaves the project's own CI alone, and replaces no file.`,
+leaves the project's own CI alone (except for --private, below), and replaces no
+file.
+
+With --private, the tool's workflows (ci.yml and release.yml) get the step
+that gives git a token for its private modules, in place: added where there is
+none, or replaced when the step is the one zoidberg writes, whatever list it
+had. Nothing else in a workflow changes. A workflow where the step was edited by
+hand, or that has no setup-go step to put it before, is not changed, nor is any
+other file: the error shows the step to paste. Give every private module each
+time, since the list replaces the step's; a shorter list removes a module.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			tool, err := projectTool(".")
@@ -145,8 +154,34 @@ leaves the project's own CI alone, and replaces no file.`,
 			if err := checkPrivateCase(".", repos); err != nil {
 				return err
 			}
+			// --private gives the workflows that exist the step, in place; the
+			// release files that don't exist are written as before, with it.
+			var edits []privateEdit
+			if len(repos) > 0 {
+				if edits, err = planPrivate(".", repos); err != nil {
+					return err
+				}
+			}
+			if _, err := os.Stat(".github/workflows/release.yml"); err == nil && len(repos) > 0 {
+				changed, err := applyPrivate(".", edits)
+				if err != nil {
+					return err
+				}
+				if len(changed) == 0 {
+					fmt.Fprintf(cmd.OutOrStdout(), "the workflows already give git a token for %s; nothing to change\n", strings.Join(repos, ", "))
+				} else {
+					printPrivateEdits(cmd.OutOrStdout(), changed, repos)
+				}
+				privateNext(cmd.OutOrStdout(), repos)
+				return nil
+			}
 			if err := writeRelease(".", tool, repos); err != nil {
 				return err
+			}
+			if changed, err := applyPrivate(".", edits); err != nil {
+				return err
+			} else if len(changed) > 0 {
+				printPrivateEdits(cmd.OutOrStdout(), changed, repos)
 			}
 			fmt.Fprintln(cmd.OutOrStdout(), "created .goreleaser.yaml and .github/workflows/release.yml\nnext: commit them, then release with: git tag v1.0.0 && git push origin v1.0.0")
 			if len(repos) > 0 {
@@ -156,7 +191,7 @@ leaves the project's own CI alone, and replaces no file.`,
 		},
 	}
 
-	releaseCmd.Flags().StringArrayVar(&releasePrivate, "private", nil, "a private module the tool imports, as written in go.mod, such as github.com/acme-consulting/steps (repeatable; one owner): release.yml gets a step that gives git a token for it")
+	releaseCmd.Flags().StringArrayVar(&releasePrivate, "private", nil, "a private module the tool imports, as written in go.mod, such as github.com/acme-consulting/steps (repeatable; one owner; give all of them, since the list replaces the step's): the workflows get a step that gives git a token for it, added or updated in place")
 
 	root.AddCommand(initCmd, newCmd, releaseCmd)
 	return root
@@ -201,6 +236,18 @@ func plural(n int, noun string) string {
 		return "1 " + noun
 	}
 	return fmt.Sprintf("%d %ss", n, noun)
+}
+
+// printPrivateEdits says what each workflow's step covers now and, when it
+// replaced a step, what it covered: the list given replaces the old one.
+func printPrivateEdits(w io.Writer, edits []privateEdit, repos []string) {
+	for _, e := range edits {
+		if e.was == nil {
+			fmt.Fprintf(w, "updated %s: added the step \"Access to private modules\" for %s\n", e.name, strings.Join(repos, ", "))
+		} else {
+			fmt.Fprintf(w, "updated %s: the step \"Access to private modules\" covers %s (it covered %s; the list given replaces the old one)\n", e.name, strings.Join(repos, ", "), strings.Join(e.was, ", "))
+		}
+	}
 }
 
 // privateNext says what a tool with private modules needs besides its
