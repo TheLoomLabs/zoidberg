@@ -131,6 +131,13 @@ func (w *window) checkZone() error {
 		}
 		return bad(hint)
 	}
+	// The file system resolves Europe//Berlin and ./Europe/Berlin to the file,
+	// but they aren't the name, and a name is written one way.
+	for part := range strings.SplitSeq(w.Zone, "/") {
+		if part == "" || part == "." || part == ".." {
+			return bad("")
+		}
+	}
 	loc, err := time.LoadLocation(w.Zone)
 	if err != nil {
 		return bad(suggest())
