@@ -290,9 +290,9 @@ func TestFleetMaxFailuresLetsRunningTargetsFinish(t *testing.T) {
 // its place is freed, so no waiting target takes the place and starts. Without
 // the seam the window is a few instructions; with it, the loop has all the time.
 func TestFleetFailureStopsBeforeThePlaceIsFreed(t *testing.T) {
-	old := fleetBeforeRecord
+	oldBefore, oldAfter := fleetBeforeRecord, fleetAfterRecord
 	fleetBeforeRecord = func() { time.Sleep(20 * time.Millisecond) }
-	t.Cleanup(func() { fleetBeforeRecord = old })
+	t.Cleanup(func() { fleetBeforeRecord, fleetAfterRecord = oldBefore, oldAfter })
 	cfg := writeConfig(t, `{"targets": {"a": {}, "b": {}, "c": {}, "d": {}, "e": {}, "f": {}}}`)
 	for _, spec := range []struct {
 		flags []string
@@ -306,20 +306,46 @@ func TestFleetFailureStopsBeforeThePlaceIsFreed(t *testing.T) {
 		}
 	}
 	// With others held in their steps: one fails, and the next must not start.
+	// a and b are held until c's failure is recorded and its place is still to
+	// be freed (fleetAfterRecord), so nothing frees a place before the rule is in
+	// force: the only place free after that is c's, and a loop that took it
+	// before the rule was recorded would start d. c's recording waits for such a
+	// start, for up to 300ms, so that a product that frees the place first fails
+	// this test however the machine is loaded.
 	ft := newFleetTool()
-	held, hold := make(chan struct{}, 6), make(chan struct{})
+	held, hold, late := make(chan struct{}, 6), make(chan struct{}), make(chan struct{}, 6)
 	ft.apply = func(ctx context.Context, target string) error {
-		if target == "c" {
+		switch target {
+		case "a", "b":
+			held <- struct{}{}
+			<-hold // they end after c's failure is recorded
+			return nil
+		case "c":
 			<-held
 			<-held // the two others are in their steps
-			defer close(hold)
 			return errors.New("boom")
 		}
-		held <- struct{}{}
-		<-hold // they end after c failed and its place was offered
+		late <- struct{}{} // a target started after c failed
 		return nil
 	}
+	var first, released sync.Once
+	fleetBeforeRecord = func() {
+		first.Do(func() { // c is the first to end: a and b are held
+			select {
+			case <-late:
+			case <-time.After(300 * time.Millisecond):
+			}
+		})
+	}
+	fleetAfterRecord = func() { released.Do(func() { close(hold) }) }
+	// If the record is never reached, fail instead of waiting on a and b.
+	var stuck atomic.Bool
+	watchdog := time.AfterFunc(30*time.Second, func() { stuck.Store(true); released.Do(func() { close(hold) }) })
+	defer watchdog.Stop()
 	out, _, err := fleetRun(t, ft, cfg, t.TempDir(), nil, "--targets", "*", "--concurrency", "3", "--max-failures", "0")
+	if stuck.Load() {
+		t.Fatal("c's failure was not recorded within 30s")
+	}
 	if ExitCode(err) != ExitFailed || ft.total() != 3 {
 		t.Fatalf("ran %v, exit %d (%v)\n%s", ft.applied, ExitCode(err), err, out)
 	}

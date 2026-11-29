@@ -360,6 +360,7 @@ func runFleet(cmd *cobra.Command, g *globals, path []string, act Action, o *runO
 		}
 		fleetBeforeRecord()
 		record(i, fleetResult{Target: name, Code: ExitCode(runErr), RunID: runID, Err: runErr}, runErr)
+		fleetAfterRecord()
 	}
 
 	// runPhase starts the targets at idx in name order, as many at a time as
@@ -442,6 +443,12 @@ func runFleet(cmd *cobra.Command, g *globals, path []string, act Action, o *runO
 // ended and any stopping rule it triggers, before its place is freed. A test
 // uses it to give a loop that wrongly runs ahead of the record time to show it.
 var fleetBeforeRecord = func() {}
+
+// fleetAfterRecord is called once a target that ended has recorded how it ended
+// and any stopping rule it triggers, still before its place is freed. A test uses
+// it to hold other targets until the rule is in force, so that what they do
+// after it doesn't depend on timing.
+var fleetAfterRecord = func() {}
 
 // fleetNeedsPerson refuses, before any target starts, a fleet whose runs would
 // stop to ask a person: with several at once nobody can answer them.
