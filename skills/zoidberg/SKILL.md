@@ -47,17 +47,29 @@ read one before writing your own.
    manual step per runbook step ([from a runbook](../../docs/guides/from-a-runbook.md)), to replace
    one at a time (read its instructions for secrets before committing them). Keep the
    `// zoidberg:action` comment line. [Getting started](../../docs/getting-started.md) shows the path.
+   No stub may remain: `new` writes a step called `todo` (`todo(` in the action's file), which fails a
+   run, and `go vet`, `go test` and `lint` don't notice it.
+   If `go run . lint` says `unknown command "lint"`, the tool is on an older zoidberg: run
+   `go get github.com/TheLoomLabs/zoidberg@latest && go mod tidy`, read `docs/upgrading.md` in the new
+   module folder, and go on. If you can't update it, say in the report that lint was not run.
 4. **Write each step with a check and an apply**, and pick the ready-made step that fits
    ([shapes](references/shapes.md)): `files` for files and folders, `shell` for a local command,
    `sshexec` for a remote one, `sqlexec`/`sqlstep` for SQL, `httpexec` for an HTTP API, `script` for a
    script file, a step of your own when none fits ([writing actions](../../docs/guides/writing-actions.md)).
    The check only reads and says "done" only when the whole effect is in place. The apply that can
-   fail halfway builds its result elsewhere and moves it into place last.
+   fail halfway builds its result elsewhere and moves it into place last. The action is built with
+   the real executor for the host, database or API; only tests pass a fake ([shapes](references/shapes.md#real-executors-and-fakes)).
+   A value you can't read back (a new password) has a check that reads what can be seen, or no check
+   that pretends ([shapes](references/shapes.md#a-value-you-cant-read-back)). Read the example nearest
+   your job before writing a step of your own: `examples/postgres` for SQL, `examples/guide` for HTTP,
+   script and files.
 5. **Parameters, secrets and targets.** A value that changes between runs is a parameter with
    `Type`, `Choices` or `Validate` ([parameters](../../docs/guides/parameters-and-data.md)). A secret is
    only ever a reference such as `env:NAME`, resolved inside a step ([secrets](../../docs/guides/secrets.md)).
    What differs by environment (hosts, secret references) comes from a target, not from flags typed
-   each time ([targets](../../docs/guides/targets.md)).
+   each time ([targets](../../docs/guides/targets.md)). Each key of a target's `settings` or `secrets`
+   must be the name of a parameter of one of the tool's actions, so a targets file you describe in the
+   report uses those names.
 6. **`Build` only assembles.** If an action has parameters it sets `Build`, which turns the
    values into steps: no commands, no files, no network, no secrets resolved, no refusing a value
    (that is `Validate`).
@@ -74,12 +86,14 @@ read one before writing your own.
    obvious, and `Examples` on an action ([documenting actions](../../docs/guides/documenting-actions.md)).
 10. **Test.** For each action a test with `processtest`: run it, run it again (every step skipped),
    make a step fail and `Resume`. Each check both ways, with the executors' fakes or a temporary
-   folder ([testing](../../docs/guides/testing.md)). Never run against anything real in a test.
+   folder ([testing](../../docs/guides/testing.md)). Never run against anything real in a test. A step of your own takes its executor as a field, so
+    a test passes a fake ([shapes](references/shapes.md#a-step-of-your-own-that-a-test-can-fake)).
 11. **Check, in this order, and read the output.** These are safe anywhere: they run no real step.
     - `gofmt -l .` prints nothing, `go vet ./...`, `go test ./...`
     - `go run . lint`: every finding is fixed, or silenced with a `LintIgnore` that has a real reason
       ([linting](../../docs/guides/linting.md)); never silence one to get a green run
     - `go run . docs > DOCS.md`, then `go test ./...` again
+    - no `todo(` is left (`grep -rn 'todo(' .`), and no `Fake` outside `_test.go` files
 
     A `--dry-run` is not harmless: it runs every check, and checks connect to hosts, databases and
     APIs and resolve secrets (Keychain, 1Password, Vault). Without `--target` it uses the targets
@@ -94,7 +108,9 @@ read one before writing your own.
     - what is automated and what is still manual (and why), and each manual step that has no `Done`
       because no check can see its effect: the person confirms it;
     - what you assumed (defaults you chose, values you could not infer);
-    - what you ran, with its result, and what you did not run (a real target, a dry run against one);
+    - what you ran, with its result, and what you did not run (a real target, a dry run against one,
+      `lint` if the tool's zoidberg is too old for it);
+    - each value you can't read back, and what its step does instead (a gate or a confirmation);
     - the exact commands to run it for real: the `--dry-run` first, then the run, with the
       `--target` and the parameter flags the person must fill in, and where each secret reference
       must point.

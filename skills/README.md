@@ -24,6 +24,10 @@ skills folder (for Claude Code, `~/.claude/skills/` or `.claude/skills/` in a pr
 it stays the version of the module). Copying the folder into a project is the way that drifts: a
 copy keeps teaching the version it was taken from.
 
+The folder is in the module only for a zoidberg version that has the skill: if there is no `skills/`
+under it, the tool is on an older zoidberg, and `go get github.com/TheLoomLabs/zoidberg@latest` brings
+it up to date.
+
 Then ask in plain words, with a tool in the folder or in an empty one. The assistant starts a tool with
 `zoidberg init` when there is none, so install the [`zoidberg`
 command](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/install.md) first.

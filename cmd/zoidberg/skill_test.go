@@ -129,7 +129,9 @@ func TestSkillCommandsAndFlagsExist(t *testing.T) {
 		return false
 	}
 	run := regexp.MustCompile(`go run \. ([a-z]+)`)
-	zb := regexp.MustCompile(`zoidberg (init|new|[a-z]+)\b`)
+	// A command is written after a backtick or a "$ " prompt; "zoidberg is a
+	// library" in a sentence is not one.
+	zb := regexp.MustCompile("(?m)(?:`|^[ \\t]*\\$ )zoidberg ([a-z][a-z-]*)")
 	flag := regexp.MustCompile(`(?:^|[\s(` + "`" + `])--([a-z][a-z-]*)`)
 	for name, text := range skillFiles(t) {
 		for _, m := range run.FindAllStringSubmatch(text, -1) {
@@ -139,10 +141,8 @@ func TestSkillCommandsAndFlagsExist(t *testing.T) {
 			}
 		}
 		for _, m := range zb.FindAllStringSubmatch(text, -1) {
-			if m[1] == "init" || m[1] == "new" {
-				if !subs(zoidberg, m[1]) {
-					t.Errorf("%s: zoidberg has no %s command", name, m[1])
-				}
+			if !subs(zoidberg, m[1]) {
+				t.Errorf("%s: zoidberg has no %s command", name, m[1])
 			}
 		}
 		for _, m := range flag.FindAllStringSubmatch(text, -1) {

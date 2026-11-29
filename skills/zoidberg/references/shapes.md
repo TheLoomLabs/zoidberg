@@ -119,7 +119,7 @@ func dnsStep(name, ip string) (*httpexec.Step, error) {
 
 The script is a file in the project; secrets reach it as environment variables from references. It is
 run as `<script> check` (exit 0: done, 1: not done, anything else: an error) and `<script> apply`
-(exit 0: success). The word is its last argument, and on `check` it must only read. It must act on it: a script that does its work whatever the word is
+(exit 0: success). The word is its last argument (`$1` below, since the step has no `Args`), and on `check` it must only read. It must act on it: a script that does its work whatever the word is
 makes its check change things on every run, dry runs included. A team's existing script usually needs a
 small wrapper that answers `check` and `apply`. [script steps](../../../docs/guides/script-steps.md)
 
@@ -183,8 +183,64 @@ upload := engine.Limit(&shell.Step{
 This step has no check because `rsync` copies only what differs: lint reports it, and a `LintIgnore`
 with that reason says it is intended ([linting](../../../docs/guides/linting.md#no-check)).
 
+## Real executors and fakes
+
+The ssh, SQL and HTTP steps send through an executor. The action is built with the real one for the
+host, the database or the API; only a test gives a step a fake (`sshexec.Fake`, `sqlexec.Fake`,
+`httpexec.Fake`). A fake in the action's code makes every check pass, and the tool then lints clean and
+does nothing on the real host. An HTTP step with no `Exec` uses the real client. An SSH host is a
+`*sshexec.Client`, whose address and user usually come from a target
+([ssh](../../../docs/guides/ssh.md)):
+
+```go
+func webHost() *sshexec.Client {
+	return &sshexec.Client{Addr: "web-1.example.com", User: "deploy", KnownHosts: "/etc/ops/known_hosts"}
+}
+```
+
+A SQL executor is opened from a step, not in `Build`, because its connection string is a secret: the
+tool receives a function that opens it, and a test passes its own
+([sql](../../../docs/guides/sql.md), and `examples/postgres`):
+
+```go
+func main() {
+	connect := func(dsn string) (sqlexec.Executor, error) { return sqlexec.Open(dsn) }
+	os.Exit(cli.ExitCode(newTool(os.Getenv, &secret.Local{}, connect).Execute()))
+}
+```
+
+## A value you can't read back
+
+A new password, a rotated token or a secret has no check that reads the end state. Don't write a check
+that pretends: "the role exists" is always done, so nothing rotates, and no check at all runs the
+apply on every run. In order of preference: a check that reads what can be seen (a version, a
+fingerprint, a timestamp the apply wrote last, a login that works with the new value and fails with the
+old one); else a gate or a manual step with no `Done`, where the person confirms; and the report says
+which steps are confirmed by a person because nothing can see their effect. Resolve the new secret only
+in `Apply`, so a dry run needs none.
+
+## A step of your own that a test can fake
+
+When no ready-made step fits, a step of your own takes its executor as a field, so a test passes a fake
+and the action passes the real one. `createUser` in `examples/postgres` is the model; its check
+only reads:
+
+```go
+type createUser struct {
+	exec     sqlexec.Executor
+	user     string
+	password func(context.Context) (string, error)
+}
+
+func (c *createUser) Name() string { return "create-user" }
+
+func (c *createUser) Check(ctx context.Context, _ *engine.Env) (bool, error) {
+	return c.exec.Exists(ctx, "SELECT 1 FROM pg_roles WHERE rolname = $1", c.user)
+}
+```
+
 ## Something else: a step of your own
 
-Implement `engine.Step` (`Name`, `Check`, `Apply`) and give it a `Doc`. `buildStep` in
+Implement `engine.Step` (`Name`, `Check`, `Apply`), give it a `Doc`, and take its executor as a field. `buildStep` in
 [`examples/guide`](../../../examples/guide) is the model: its check treats only a missing file as not
 done, and its apply builds elsewhere and renames last.

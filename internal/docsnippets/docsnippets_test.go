@@ -36,7 +36,7 @@ var docs = map[string]int{
 	"../../docs/guides/testing.md":               7,
 	"../../docs/guides/timeouts-and-retries.md":  2,
 	"../../docs/guides/writing-actions.md":       4,
-	"../../skills/zoidberg/references/shapes.md": 8,
+	"../../skills/zoidberg/references/shapes.md": 11,
 }
 
 // docs/upgrading.md shows Go in its snippets of what to change in a tool;
