@@ -16,7 +16,9 @@ Runs that a tool started before an upgrade can be continued with `--resume` afte
 release so far reads the state and audit files the earlier ones wrote. The exceptions are
 listed below.
 
-## Unreleased
+## v0.12.0
+
+From v0.11.0.
 
 **New:** `plan_expires_after` and an inventory's `timeout` in the targets file, and `runs clean --older-than`,
 take days and weeks (`30d`, `2w`) as well as hours and minutes, as `runs report --since` does
