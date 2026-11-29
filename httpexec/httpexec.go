@@ -399,6 +399,29 @@ type urlHiddenError struct {
 func (e urlHiddenError) Error() string { return e.msg }
 func (e urlHiddenError) Unwrap() error { return e.err }
 
+// Lint says what is wrong with how the step is written: no check request,
+// so apply runs every time; a check that is the apply request; or a check
+// method that isn't GET or HEAD, which the run refuses. A check request with a
+// Prepare is left alone: its URL and method are only known when it is sent,
+// as in a step that waits on an ID an earlier step saved.
+func (s *Step) Lint() []engine.Finding {
+	c, a := s.CheckRequest, s.ApplyRequest
+	if c.Prepare != nil {
+		return nil
+	}
+	if c.URL == "" {
+		return []engine.Finding{{Rule: engine.RuleNoCheck, Message: "CheckRequest has no URL, so the apply runs on every run and a dry run can't tell whether it would change anything"}}
+	}
+	var found []engine.Finding
+	if m := c.method(); !s.UnsafeCheck && m != http.MethodGet && m != http.MethodHead {
+		found = append(found, engine.Finding{Rule: engine.RuleCheckMethod, Message: "the check uses " + m + ", but checks must not change anything: use GET or HEAD, or set UnsafeCheck for an API that only answers a read to that method"})
+	}
+	if a.Prepare == nil && c.method() == a.method() && c.URL == a.URL && bytes.Equal(c.Body, a.Body) && maps.Equal(c.Header, a.Header) {
+		found = append(found, engine.Finding{Rule: engine.RuleCheckIsApply, Message: "CheckRequest is the same request as ApplyRequest, so the check makes the change"})
+	}
+	return found
+}
+
 func (s *Step) Check(ctx context.Context, env *engine.Env) (bool, error) {
 	if err := s.validate(); err != nil {
 		return false, engine.NoRetry(err)

@@ -189,6 +189,18 @@ func (s *Step) Doc() string {
 	return "check: " + check + "\napply: " + shellquote.Join(s.ApplyArgv...)
 }
 
+// Lint says what is wrong with how the step is written: no check, so apply
+// runs every time, or a check that is the apply.
+func (s *Step) Lint() []engine.Finding {
+	switch {
+	case len(s.CheckArgv) == 0:
+		return []engine.Finding{{Rule: engine.RuleNoCheck, Message: "CheckArgv is empty, so the apply runs on every run and a dry run can't tell whether it would change anything"}}
+	case slices.Equal(s.CheckArgv, s.ApplyArgv):
+		return []engine.Finding{{Rule: engine.RuleCheckIsApply, Message: "CheckArgv is the same command as ApplyArgv, so the check makes the change"}}
+	}
+	return nil
+}
+
 func (s *Step) Check(ctx context.Context, _ *engine.Env) (bool, error) {
 	if len(s.CheckArgv) == 0 {
 		return false, nil

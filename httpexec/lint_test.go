@@ -1,0 +1,39 @@
+package httpexec
+
+import (
+	"slices"
+	"testing"
+
+	"github.com/TheLoomLabs/zoidberg/engine"
+)
+
+func TestLint(t *testing.T) {
+	prepare := func(*engine.Env, *Request) error { return nil }
+	for _, tc := range []struct {
+		name string
+		step *Step
+		want []string
+	}{
+		{"a GET check and a POST apply", &Step{CheckRequest: Request{URL: "https://x/a"}, ApplyRequest: Request{Method: "POST", URL: "https://x/a"}}, nil},
+		{"a HEAD check", &Step{CheckRequest: Request{Method: "HEAD", URL: "https://x/a"}, ApplyRequest: Request{Method: "PUT", URL: "https://x/a"}}, nil},
+		{"a POST check that is allowed", &Step{UnsafeCheck: true, CheckRequest: Request{Method: "POST", URL: "https://x/search"}, ApplyRequest: Request{Method: "POST", URL: "https://x/create"}}, nil},
+		// The URL is set when the step runs: unknown, so nothing is said.
+		{"a check built by Prepare", &Step{CheckRequest: Request{Prepare: prepare}, ApplyRequest: Request{Method: "POST", URL: "https://x/a"}}, nil},
+		{"a POST check built by Prepare", &Step{CheckRequest: Request{Method: "POST", Prepare: prepare}, ApplyRequest: Request{Method: "POST", URL: "https://x/a"}}, nil},
+		{"two requests built by Prepare", &Step{CheckRequest: Request{Prepare: prepare}, ApplyRequest: Request{Prepare: prepare}}, nil},
+		{"no check", &Step{ApplyRequest: Request{Method: "POST", URL: "https://x/a"}}, []string{engine.RuleNoCheck}},
+		{"a POST check", &Step{CheckRequest: Request{Method: "POST", URL: "https://x/a"}, ApplyRequest: Request{Method: "PUT", URL: "https://x/a"}}, []string{engine.RuleCheckMethod}},
+		{"the check is the apply", &Step{CheckRequest: Request{URL: "https://x/a"}, ApplyRequest: Request{URL: "https://x/a"}}, []string{engine.RuleCheckIsApply}},
+		{"a POST check that is the apply", &Step{CheckRequest: Request{Method: "POST", URL: "https://x/a", Body: []byte("{}")}, ApplyRequest: Request{Method: "POST", URL: "https://x/a", Body: []byte("{}")}}, []string{engine.RuleCheckMethod, engine.RuleCheckIsApply}},
+		{"the same URL, another body", &Step{CheckRequest: Request{URL: "https://x/a", Body: []byte("a")}, ApplyRequest: Request{URL: "https://x/a", Body: []byte("b")}}, nil},
+	} {
+		tc.step.StepName = "s"
+		var got []string
+		for _, f := range tc.step.Lint() {
+			got = append(got, f.Rule)
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
