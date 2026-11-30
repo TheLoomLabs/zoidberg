@@ -6,6 +6,7 @@
 - [Try the demo](try-the-demo.md): run a finished tool, see a failed run and a resume.
 - [Getting started](getting-started.md): make a tool, write its first steps, run it, resume it, read its history.
 - [Concepts](concepts.md): the model in one page, with a link to the guide for each part.
+- [The gallery](gallery.md): seven finished processes to start from, each with its diagram.
 - [How zoidberg compares](comparison.md): Terraform, Ansible, Rundeck, workflow engines, scripts and runbooks.
 - [Organising your work](organising-work.md): one repository or many, shared steps, targets, and a team.
 
