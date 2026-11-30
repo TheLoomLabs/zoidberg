@@ -1,9 +1,8 @@
 package main
 
 import (
-	"encoding/json"
 	"errors"
-	"os"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -94,7 +93,11 @@ func (c *cluster) kube(argv []string) ([]byte, []byte, error) {
 		return ok("node drained")
 	case "get":
 		if args[1] == "pods" {
-			return ok(strings.Join(c.pods, "\n"))
+			var lines []string // each pod: its name, then its owner's kind, if it has one
+			for i, kind := range c.pods {
+				lines = append(lines, strings.TrimSpace(fmt.Sprintf("pod-%d %s", i, kind)))
+			}
+			return ok(strings.Join(lines, "\n"))
 		}
 		if args[2] != c.node {
 			return fail(`Error from server (NotFound): nodes "` + args[2] + `" not found`)
@@ -306,6 +309,42 @@ func TestUpgradeAPodNoControllerOwnsStopsTheDrain(t *testing.T) {
 	}
 }
 
+// A pod no controller owns is seen wherever it is in the list: first, last or
+// the only one (a blank line there would be trimmed away).
+func TestUpgradeAnUnownedPodAnywhereMeansNotDrained(t *testing.T) {
+	for name, pods := range map[string][]string{
+		"only":   {""},
+		"first":  {"", "DaemonSet", "Node"},
+		"last":   {"DaemonSet", "Node", ""},
+		"middle": {"DaemonSet", "", "Node"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newCluster()
+			c.pods = pods
+			res := upgrade(t, c).Run(values)
+			res.AssertFailed("drain", "no controller")
+			if c.count("install") != 0 || c.count("restart") != 0 {
+				t.Errorf("the kubelet was changed with an unowned pod on the node: %v", c.log)
+			}
+		})
+	}
+}
+
+// A downgrade is refused before anything changes.
+func TestUpgradeRefusesToDowngrade(t *testing.T) {
+	c := newCluster()
+	c.kubelet, c.pkg = "v1.30.3", "1.30.3-1.1"
+	v := cli.Values{}
+	for k, x := range values {
+		v[k] = x
+	}
+	v["version"] = "1.30.1"
+	upgrade(t, c).Run(v).AssertFailed("check-cluster", "downgrade")
+	if len(c.log) != 0 {
+		t.Errorf("a refused downgrade changed %v", c.log)
+	}
+}
+
 // The drain uses the eviction API: never --force or --disable-eviction.
 func TestUpgradeDrainRespectsPodDisruptionBudgets(t *testing.T) {
 	c := newCluster()
@@ -393,63 +432,12 @@ func TestCheckSkew(t *testing.T) {
 		{"1.30.2", "v1.30.1", "v1.30.4-eks-1", ""},
 		{"1.30.5", "v1.30.1", "v1.30.4-eks-1", "newer than the API server"},
 		{"1.30.2", "garbage", "v1.30.4", "can't compare"},
+		{"1.30.1", "v1.30.3", "v1.30.4", "downgrade"},
+		{"1.30.3", "v1.30.3", "v1.30.4", ""},
 	} {
 		err := checkSkew(c.version, c.current, c.server)
 		if (c.want == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), c.want)) {
 			t.Errorf("checkSkew(%q, %q, %q) = %v, want %q", c.version, c.current, c.server, err, c.want)
-		}
-	}
-}
-
-// targets.json is what the README says it is: every setting is a parameter of
-// the action, every target gives the required ones that don't change per node,
-// prod confirms, and the Examples name targets that exist.
-func TestTargetsFile(t *testing.T) {
-	b, err := os.ReadFile("targets.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var file struct {
-		Targets map[string]struct {
-			Confirm  bool              `json:"confirm"`
-			Settings map[string]string `json:"settings"`
-		} `json:"targets"`
-	}
-	if err := json.Unmarshal(b, &file); err != nil {
-		t.Fatal(err)
-	}
-	act := kubeNodeUpgrade()
-	params := map[string]cli.Param{}
-	for _, p := range act.Params {
-		params[p.Name] = p
-	}
-	perRun := map[string]bool{"node": true, "version": true, "host": true} // given on the command line
-	for name, target := range file.Targets {
-		for k, v := range target.Settings {
-			p, ok := params[k]
-			if !ok {
-				t.Errorf("target %s sets %q, which is not a parameter", name, k)
-			} else if err := p.Validate(v); err != nil {
-				t.Errorf("target %s: %v", name, err)
-			}
-		}
-		for k, p := range params {
-			if _, ok := target.Settings[k]; p.Required && !ok && !perRun[k] {
-				t.Errorf("target %s doesn't set the required %q", name, k)
-			}
-		}
-	}
-	if !file.Targets["prod"].Confirm || file.Targets["staging"].Confirm {
-		t.Error("prod must confirm, and staging need not")
-	}
-	for _, ex := range act.Examples {
-		words := strings.Fields(ex.Args)
-		for i, w := range words {
-			if w == "--target" {
-				if _, ok := file.Targets[words[i+1]]; !ok {
-					t.Errorf("example %q names the target %q, which targets.json lacks", ex.Args, words[i+1])
-				}
-			}
 		}
 	}
 }

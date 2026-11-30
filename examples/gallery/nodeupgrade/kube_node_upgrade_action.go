@@ -224,12 +224,16 @@ func (k *kubeCtl) drained(ctx context.Context, node string) (bool, error) {
 	}
 	out, err := k.out(ctx, "get", "pods", "--all-namespaces",
 		"--field-selector", "spec.nodeName="+node+",status.phase!=Succeeded,status.phase!=Failed",
-		"-o", `jsonpath={range .items[*]}{.metadata.ownerReferences[0].kind}{"\n"}{end}`)
+		"-o", `jsonpath={range .items[*]}{.metadata.name}{" "}{.metadata.ownerReferences[0].kind}{"\n"}{end}`)
 	if err != nil || out == "" {
 		return out == "", err
 	}
-	for kind := range strings.SplitSeq(out, "\n") {
-		if kind != "DaemonSet" && kind != "Node" {
+	// One line per pod: its name, then its owner's kind. A pod no controller
+	// owns has the name only. The name is always there, so no line is blank and
+	// none is trimmed away, wherever the pod is in the list.
+	for line := range strings.SplitSeq(out, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) != 2 || (fields[1] != "DaemonSet" && fields[1] != "Node") {
 			return false, nil
 		}
 	}
@@ -297,6 +301,8 @@ func checkSkew(version, current, server string) error {
 		return fmt.Errorf("can't compare versions %q, %q and %q", version, current, server)
 	}
 	switch {
+	case want[0] == have[0] && want[1] == have[1] && want[2] < have[2]:
+		return fmt.Errorf("the node's kubelet is %s, newer than %s: this process upgrades; a downgrade is a different process", current, version)
 	case want[0] != have[0] || want[1] != have[1]:
 		return fmt.Errorf("the node's kubelet is %s and %s is another minor version: this process upgrades within a minor version; a minor upgrade needs kubeadm and the next minor's package repository, and is done by hand", current, version)
 	case want[0] > api[0] || (want[0] == api[0] && (want[1] > api[1] || (want[1] == api[1] && want[2] > api[2]))):
