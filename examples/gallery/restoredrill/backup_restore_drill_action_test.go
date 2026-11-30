@@ -36,6 +36,7 @@ type world struct {
 	dumps       map[string]dump   // path -> the file
 	databases   map[string]string // name -> its comment ("" for none)
 	restored    map[string]dump   // database -> what was restored into it
+	owner       map[string]string // database -> the role that owns what was restored
 	reports     map[string]string // report path -> the dump it names
 	failRestore int
 	failDrop    int
@@ -56,6 +57,7 @@ func newWorld() *world {
 		dumps:     map[string]dump{"/var/backups/postgresql/db-1.dump": {ageMinutes: 3000, rows: 5, newestHrs: 70}, "/var/backups/postgresql/db-2.dump": {ageMinutes: 300, rows: 5000, newestHrs: 6}},
 		databases: map[string]string{"postgres": "", "template1": ""},
 		restored:  map[string]dump{},
+		owner:     map[string]string{},
 		reports:   map[string]string{},
 	}
 }
@@ -132,6 +134,11 @@ func (w *world) inside(name string) func(sqlstep.Call) (bool, error) {
 		if !ok {
 			return false, errors.New(`relation "orders" does not exist`)
 		}
+		// What the server answers a user who doesn't own, and can't read, the
+		// tables: db-user reads what it restored as itself.
+		if w.owner[name] != "drill" {
+			return false, errors.New(`permission denied for table orders (SQLSTATE 42501)`)
+		}
 		minRows, _ := c.Args[0].(int)
 		hours, _ := c.Args[1].(int)
 		return d.rows >= minRows && d.newestHrs < hours, nil
@@ -156,7 +163,7 @@ func (w *world) connect(dsn string) (sqlexec.Executor, error) {
 }
 
 var (
-	restoreArgsRE = regexp.MustCompile(`'sh' '([^']*)' '([^']*)'$`)
+	restoreArgsRE = regexp.MustCompile(`'sh' '([^']*)' '([^']*)' '([^']*)'$`)
 	reportArgsRE  = regexp.MustCompile(`'sh' '([^']*)' '([^']*)' '([^']*)' '([^']*)' '([^']*)' '([^']*)' '([^']*)'$`)
 	backupArgsRE  = regexp.MustCompile(`'sh' '([^']*)' '([^']*)'$`)
 	listArgsRE    = regexp.MustCompile(`'sh' '([^']*)'$`)
@@ -210,7 +217,10 @@ func (w *world) ssh(command string) ([]byte, []byte, error) {
 		return nil, nil, &sshexec.ExitError{Command: command, Code: 1}
 	case strings.Contains(command, "pg_restore"):
 		m := restoreArgsRE.FindStringSubmatch(command)
-		id, file := m[1], m[2]
+		id, file, role := m[1], m[2], m[3]
+		if !strings.Contains(command, `--role "$3"`) || !strings.Contains(command, "--no-privileges") {
+			return nil, []byte("pg_restore ran as the superuser, without --role"), &sshexec.ExitError{Command: command, Code: 1}
+		}
 		if _, ok := w.databases[id]; !ok {
 			return nil, []byte("database does not exist"), &sshexec.ExitError{Command: command, Code: 1}
 		}
@@ -222,6 +232,7 @@ func (w *world) ssh(command string) ([]byte, []byte, error) {
 			return nil, []byte(`relation "orders" already exists`), &sshexec.ExitError{Command: command, Code: 1}
 		}
 		w.restored[id] = w.dumps[file]
+		w.owner[id] = role
 		w.databases[id] = file
 		w.did("restore " + id + " " + file)
 		return nil, nil, nil
@@ -443,8 +454,8 @@ func TestDrillCommands(t *testing.T) {
 	drilling(t, w).Run(values).AssertOK()
 	all := strings.Join(w.commands, "\n")
 	for _, want := range []string{
-		"'sudo' '-n' '-u' 'postgres' 'sh' '-c'", "pg_restore --single-transaction --exit-on-error --no-owner --dbname",
-		"COMMENT ON DATABASE", "psql -X -q -v ON_ERROR_STOP=1", "'sh' 'drill_20261130' '/var/backups/postgresql/db-2.dump'",
+		"'sudo' '-n' '-u' 'postgres' 'sh' '-c'", "pg_restore --single-transaction --exit-on-error --no-owner --no-privileges --role \"$3\" --dbname",
+		"COMMENT ON DATABASE", "psql -X -q -v ON_ERROR_STOP=1", "'sh' 'drill_20261130' '/var/backups/postgresql/db-2.dump' 'drill'",
 		`> "$1/.$2.tmp" && mv "$1/.$2.tmp" "$1/$2.txt"`, "-mmin",
 	} {
 		if !strings.Contains(all, want) {
@@ -523,5 +534,16 @@ func TestDrillTheTableCanNameASchema(t *testing.T) {
 		if !strings.Contains(w.verifySQL, want) {
 			t.Errorf("table %q: the query was %s", table, w.verifySQL)
 		}
+	}
+}
+
+// A dump whose path holds a space is one dump, not two.
+func TestDrillADumpPathWithASpaceIsOneDump(t *testing.T) {
+	w := newWorld()
+	spaced := "/var/backups/postgresql/db 3.dump"
+	w.dumps = map[string]dump{spaced: {ageMinutes: 10, rows: 5000, newestHrs: 6}}
+	drilling(t, w).Run(values).AssertOK()
+	if w.reports[report] != spaced || w.count("restore drill_20261130 "+spaced) != 1 {
+		t.Errorf("changes were %v, reports %v", w.log, w.reports)
 	}
 }

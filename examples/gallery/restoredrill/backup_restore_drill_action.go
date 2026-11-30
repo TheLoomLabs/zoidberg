@@ -147,7 +147,12 @@ func backupRestoreDrill() cli.Action {
 						if err != nil {
 							return false, err
 						}
-						dumps := strings.Fields(strings.TrimSpace(string(out)))
+						var dumps []string // one path to a line: a name may hold a space
+						for _, line := range strings.Split(string(out), "\n") {
+							if line = strings.TrimSpace(line); line != "" {
+								dumps = append(dumps, line)
+							}
+						}
 						if len(dumps) == 0 {
 							return false, fmt.Errorf("there is no dump in %s: nothing can be restored, so nothing was changed", v["backup-dir"])
 						}
@@ -191,7 +196,7 @@ func backupRestoreDrill() cli.Action {
 				engine.Limit(engine.Purpose(&funcStep{
 					name: "restore-backup",
 					doc: "check: the database " + id + " was restored from the dump check-backup chose (its comment is that file), or the drill is finished\n" +
-						"apply: sudo -u postgres pg_restore --single-transaction --exit-on-error --no-owner into " + id + ", then comment the database with the file, over the local socket",
+						"apply: sudo -u postgres pg_restore --single-transaction --exit-on-error --no-owner --no-privileges --role " + v["db-user"] + " into " + id + ", then comment the database with the file, over the local socket",
 					check: orFinished(func(ctx context.Context, env *engine.Env) (bool, error) {
 						dump, err := env.Output("check-backup", "dump")
 						if err != nil {
@@ -205,11 +210,14 @@ func backupRestoreDrill() cli.Action {
 							return err
 						}
 						// All or nothing (--single-transaction), so a failed restore leaves an
-						// empty database, never half a backup. The comment names the dump the
-						// database holds, and is what the check above reads.
+						// empty database, never half a backup. --role makes every table belong to
+						// db-user, who must read them to verify (a restore as postgres with
+						// --no-owner leaves them the superuser's); --no-privileges skips the
+						// dump's GRANTs to roles this server may not have. The comment names the dump
+						// the database holds, and is what the check above reads.
 						_, _, err = files.Run(ctx, sshexec.Quote("sudo", "-n", "-u", "postgres", "sh", "-c",
-							`pg_restore --single-transaction --exit-on-error --no-owner --dbname "$1" "$2" && printf '%s\n' "COMMENT ON DATABASE :\"id\" IS :'f';" | psql -X -q -v ON_ERROR_STOP=1 -v id="$1" -v f="$2" -d postgres`,
-							"sh", id, dump))
+							`pg_restore --single-transaction --exit-on-error --no-owner --no-privileges --role "$3" --dbname "$1" "$2" && printf '%s\n' "COMMENT ON DATABASE :\"id\" IS :'f';" | psql -X -q -v ON_ERROR_STOP=1 -v id="$1" -v f="$2" -d postgres`,
+							"sh", id, dump, v["db-user"]))
 						return err
 					},
 				}, "the backup's data is in a real database"), engine.Limits{Timeout: 30 * time.Minute}),
