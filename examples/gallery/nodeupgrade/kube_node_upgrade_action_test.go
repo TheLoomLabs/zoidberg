@@ -26,6 +26,7 @@ type cluster struct {
 	// its version.
 	server, serverVersion string
 	node                  string
+	machineID, hostID     string   // what the node reports, and what /etc/machine-id holds on the host at --host
 	kubelet               string   // the version the RUNNING kubelet reports
 	pkg                   string   // the installed kubelet package's version
 	unschedulable         bool     // the node is cordoned
@@ -40,7 +41,7 @@ type cluster struct {
 func newCluster() *cluster {
 	return &cluster{
 		server: "https://k8s.example.invalid:6443", serverVersion: "v1.30.4",
-		node: "worker-3", kubelet: "v1.30.1", pkg: "1.30.1-1.1",
+		node: "worker-3", machineID: "0123456789abcdef0123456789abcdef", hostID: "0123456789abcdef0123456789abcdef", kubelet: "v1.30.1", pkg: "1.30.1-1.1",
 		pods: []string{"ReplicaSet", "StatefulSet", "DaemonSet", "Node"},
 	}
 }
@@ -104,6 +105,8 @@ func (c *cluster) kube(argv []string) ([]byte, []byte, error) {
 				return ok("true")
 			}
 			return ok("")
+		case strings.Contains(jsonpath, "machineID"):
+			return ok(c.machineID)
 		case strings.Contains(jsonpath, "kubeletVersion"):
 			return ok(c.kubelet)
 		case strings.Contains(jsonpath, "Ready"):
@@ -126,6 +129,8 @@ func (c *cluster) ssh(command string) ([]byte, []byte, error) {
 	switch {
 	case strings.HasPrefix(command, "'true'"): // a command that does nothing, as the real one would
 		return nil, nil, nil
+	case strings.Contains(command, "/etc/machine-id"):
+		return []byte(c.hostID + "\n"), nil, nil
 	case strings.Contains(command, "dpkg-query"):
 		if strings.HasPrefix(c.pkg, last+"-") {
 			return nil, nil, nil
@@ -243,10 +248,12 @@ func TestUpgradeGuardsRefuseBeforeAnyChange(t *testing.T) {
 		edit func(c *cluster, v cli.Values)
 		want string
 	}{
-		"wrong cluster":  {func(c *cluster, v cli.Values) { c.server = "https://k8s.other.invalid:6443" }, "wrong cluster"},
-		"missing node":   {func(c *cluster, v cli.Values) { v["node"] = "worker-9" }, "not in the cluster"},
-		"another minor":  {func(c *cluster, v cli.Values) { v["version"] = "1.31.0" }, "another minor version"},
-		"newer than api": {func(c *cluster, v cli.Values) { c.serverVersion = "v1.30.1" }, "newer than the API server"},
+		"wrong cluster":              {func(c *cluster, v cli.Values) { c.server = "https://k8s.other.invalid:6443" }, "wrong cluster"},
+		"missing node":               {func(c *cluster, v cli.Values) { v["node"] = "worker-9" }, "not in the cluster"},
+		"another minor":              {func(c *cluster, v cli.Values) { v["version"] = "1.31.0" }, "another minor version"},
+		"newer than api":             {func(c *cluster, v cli.Values) { c.serverVersion = "v1.30.1" }, "newer than the API server"},
+		"host is another machine":    {func(c *cluster, v cli.Values) { c.hostID = "ffffffffffffffffffffffffffffffff" }, "is not node worker-3"},
+		"node reports no machine id": {func(c *cluster, v cli.Values) { c.machineID = "" }, "is not node worker-3"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			cl := newCluster()
@@ -261,6 +268,29 @@ func TestUpgradeGuardsRefuseBeforeAnyChange(t *testing.T) {
 				t.Errorf("a refused run changed %v", cl.log)
 			}
 		})
+	}
+}
+
+// The drain's step limit follows --drain-timeout, so a longer drain is not cut
+// off by the runner, and the apt command can't stop to ask a question.
+func TestUpgradeDrainLimitAndAptAreRight(t *testing.T) {
+	for in, want := range map[string]time.Duration{"5m": 7 * time.Minute, "30m": 32 * time.Minute, "2h": 2*time.Hour + 2*time.Minute, "90s": 3*time.Minute + 30*time.Second} {
+		if got := drainLimit(in); got != want {
+			t.Errorf("drainLimit(%q) = %v, want %v", in, got, want)
+		}
+	}
+	c := newCluster()
+	var cmds []string
+	tool := upgrade(t, c)
+	sshHost = func(string, string) sshexec.Executor {
+		return &sshexec.Fake{Func: func(cmd string) ([]byte, []byte, error) { cmds = append(cmds, cmd); return c.ssh(cmd) }}
+	}
+	tool.Run(values).AssertOK()
+	apt := strings.Join(cmds, "\n")
+	for _, want := range []string{"DEBIAN_FRONTEND=noninteractive apt-get install", "-o Dpkg::Options::=--force-confold"} {
+		if !strings.Contains(apt, want) {
+			t.Errorf("no ssh command has %q:\n%s", want, apt)
+		}
 	}
 }
 
