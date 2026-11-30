@@ -18,6 +18,12 @@ listed below.
 
 ## Unreleased
 
+**New:** `zoidberg skill install` puts the zoidberg skill where Claude Code and Codex find it, in one command:
+`~/.claude/skills/zoidberg` and `~/.agents/skills/zoidberg`, or with `--project` the current folder's `.claude/skills` and
+`.agents/skills`. Run it again after upgrading to bring the skill up to date; it never touches a `zoidberg` folder it did
+not make ([Install](install.md#the-skill-for-claude-code-and-codex)). Nothing in a tool changes. `zoidberg init` mentions it
+in its next steps.
+
 **Changes:** `<tool> docs` now draws each action as a diagram: a [Mermaid](https://mermaid.js.org/) flowchart of its
 steps under the action's heading, and one legend per page ([Documenting an action](guides/documenting-actions.md#the-diagram)).
 GitHub shows it with nothing to install. A tool's committed `DOCS.md` no longer matches the code after the upgrade, so
