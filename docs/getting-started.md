@@ -20,6 +20,7 @@ $ zoidberg init ops
 created ops
 next: cd ops && go mod tidy
 then add an action: zoidberg new <system> <resource> <action>
+or let Claude Code or Codex write it from a description: zoidberg skill install
 $ cd ops
 $ go mod tidy
 ```
