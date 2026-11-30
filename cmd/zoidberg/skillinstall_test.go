@@ -401,6 +401,8 @@ func TestToolVersionNote(t *testing.T) {
 		{"after v0.13.0, a release", "module x\n\nrequire " + mod + " v0.14.0\n", "v0.15.0",
 			"go run " + mod + "/cmd/zoidberg@v0.14.0 skill install --project"},
 		{"a newer one", "module x\n\nrequire " + mod + " v0.15.0\n", "v0.14.0", "upgrade this command first"},
+		{"a replace line for zoidberg: no version to name", "module x\n\nrequire " + mod + " v0.12.0\nreplace " + mod + " => ../zoidberg\n", "v0.14.0", ""},
+		{"a replace block", "module x\n\nrequire " + mod + " v0.12.0\nreplace (\n\t" + mod + " => ../zoidberg\n)\n", "v0.14.0", ""},
 		{"a replace line is not the version", "module x\n\nrequire " + mod + " v0.14.0\nreplace " + mod + " v0.14.0 => ../zoidberg\n", "v0.14.0", ""},
 		{"a development build, tool after v0.13.0", "module x\n\nrequire " + mod + " v0.14.0\n", "(devel)", "cmd/zoidberg@v0.14.0 skill install --project"},
 		{"a development build, tool at v0.12.0", "module x\n\nrequire " + mod + " v0.12.0\n", "(devel)", "no `skill install`"},
@@ -545,5 +547,57 @@ func TestSkillInstallRollsBackAFailedMove(t *testing.T) {
 	}
 	if present(filepath.Join(filepath.Dir(dest), stagingName)) || present(filepath.Join(filepath.Dir(dest), oldName)) {
 		t.Error("a failed move left its staging folders")
+	}
+}
+
+// The lines a person pastes are quoted: a path with a space or a quote in it
+// is one argument of rm -r.
+func TestSkillInstallQuotesPaths(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "My Docs", "it's me")
+	mkdirs(t, home, ".claude")
+	out, err := runInstall(t, installOptions{Home: home, Own: skillV1})
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	dest := claudeDest(home)
+	want := "to undo: rm -r '" + strings.ReplaceAll(dest, "'", `'\''`) + "'"
+	if !strings.Contains(out, want) {
+		t.Errorf("the undo line is not quoted; want %q in:\n%s", want, out)
+	}
+	os.WriteFile(filepath.Join(dest, "SKILL.md"), []byte("edited"), 0o644)
+	out, _ = runInstall(t, installOptions{Home: home, Own: skillV1})
+	if !strings.Contains(out, "to replace it: rm -r '"+strings.ReplaceAll(dest, "'", `'\''`)+"'") {
+		t.Errorf("the replace line is not quoted:\n%s", out)
+	}
+	// A path with nothing odd in it is shown as it is.
+	plain := t.TempDir()
+	mkdirs(t, plain, ".claude")
+	out, _ = runInstall(t, installOptions{Home: plain, Own: skillV1})
+	if !strings.Contains(out, "to undo: rm -r "+claudeDest(plain)+"\n") {
+		t.Errorf("a plain path is quoted:\n%s", out)
+	}
+}
+
+// A staging name that is a link is never followed or removed.
+func TestSkillInstallLeftoverLink(t *testing.T) {
+	home := t.TempDir()
+	dest := claudeDest(home)
+	installTo(t, dest, skillV1)
+	target := t.TempDir()
+	os.WriteFile(filepath.Join(target, markerFile), []byte(markerHead), 0o644)
+	os.WriteFile(filepath.Join(target, "keep"), []byte("k"), 0o644)
+	link := filepath.Join(filepath.Dir(dest), stagingName)
+	if err := os.Symlink(target, link); err != nil {
+		t.Skip("no links here:", err)
+	}
+	err := writeSkill(dest, skillV2)
+	if err == nil || !strings.Contains(err.Error(), "not ours") {
+		t.Fatalf("err = %v", err)
+	}
+	if fi, e := os.Lstat(link); e != nil || fi.Mode()&fs.ModeSymlink == 0 || !present(filepath.Join(target, "keep")) {
+		t.Error("the link or what it points to was touched")
+	}
+	if slurp(t, filepath.Join(dest, "SKILL.md")) != "one" {
+		t.Error("the installed copy was touched")
 	}
 }
