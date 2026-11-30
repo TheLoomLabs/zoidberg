@@ -260,3 +260,35 @@ func TestScopeRefusesABadName(t *testing.T) {
 		}()
 	}
 }
+
+// Outputs, which a step passes on to a script, are the process's own inside a
+// scope, under the names it knows, and all of them outside one.
+func TestScopeOutputsAreTheProcessesOwn(t *testing.T) {
+	var inside, outside map[string]map[string]string
+	before := &outStep{name: "before", id: "1"}
+	create := &outStep{name: "create", id: "2"}
+	grab := &grabOutputs{name: "grab", into: &inside}
+	last := &grabOutputs{name: "last", into: &outside}
+	steps := append([]Step{before}, Scope("x", "p", "1", nil, []Step{create, grab})...)
+	if err := runner(t, append(steps, last)...).Run(t.Context(), &Env{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(inside) != 1 || inside["create"]["id"] != "2" {
+		t.Errorf("inside the scope: %v", inside)
+	}
+	if outside["before"]["id"] != "1" || outside["x/create"]["id"] != "2" {
+		t.Errorf("outside it: %v", outside)
+	}
+}
+
+type grabOutputs struct {
+	name string
+	into *map[string]map[string]string
+}
+
+func (g *grabOutputs) Name() string                              { return g.name }
+func (g *grabOutputs) Check(context.Context, *Env) (bool, error) { return false, nil }
+func (g *grabOutputs) Apply(_ context.Context, env *Env) error {
+	*g.into = env.Outputs()
+	return nil
+}
