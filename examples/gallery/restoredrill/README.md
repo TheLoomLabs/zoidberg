@@ -30,17 +30,19 @@ Three guards, all before anything is made, and a fourth that is the shape of the
 | Step | Done when | What it can't see |
 |---|---|---|
 | `check-target` | (only checks, before anything) the scratch host is not the production host and its `cluster_name` is the scratch name; otherwise the run fails here | the same server by an IP and by a name (only the names are compared); a scratch server that says it is scratch and isn't |
-| `check-backup` | (only checks) the newest `*.dump` in `backup-dir` on the scratch server is younger than `max-backup-age-hours`; its path is kept for the steps that follow. Done too when the drill is finished | whether the dump is complete: only a restore says |
+| `check-backup` | (only checks) the scratch database already holds one of the dumps in `backup-dir` (a drill under way: that dump is kept), or the newest `*.dump` is younger than `max-backup-age-hours` (it is kept). The path is kept for the steps that follow. Done too when the drill is finished | whether the dump is complete: only a restore says |
 | `confirm-drill` | a person says yes (asked on every run, in every environment) | |
 | `create-scratch-db` | the database `drill-id` exists, or the drill is finished | |
 | `restore-backup` | the database was restored from *the dump `check-backup` chose* (its comment is that file), or the drill is finished | |
-| `verify-restore` | (only checks) `table` has at least `min-rows` rows and the newest `newest-column` is younger than `max-data-age-hours`; otherwise the run fails here, with the scratch database left to look at | that the data is *right*: counts and freshness of one table, not a comparison with production. Add a query for what matters to you |
-| `record-result` | the report `<report-dir>/<drill-id>.txt` exists: the drill, the dump restored, what was checked and when | |
+| `verify-restore` | (only checks) `table` (a name, or `schema.name`, each part quoted) has at least `min-rows` rows and the newest `newest-column` is younger than `max-data-age-hours`; otherwise the run fails here, with the scratch database left to look at | that the data is *right*: counts and freshness of one table, not a comparison with production. Add a query for what matters to you |
+| `record-result` | the report `<report-dir>/<drill-id>.txt` exists: the drill, the dump restored, what was checked and when | that the report outlives the scratch server, which is the machine most likely to be rebuilt: point `report-dir` at storage that does, or treat the audit log (`restoredrill runs show`) as the durable copy |
 | `drop-scratch-db` | the database doesn't exist. `DROP DATABASE ... WITH (FORCE)` (PostgreSQL 13 and later) ends a session someone left open | |
 
 **The dump restored is the dump chosen.** `check-backup` saves the newest dump's path; `restore-backup`
 restores that file, comments the database with it, and `record-result` writes it, so a backup that lands
 between the steps is not the one the report names.
+
+**A resume or a rerun goes on with the dump already restored.** `check-backup` looks first for a dump the scratch database was restored from, so a newer dump that landed since is not loaded into a database that already holds the first one.
 
 **A rerun after a finished drill changes nothing.** The report is what says the drill is finished: the
 steps that need the scratch database, which is gone by then, are done when the report exists.

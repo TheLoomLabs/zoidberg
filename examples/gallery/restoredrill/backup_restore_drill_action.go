@@ -66,7 +66,7 @@ func backupRestoreDrill() cli.Action {
 			{Name: "drill-id", Usage: "the name of the scratch database, which must start with drill_, such as drill_20261130", Required: true, Validate: checkDrillID},
 			{Name: "backup-dir", Usage: "the directory on the scratch server that holds the dumps (*.dump, pg_dump -Fc), an absolute path; from the target", Required: true, Validate: checkPath},
 			{Name: "max-backup-age-hours", Usage: "the newest dump must be younger than this (1 to 720)", Type: cli.Int, Default: "26", Validate: checkHours},
-			{Name: "table", Usage: "a table that must have rows after the restore; from the target", Required: true, Validate: checkPGName},
+			{Name: "table", Usage: "a table that must have rows after the restore, as name or schema.name; from the target", Required: true, Validate: checkTable},
 			{Name: "min-rows", Usage: "the least rows it must have", Type: cli.Int, Default: "1", Validate: checkRows},
 			{Name: "newest-column", Usage: "a timestamp column of that table whose newest value shows how fresh the data is; from the target", Required: true, Validate: checkPGName},
 			{Name: "max-data-age-hours", Usage: "the newest value of that column must be younger than this (1 to 720)", Type: cli.Int, Default: "48", Validate: checkHours},
@@ -143,19 +143,34 @@ func backupRestoreDrill() cli.Action {
 						"apply: none, the run fails when there is no such dump",
 					check: orFinished(func(ctx context.Context, env *engine.Env) (bool, error) {
 						out, _, err := files.Run(ctx, sshexec.Quote("sudo", "-n", "-u", "postgres", "sh", "-c",
-							`f=$(ls -1t "$1"/*.dump 2>/dev/null | head -n 1) && [ -n "$f" ] && [ -n "$(find "$f" -mmin -"$2")" ] && printf '%s\n' "$f"`,
-							"sh", v["backup-dir"], strconv.Itoa(backupHours*60)))
+							`ls -1t "$1"/*.dump 2>/dev/null | head -n 50`, "sh", v["backup-dir"]))
 						if err != nil {
-							if ok, _ := ranOK(err); !ok {
-								return false, fmt.Errorf("there is no dump in %s younger than %dh: a backup that isn't there or is old can't be restored, so nothing was changed", v["backup-dir"], backupHours)
-							}
 							return false, err
 						}
-						dump := strings.TrimSpace(string(out))
-						if dump == "" || strings.ContainsAny(dump, "\n\x00") {
-							return false, errors.New("the newest dump's name is not a single path")
+						dumps := strings.Fields(strings.TrimSpace(string(out)))
+						if len(dumps) == 0 {
+							return false, fmt.Errorf("there is no dump in %s: nothing can be restored, so nothing was changed", v["backup-dir"])
 						}
-						env.SetOutput("dump", dump)
+						// A scratch database that already holds a dump is a drill under way,
+						// resumed or run again: it goes on with that dump, never a newer one
+						// that landed since, which pg_restore would fail to load into it.
+						for _, d := range dumps {
+							if held, err := admin.Exists(ctx, qRestoredFrom, id, d); err != nil {
+								return false, err
+							} else if held {
+								env.SetOutput("dump", d)
+								return true, nil
+							}
+						}
+						// A drill that starts takes the newest dump, if it is young enough.
+						_, _, err = files.Run(ctx, sshexec.Quote("sudo", "-n", "-u", "postgres", "sh", "-c",
+							`[ -n "$(find "$1" -mmin -"$2")" ]`, "sh", dumps[0], strconv.Itoa(backupHours*60)))
+						if ok, err := ranOK(err); err != nil {
+							return false, err
+						} else if !ok {
+							return false, fmt.Errorf("the newest dump in %s, %s, is older than %dh: a backup that is old can't show that backups are being made, so nothing was changed", v["backup-dir"], dumps[0], backupHours)
+						}
+						env.SetOutput("dump", dumps[0])
 						return true, nil
 					}),
 				},
@@ -204,7 +219,7 @@ func backupRestoreDrill() cli.Action {
 					doc: "check: in " + id + ", " + v["table"] + " has at least " + v["min-rows"] + " rows and its newest " + v["newest-column"] + " is younger than " + v["max-data-age-hours"] + "h, or the drill is finished\n" +
 						"apply: none, the run fails when the data isn't there",
 					check: orFinished(func(ctx context.Context, _ *engine.Env) (bool, error) {
-						ok, err := drill.Exists(ctx, "SELECT 1 FROM (SELECT count(*) AS n, max("+sqlexec.Ident(v["newest-column"])+") AS newest FROM "+sqlexec.Ident(v["table"])+") t WHERE t.n >= $1 AND t.newest > now() - make_interval(hours => $2::int)", minRows, dataHours)
+						ok, err := drill.Exists(ctx, "SELECT 1 FROM (SELECT count(*) AS n, max("+sqlexec.Ident(v["newest-column"])+") AS newest FROM "+sqlexec.Ident(strings.Split(v["table"], ".")...)+") t WHERE t.n >= $1 AND t.newest > now() - make_interval(hours => $2::int)", minRows, dataHours)
 						if err != nil {
 							return false, err
 						}
@@ -344,6 +359,18 @@ func checkUser(s string) error {
 func checkPGName(s string) error {
 	if !pgNameRE.MatchString(s) {
 		return fmt.Errorf("%q is not a PostgreSQL name (letters, digits, _ and -)", s)
+	}
+	return nil
+}
+
+func checkTable(s string) error {
+	for _, part := range strings.Split(s, ".") {
+		if !pgNameRE.MatchString(part) {
+			return fmt.Errorf("%q is not a table name or schema.name (letters, digits, _ and -)", s)
+		}
+	}
+	if strings.Count(s, ".") > 1 {
+		return fmt.Errorf("%q has more than a schema and a name", s)
 	}
 	return nil
 }
