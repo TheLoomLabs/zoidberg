@@ -172,7 +172,13 @@ func lintAction(it checkItem) (found []lintFinding, checked bool, why string) {
 	// different for every real value. An empty or invalid name is the same for
 	// any value, so it is checked either way.
 	seen := make(map[string]bool, len(steps)) // step names, for duplicates
-	ranOn := map[string]bool{}                // what a rule looked at, for a LintIgnore to name
+	scoped := map[string]bool{}               // names of steps of used actions
+	for _, s := range steps {
+		if engine.ScopeOf(s) != "" {
+			scoped[s.Name()] = true
+		}
+	}
+	ranOn := map[string]bool{} // what a rule looked at, for a LintIgnore to name
 	for _, s := range steps {
 		n := s.Name()
 		switch {
@@ -182,6 +188,10 @@ func lintAction(it checkItem) (found []lintFinding, checked bool, why string) {
 			add(printable.Line(n), ruleStepName, "the step's name is not valid UTF-8")
 		case seen[n] && fixed:
 			add(n, ruleStepName, "another step has the same name, and a resume identifies steps by name")
+		case seen[n] && scoped[n] && distinctValues(it.act.Params):
+			// Two uses given one name, or a step named like a used one: the name of a
+			// use is a constant of the code, so lint can say it.
+			add(n, ruleStepName, "another step has the same name: two uses of an action need different names (the as of Steps), and a step of this action can't be named like a step of a used one")
 		}
 		seen[n], ranOn[n] = true, true
 		for _, f := range engine.LintOf(s) {

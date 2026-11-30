@@ -34,7 +34,8 @@ that is wrong stops the run before any step is checked, and says which use it wa
 
 Pass `Steps` the values your `Build` was given, as it is shown above, and not a copy of them: `docs` and
 `lint` build the action with placeholders, such as `<version>`, which `Steps` must know are not real values to
-check, and it knows by that map.
+check, and it knows by that map. With a copy it checks the placeholders as values, the used action's `Validate`
+refuses them, and `docs` writes "Steps depend on the parameter values" for the action with no reason, while `lint` says why.
 
 `Uses` is declared next to `Build`, and the two are held to each other: `lint` finds a use that is
 declared and never built, and a run refuses a use that is built and not declared (rule
@@ -52,7 +53,8 @@ uses nothing has the fingerprint it always had.
 `--revert` of a run undoes the used action's changed steps with the undos they declare, last first, among
 the using action's own. `docs` writes each step of the used action under its name with a line saying
 which action it is from, and draws the use as one node of the diagram, with the numbers of the steps it
-stands for. The list below it has every step.
+stands for. The list below it has every step. A use inside a used action has a node of its own, between the nodes of the
+steps around it.
 
 The history and the JSON events carry what a reader needs to tell a use from the rest: on the line of each
 step of a used action, `scope` is the name of the use and `scope_path` the command path of the action
