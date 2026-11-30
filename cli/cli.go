@@ -207,6 +207,12 @@ type Action struct {
 	// LintIgnore silences findings of the lint command for this action, each
 	// with the reason it is fine here. See LintIgnore.
 	LintIgnore []LintIgnore
+
+	// Uses are the actions whose steps this action's Build puts in its list
+	// with Use.Steps. They are declared here so that the rules of a target, the
+	// locks, lint and the docs know them before Build runs, and so that tool
+	// registration can refuse a cycle. See Use.
+	Uses []Use
 }
 
 // Example is one way to run an action, such as {"--name app --target prod",
@@ -360,6 +366,7 @@ func New(tool string, systems ...System) *cobra.Command {
 			}
 		}
 	}
+	checkUses(g.all)
 	return root
 }
 
@@ -556,6 +563,22 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 			}, env.Prompt)
 			return withCode(ExitNotAllowed, errors.New(why+refusalNotes(tgt, rule)))
 		}
+		// An action made of others is run only by someone who may run each of
+		// them: the stricter of the rules is the one that applies.
+		used, err := usedActions(strings.Join(path, " "), act)
+		if err != nil {
+			return withCode(ExitUsage, err)
+		}
+		for _, u := range used {
+			if why := whoAmI().run(tgt, u.path); why != "" {
+				why += " (it is a part of " + strings.Join(path, " ") + ")"
+				recordRefusal(cmd.Context(), dir, auditLine{
+					User: operator(), Target: tgt.name, Params: values, Reason: reason, Resume: resume, Reverts: o.revert, Fleet: o.fleet, FleetTargets: o.fleetTargets,
+					Error: fmt.Sprintf("%s tried to %s %s: %s", operator(), runVerb(o, resume), strings.Join(path, " "), why),
+				}, env.Prompt)
+				return withCode(ExitNotAllowed, errors.New(why+refusalNotes(tgt, "run")))
+			}
+		}
 	}
 	if o.unlock {
 		return unlockAction(cmd, dir, path, tgt, values, reason)
@@ -606,6 +629,9 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 	steps := act.Steps
 	if act.Build != nil {
 		if steps, err = act.Build(maps.Clone(values)); err != nil {
+			return withCode(ExitUsage, err)
+		}
+		if _, err := builtUses(strings.Join(path, " "), act, steps); err != nil {
 			return withCode(ExitUsage, err)
 		}
 	}
@@ -723,6 +749,17 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 	}
 	ctx, stop := cancelOnSignal(cmd.Context())
 	defer stop()
+	if !dryRun {
+		// The actions this one is made of are locked as a run of each alone would
+		// lock them, so that none is run on this target while this run changes it.
+		held, usesCtx, cancelUses, err := lockUses(ctx, st, tgt, act, strings.Join(path, " "), steps)
+		defer cancelUses(nil)
+		if err != nil {
+			return withCode(runCode(ctx, err), err)
+		}
+		defer held.Close()
+		ctx = usesCtx
+	}
 	wh := newWebhook(g.tool, strings.Join(path, " "), tgt, values, reason, revertID, resume, outside, env.Prompt)
 	if wh != nil && !dryRun {
 		// Only a run that starts, holding its lock, is told of: a

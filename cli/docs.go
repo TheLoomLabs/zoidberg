@@ -207,7 +207,9 @@ func action(b *strings.Builder, path string, act Action) (drawn bool) {
 	}
 	steps, heading, err := act.Steps, "Steps:", error(nil)
 	if act.Build != nil {
+		unmark := markPlaceholders(values)
 		steps, err = act.Build(values)
+		unmark()
 		heading = "Steps, as built for the command above:"
 	}
 	if err == nil && len(steps) > 0 {
@@ -256,6 +258,18 @@ func action(b *strings.Builder, path string, act Action) (drawn bool) {
 		return
 	}
 	p("%s\n\n", heading)
+	if runs := scopeRuns(steps); len(runs) > 0 {
+		for i := range steps {
+			if r, ok := runs[i]; ok {
+				rng := fmt.Sprintf("Step %d", r.first)
+				if r.last > r.first {
+					rng = fmt.Sprintf("Steps %d to %d", r.first, r.last)
+				}
+				p("%s are those of [%s](#%s), used as `%s`; each is named `%s/` and its step name.\n", rng, printable.Line(r.path), anchor(r.path), printable.Line(r.as), printable.Line(r.as))
+			}
+		}
+		p("\n")
+	}
 	for i, s := range steps {
 		num := fmt.Sprintf("%d. ", i+1)
 		indent := strings.Repeat(" ", len(num))

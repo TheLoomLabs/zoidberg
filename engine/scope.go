@@ -114,6 +114,15 @@ func ScopeProcess(s Step) (path, version string) {
 	return "", ""
 }
 
+// ScopeParams returns the values the process s is a step of was given (the
+// innermost, when uses nest), or nil for a step that isn't scoped.
+func ScopeParams(s Step) map[string]string {
+	if sc := scopeOf(s); sc != nil {
+		return maps.Clone(sc.params)
+	}
+	return nil
+}
+
 // enter makes s the step the Env is for: its name, which step names Output
 // reads under, and the values Params returns.
 func (e *Env) enter(s Step) {

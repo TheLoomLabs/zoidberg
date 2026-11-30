@@ -53,8 +53,32 @@ func diagram(steps []engine.Step, params []Param) string {
 		fmt.Fprintf(&b, "    p([%s])\n", quote("parameters: "+strings.Join(names, ", ")))
 		prev = "p"
 	}
-	for i, s := range steps {
+	runs := scopeRuns(steps)
+	for i := 0; i < len(steps); i++ {
+		s := steps[i]
 		id := fmt.Sprintf("s%d", i+1)
+		if r, ok := runs[i]; ok {
+			// The steps of an action this one uses are one node, so that the picture
+			// shows the outer action's own steps; the list below has them all.
+			label := fmt.Sprintf("%d. %s: %s", r.first, printable.Line(r.as), printable.Line(r.path))
+			if r.last > r.first {
+				label = fmt.Sprintf("%d–%d. %s: %s", r.first, r.last, printable.Line(r.as), printable.Line(r.path))
+			}
+			lines := []string{label}
+			if r.asks {
+				lines = append(lines, "asks a person")
+			}
+			for j, l := range lines {
+				lines[j] = escape(cut(l))
+			}
+			fmt.Fprintf(&b, "    %s[\"%s\"]\n", id, strings.Join(lines, "<br/>"))
+			if prev != "" {
+				fmt.Fprintf(&b, "    %s --> %s\n", prev, id)
+			}
+			prev = id
+			i = r.last - 1
+			continue
+		}
 		lines := []string{fmt.Sprintf("%d. %s", i+1, printable.Line(s.Name()))}
 		open, shut := "[", "]"
 		switch kindOf(s) {
@@ -87,6 +111,38 @@ func diagram(steps []engine.Step, params []Param) string {
 	}
 	b.WriteString("```\n\n")
 	return b.String()
+}
+
+// A scopeRun is the steps of one use of an action, which follow each other in
+// a list: from step first to step last, 1-based, as, which action by its path,
+// and whether a person is asked in it.
+type scopeRun struct {
+	first, last int
+	as, path    string
+	asks        bool
+}
+
+// scopeRuns finds the runs of steps of used actions in steps, by the index
+// (0-based) of the first step of each.
+func scopeRuns(steps []engine.Step) map[int]scopeRun {
+	runs := map[int]scopeRun{}
+	for i := 0; i < len(steps); i++ {
+		as := engine.ScopeOf(steps[i])
+		if as == "" {
+			continue
+		}
+		path, _ := engine.ScopeProcess(steps[i])
+		r := scopeRun{first: i + 1, last: i + 1, as: as, path: path}
+		for j := i; j < len(steps) && engine.ScopeOf(steps[j]) == as; j++ {
+			r.last = j + 1
+			if k := kindOf(steps[j]); k == byHand || k == confirm {
+				r.asks = true
+			}
+		}
+		runs[i] = r
+		i = r.last - 1
+	}
+	return runs
 }
 
 // stepKind is how a step is told apart: the list of steps and the diagram both

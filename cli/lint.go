@@ -23,12 +23,13 @@ const (
 	ruleStepName    = "step-name"
 	ruleGateLast    = "gate-last"
 	ruleStaleIgnore = "stale-ignore"
+	ruleUses        = "uses"
 )
 
 // lintRules is every rule, in the order the guide gives them.
 var lintRules = []string{
 	engine.RuleNoCheck, engine.RuleCheckIsApply, engine.RuleCheckMethod,
-	ruleNoSteps, ruleStepName, ruleGateLast, ruleStaleIgnore,
+	ruleNoSteps, ruleStepName, ruleGateLast, ruleUses, ruleStaleIgnore,
 }
 
 // lintGuide is where each rule is explained; its anchor is the rule's name.
@@ -137,7 +138,11 @@ func lintAction(it checkItem) (found []lintFinding, checked bool, why string) {
 	steps, fixed := it.act.Steps, it.act.Build == nil
 	if !fixed {
 		var err error
-		if steps, err = it.act.Build(maps.Clone(lintValues(it.act.Params))); err != nil {
+		values := maps.Clone(lintValues(it.act.Params))
+		unmark := markPlaceholders(values)
+		steps, err = it.act.Build(values)
+		unmark()
+		if err != nil {
 			return nil, false, "Build needs real values: " + err.Error()
 		}
 	}
@@ -193,6 +198,19 @@ func lintAction(it checkItem) (found []lintFinding, checked bool, why string) {
 		}
 	}
 
+	// What the action says it uses and what its Build uses are the same set:
+	// the rules of a target, the locks and the docs go by what it says.
+	if !fixed {
+		if built, err := builtUses(name, it.act, steps); err != nil {
+			add("", ruleUses, err.Error())
+		} else {
+			for _, u := range it.act.Uses {
+				if !slices.Contains(built, u.Path) {
+					add("", ruleUses, "the action declares that it uses "+u.Path+", and the steps lint builds have none of its steps: use Steps to put them in, or remove it from Uses")
+				}
+			}
+		}
+	}
 	// Silenced findings go; a LintIgnore that silenced nothing is a finding
 	// in a fixed action. In one built from parameters it never is: whether a
 	// step has the mistake, as whether it exists, may depend on a value, so

@@ -109,6 +109,14 @@ A confirmation gate is the last step of a fixed action, so it asks before nothin
 steps it is to guard, or remove it. An action that builds its steps from parameters isn't checked for
 this: the steps after a gate may depend on a value.
 
+## uses
+
+An action's `Uses` and the steps its `Build` makes disagree: it declares an action it uses and never calls
+`Steps` for it, or it calls `Steps` for one it doesn't declare. A target's rules, the locks and the docs go
+by what an action declares, so a use that isn't declared is not governed, and one that is declared but not
+used makes people who may not run it unable to run this. An action whose `Build` uses an action only for
+some values is checked with placeholders, which may leave it out: give it a `LintIgnore` with the reason.
+
 ## stale-ignore
 
 A `LintIgnore` in a fixed action silences nothing: the step it names is right, or the action has no such
