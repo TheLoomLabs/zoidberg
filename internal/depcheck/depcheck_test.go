@@ -33,9 +33,10 @@ func listDeps(t *testing.T, test bool, tags, pkg string) []string {
 // or a tool that imports it, cli most of all, downloads the driver whatever
 // database it uses.
 var pgxUsers = map[string]bool{
-	"sqlexec":           true,
-	"examples/guide":    true,
-	"examples/postgres": true,
+	"sqlexec":                     true,
+	"examples/guide":              true,
+	"examples/postgres":           true,
+	"examples/gallery/pgfailover": true,
 }
 
 // A tool that uses only MySQL or only SQL Server neither compiles the
