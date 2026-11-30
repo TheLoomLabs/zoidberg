@@ -391,13 +391,19 @@ func TestToolVersionNote(t *testing.T) {
 		{"no go.mod", "", "v0.14.0", ""},
 		{"not a zoidberg tool", "module x\n\nrequire example.com/y v1.0.0\n", "v0.14.0", ""},
 		{"the same version", "module x\n\nrequire " + mod + " v0.14.0\n", "v0.14.0", ""},
-		{"an older one, require line", "module x\n\nrequire " + mod + " v0.12.0\n", "v0.14.0",
-			"go run " + mod + "/cmd/zoidberg@v0.12.0 skill install --project"},
-		{"an older one, require block", "module x\n\nrequire (\n\texample.com/y v1.0.0\n\t" + mod + " v0.12.0 // indirect\n)\n", "v0.14.0",
-			"cmd/zoidberg@v0.12.0 skill install --project"},
+		// v0.13.0 is the newest release without the command: for it and
+		// older there is no `go run` line, only the way out.
+		{"an older one, require line", "module x\n\nrequire " + mod + " v0.12.0\n", "v0.14.0", "no `skill install`"},
+		{"v0.13.0 itself", "module x\n\nrequire " + mod + " v0.13.0\n", "v0.14.0", "no `skill install`"},
+		{"an older one, require block", "module x\n\nrequire (\n\texample.com/y v1.0.0\n\t" + mod + " v0.12.0 // indirect\n)\n", "v0.14.0", "no `skill install`"},
+		{"just after v0.13.0, a pseudo-version", "module x\n\nrequire " + mod + " v0.13.1-0.20261130160620-deb906d16cd8\n", "v0.14.0",
+			"go run " + mod + "/cmd/zoidberg@v0.13.1-0.20261130160620-deb906d16cd8 skill install --project"},
+		{"after v0.13.0, a release", "module x\n\nrequire " + mod + " v0.14.0\n", "v0.15.0",
+			"go run " + mod + "/cmd/zoidberg@v0.14.0 skill install --project"},
 		{"a newer one", "module x\n\nrequire " + mod + " v0.15.0\n", "v0.14.0", "upgrade this command first"},
 		{"a replace line is not the version", "module x\n\nrequire " + mod + " v0.14.0\nreplace " + mod + " v0.14.0 => ../zoidberg\n", "v0.14.0", ""},
-		{"a development build", "module x\n\nrequire " + mod + " v0.12.0\n", "(devel)", "cmd/zoidberg@v0.12.0 skill install --project"},
+		{"a development build, tool after v0.13.0", "module x\n\nrequire " + mod + " v0.14.0\n", "(devel)", "cmd/zoidberg@v0.14.0 skill install --project"},
+		{"a development build, tool at v0.12.0", "module x\n\nrequire " + mod + " v0.12.0\n", "(devel)", "no `skill install`"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			got := note(c.gomod, c.own)
@@ -410,7 +416,7 @@ func TestToolVersionNote(t *testing.T) {
 	dir, home := t.TempDir(), t.TempDir()
 	os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module x\n\nrequire "+mod+" v0.12.0\n"), 0o644)
 	out, err := runInstall(t, installOptions{Home: home, Dir: dir, Project: true, Own: skillOf("v0.14.0", map[string]string{"SKILL.md": "x"})})
-	if err != nil || !strings.Contains(out, "The tool here requires zoidberg v0.12.0") {
+	if err != nil || !strings.Contains(out, "The tool here requires zoidberg v0.12.0") || strings.Contains(out, "go run") {
 		t.Errorf("%v\n%s", err, out)
 	}
 	mkdirs(t, home, ".claude")
@@ -485,5 +491,59 @@ func TestSkillInstallCommand(t *testing.T) {
 	}
 	if _, err := run("skill", "install", "extra"); err == nil {
 		t.Error("an argument was accepted")
+	}
+}
+
+// The output says who was installed, and only what was written: no undo line,
+// and no "find it" line, for a dry run or for folders left alone.
+func TestSkillInstallOutputIsTrue(t *testing.T) {
+	home := t.TempDir()
+	mkdirs(t, home, ".claude")
+	out, err := runInstall(t, installOptions{Home: home, Own: skillV1})
+	if err != nil || !strings.Contains(out, "Claude Code finds it the next time it starts.") || strings.Contains(out, "Codex") {
+		t.Errorf("one assistant:\n%s", out)
+	}
+	mkdirs(t, home, ".codex")
+	out, _ = runInstall(t, installOptions{Home: home, Own: skillV2})
+	if !strings.Contains(out, "Claude Code and Codex find it the next time they start.") {
+		t.Errorf("two assistants:\n%s", out)
+	}
+	out, _ = runInstall(t, installOptions{Home: home, Own: skillV2})
+	if strings.Contains(out, "find it") || strings.Contains(out, "to undo") {
+		t.Errorf("nothing was written, but:\n%s", out)
+	}
+	out, _ = runInstall(t, installOptions{Home: home, Own: skillV1, DryRun: true})
+	if strings.Contains(out, "to undo") || strings.Contains(out, "find it") {
+		t.Errorf("a dry run says it wrote:\n%s", out)
+	}
+	// An edited copy: the reason is given once, and the summary doesn't claim
+	// the folder was not ours.
+	os.WriteFile(filepath.Join(claudeDest(home), "SKILL.md"), []byte("edited"), 0o644)
+	out, err = runInstall(t, installOptions{Home: home, Own: skillV2, Only: []string{"claude"}})
+	if err == nil || strings.Contains(err.Error(), "not ours") || !strings.Contains(out, "changed after they were installed") {
+		t.Errorf("edited copy: err = %v\n%s", err, out)
+	}
+}
+
+// When moving the new folder into place fails, the old one is put back.
+func TestSkillInstallRollsBackAFailedMove(t *testing.T) {
+	home := t.TempDir()
+	dest := claudeDest(home)
+	installTo(t, dest, skillV1)
+	defer func(f func(string, string) error) { renameFile = f }(renameFile)
+	renameFile = func(from, to string) error {
+		if to == dest && filepath.Base(from) == stagingName {
+			return os.ErrPermission
+		}
+		return os.Rename(from, to)
+	}
+	if err := writeSkill(dest, skillV2); err == nil {
+		t.Fatal("the failed move was not reported")
+	}
+	if got := slurp(t, filepath.Join(dest, "SKILL.md")); got != "one" {
+		t.Errorf("the old copy is %q after a failed move", got)
+	}
+	if present(filepath.Join(filepath.Dir(dest), stagingName)) || present(filepath.Join(filepath.Dir(dest), oldName)) {
+		t.Error("a failed move left its staging folders")
 	}
 }
