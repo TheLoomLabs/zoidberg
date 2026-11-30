@@ -1,0 +1,13 @@
+{
+  "targets": {
+    "staging-www": {
+      "settings": {"api": "https://dns.example.invalid/v1", "zone": "staging.example.invalid", "name": "www", "ttl": "600"},
+      "secrets": {"token": "env:DNS_TOKEN"}
+    },
+    "prod-www": {
+      "confirm": true,
+      "settings": {"api": "https://dns.example.invalid/v1", "zone": "example.invalid", "name": "www", "ttl": "3600", "resolvers": "1.1.1.1,9.9.9.9,8.8.8.8"},
+      "secrets": {"token": "env:DNS_TOKEN"}
+    }
+  }
+}
