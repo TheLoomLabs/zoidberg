@@ -17,7 +17,7 @@ Every kubectl call names the context, so a run never uses whichever one is curre
 
 | Step | Done when | What it can't see |
 |---|---|---|
-| `check-cluster` | (only checks) the context's API server is the one the target names, the node is in it, the new version has the node's minor version and is not newer than the API server | that the cluster behind a correct URL is the one you meant; a node pool the cloud provider upgrades for you |
+| `check-cluster` | (only checks) the context's API server is the one the target names, the node is in it, the new version has the node's minor version and is not newer than the API server, and `--host` is the node: `/etc/machine-id` read over ssh on `--host` is the machine id the node reports | that the cluster behind a correct URL is the one you meant; a node pool the cloud provider upgrades for you |
 | `confirm-upgrade` | a person says yes (asked on every run, in every environment) | |
 | `cordon` | the node is unschedulable, or it already reports the new kubelet (an upgrade that is finished is not cordoned again) | |
 | `drain` | cordoned, and only DaemonSet and static pods run on it | pods that appear after the check; what a pod's data needs: `--delete-emptydir-data` discards emptyDir volumes |
@@ -29,6 +29,10 @@ Every kubectl call names the context, so a run never uses whichever one is curre
 - **Package and restart are two steps** with their own checks: if the install succeeds and the restart
   fails, a rerun or `--resume` restarts without installing again, and the package check alone would say
   the node is done.
+- **The ssh user needs passwordless sudo** (`sudo -n`) for apt-get and systemctl. apt runs with
+  `DEBIAN_FRONTEND=noninteractive` and `--force-confold`: nobody is there to answer a question about a
+  changed config file, so the node keeps its own. The drain step's time limit is `--drain-timeout`
+  plus two minutes.
 - **The drain uses the eviction API**, never `--force` or `--disable-eviction`: a PodDisruptionBudget
   holds the drain (it times out and the run fails, which is right: look at why, then `--resume`), and
   a pod no controller owns stops it too.
