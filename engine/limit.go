@@ -106,6 +106,7 @@ type wrapped struct {
 	limits  Limits
 	purpose string
 	undo    Step
+	scope   *scopeInfo
 }
 
 // wrap returns a copy of s's wrapper, or a new one, for Limit or Purpose to

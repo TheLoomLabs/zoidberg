@@ -126,6 +126,10 @@ type Env struct {
 	ran     map[string]bool // steps completed so far, for missing-output errors
 	params  map[string]string
 	target  string
+	// scope is what the running step's name starts with when it is a step of
+	// a process another uses, and runParams the values of the run itself.
+	scope     string
+	runParams map[string]string
 }
 
 var (
@@ -340,6 +344,17 @@ type auditRecord struct {
 	// Waited how long it waited, such as "2m10s".
 	Checks int    `json:"checks,omitzero"`
 	Waited string `json:"waited,omitempty"`
+	// Scope is on the line of a step of a process that another uses: the name
+	// the outer process gave the use, such as "standby", which the step's name
+	// starts with.
+	Scope string `json:"scope,omitempty"`
+	// ScopePath is the command path of the process the step is of, such as
+	// "db replica rebuild" (the innermost, when uses nest), so a use counts as
+	// a run of that process.
+	ScopePath string `json:"scope_path,omitempty"`
+	// ScopeParams are the values the process was given, on the first line of
+	// its scope in each invocation: the line's Params are the outer process's.
+	ScopeParams map[string]string `json:"scope_params,omitempty"`
 }
 
 // Run executes the steps. It stops at the first error and returns a
@@ -387,8 +402,20 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 	if prompt == nil {
 		prompt = out
 	}
+	// The steps of processes this one uses, by step name: their events and
+	// audit lines say which use they are of.
+	scopes := map[string]*scopeInfo{}
+	for _, s := range r.Steps {
+		if sc := scopeOf(s); sc != nil {
+			scopes[s.Name()] = sc
+		}
+	}
+	introduced := map[string]bool{}
 	emit := func(e Event) {
 		e.V = EventVersion
+		if sc := scopes[e.Step]; sc != nil && e.Step != "" {
+			e.Scope, e.ScopePath = sc.name(), sc.innermost().path
+		}
 		if r.Fleet != "" {
 			e.Target = r.Target // the events of a fleet's runs interleave: each says whose it is
 		}
@@ -428,7 +455,7 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 	}
 	env.outputs = st.Outputs
 	env.ran = map[string]bool{}
-	env.params, env.target = r.Params, r.Target
+	env.params, env.runParams, env.target = r.Params, r.Params, r.Target
 	completed := make(map[string]bool, len(st.Completed))
 	for _, name := range st.Completed {
 		completed[name] = true
@@ -466,6 +493,13 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 			return nil
 		}
 		rec.Time, rec.RunID, rec.Params, rec.Target, rec.Process = r.clock(), st.RunID, r.Params, r.Target, process
+		if sc := scopes[rec.Step]; sc != nil && rec.Step != "" {
+			rec.Scope, rec.ScopePath = sc.name(), sc.innermost().path
+			if !introduced[sc.prefix] {
+				introduced[sc.prefix] = true
+				rec.ScopeParams = sc.params
+			}
+		}
 		// An error or a param can hold bytes that aren't valid UTF-8, such
 		// as a Linux file name; the line is written with U+FFFD in their
 		// place rather than lost.
@@ -581,7 +615,7 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 			continue
 		}
 
-		env.step = name
+		env.enter(s)
 		emit(Event{Event: "step-start", Step: name})
 		q, asks := s.(question)
 		limits := LimitsOf(s)

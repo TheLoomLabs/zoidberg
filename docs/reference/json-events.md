@@ -57,6 +57,8 @@ targets interleave, and every one carries `target`.
 | `within` | How long a step that [waits for a job](../guides/timeouts-and-retries.md#waiting-for-a-job-to-finish) waits at most, on `waiting` and `would-wait`. |
 | `checks` | How many times a step that waits was checked, on `waited` and on its `failed` result. |
 | `waited` | How long it waited, on `waited`. |
+| `scope` | On the events of a step of a process that another process uses: the name the outer process gave the use, such as `standby` (`outer/inner` when uses nest). The step's name starts with it. |
+| `scope_path` | With `scope`: the command path of the process the step is of, such as `db replica rebuild`. |
 
 ## The plan
 
