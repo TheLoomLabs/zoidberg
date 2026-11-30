@@ -83,6 +83,7 @@ func installSkill(w io.Writer, o installOptions) error {
 		}
 	}
 	refused := 0
+	var written []string // the assistants whose folder was installed or updated
 	for _, a := range targets {
 		base, rel := o.Home, a.userSkills
 		if o.Project {
@@ -106,24 +107,35 @@ func installSkill(w io.Writer, o installOptions) error {
 			if err := writeSkill(dest, src); err != nil {
 				return fmt.Errorf("%s: %w", a.name, err)
 			}
+			written = append(written, a.name)
 		}
 		if status.old == "" {
 			fmt.Fprintf(w, "%s: %sinstalled\n  %s\n", a.name, verb, dest)
 		} else {
 			fmt.Fprintf(w, "%s: %supdated, %s to %s\n  %s\n", a.name, verb, status.old, src.version, dest)
 		}
-		fmt.Fprintf(w, "  to undo: rm -r %s\n", dest)
+		if !o.DryRun {
+			fmt.Fprintf(w, "  to undo: rm -r %s\n", dest)
+		}
 	}
 	if o.DryRun {
 		fmt.Fprintln(w, "dry run: nothing was written")
 	}
 	if refused > 0 {
-		return fmt.Errorf("%d of %d folders were left alone: they are not ours", refused, len(targets))
+		return fmt.Errorf("%d of %d folders were left alone (see above)", refused, len(targets))
 	}
-	if !o.DryRun {
-		fmt.Fprintln(w, "Claude Code and Codex find it the next time they start.")
+	if len(written) > 0 {
+		fmt.Fprintln(w, findsIt(written))
 	}
 	return nil
+}
+
+// findsIt is the closing line: who finds the skill, and when.
+func findsIt(names []string) string {
+	if len(names) == 1 {
+		return names[0] + " finds it the next time it starts."
+	}
+	return strings.Join(names, " and ") + " find it the next time they start."
 }
 
 // chooseAssistants says which assistants to install for: those named by flag,
@@ -321,11 +333,11 @@ func writeSkill(dest string, src skillSource) error {
 	hadOld := false
 	if _, err := os.Lstat(dest); err == nil {
 		hadOld = true
-		if err := os.Rename(dest, old); err != nil {
+		if err := renameFile(dest, old); err != nil {
 			return err
 		}
 	}
-	if err := os.Rename(stage, dest); err != nil {
+	if err := renameFile(stage, dest); err != nil {
 		if hadOld {
 			os.Rename(old, dest)
 		}
@@ -338,6 +350,9 @@ func writeSkill(dest string, src skillSource) error {
 	return nil
 }
 
+// renameFile moves a folder; a test replaces it to make a move fail.
+var renameFile = os.Rename
+
 // ownSkill is this command's skill: the files embedded in it.
 func ownSkill() skillSource {
 	sub, err := fs.Sub(skills.FS, "zoidberg")
@@ -346,6 +361,11 @@ func ownSkill() skillSource {
 	}
 	return skillSource{files: sub, version: displayVersion()}
 }
+
+// lastWithoutSkillInstall is the newest release that has no `skill install`:
+// v0.13.0 is the latest tag and this command came after it. A tool on that
+// version or older has no command to run for its skill.
+var lastWithoutSkillInstall = [3]int{0, 13, 0}
 
 var releaseVersion = regexp.MustCompile(`^v(\d+)\.(\d+)\.(\d+)(-.*)?$`)
 
@@ -372,10 +392,13 @@ func toolVersionNote(dir, own string) string {
 	}
 	t, tok := parseVersion(tool)
 	o, ook := parseVersion(own)
+	if tok && slices.Compare(t[:], lastWithoutSkillInstall[:]) <= 0 {
+		return fmt.Sprintf("The tool here requires zoidberg %s, which is older than this command and has no `skill install`, so there is no command to get its skill. This is the skill of %s: it works with that tool (it tells the assistant to upgrade the tool when a command is missing), or upgrade the tool: go get %s@latest.", tool, own, modulePath)
+	}
 	if tok && ook && slices.Compare(t[:], o[:]) > 0 {
 		return fmt.Sprintf("The tool here requires zoidberg %s, newer than this command (%s). This is the skill of %s: upgrade this command first (go install %s/cmd/zoidberg@latest), then run this again.", tool, own, own, modulePath)
 	}
-	return fmt.Sprintf("The tool here requires zoidberg %s; this is the skill of %s. To install the skill of %s instead, run:\n  go run %s/cmd/zoidberg@%s skill install --project\nThat works when %s has this command; an older one says \"unknown command\", and then this skill still works with that tool (it tells the assistant to upgrade the tool), or upgrade the tool.", tool, own, tool, modulePath, tool, tool)
+	return fmt.Sprintf("The tool here requires zoidberg %s; this is the skill of %s. To install the skill of %s instead, run:\n  go run %s/cmd/zoidberg@%s skill install --project", tool, own, tool, modulePath, tool)
 }
 
 // parseVersion reads major.minor.patch of a release or pseudo-version.
@@ -410,7 +433,8 @@ Codex: for each of them that you use (their folder in your home folder
 exists), or the ones --claude and --codex name. With --project it copies to
 .claude/skills/zoidberg and .agents/skills/zoidberg in the current folder
 instead, for both, so a team can commit it; inside a tool that requires
-another zoidberg version, it says what to run for that version's skill.
+another zoidberg version, it says so, and what to run for that version's skill
+when that version has this command.
 
 Run it again after upgrading zoidberg: a folder it made is replaced. A folder
 named zoidberg that it did not make, or one of its own that was edited since,
