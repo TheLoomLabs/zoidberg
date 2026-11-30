@@ -5,7 +5,7 @@ reloads nginx there, then checks that nginx serves the new one. The prod rotatio
 server in turn, with the first one as a canary:
 
 ```sh
-certrotate --target staging --dry-run
+certrotate --target staging web cert rotate --dry-run
 certrotate --targets 'web-*' --canary 1 --max-failures 0 web cert rotate
 ```
 
@@ -46,7 +46,9 @@ certbot on every host.
    already there in `registry.go`.
 3. Merge the targets of `targets.json` into your targets file, with your hosts, sites and certificate
    names, and keep `"confirm": true` on prod.
-4. `go mod tidy && go test ./... && go run . lint && go run . docs > DOCS.md`.
+4. `go mod tidy && go run . docs > DOCS.md && go test ./... && go run . lint`: the docs first, because your
+   tool's own `TestDocs` holds `DOCS.md` to the steps. `targets_test.go` stays here: it holds this
+   folder's `targets.json` to the action, and your targets file is yours.
 
 Change the names, the `liveDir` if your certificates aren't under `/etc/letsencrypt/live`, and
 `sshHost` if your hosts need a key file or a known_hosts of their own (`sshexec.Client` has the
