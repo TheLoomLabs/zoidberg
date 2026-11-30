@@ -16,7 +16,9 @@ Runs that a tool started before an upgrade can be continued with `--resume` afte
 release so far reads the state and audit files the earlier ones wrote. The exceptions are
 listed below.
 
-## Unreleased
+## v0.13.0
+
+From v0.12.0.
 
 **New:** `<tool> lint` reads every action of a tool and says what is wrong with how it is written, before any
 run: a step with no check, a check that is the apply, an HTTP check that isn't `GET` or `HEAD`, a duplicate
