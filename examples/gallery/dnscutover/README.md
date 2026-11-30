@@ -5,8 +5,8 @@ record's TTL, waits until every cache has the low one, asks you to confirm, chan
 checks public resolvers until each answers with the new address, and sets the TTL back.
 
 ```sh
-dnscutover --target staging-www --new-value 192.0.2.20 --dry-run
-dnscutover --target prod-www --new-value 192.0.2.20
+dnscutover --target staging-www dns record cutover --new-value 192.0.2.20 --dry-run
+dnscutover --target prod-www dns record cutover --new-value 192.0.2.20
 ```
 
 The run waits as long as the record's normal TTL (an hour by default), so run it where it can stay
@@ -55,7 +55,7 @@ addresses; the dig is run through the `shell` executor, with each value as its o
    already there in `registry.go`.
 3. Merge the targets of `targets.json` into your targets file, with your provider's address, zones and
    token reference, and keep `"confirm": true` on prod.
-4. Adapt the provider's shape (above), then `go mod tidy && go test ./... && go run . lint && go run . docs > DOCS.md`.
+4. Adapt the provider's shape (above), then `go mod tidy && go run . docs > DOCS.md && go test ./... && go run . lint` (the docs first, because your tool's own `TestDocs` holds `DOCS.md` to the steps). `targets_test.go` stays here: it holds this folder's `targets.json` to the action.
 
 The tests run the action's own steps against a simulated provider and resolvers with a clock of their
 own, so they keep working after you change it, and they fail if a step's check or apply is made to
