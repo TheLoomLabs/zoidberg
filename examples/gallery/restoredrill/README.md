@@ -69,6 +69,10 @@ Two more flags matter on a real server:
 - `--no-privileges` skips the dump's `GRANT` statements: a production dump grants to roles the scratch server
   doesn't have, and `--exit-on-error` would stop at the first.
 
+A dump that creates an extension PostgreSQL doesn't mark trusted (PostGIS, for example) needs a superuser, so
+restored as `db-user` it fails: create the extension in `template1` first (the scratch database is made from it), or
+restore as `postgres` and use `pg_read_all_data` instead.
+
 If `pg_restore` succeeds and the `COMMENT ON DATABASE` that follows fails (`psql` missing, say), the database is
 full but unmarked: a rerun would restore into it again and fail with "already exists". Drop that database by
 hand (`DROP DATABASE drill_...`) and run again.
