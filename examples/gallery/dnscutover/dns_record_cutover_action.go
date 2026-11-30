@@ -92,24 +92,34 @@ func dnsRecordCutover() cli.Action {
 			}
 
 			steps := []engine.Step{
+				// Only a check, before any question: the wait is --ttl, so a record
+				// whose TTL is longer than that has caches that hold the old address
+				// longer than this run would wait, and raise-ttl would put the record
+				// back at the shorter one. The person is refused before they answer
+				// anything.
+				&httpexec.Step{
+					StepName:     "check-record",
+					CheckRequest: httpexec.Request{URL: rec, SecretHeaders: auth},
+					Done: recordDone(rec, func(r record) (bool, error) {
+						// One parameter can't see the other, so the pair is checked here.
+						if low >= ttl {
+							return false, fmt.Errorf("--low-ttl %d must be below --ttl %d: the TTL during the cutover is the shorter one, so nothing was changed", low, ttl)
+						}
+						if !cutOver(r) && r.TTL > ttl {
+							return false, fmt.Errorf("the record's TTL is %ds, longer than --ttl %d: caches may hold the old address for %ds, so pass --ttl %d (the record's TTL) and nothing was changed", r.TTL, ttl, r.TTL, r.TTL)
+						}
+						return true, nil
+					}),
+					Exec:    dnsClient,
+					Secrets: dnsSecrets,
+				},
 				// Before the first change, on every run and in every environment.
 				&engine.Gate{
 					StepName: "confirm-cutover",
 					Summary:  fmt.Sprintf("Cut %s.%s over to %s.\nThe TTL goes from %ds to %ds, the run waits %ds, changes the record, checks %s, and sets the TTL back.", v["name"], v["zone"], want, ttl, low, ttl, v["resolvers"]),
 				},
 				// Done when the TTL is low already, or the record is already cut over.
-				engine.Purpose(patch("lower-ttl", "ttl", low, func(r record) (bool, error) {
-					if cutOver(r) || r.TTL <= low {
-						return true, nil
-					}
-					// The wait is --ttl: a record with a longer TTL has caches that hold
-					// the old address longer than this run would wait, and raise-ttl
-					// would put the record back at the shorter one.
-					if r.TTL > ttl {
-						return false, fmt.Errorf("the record's TTL is %d, longer than --ttl %d: caches may hold the old address for %ds, so pass --ttl %d (the record's TTL) and nothing was changed", r.TTL, ttl, r.TTL, r.TTL)
-					}
-					return false, nil
-				}),
+				engine.Purpose(patch("lower-ttl", "ttl", low, plain(func(r record) bool { return r.TTL <= low || cutOver(r) })),
 					"resolvers cache the old address for at most the old TTL, so lower it first"),
 				// Only a check: waits until the record was last changed at least a
 				// TTL ago, which is when every cache has the low TTL. A record

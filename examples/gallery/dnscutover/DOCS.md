@@ -70,22 +70,24 @@ Drawn from the steps as built for the command below.
 ```mermaid
 flowchart TD
     p(["parameters: --api, --token, --zone, --name, --new-value, --ttl, --low-ttl, --re…"])
-    s1{"1. confirm-cutover<br/>asks a person"}
+    s1["1. check-record"]
     p --> s1
-    s2["2. lower-ttl"]
+    s2{"2. confirm-cutover<br/>asks a person"}
     s1 --> s2
-    s3["3. wait-old-ttl<br/>waits up to 1h15m for its check to say done, checking every 15s"]
+    s3["3. lower-ttl"]
     s2 --> s3
-    s4{"4. confirm-switch<br/>asks a person"}
+    s4["4. wait-old-ttl<br/>waits up to 1h15m for its check to say done, checking every 15s"]
     s3 --> s4
-    s5["5. change-record"]
+    s5{"5. confirm-switch<br/>asks a person"}
     s4 --> s5
-    s6["6. verify-1.1.1.1<br/>waits up to 3m for its check to say done, checking every 15s"]
+    s6["6. change-record"]
     s5 --> s6
-    s7["7. verify-9.9.9.9<br/>waits up to 3m for its check to say done, checking every 15s"]
+    s7["7. verify-1.1.1.1<br/>waits up to 3m for its check to say done, checking every 15s"]
     s6 --> s7
-    s8["8. raise-ttl"]
+    s8["8. verify-9.9.9.9<br/>waits up to 3m for its check to say done, checking every 15s"]
     s7 --> s8
+    s9["9. raise-ttl"]
+    s8 --> s9
 ```
 
 ```sh
@@ -115,20 +117,7 @@ dnscutover dns record cutover --target prod-www --new-value 192.0.2.20
 
 Steps, as built for the command above:
 
-1. `confirm-cutover`, a confirmation: the run asks before going on, after showing:
-
-   Cut <name>.<zone> over to <new-value>.
-   The TTL goes from 3600s to 60s, the run waits 3600s, changes the record, checks 1.1.1.1,9.9.9.9, and sets the TTL back.
-
-2. `lower-ttl`: resolvers cache the old address for at most the old TTL, so lower it first
-
-   ```
-   check: GET %3Capi%3E/zones/%3Czone%3E/records/%3Cname%3E
-   apply: PATCH %3Capi%3E/zones/%3Czone%3E/records/%3Cname%3E
-   secret: the Authorization header from <token>
-   ```
-
-3. `wait-old-ttl`: the old TTL has run out in every cache, so a change reaches everyone within the low TTL (waits up to 1h15m for its check to say done, checking every 15s)
+1. `check-record`
 
    ```
    check: GET %3Capi%3E/zones/%3Czone%3E/records/%3Cname%3E
@@ -136,11 +125,12 @@ Steps, as built for the command above:
    secret: the Authorization header from <token>
    ```
 
-4. `confirm-switch`, a confirmation: the run asks before going on, after showing:
+2. `confirm-cutover`, a confirmation: the run asks before going on, after showing:
 
-   The TTL has been low for at least 3600s. Change <name>.<zone> to <new-value> now?
+   Cut <name>.<zone> over to <new-value>.
+   The TTL goes from 3600s to 60s, the run waits 3600s, changes the record, checks 1.1.1.1,9.9.9.9, and sets the TTL back.
 
-5. `change-record`: the cutover itself
+3. `lower-ttl`: resolvers cache the old address for at most the old TTL, so lower it first
 
    ```
    check: GET %3Capi%3E/zones/%3Czone%3E/records/%3Cname%3E
@@ -148,21 +138,41 @@ Steps, as built for the command above:
    secret: the Authorization header from <token>
    ```
 
-6. `verify-1.1.1.1`: the new address is what the public sees (waits up to 3m for its check to say done, checking every 15s)
+4. `wait-old-ttl`: the old TTL has run out in every cache, so a change reaches everyone within the low TTL (waits up to 1h15m for its check to say done, checking every 15s)
+
+   ```
+   check: GET %3Capi%3E/zones/%3Czone%3E/records/%3Cname%3E
+   apply: none
+   secret: the Authorization header from <token>
+   ```
+
+5. `confirm-switch`, a confirmation: the run asks before going on, after showing:
+
+   The TTL has been low for at least 3600s. Change <name>.<zone> to <new-value> now?
+
+6. `change-record`: the cutover itself
+
+   ```
+   check: GET %3Capi%3E/zones/%3Czone%3E/records/%3Cname%3E
+   apply: PATCH %3Capi%3E/zones/%3Czone%3E/records/%3Cname%3E
+   secret: the Authorization header from <token>
+   ```
+
+7. `verify-1.1.1.1`: the new address is what the public sees (waits up to 3m for its check to say done, checking every 15s)
 
    ```
    check: dig @1.1.1.1 +short <name>.<zone> A answers <new-value> (a CNAME line is not an address)
    apply: none, the run waits for the resolver to answer it, up to two low TTLs
    ```
 
-7. `verify-9.9.9.9`: the new address is what the public sees (waits up to 3m for its check to say done, checking every 15s)
+8. `verify-9.9.9.9`: the new address is what the public sees (waits up to 3m for its check to say done, checking every 15s)
 
    ```
    check: dig @9.9.9.9 +short <name>.<zone> A answers <new-value> (a CNAME line is not an address)
    apply: none, the run waits for the resolver to answer it, up to two low TTLs
    ```
 
-8. `raise-ttl`: a long TTL again, so resolvers cache the answer and the provider's servers are not asked all day
+9. `raise-ttl`: a long TTL again, so resolvers cache the answer and the provider's servers are not asked all day
 
    ```
    check: GET %3Capi%3E/zones/%3Czone%3E/records/%3Cname%3E
