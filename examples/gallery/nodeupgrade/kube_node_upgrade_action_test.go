@@ -29,6 +29,7 @@ type cluster struct {
 	kubelet               string   // the version the RUNNING kubelet reports
 	pkg                   string   // the installed kubelet package's version
 	unschedulable         bool     // the node is cordoned
+	marked                bool     // the node carries the annotation that it was cordoned by this process
 	pods                  []string // owner kind of each pod on the node; "" is a pod no controller owns
 	notReady              int      // Ready queries that say False before it says True
 	failApt, failRestart  int      // make this many of them fail
@@ -75,6 +76,15 @@ func (c *cluster) kube(argv []string) ([]byte, []byte, error) {
 		c.unschedulable = true
 		c.did("cordon")
 		return ok("node/" + args[1] + " cordoned")
+	case "annotate":
+		if strings.HasSuffix(args[3], "-") {
+			c.marked = false
+			c.did("unmark")
+		} else {
+			c.marked = true
+			c.did("mark")
+		}
+		return ok("node/" + args[2] + " annotated")
 	case "uncordon":
 		c.unschedulable = false
 		c.did("uncordon")
@@ -105,6 +115,11 @@ func (c *cluster) kube(argv []string) ([]byte, []byte, error) {
 		switch jsonpath := args[4]; {
 		case strings.Contains(jsonpath, "unschedulable"):
 			if c.unschedulable {
+				return ok("true")
+			}
+			return ok("")
+		case strings.Contains(jsonpath, "annotations"):
+			if c.marked {
 				return ok("true")
 			}
 			return ok("")
@@ -182,9 +197,9 @@ func TestUpgradeRunsEveryStepInOrderAndASecondRunChangesNothing(t *testing.T) {
 
 	res := tool.Run(values)
 	res.AssertOK()
-	res.AssertSteps("check-cluster skipped", "confirm-upgrade confirmed", "cordon applied", "drain applied",
-		"upgrade-kubelet applied", "restart-kubelet applied", "wait-ready waiting", "wait-ready waited", "uncordon applied")
-	if want := []string{"cordon", "drain", "install", "restart", "uncordon"}; !slices.Equal(c.log, want) {
+	res.AssertSteps("check-cluster skipped", "confirm-upgrade confirmed", "mark-node applied", "cordon applied", "drain applied",
+		"upgrade-kubelet applied", "restart-kubelet applied", "wait-ready waiting", "wait-ready waited", "uncordon applied", "unmark-node applied")
+	if want := []string{"mark", "cordon", "drain", "install", "restart", "uncordon", "unmark"}; !slices.Equal(c.log, want) {
 		t.Errorf("changes were %v, want %v", c.log, want)
 	}
 	if c.kubelet != "v1.30.2" || c.unschedulable || !slices.Equal(c.pods, []string{"DaemonSet", "Node"}) {
@@ -196,8 +211,8 @@ func TestUpgradeRunsEveryStepInOrderAndASecondRunChangesNothing(t *testing.T) {
 	c.log = nil
 	res = tool.Run(values)
 	res.AssertOK()
-	res.AssertSteps("check-cluster skipped", "confirm-upgrade confirmed", "cordon skipped", "drain skipped",
-		"upgrade-kubelet skipped", "restart-kubelet skipped", "wait-ready skipped", "uncordon skipped")
+	res.AssertSteps("check-cluster skipped", "confirm-upgrade confirmed", "mark-node skipped", "cordon skipped", "drain skipped",
+		"upgrade-kubelet skipped", "restart-kubelet skipped", "wait-ready skipped", "uncordon skipped", "unmark-node skipped")
 	if len(c.log) != 0 {
 		t.Errorf("a second run changed %v", c.log)
 	}
@@ -257,6 +272,7 @@ func TestUpgradeGuardsRefuseBeforeAnyChange(t *testing.T) {
 		"newer than api":             {func(c *cluster, v cli.Values) { c.serverVersion = "v1.30.1" }, "newer than the API server"},
 		"host is another machine":    {func(c *cluster, v cli.Values) { c.hostID = "ffffffffffffffffffffffffffffffff" }, "is not node worker-3"},
 		"node reports no machine id": {func(c *cluster, v cli.Values) { c.machineID = "" }, "is not node worker-3"},
+		"both machine ids empty":     {func(c *cluster, v cli.Values) { c.machineID, c.hostID = "", "" }, "is not node worker-3"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			cl := newCluster()
@@ -306,6 +322,35 @@ func TestUpgradeAPodNoControllerOwnsStopsTheDrain(t *testing.T) {
 	res.AssertFailed("drain", "no controller")
 	if c.count("install") != 0 || c.count("restart") != 0 {
 		t.Errorf("the kubelet was changed after a failed drain: %v", c.log)
+	}
+}
+
+// A node an operator cordoned is not ours: the upgrade goes on, and the node is
+// left cordoned, as it was found. Our own cordon is told by the annotation,
+// which a failure leaves in place for the resume and the end removes.
+func TestUpgradeLeavesAnOperatorsCordonAlone(t *testing.T) {
+	c := newCluster()
+	c.unschedulable = true // cordoned by someone, for their own reason
+	res := upgrade(t, c).Run(values)
+	res.AssertOK()
+	res.AssertSteps("check-cluster skipped", "confirm-upgrade confirmed", "mark-node skipped", "cordon skipped", "drain applied",
+		"upgrade-kubelet applied", "restart-kubelet applied", "wait-ready waiting", "wait-ready waited", "uncordon skipped", "unmark-node skipped")
+	if !c.unschedulable || c.marked || c.count("uncordon") != 0 || c.count("mark") != 0 || c.kubelet != "v1.30.2" {
+		t.Errorf("an operator's cordon was changed: %+v", c)
+	}
+}
+
+func TestUpgradeTheMarkSurvivesAFailureAndIsRemovedAtTheEnd(t *testing.T) {
+	c := newCluster()
+	c.failApt = 1
+	tool := upgrade(t, c)
+	tool.Run(values).AssertFailed("upgrade-kubelet", "exit status 1")
+	if !c.marked || !c.unschedulable {
+		t.Fatalf("after the failure: marked %v, cordoned %v", c.marked, c.unschedulable)
+	}
+	tool.Run(values).AssertOK() // a rerun knows the cordon is ours
+	if c.marked || c.unschedulable || c.count("mark") != 1 || c.count("unmark") != 1 || c.count("uncordon") != 1 {
+		t.Errorf("after finishing: %+v", c)
 	}
 }
 

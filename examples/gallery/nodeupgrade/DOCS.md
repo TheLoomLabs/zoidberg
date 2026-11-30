@@ -74,18 +74,22 @@ flowchart TD
     p --> s1
     s2{"2. confirm-upgrade<br/>asks a person"}
     s1 --> s2
-    s3["3. cordon"]
+    s3["3. mark-node"]
     s2 --> s3
-    s4["4. drain<br/>times out after 7m"]
+    s4["4. cordon"]
     s3 --> s4
-    s5["5. upgrade-kubelet<br/>times out after 10m"]
+    s5["5. drain<br/>times out after 7m"]
     s4 --> s5
-    s6["6. restart-kubelet<br/>times out after 2m"]
+    s6["6. upgrade-kubelet<br/>times out after 10m"]
     s5 --> s6
-    s7["7. wait-ready<br/>waits up to 10m for its check to say done, checking every 10s"]
+    s7["7. restart-kubelet<br/>times out after 2m"]
     s6 --> s7
-    s8["8. uncordon"]
+    s8["8. wait-ready<br/>waits up to 10m for its check to say done, checking every 10s"]
     s7 --> s8
+    s9["9. uncordon"]
+    s8 --> s9
+    s10["10. unmark-node"]
+    s9 --> s10
 ```
 
 ```sh
@@ -126,14 +130,21 @@ Steps, as built for the command above:
    Drain node <node> of the cluster at <api-server>, upgrade its kubelet to <version> and put it back.
    The pods on it are evicted, so their PodDisruptionBudgets are respected.
 
-3. `cordon`: no new pods are placed on the node while it is upgraded
+3. `mark-node`: a cordon that is this process's own is told from an operator's, so only ours is undone
+
+   ```
+   check: the node carries the annotation zoidberg-cordoned, or it is already cordoned (an operator's cordon, which this process leaves alone), or it already reports kubelet v<version>
+   apply: kubectl annotate node <node> zoidberg-cordoned=true
+   ```
+
+4. `cordon`: no new pods are placed on the node while it is upgraded
 
    ```
    check: kubectl get node <node>, spec.unschedulable is true, or the node already reports kubelet v<version> (the upgrade is done, and uncordon puts it back)
    apply: kubectl cordon <node>
    ```
 
-4. `drain`: the pods leave through the eviction API, which respects PodDisruptionBudgets (times out after 7m)
+5. `drain`: the pods leave through the eviction API, which respects PodDisruptionBudgets (times out after 7m)
 
    ```
    check: the node is cordoned and only DaemonSet and static pods run on it, or it already reports kubelet v<version>
@@ -141,7 +152,7 @@ Steps, as built for the command above:
    never --force or --disable-eviction: a pod's PodDisruptionBudget holds, and a pod no controller owns stops the drain
    ```
 
-5. `upgrade-kubelet`: the new kubelet package is installed, but the old one is still running (times out after 10m)
+6. `upgrade-kubelet`: the new kubelet package is installed, but the old one is still running (times out after 10m)
 
    ```
    on: deploy@<host>
@@ -149,23 +160,30 @@ Steps, as built for the command above:
    apply: 'sudo' '-n' 'sh' '-c' 'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y --allow-change-held-packages -o Dpkg::Options::=--force-confold "kubelet=$1-*"' 'sh' '<version>'
    ```
 
-6. `restart-kubelet`: the new kubelet is the one running (times out after 2m)
+7. `restart-kubelet`: the new kubelet is the one running (times out after 2m)
 
    ```
    check: the node reports kubelet v<version>
    apply: sudo systemctl restart kubelet, on <host>
    ```
 
-7. `wait-ready`: the node is back in service before pods are placed on it again (waits up to 10m for its check to say done, checking every 10s)
+8. `wait-ready`: the node is back in service before pods are placed on it again (waits up to 10m for its check to say done, checking every 10s)
 
    ```
    check: the node is Ready and reports kubelet v<version>
    apply: none, the run waits for it
    ```
 
-8. `uncordon`: pods may be placed on the node again
+9. `uncordon`: pods may be placed on the node again
 
    ```
-   check: kubectl get node <node>, spec.unschedulable is not true
+   check: kubectl get node <node>, spec.unschedulable is not true, or the node doesn't carry the annotation zoidberg-cordoned (it was cordoned by someone else, and stays so)
    apply: kubectl uncordon <node>
    ```
+
+10. `unmark-node`
+
+    ```
+    check: the node doesn't carry the annotation zoidberg-cordoned
+    apply: kubectl annotate node <node> zoidberg-cordoned-
+    ```
