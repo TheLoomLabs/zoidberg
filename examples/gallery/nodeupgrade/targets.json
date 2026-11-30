@@ -1,0 +1,11 @@
+{
+  "targets": {
+    "staging": {
+      "settings": {"context": "staging", "api-server": "https://k8s.staging.example.invalid:6443"}
+    },
+    "prod": {
+      "confirm": true,
+      "settings": {"context": "prod", "api-server": "https://k8s.prod.example.invalid:6443"}
+    }
+  }
+}
