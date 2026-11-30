@@ -67,3 +67,41 @@ func (s *buildStep) Doc() string {
 
 `DOCS.md` opens with a table of the flags every action takes and one of the exit codes. A
 tool with six actions or more also gets a table of contents.
+
+## The diagram
+
+Each action starts with a diagram of its steps, in the order they run, so a newcomer sees the
+shape before reading the list. It is [Mermaid](https://mermaid.js.org/), which GitHub draws in
+a Markdown file with nothing to install; in a terminal the source still reads as a list of
+steps. This is the deploy action of [`examples/guide/DOCS.md`](../../examples/guide/DOCS.md):
+
+```mermaid
+flowchart TD
+    p(["parameters: --version, --notice"])
+    s1["1. releases-dir"]
+    p --> s1
+    s2["2. build"]
+    s1 --> s2
+    s3["3. upload"]
+    s2 --> s3
+    s4{"4. go-live<br/>asks a person"}
+    s3 --> s4
+    s5[/"5. announce<br/>by hand"/]
+    s4 --> s5
+    s6["6. make-current"]
+    s5 --> s6
+```
+
+- A rectangle is a step the run does itself, a slanted box is a manual step, and a diamond is
+  a gate: the run asks a person before it goes on.
+- A step with [limits](timeouts-and-retries.md) shows them on a second line, and a step with an
+  [undo](rollback.md) shows `undo:` and what `--revert` runs.
+- The first node lists the parameters the action takes, and a step whose check says it is
+  already done is skipped on a run: the diagram shows the order, not what one run does.
+- An action built from parameters is drawn from the steps `docs` lists, which are the steps
+  `Build` makes from placeholder values, and says so above the diagram. An action with no
+  steps, whose `Build` fails, or with more than 50 steps has no diagram.
+- A step's name is text, never part of the picture's syntax: quotes, brackets, `<`, backticks
+  and the like are written as Mermaid entities, and a name longer than 80 characters is cut.
+  The diagram has no styling, colours or switch: it is made from the code alone, like the rest
+  of the page.

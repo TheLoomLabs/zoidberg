@@ -16,6 +16,15 @@ Runs that a tool started before an upgrade can be continued with `--resume` afte
 release so far reads the state and audit files the earlier ones wrote. The exceptions are
 listed below.
 
+## Unreleased
+
+**Changes:** `<tool> docs` now draws each action as a diagram: a [Mermaid](https://mermaid.js.org/) flowchart of its
+steps under the action's heading, and one legend per page ([Documenting an action](guides/documenting-actions.md#the-diagram)).
+GitHub shows it with nothing to install. A tool's committed `DOCS.md` no longer matches the code after the upgrade, so
+`docs --check` fails: the `TestDocs` that `zoidberg init` writes fails in `go test ./...` until you regenerate the file
+once, with `go run . docs > DOCS.md`. The failure message names the first line that differs, which is the new legend or a diagram. Nothing else changes: no command,
+flag or exit code, and no state or audit file.
+
 ## v0.13.0
 
 From v0.12.0.

@@ -215,3 +215,24 @@ func TestFoundIn(t *testing.T) {
 		}
 	}
 }
+
+// The diagram the documenting-actions guide shows is the one `docs` wrote for
+// examples/guide, not a copy that can drift.
+func TestGuideDiagramIsFromTheExample(t *testing.T) {
+	guide, err := os.ReadFile("../../docs/guides/documenting-actions.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	example, err := os.ReadFile("../../examples/guide/DOCS.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rest, ok := strings.Cut(string(guide), "```mermaid\n")
+	if !ok {
+		t.Fatal("the guide shows no diagram")
+	}
+	block, _, _ := strings.Cut(rest, "```")
+	if !strings.Contains(string(example), "```mermaid\n"+block+"```") {
+		t.Errorf("the guide's diagram is not in examples/guide/DOCS.md:\n%s", block)
+	}
+}

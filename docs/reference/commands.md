@@ -14,7 +14,7 @@ the name of one of the tool's systems.
 |---|---|
 | `apply` | Run an approved plan, and nothing else. |
 | `check` | Check that every action's steps are still in place, changing nothing. |
-| `docs` | Print Markdown documentation for every command. |
+| `docs` | Print Markdown documentation for every command, with a diagram of each action's steps ([documenting actions](../guides/documenting-actions.md#the-diagram)). |
 | `lint` | Say what is wrong with how the actions are written, before any run. |
 | `plan` | Show and approve a saved plan. |
 | `plan approve` | Approve a plan, as someone other than the person who planned it. |
