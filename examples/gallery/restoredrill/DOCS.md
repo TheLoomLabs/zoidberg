@@ -153,7 +153,7 @@ Steps, as built for the command above:
 
    ```
    check: the database <drill-id> was restored from the dump check-backup chose (its comment is that file), or the drill is finished
-   apply: sudo -u postgres pg_restore --single-transaction --exit-on-error --no-owner into <drill-id>, then comment the database with the file, over the local socket
+   apply: sudo -u postgres pg_restore --single-transaction --exit-on-error --no-owner --no-privileges --role drill into <drill-id>, then comment the database with the file, over the local socket
    ```
 
 6. `verify-restore`

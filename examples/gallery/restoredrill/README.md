@@ -59,11 +59,26 @@ connections (`CREATE DATABASE`, the checks, `DROP DATABASE`) use `db-user` and t
 into the connection string from `scratch-host` and `port`. `pg_restore` runs with `--single-transaction
 --exit-on-error`, so a restore is all or nothing: a failure leaves an empty database, never half a backup.
 
+Two more flags matter on a real server:
+
+- `--role <db-user>` makes `pg_restore` `SET ROLE` to `db-user` after it connects, so every restored table
+  belongs to `db-user`, which is the user `verify-restore` signs in as. Without it the tables would belong to
+  `postgres` (`--no-owner` hands them to whoever runs the restore) and `verify-restore` would be refused with
+  `permission denied for table`. If you would rather restore as `postgres`, drop `--role` and
+  `GRANT pg_read_all_data TO <db-user>` instead (PostgreSQL 14 and later).
+- `--no-privileges` skips the dump's `GRANT` statements: a production dump grants to roles the scratch server
+  doesn't have, and `--exit-on-error` would stop at the first.
+
+If `pg_restore` succeeds and the `COMMENT ON DATABASE` that follows fails (`psql` missing, say), the database is
+full but unmarked: a rerun would restore into it again and fail with "already exists". Drop that database by
+hand (`DROP DATABASE drill_...`) and run again.
+
 ## What you need
 
 - A scratch server whose `cluster_name` is the scratch name, with the dumps on its disk in `backup-dir`
   (`pg_dump -Fc` files, readable by the `postgres` user) and room to restore the biggest of them.
-- A PostgreSQL user (`db-user`) with `CREATEDB`, and the right to drop what it made.
+- A PostgreSQL user (`db-user`) with `CREATEDB`, and the right to drop what it made. `postgres` must be able to
+  `SET ROLE` to it, which a superuser can.
 - An ssh user (`user`) on it with `sudo -n` for `sh`, `test`, `mkdir`, `mv` and `-u postgres`.
 
 ## Copy it into your tool
