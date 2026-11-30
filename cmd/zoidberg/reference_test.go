@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
 	"github.com/TheLoomLabs/zoidberg/internal/docrows"
@@ -28,13 +29,26 @@ func TestZoidbergCommandPage(t *testing.T) {
 		})
 	}
 	flag("", root.Flags())
-	for _, c := range root.Commands() {
+	// A command that has subcommands is a group: its rows are for its
+	// subcommands, named with the group's name, such as "skill install".
+	var walk func(prefix string, c *cobra.Command)
+	walk = func(prefix string, c *cobra.Command) {
 		name, _, _ := strings.Cut(c.Use, " ")
 		if name == "help" || name == "completion" {
-			continue // cobra's own
+			return // cobra's own
+		}
+		name = strings.TrimSpace(prefix + " " + name)
+		if subs := c.Commands(); len(subs) > 0 {
+			for _, sub := range subs {
+				walk(name, sub)
+			}
+			return
 		}
 		commands = append(commands, name)
 		flag(name, c.Flags())
+	}
+	for _, c := range root.Commands() {
+		walk("", c)
 	}
 	docrows.Compare(t, "zoidberg-command.md, Commands", "command", commands, docrows.Column(docrows.Rows(t, page, "Commands"), 0))
 	docrows.Compare(t, "zoidberg-command.md, Flags", "flag", flags, docrows.Column(docrows.Rows(t, page, "Flags"), 0))

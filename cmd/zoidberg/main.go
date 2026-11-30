@@ -55,7 +55,7 @@ func command() *cobra.Command {
 			if err := initProject(tool, project{Tool: tool, Module: module, Version: version(), Replace: replace, Private: repos}); err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "created %s\nnext: cd %s && go mod tidy\nthen add an action: zoidberg new <system> <resource> <action>\n", tool, tool)
+			fmt.Fprintf(cmd.OutOrStdout(), "created %s\nnext: cd %s && go mod tidy\nthen add an action: zoidberg new <system> <resource> <action>\nor let Claude Code or Codex write it from a description: zoidberg skill install\n", tool, tool)
 			if len(repos) > 0 {
 				privateNext(cmd.OutOrStdout(), repos)
 			}
@@ -195,7 +195,7 @@ time, since the list replaces the step's; a shorter list removes a module.`,
 
 	releaseCmd.Flags().StringArrayVar(&releasePrivate, "private", nil, "a private module the tool imports, as written in go.mod, such as github.com/acme-consulting/steps (repeatable; one owner; give all of them, since the list replaces the step's): the workflows get a step that gives git a token for it, added or updated in place")
 
-	root.AddCommand(initCmd, newCmd, releaseCmd)
+	root.AddCommand(initCmd, newCmd, releaseCmd, skillCommand())
 	return root
 }
 
