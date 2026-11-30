@@ -36,9 +36,9 @@ promotion: it never promotes twice.
 - A candidate that streams from the primary, and a PostgreSQL user for the process (`pg-user`) that
   can run `pg_promote` (a superuser, or a role granted execute on it) and see `pg_stat_activity`
   (`pg_monitor`). The password is a secret reference (`env:`, `keychain:`, `op://`, `vault:`).
-- An ssh user (`user`) on the old primary with passwordless sudo for nothing at all (the fence only
-  reads), and on the application server for `sudo -n` of `systemctl`, `grep`, `sh`, `cp`, `sed`, `mv`
-  and `mktemp`.
+- An ssh user (`user`) on the old primary that needs no sudo (the fence only reads), and on the
+  application server one that can run `sudo -n` for `systemctl`, `grep`, `sh`, `cp`, `sed`, `mv` and
+  `mktemp`.
 - `ss` on the old primary (Linux iproute2).
 
 ## Copy it into your tool
