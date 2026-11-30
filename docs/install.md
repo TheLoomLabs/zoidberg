@@ -77,6 +77,26 @@ again:
 xattr -d com.apple.quarantine zoidberg
 ```
 
+## The skill for Claude Code and Codex
+
+To describe a procedure in plain words and have Claude Code or Codex write it as a zoidberg tool,
+install the zoidberg skill, once, after the command:
+
+```sh
+zoidberg skill install
+```
+
+It copies the skill to `~/.claude/skills/zoidberg` for Claude Code and `~/.agents/skills/zoidberg` for
+Codex, for each of them you use (their folder is in your home folder; `--claude` and `--codex` name
+one), and both assistants find it the next time they start. Run it again after upgrading zoidberg to
+bring the skill up to date: it replaces the folder it made. A `zoidberg` folder it did not make, or one
+of its own that you edited, is left alone, with the `rm -r` that replaces it. It prints each folder it
+wrote and how to undo it, and `--dry-run` shows what it would do without writing.
+
+To keep the skill in a project instead, so a team commits it, run `zoidberg skill install --project`
+in the project's folder: it writes `.claude/skills/zoidberg` and `.agents/skills/zoidberg` there. See
+[the skill](../skills/README.md) for what it does.
+
 ## Check it
 
 `go install` puts `zoidberg` in `$(go env GOPATH)/bin` (or in `$GOBIN`, if it is set). If the shell says

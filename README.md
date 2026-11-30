@@ -112,6 +112,10 @@ Without Go, download the archive for your system from the Releases page and chec
 has the commands for macOS and Linux. `go install` puts `zoidberg` in `$(go env GOPATH)/bin`; if the
 shell can't find it, add that folder to your `PATH`.
 
+To have Claude Code or Codex write tools for you from a plain description ("rotate the database password on
+staging and prod"), run `zoidberg skill install` once; it puts the zoidberg skill where they look, and running
+it again after an upgrade brings it up to date.
+
 ## Your first tool
 
 Start a tool and add an action to it:
