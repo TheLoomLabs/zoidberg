@@ -34,9 +34,10 @@ func webCertRotate() cli.Action {
 		Short: "Renew the certificate on a web server and reload nginx, so it serves the new one",
 		Params: []cli.Param{
 			{Name: "host", Usage: "the web server, a name or address with an optional :port; from the target", Required: true, Validate: checkHost},
-			{Name: "user", Usage: "the ssh user, which can run sudo certbot and sudo systemctl", Default: "deploy", Validate: checkUser},
+			{Name: "user", Usage: "the ssh user, which can run sudo -n without a password for certbot, openssl, nginx and systemctl (the checks read certbot's root-only files too)", Default: "deploy", Validate: checkUser},
 			{Name: "site", Usage: "the name the site is served under, which nginx answers TLS for", Required: true, Validate: checkSite},
 			{Name: "cert-name", Usage: "certbot's name for the certificate (certbot certificates lists them)", Required: true, Validate: checkCertName},
+			{Name: "listen", Usage: "where nginx answers TLS for the site, host:port, as the server itself sees it", Default: "127.0.0.1:443", Validate: checkListen},
 			{Name: "min-days", Usage: "the certificate counts as renewed when it is valid for at least this many more days (1 to 30: certbot renews only inside its 30 day window)", Type: cli.Int, Default: "30", Validate: checkDays},
 		},
 		Examples: []cli.Example{
@@ -57,8 +58,9 @@ func webCertRotate() cli.Action {
 				},
 				engine.Limit(engine.Purpose(&sshexec.Step{
 					StepName: "renew-cert",
-					// Done when the certificate on disk stays valid for min-days more.
-					CheckCommand: sshexec.Quote("openssl", "x509", "-noout", "-checkend", strconv.Itoa(days*86400), "-in", pem),
+					// Done when the certificate on disk stays valid for min-days more. sudo:
+					// certbot's live directory is readable by root only.
+					CheckCommand: sshexec.Quote("sudo", "-n", "openssl", "x509", "-noout", "-checkend", strconv.Itoa(days*86400), "-in", pem),
 					// certbot renews it, then the same test proves it did: a certbot
 					// that exits 0 without renewing (not yet due) fails the step.
 					ApplyCommand: sshexec.Quote("sudo", "-n", "sh", "-c",
@@ -74,9 +76,9 @@ func webCertRotate() cli.Action {
 					StepName: "reload-nginx",
 					// Done when nginx serves, for this site, the certificate that is on
 					// disk: the same SHA-256 fingerprint, not only the same expiry.
-					CheckCommand: sshexec.Quote("sh", "-c",
-						`served=$(openssl s_client -connect 127.0.0.1:443 -servername "$1" </dev/null 2>/dev/null | openssl x509 -noout -fingerprint -sha256) && [ -n "$served" ] && [ "$served" = "$(openssl x509 -noout -fingerprint -sha256 -in "$2")" ]`,
-						"sh", site, pem),
+					CheckCommand: sshexec.Quote("sudo", "-n", "sh", "-c",
+						`served=$(openssl s_client -connect "$3" -servername "$1" </dev/null 2>/dev/null | openssl x509 -noout -fingerprint -sha256) && [ -n "$served" ] && [ "$served" = "$(openssl x509 -noout -fingerprint -sha256 -in "$2")" ]`,
+						"sh", site, pem, v["listen"]),
 					ApplyCommand: sshexec.Quote("sudo", "-n", "sh", "-c", "nginx -t && systemctl reload nginx"),
 					Exec:         host,
 				}, "nginx serves the new certificate"), engine.Limits{Timeout: time.Minute}),
@@ -118,6 +120,15 @@ func checkSite(s string) error {
 func checkCertName(s string) error {
 	if !certRE.MatchString(s) || s == ".." {
 		return fmt.Errorf("%q is not a certbot certificate name", s)
+	}
+	return nil
+}
+
+var listenRE = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?:[0-9]{1,5}$`)
+
+func checkListen(s string) error {
+	if len(s) > 261 || !listenRE.MatchString(s) {
+		return fmt.Errorf("%q is not host:port", s)
 	}
 	return nil
 }

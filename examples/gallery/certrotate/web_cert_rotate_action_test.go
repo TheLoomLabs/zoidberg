@@ -142,6 +142,7 @@ func TestRotateRefusesValuesThatCouldBecomeCommands(t *testing.T) {
 		"user":      {"root; id", "Deploy", "$(id)"},
 		"site":      {"www.example.invalid;id", "a b", "-x", "$(id)"},
 		"cert-name": {"../other", "a/b", "x;y", "-all", ".."},
+		"listen":    {"127.0.0.1", "a;b:443", "$(id):443", "x:443 y"},
 		"min-days":  {"0", "31", "-1", "x", "30; id"},
 	} {
 		for _, v := range bad {
@@ -187,6 +188,33 @@ func TestRotateCommands(t *testing.T) {
 	}
 	if s.hosts[0] != "web-1.example.invalid:2222" || s.users[0] != "ops" {
 		t.Errorf("connected to %s as %s", s.hosts[0], s.users[0])
+	}
+}
+
+// The checks read certbot's files, which only root can open, so they run under
+// sudo -n like the applies; the fakes don't model file modes, so this is
+// asserted on the commands.
+func TestRotateChecksReadAsRoot(t *testing.T) {
+	s := &server{}
+	tool, fake := rotation(t, s)
+	v := cli.Values{"host": "web-1.example.invalid", "site": "www.example.invalid", "cert-name": "www.example.invalid", "listen": "10.0.0.5:8443"}
+	tool.Run(v).AssertOK()
+	seen := 0
+	for _, c := range fake.Calls() {
+		if strings.Contains(c, "'-in'") || strings.Contains(c, " -in ") {
+			if !strings.HasPrefix(c, "'sudo' '-n'") {
+				t.Errorf("a command reads the certificate without sudo -n: %s", c)
+			}
+		}
+		if strings.Contains(c, "s_client") {
+			seen++
+			if !strings.Contains(c, "'10.0.0.5:8443'") {
+				t.Errorf("the check doesn't use the listen address: %s", c)
+			}
+		}
+	}
+	if seen == 0 {
+		t.Error("no reload check ran")
 	}
 }
 
