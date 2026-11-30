@@ -36,7 +36,7 @@ Each resource this process makes says it is this client's, so a rerun finds its 
 
 - the role carries a comment, `client:acme-corp`, written in the same statement that creates it;
 - the database is owned by that role, and the owner is the mark;
-- the folder holds a file `.client` with the same text, written by the same command that makes it;
+- the folder holds a file `.client` with the same text: it is built beside the folder, mark included, and moved into place in one command, so a failed write leaves no folder without its mark (`mv -T` is GNU: adapt it on another system);
 - **a DNS record can't carry a mark.** `check-names` accepts a record that points at the address and refuses
   one that points elsewhere; two clients on one address can't be told apart, and the README for your
   provider is where a naming rule has to be written down.
@@ -47,7 +47,7 @@ PostgreSQL example, or create them as you do now.
 ## What you need
 
 - A PostgreSQL user (`admin-user`) with `CREATEROLE` and `CREATEDB`, whose password is a reference.
-- An ssh user (`user`) on the file server that can run `sudo -n` for `test`, `install`, `sh` and `cat`.
+- An ssh user (`user`) on the file server that can run `sudo -n` for `test`, `sh` and `cat` (and `mktemp`, `chmod`, `chgrp`, `mv` and `rm` in the folder's command).
 - A DNS provider and a config repository of the shape in the action file, each with a token.
 
 ## Copy it into your tool

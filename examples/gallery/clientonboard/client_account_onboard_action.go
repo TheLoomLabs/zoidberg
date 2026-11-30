@@ -197,14 +197,17 @@ func clientAccountOnboard() cli.Action {
 				engine.Purpose(&funcStep{
 					name: "create-folder",
 					doc: "check: " + n.folder + " exists on " + v["folder-host"] + " and its .client file says " + n.marker + "\n" +
-						"apply: sudo install -d -m 0750 -g " + v["folder-group"] + " it, and write .client in it, in one command",
+						"apply: build the folder beside it with mode 0750, group " + v["folder-group"] + " and the .client file in it, and move it into place in one command",
 					check: func(ctx context.Context) (bool, error) {
 						state, err := folderState(ctx, files, n)
 						return state == folderOurs, err
 					},
 					apply: func(ctx context.Context) error {
+						// Built beside the folder, with its mark in it, and moved into place
+						// in one step: a failed write leaves no folder without its mark, which
+						// every rerun would refuse as taken. (mv -T is GNU: adapt it elsewhere.)
 						_, _, err := files.Run(ctx, sshexec.Quote("sudo", "-n", "sh", "-c",
-							`install -d -m 0750 -g "$3" "$1" && printf '%s\n' "$2" > "$1/.client"`,
+							`tmp=$(mktemp -d "$1.XXXXXX") && chmod 0750 "$tmp" && chgrp "$3" "$tmp" && printf '%s\n' "$2" > "$tmp/.client" && mv -T "$tmp" "$1" || { rm -rf "$tmp"; exit 1; }`,
 							"sh", n.folder, n.marker, v["folder-group"]))
 						return err
 					},

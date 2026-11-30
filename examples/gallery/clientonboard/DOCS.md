@@ -154,7 +154,7 @@ Steps, as built for the command above:
 
    ```
    check: <clients-dir>/<client> exists on <folder-host> and its .client file says client:<client>
-   apply: sudo install -d -m 0750 -g clients it, and write .client in it, in one command
+   apply: build the folder beside it with mode 0750, group clients and the .client file in it, and move it into place in one command
    ```
 
 6. `create-dns-record`: the client reaches its service by name

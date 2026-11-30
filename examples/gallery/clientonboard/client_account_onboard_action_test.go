@@ -137,7 +137,7 @@ func (w *world) ssh(command string) ([]byte, []byte, error) {
 	case strings.Contains(command, "cat "):
 		m := regexp.MustCompile(`'sh' '([^']*)'$`).FindStringSubmatch(command)
 		return []byte(w.folders[m[1]] + "\n"), nil, nil
-	case strings.Contains(command, "install -d"):
+	case strings.Contains(command, "mktemp -d"):
 		if w.failFolder > 0 {
 			w.failFolder--
 			return nil, nil, &sshexec.ExitError{Command: command, Code: 1}
@@ -428,7 +428,7 @@ func TestOnboardCommandsAndStatements(t *testing.T) {
 	}
 	tool.Run(with(values, "folder-group", "staff")).AssertOK()
 	all := strings.Join(cmds, "\n")
-	for _, want := range []string{"'sudo' '-n' 'test' '-d' '/srv/clients/acme-corp'", "install -d -m 0750 -g", "'sh' '/srv/clients/acme-corp' 'client:acme-corp' 'staff'", `"$2" > "$1/.client"`} {
+	for _, want := range []string{"'sudo' '-n' 'test' '-d' '/srv/clients/acme-corp'", "mktemp -d", "mv -T", "'sh' '/srv/clients/acme-corp' 'client:acme-corp' 'staff'", `"$2" > "$tmp/.client"`} {
 		if !strings.Contains(all, want) {
 			t.Errorf("no command has %q:\n%s", want, all)
 		}
