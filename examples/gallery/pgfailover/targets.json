@@ -1,0 +1,13 @@
+{
+  "targets": {
+    "staging": {
+      "settings": {"old-primary": "pg-staging-1.example.invalid", "candidate": "pg-staging-2.example.invalid:5432", "app-host": "app-staging.example.invalid", "app-unit": "shop", "env-file": "/etc/shop/shop.env", "app-name": "shop"},
+      "secrets": {"password": "env:PG_FAILOVER_PASSWORD"}
+    },
+    "prod": {
+      "confirm": true,
+      "settings": {"old-primary": "pg-prod-1.example.invalid", "candidate": "pg-prod-2.example.invalid:5432", "app-host": "app-prod.example.invalid", "app-unit": "shop", "env-file": "/etc/shop/shop.env", "app-name": "shop", "max-lag": "10"},
+      "secrets": {"password": "env:PG_FAILOVER_PASSWORD"}
+    }
+  }
+}
