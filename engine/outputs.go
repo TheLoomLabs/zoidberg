@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -79,14 +80,18 @@ func (e *Env) Output(step, key string) (string, error) {
 }
 
 // Outputs returns a copy of every output set so far, by step name and then
-// key, for a step that passes them all on, such as to a script.
+// key, for a step that passes them all on, such as to a script. Inside a scope
+// (see Scope) they are those of the process the step is of, under the names it
+// knows: another process's outputs aren't its to see.
 func (e *Env) Outputs() map[string]map[string]string {
 	all := map[string]map[string]string{}
 	if e == nil {
 		return all
 	}
 	for step, kv := range e.outputs {
-		all[step] = maps.Clone(kv)
+		if name, ok := strings.CutPrefix(step, e.scope); ok {
+			all[name] = maps.Clone(kv)
+		}
 	}
 	return all
 }
