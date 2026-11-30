@@ -104,7 +104,7 @@ restoredrill backup restore drill --scratch-host <scratch-host> --db-password <d
 | `--drill-id` | string | yes |  | the name of the scratch database, which must start with drill_, such as drill_20261130 |
 | `--backup-dir` | string | yes |  | the directory on the scratch server that holds the dumps (*.dump, pg_dump -Fc), an absolute path; from the target |
 | `--max-backup-age-hours` | int | no | `26` | the newest dump must be younger than this (1 to 720) |
-| `--table` | string | yes |  | a table that must have rows after the restore; from the target |
+| `--table` | string | yes |  | a table that must have rows after the restore, as name or schema.name; from the target |
 | `--min-rows` | int | no | `1` | the least rows it must have |
 | `--newest-column` | string | yes |  | a timestamp column of that table whose newest value shows how fresh the data is; from the target |
 | `--max-data-age-hours` | int | no | `48` | the newest value of that column must be younger than this (1 to 720) |

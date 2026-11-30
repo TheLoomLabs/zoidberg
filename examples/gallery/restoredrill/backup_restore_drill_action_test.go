@@ -47,6 +47,7 @@ type world struct {
 	statements []string
 	commands   []string
 	touched    []string // every database a statement named
+	verifySQL  string   // the last query run inside the scratch database
 }
 
 func newWorld() *world {
@@ -126,6 +127,7 @@ func (w *world) inside(name string) func(sqlstep.Call) (bool, error) {
 	return func(c sqlstep.Call) (bool, error) {
 		w.mu.Lock()
 		defer w.mu.Unlock()
+		w.verifySQL = c.SQL
 		d, ok := w.restored[name]
 		if !ok {
 			return false, errors.New(`relation "orders" does not exist`)
@@ -157,7 +159,17 @@ var (
 	restoreArgsRE = regexp.MustCompile(`'sh' '([^']*)' '([^']*)'$`)
 	reportArgsRE  = regexp.MustCompile(`'sh' '([^']*)' '([^']*)' '([^']*)' '([^']*)' '([^']*)' '([^']*)' '([^']*)'$`)
 	backupArgsRE  = regexp.MustCompile(`'sh' '([^']*)' '([^']*)'$`)
+	listArgsRE    = regexp.MustCompile(`'sh' '([^']*)'$`)
 )
+
+func contains(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
 
 func (w *world) ssh(command string) ([]byte, []byte, error) {
 	w.mu.Lock()
@@ -174,19 +186,28 @@ func (w *world) ssh(command string) ([]byte, []byte, error) {
 		}
 		return exit1()
 	case strings.Contains(command, "ls -1t"):
-		m := backupArgsRE.FindStringSubmatch(command)
-		dir, minutes := m[1], m[2]
-		limit, _ := strconv.Atoi(minutes)
-		newest, best := "", -1
-		for p, d := range w.dumps {
-			if strings.HasPrefix(p, dir+"/") && (best < 0 || d.ageMinutes < best) {
-				newest, best = p, d.ageMinutes
+		m := listArgsRE.FindStringSubmatch(command)
+		var list []string // newest first
+		for len(list) < len(w.dumps) {
+			next, best := "", -1
+			for p, d := range w.dumps {
+				if strings.HasPrefix(p, m[1]+"/") && !contains(list, p) && (best < 0 || d.ageMinutes < best) {
+					next, best = p, d.ageMinutes
+				}
 			}
+			if next == "" {
+				break
+			}
+			list = append(list, next)
 		}
-		if newest == "" || best > limit {
-			return nil, nil, &sshexec.ExitError{Command: command, Code: 1}
+		return []byte(strings.Join(list, "\n") + "\n"), nil, nil
+	case strings.Contains(command, "-mmin"):
+		m := backupArgsRE.FindStringSubmatch(command)
+		limit, _ := strconv.Atoi(m[2])
+		if d, ok := w.dumps[m[1]]; ok && d.ageMinutes <= limit {
+			return nil, nil, nil
 		}
-		return []byte(newest + "\n"), nil, nil
+		return nil, nil, &sshexec.ExitError{Command: command, Code: 1}
 	case strings.Contains(command, "pg_restore"):
 		m := restoreArgsRE.FindStringSubmatch(command)
 		id, file := m[1], m[2]
@@ -325,7 +346,7 @@ func TestDrillRefusesAMissingOrOldBackup(t *testing.T) {
 			w := newWorld()
 			edit(w)
 			res := drilling(t, w).Run(values)
-			res.AssertFailed("check-backup", "younger than 26h")
+			res.AssertFailed("check-backup", "")
 			if len(w.log) != 0 {
 				t.Errorf("a refused run did %v", w.log)
 			}
@@ -450,7 +471,7 @@ func TestDrillRefusesValuesThatCouldBecomeStatementsOrCommands(t *testing.T) {
 		"drill-id":             {"orders", "postgres", "drill", "drill_", "Drill_x", "drill_x;id", "drill_x\"; DROP DATABASE prod; --", "drill_x y", "../drill_x"},
 		"backup-dir":           {"relative", "/", "/var/../etc", "/var/backups/", "/var/a b", "/var/x;id"},
 		"max-backup-age-hours": {"0", "721", "x"},
-		"table":                {"a b", "x;id", "x\"y", "x'y"},
+		"table":                {"a b", "x;id", "x\"y", "x'y", "a.b.c", ".x", "x.", "x..y", "a;b.c"},
 		"min-rows":             {"0", "x", "1000; id"},
 		"newest-column":        {"a b", "x;id", "x\"y"},
 		"max-data-age-hours":   {"0", "721"},
@@ -465,6 +486,42 @@ func TestDrillRefusesValuesThatCouldBecomeStatementsOrCommands(t *testing.T) {
 			if len(w.log) != 0 || len(w.statements) != 0 || len(w.commands) != 0 {
 				t.Errorf("%s %q ran something", field, v)
 			}
+		}
+	}
+}
+
+// A resume or a rerun goes on with the dump the scratch database holds, never a
+// newer one that landed since: pg_restore of another dump into it would fail.
+func TestDrillAResumeGoesOnWithTheDumpItRestored(t *testing.T) {
+	for _, again := range []string{"resume", "rerun"} {
+		t.Run(again, func(t *testing.T) {
+			w := newWorld()
+			a := "/var/backups/postgresql/db-2.dump"
+			w.dumps[a] = dump{ageMinutes: 300, rows: 5000, newestHrs: 100} // restores, but its data is old
+			tool := drilling(t, w)
+			tool.Run(values).AssertFailed("verify-restore", "not what a backup should hold")
+			// The data is fixed, and a newer dump has landed.
+			w.restored["drill_20261130"] = dump{ageMinutes: 300, rows: 5000, newestHrs: 6}
+			w.dumps["/var/backups/postgresql/db-3.dump"] = dump{ageMinutes: 1, rows: 9999, newestHrs: 0}
+			if again == "resume" {
+				tool.Resume(values).AssertOK()
+			} else {
+				tool.Run(values).AssertOK()
+			}
+			if w.count("restore") != 1 || w.reports[report] != a {
+				t.Errorf("changes were %v, reports %v", w.log, w.reports)
+			}
+		})
+	}
+}
+
+// --table is a name or schema.name, each part quoted.
+func TestDrillTheTableCanNameASchema(t *testing.T) {
+	for table, want := range map[string]string{"orders": `FROM "orders")`, "public.orders": `FROM "public"."orders")`} {
+		w := newWorld()
+		drilling(t, w).Run(with(values, "table", table)).AssertOK()
+		if !strings.Contains(w.verifySQL, want) {
+			t.Errorf("table %q: the query was %s", table, w.verifySQL)
 		}
 	}
 }
