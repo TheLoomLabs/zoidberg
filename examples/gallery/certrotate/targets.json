@@ -1,0 +1,15 @@
+{
+  "targets": {
+    "staging": {
+      "settings": {"host": "staging-web.example.invalid", "site": "staging.example.invalid", "cert-name": "staging.example.invalid"}
+    },
+    "web-1": {
+      "confirm": true,
+      "settings": {"host": "web-1.example.invalid", "site": "www.example.invalid", "cert-name": "www.example.invalid"}
+    },
+    "web-2": {
+      "confirm": true,
+      "settings": {"host": "web-2.example.invalid", "site": "www.example.invalid", "cert-name": "www.example.invalid"}
+    }
+  }
+}
