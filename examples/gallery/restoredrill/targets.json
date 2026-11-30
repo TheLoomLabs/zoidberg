@@ -1,0 +1,8 @@
+{
+  "targets": {
+    "drill": {
+      "settings": {"scratch-host": "pg-scratch.example.invalid", "prod-host": "pg-prod.example.invalid", "backup-dir": "/var/backups/postgresql", "table": "orders", "newest-column": "created_at", "min-rows": "1000", "report-dir": "/var/log/restore-drills"},
+      "secrets": {"db-password": "env:PG_DRILL_PASSWORD"}
+    }
+  }
+}
