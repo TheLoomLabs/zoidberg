@@ -261,11 +261,11 @@ func action(b *strings.Builder, path string, act Action) (drawn bool) {
 	if runs := scopeRuns(steps); len(runs) > 0 {
 		for i := range steps {
 			if r, ok := runs[i]; ok {
-				rng := fmt.Sprintf("Step %d", r.first)
+				rng, are := fmt.Sprintf("Step %d", r.first), "is that"
 				if r.last > r.first {
-					rng = fmt.Sprintf("Steps %d to %d", r.first, r.last)
+					rng, are = fmt.Sprintf("Steps %d to %d", r.first, r.last), "are those"
 				}
-				p("%s are those of [%s](#%s), used as `%s`; each is named `%s/` and its step name.\n", rng, printable.Line(r.path), anchor(r.path), printable.Line(r.as), printable.Line(r.as))
+				p("%s %s of [%s](#%s), used as `%s`; each is named `%s/` and its step name.\n", rng, are, printable.Line(r.path), anchor(r.path), printable.Line(r.as), printable.Line(r.as))
 			}
 		}
 		p("\n")

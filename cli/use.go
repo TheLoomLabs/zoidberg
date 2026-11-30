@@ -220,6 +220,16 @@ func builtUses(name string, act Action, steps []engine.Step) ([]string, error) {
 	return paths, nil
 }
 
+// usedLockedError is a refusal because a run of a used action holds its lock:
+// it says what the person needs, not where the lock file is, and is ErrLocked.
+type usedLockedError struct {
+	msg string
+	err error
+}
+
+func (e *usedLockedError) Error() string { return e.msg }
+func (e *usedLockedError) Unwrap() error { return e.err }
+
 // useLock is a lock a composite holds on an action it uses.
 type useLocks struct {
 	leases []store.Lease
@@ -272,7 +282,7 @@ func lockUses(ctx context.Context, st store.Store, tgt *target, act Action, name
 		if err != nil {
 			held.Close()
 			if errors.Is(err, store.ErrLocked) {
-				return nil, ctx, cancel, fmt.Errorf("%w: %s, which %s uses, is being run with these values", err, path, name)
+				return nil, ctx, cancel, &usedLockedError{fmt.Sprintf("another run of %s, which %s uses, is in progress with these values; try again when it finishes", path, name), err}
 			}
 			return nil, ctx, cancel, err
 		}

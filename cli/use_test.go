@@ -19,17 +19,31 @@ type composeTool struct {
 	innerVersion          string
 	useTwice              bool
 	undeclared, selfCycle bool
+	snapshot              bool // the composite also uses db replica snapshot
+	snap                  *fakeStep
 	mu                    sync.Mutex
 	innerRuns             int
 }
 
 func newComposeTool() *composeTool {
 	n := func(name string) *fakeStep { return &fakeStep{name: name} }
-	return &composeTool{pre: n("pre"), post: n("post"), a: n("a"), b: n("b"), ua: n("un-a"), innerVersion: "1"}
+	return &composeTool{pre: n("pre"), post: n("post"), a: n("a"), b: n("b"), ua: n("un-a"), snap: n("snap"), innerVersion: "1"}
 }
 
 func (ct *composeTool) rebuild() Use {
 	return Use{Path: "db replica rebuild", Action: ct.rebuildAction}
+}
+
+func (ct *composeTool) snapshotUse() Use {
+	return Use{Path: "db replica snapshot", Action: ct.snapshotAction}
+}
+
+func (ct *composeTool) snapshotAction() Action {
+	return Action{
+		Name:   "snapshot",
+		Params: []Param{{Name: "host", Required: true}},
+		Build:  func(Values) ([]engine.Step, error) { return []engine.Step{ct.snap}, nil },
+	}
 }
 
 func (ct *composeTool) rebuildAction() Action {
@@ -43,7 +57,7 @@ func (ct *composeTool) rebuildAction() Action {
 				}
 				return nil
 			}},
-			{Name: "slots", Type: Int, Default: "2"},
+			{Name: "slots", Type: Int, Default: "2", SameRun: true},
 		},
 		Build: func(v Values) ([]engine.Step, error) {
 			steps := []engine.Step{engine.Undo(ct.a, ct.ua)}
@@ -60,11 +74,11 @@ func (ct *composeTool) rebuildAction() Action {
 
 func (ct *composeTool) systems() []System {
 	return []System{{Name: "db", Resources: []Resource{
-		{Name: "replica", Actions: []Action{ct.rebuildAction()}},
+		{Name: "replica", Actions: []Action{ct.rebuildAction(), ct.snapshotAction()}},
 		{Name: "cluster", Actions: []Action{{
 			Name:   "failover",
 			Params: []Param{{Name: "standby", Required: true}, {Name: "spare"}},
-			Uses:   []Use{ct.rebuild()},
+			Uses:   ct.uses(),
 			Build: func(v Values) ([]engine.Step, error) {
 				if ct.undeclared {
 					other := Use{Path: "db replica rebuild", Action: ct.rebuildAction}
@@ -83,10 +97,24 @@ func (ct *composeTool) systems() []System {
 					}
 					steps = append(steps, more...)
 				}
+				if ct.snapshot {
+					snap, err := ct.snapshotUse().Steps(v, "snap", Values{"host": v["standby"]})
+					if err != nil {
+						return nil, err
+					}
+					steps = append(steps, snap...)
+				}
 				return append(steps, ct.post), nil
 			},
 		}}},
 	}}}
+}
+
+func (ct *composeTool) uses() []Use {
+	if ct.snapshot {
+		return []Use{ct.rebuild(), ct.snapshotUse()}
+	}
+	return []Use{ct.rebuild()}
 }
 
 const composeConfig = `{"targets": {"prod": {"settings": {}}}}`
@@ -317,6 +345,9 @@ func TestComposeRefusesCyclesAndBadUses(t *testing.T) {
 	if msg := composePanic(t, sys(chain(5)...)); msg != "" {
 		t.Errorf("a chain of five: %q", msg)
 	}
+	if msg := composePanic(t, sys(chain(6)...)); !strings.Contains(msg, "nested more than 4 deep") {
+		t.Errorf("a chain of six: %q", msg)
+	}
 	if msg := composePanic(t, sys(chain(7)...)); !strings.Contains(msg, "nested more than 4 deep") {
 		t.Errorf("a chain of seven: %q", msg)
 	}
@@ -466,5 +497,126 @@ func TestComposeLintFindsUsesThatDisagree(t *testing.T) {
 	err = root.ExecuteContext(t.Context())
 	if err == nil || !strings.Contains(buf.String(), "which it doesn't declare in Uses") {
 		t.Errorf("lint: %v\n%s", err, buf.String())
+	}
+}
+
+// The lock of a used action is the one a run of it alone takes: the parameters
+// that are the same run (SameRun) don't tell one run from another, so the used
+// action alone with another value of one is refused too.
+func TestComposeTheLockKeyLeavesOutSameRunParameters(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	cfg := writeConfig(t, composeConfig)
+	ct, state := newComposeTool(), t.TempDir()
+	var alone error
+	ct.b.onApply = func() {
+		_, _, alone = execute(t.Context(), state, ct.systems(), strings.NewReader(""), "--config", cfg, "--target", "prod", "db", "replica", "rebuild", "--host", "db2", "--slots", "7")
+	}
+	if _, _, err := execute(t.Context(), state, ct.systems(), strings.NewReader(""), "--config", cfg, "--target", "prod", "db", "cluster", "failover", "--standby", "db2"); err != nil {
+		t.Fatal(err)
+	}
+	if ExitCode(alone) != ExitLocked {
+		t.Errorf("another value of a SameRun parameter was let through: %v (exit %d)", alone, ExitCode(alone))
+	}
+}
+
+// A composite of two different used actions locks both, and says which one is busy.
+func TestComposeLocksEveryUsedAction(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	cfg := writeConfig(t, composeConfig)
+	for _, alone := range [][]string{{"db", "replica", "rebuild", "--host", "db2"}, {"db", "replica", "snapshot", "--host", "db2"}} {
+		ct, state := newComposeTool(), t.TempDir()
+		ct.snapshot = true
+		var got error
+		ct.b.onApply = func() {
+			_, _, got = execute(t.Context(), state, ct.systems(), strings.NewReader(""), append([]string{"--config", cfg, "--target", "prod"}, alone...)...)
+		}
+		if _, _, err := execute(t.Context(), state, ct.systems(), strings.NewReader(""), "--config", cfg, "--target", "prod", "db", "cluster", "failover", "--standby", "db2"); err != nil {
+			t.Fatal(err)
+		}
+		if ExitCode(got) != ExitLocked {
+			t.Errorf("%v ran during the composite: %v (exit %d)", alone, got, ExitCode(got))
+		}
+	}
+	// The composite refused because one of its used actions is busy says which, in words.
+	ct, state := newComposeTool(), t.TempDir()
+	ct.snapshot = true
+	var composite error
+	ct.snap.onApply = func() {
+		_, _, composite = execute(t.Context(), state, ct.systems(), strings.NewReader(""), "--config", cfg, "--target", "prod", "db", "cluster", "failover", "--standby", "db2")
+	}
+	if _, _, err := execute(t.Context(), state, ct.systems(), strings.NewReader(""), "--config", cfg, "--target", "prod", "db", "replica", "snapshot", "--host", "db2"); err != nil {
+		t.Fatal(err)
+	}
+	if ExitCode(composite) != ExitLocked || composite == nil || !strings.Contains(composite.Error(), "another run of db replica snapshot, which db cluster failover uses, is in progress") || strings.Contains(composite.Error(), ".lock") {
+		t.Errorf("the composite: %v (exit %d)", composite, ExitCode(composite))
+	}
+}
+
+// Steps refuses a value for a parameter the used action doesn't have.
+func TestComposeStepsRefusesAnUnknownParameter(t *testing.T) {
+	ct := newComposeTool()
+	_, err := ct.rebuild().Steps(Values{}, "x", Values{"host": "h", "nope": "1"})
+	if err == nil || !strings.Contains(err.Error(), "it has no parameter --nope") {
+		t.Errorf("err = %v", err)
+	}
+	if _, err := ct.rebuild().Steps(Values{}, "x", Values{"host": "h"}); err != nil {
+		t.Errorf("a good use: %v", err)
+	}
+	for _, as := range []string{"", "a/b"} {
+		if _, err := ct.rebuild().Steps(Values{}, as, Values{"host": "h"}); err == nil {
+			t.Errorf("the name %q was accepted", as)
+		}
+	}
+}
+
+// Two uses with one name, or a step named like a used one, are found by lint
+// before a run fails on the duplicate name.
+func TestComposeLintFindsTwoUsesWithOneName(t *testing.T) {
+	for name, build := range map[string]func(ct *composeTool, v Values) ([]engine.Step, error){
+		"two uses, one name": func(ct *composeTool, v Values) ([]engine.Step, error) {
+			a, err := ct.rebuild().Steps(v, "standby", Values{"host": "h1"})
+			if err != nil {
+				return nil, err
+			}
+			b, err := ct.rebuild().Steps(v, "standby", Values{"host": "h2"})
+			return append(a, b...), err
+		},
+		"a step named like a used one": func(ct *composeTool, v Values) ([]engine.Step, error) {
+			a, err := ct.rebuild().Steps(v, "standby", Values{"host": "h1"})
+			return append(a, &fakeStep{name: "standby/b"}), err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ct := newComposeTool()
+			systems := ct.systems()
+			systems[0].Resources[1].Actions[0].Build = func(v Values) ([]engine.Step, error) { return build(ct, v) }
+			root := New("tool", systems...)
+			var buf strings.Builder
+			root.SetOut(&buf)
+			root.SetErr(&buf)
+			root.SetArgs([]string{"--state-dir", t.TempDir(), "lint"})
+			err := root.ExecuteContext(t.Context())
+			if err == nil || !strings.Contains(buf.String(), "step-name") || !strings.Contains(buf.String(), "two uses of an action need different names") {
+				t.Errorf("lint: %v\n%s", err, buf.String())
+			}
+		})
+	}
+}
+
+// The list says which steps are a used action's, in the singular for one.
+func TestComposeDocsSaysWhichStepsAreTheUsedActions(t *testing.T) {
+	ct := newComposeTool()
+	ct.snapshot = true
+	out, _, err := composeRun(t, ct, t.TempDir(), "", "docs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"Steps 2 to 3 are those of [db replica rebuild](#db-replica-rebuild), used as `standby`; each is named `standby/` and its step name.",
+		"Step 4 is that of [db replica snapshot](#db-replica-snapshot), used as `snap`; each is named `snap/` and its step name.",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("docs lack %q:\n%s", want, out)
+		}
 	}
 }
