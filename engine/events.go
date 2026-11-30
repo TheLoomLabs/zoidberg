@@ -81,6 +81,13 @@ type Event struct {
 	// failed one.
 	Checks int    `json:"checks,omitzero"`
 	Waited string `json:"waited,omitempty"`
+	// Scope is on the events of a step of a process that another uses: the
+	// name the outer process gave the use, such as "standby", which the step's
+	// name starts with; "outer/inner" when uses nest.
+	Scope string `json:"scope,omitempty"`
+	// ScopePath is the command path of the process the step is of, such as
+	// "db replica rebuild", so a use counts as a run of that process.
+	ScopePath string `json:"scope_path,omitempty"`
 }
 
 // writeText writes an event as the text a person reads, which is what a

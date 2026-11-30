@@ -33,6 +33,8 @@ type Manual struct {
 	// Manual step that says how to undo it by hand, or an automated one. See
 	// Undo.
 	Undo Step
+
+	scope *scopeInfo
 }
 
 func (m *Manual) Name() string { return m.StepName }
@@ -62,6 +64,8 @@ type Gate struct {
 	Summary string
 	// Plan shows the plan after a Summary too.
 	Plan bool
+
+	scope *scopeInfo
 }
 
 func (g *Gate) Name() string { return g.StepName }
@@ -226,7 +230,9 @@ func ask(ctx context.Context, env *Env, prompt io.Writer, in *answers, q questio
 // --dry-run shows it. A step whose Check fails is shown with the error,
 // since it may depend on a step before it that hasn't run yet.
 func plan(ctx context.Context, env *Env, rest []Step) string {
-	defer func(step string) { env.step = step }(env.step)
+	defer func(step, scope string, params map[string]string) {
+		env.step, env.scope, env.params = step, scope, params
+	}(env.step, env.scope, env.params)
 	var out strings.Builder
 	for _, s := range rest {
 		q, asks := s.(question)
@@ -235,7 +241,7 @@ func plan(ctx context.Context, env *Env, rest []Step) string {
 				break
 			}
 		}
-		env.step = s.Name()
+		env.enter(s)
 		done, err := s.Check(ctx, env)
 		switch {
 		case err != nil:

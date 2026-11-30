@@ -70,6 +70,7 @@ func (e *Env) Output(step, key string) (string, error) {
 	if e == nil {
 		return "", noOutputError{step: step, key: key}
 	}
+	step = e.scope + step // inside a scope, the names the process knows
 	v, ok := e.outputs[step][key]
 	if !ok {
 		return "", noOutputError{step, key, e.ran[step]}
@@ -132,6 +133,7 @@ func fingerprint(version string, steps []Step) string {
 	fmt.Fprintf(h, "%d:%s", len(version), version) // length-prefixed: unambiguous
 	for _, s := range steps {
 		fmt.Fprintf(h, "%d:%s", len(s.Name()), s.Name())
+		fingerprintScope(h, s)
 	}
 	return hex.EncodeToString(h.Sum(nil))[:16]
 }

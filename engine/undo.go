@@ -63,7 +63,8 @@ type notUndoneStep interface{ notUndone() }
 // named is a step under another name.
 type named struct {
 	Step
-	name string
+	name  string
+	scope *scopeInfo
 }
 
 func (n named) Name() string { return n.name }
@@ -99,7 +100,7 @@ func rename(s Step, name string) Step {
 		c.Step = rename(s.Step, name)
 		return &c
 	}
-	return named{s, name}
+	return named{Step: s, name: name}
 }
 
 // Revert returns the steps that undo what a run changed: for each name in
@@ -118,7 +119,11 @@ func Revert(steps []Step, changed []string) []Step {
 	var undo []Step
 	for _, name := range slices.Backward(changed) {
 		if u := UndoOf(byName[name]); u != nil {
-			undo = append(undo, rename(u, RevertPrefix+name))
+			r := rename(u, RevertPrefix+name)
+			if sc := scopeOf(byName[name]); sc != nil {
+				r = withScope(r, sc) // the undo is written in the terms of its process
+			}
+			undo = append(undo, r)
 		} else {
 			undo = append(undo, notUndone{RevertPrefix + name})
 		}
