@@ -150,7 +150,8 @@ func deployAction(root string) cli.Action {
 }
 ```
 
-The action belongs to a resource of a system, and `cli.New` turns the systems into the tool's
+The action belongs to a resource of a system (`hotfixAction`, the second, is made of this one: see [Composing
+processes](composing-processes.md)), and `cli.New` turns the systems into the tool's
 commands. The tool's `main` exits with the code `cli.ExitCode` gives the run's error (see
 [Running from CI, cron and bots](ci-cron-and-bots.md#running-from-ci-cron-and-bots)):
 
@@ -168,7 +169,7 @@ func newTool() *cobra.Command {
 		Resources: []cli.Resource{{
 			Name:    "release",
 			Short:   "Releases of the site",
-			Actions: []cli.Action{deployAction(root)},
+			Actions: []cli.Action{deployAction(root), hotfixAction(root)},
 		}},
 	}
 	return cli.New("guide", site)
@@ -278,3 +279,5 @@ run that was killed has no end line. This is the line for the failed run's first
 ```json
 {"time":"2026-11-16T20:43:53.41582+01:00","run_id":"800ac577-1038-4191-adf9-2f241b0f3e46","step":"releases-dir","result":"applied","params":{"notice":"5","version":"1.4.0"},"process":"c257c95194b011f0"}
 ```
+
+An action can also be made of other actions: see [Composing processes](composing-processes.md).

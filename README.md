@@ -80,6 +80,8 @@ demo](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/try-the-demo.md) ru
   inventories](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/guides/fleets-and-inventories.md)
 - **Undo.** Each step can say how to undo it. [Undoing a
   run](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/guides/rollback.md)
+- **Processes made of processes.** An action can use another, as one run: one plan, one resume, one history. [Composing
+  processes](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/guides/composing-processes.md)
 - **Steps for what you run.** Shell commands, scripts you have, SQL, HTTP and SSH. [The
   executors](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/guides/executors.md)
 - **Drift checks for CI and cron.** `check` exits non-zero when a system has moved away from

@@ -22,6 +22,7 @@ var docs = map[string]int{
 	"../../README.md":                            1,
 	"../../docs/getting-started.md":              1,
 	"../../docs/organising-work.md":              2,
+	"../../docs/guides/composing-processes.md":   1,
 	"../../docs/guides/documenting-actions.md":   1,
 	"../../docs/guides/executors.md":             1,
 	"../../docs/guides/http.md":                  7,

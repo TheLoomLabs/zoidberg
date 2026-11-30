@@ -18,6 +18,13 @@ listed below.
 
 ## Unreleased
 
+**New:** an action can use another action: `cli.Use` and `Action.Uses` put the used action's steps in the list of the one that
+uses it, as one run, so its dry run, gates, resume, revert, plan, rules and lock cover them ([Composing
+processes](guides/composing-processes.md)). The events and the audit log gain `scope`, `scope_path` and, on the first line of a
+use, `scope_params`; they are on the lines of steps of a used action only. Nothing in a tool that uses no other action changes, and its
+runs resume as before: the fingerprint of an action with no use is what it was. Registration panics on a cycle of uses, and `lint`
+has a new rule, `uses`.
+
 **New:** `zoidberg skill install` puts the zoidberg skill where your coding assistants look, in one command: your home
 folder's skills folders, or with `--project` the current folder's. Run it again after upgrading to bring the skill up to
 date; it never touches a `zoidberg` folder it did not make ([Install](install.md#the-skill-for-claude-code-and-codex)). Nothing in a tool changes. `zoidberg init` mentions it
