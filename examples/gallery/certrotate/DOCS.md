@@ -69,7 +69,7 @@ Drawn from the steps as built for the command below.
 
 ```mermaid
 flowchart TD
-    p(["parameters: --host, --user, --site, --cert-name, --min-days"])
+    p(["parameters: --host, --user, --site, --cert-name, --listen, --min-days"])
     s1{"1. confirm-rotation<br/>asks a person"}
     p --> s1
     s2["2. renew-cert<br/>times out after 5m"]
@@ -85,9 +85,10 @@ certrotate web cert rotate --host <host> --site <site> --cert-name <cert-name>
 | Flag | Type | Required | Default | Description |
 |---|---|---|---|---|
 | `--host` | string | yes |  | the web server, a name or address with an optional :port; from the target |
-| `--user` | string | no | `deploy` | the ssh user, which can run sudo certbot and sudo systemctl |
+| `--user` | string | no | `deploy` | the ssh user, which can run sudo -n without a password for certbot, openssl, nginx and systemctl (the checks read certbot's root-only files too) |
 | `--site` | string | yes |  | the name the site is served under, which nginx answers TLS for |
 | `--cert-name` | string | yes |  | certbot's name for the certificate (certbot certificates lists them) |
+| `--listen` | string | no | `127.0.0.1:443` | where nginx answers TLS for the site, host:port, as the server itself sees it |
 | `--min-days` | int | no | `30` | the certificate counts as renewed when it is valid for at least this many more days (1 to 30: certbot renews only inside its 30 day window) |
 
 Examples:
@@ -114,7 +115,7 @@ Steps, as built for the command above:
 
    ```
    on: deploy@<host>
-   check: 'openssl' 'x509' '-noout' '-checkend' '2592000' '-in' '/etc/letsencrypt/live/<cert-name>/fullchain.pem'
+   check: 'sudo' '-n' 'openssl' 'x509' '-noout' '-checkend' '2592000' '-in' '/etc/letsencrypt/live/<cert-name>/fullchain.pem'
    apply: 'sudo' '-n' 'sh' '-c' 'certbot renew --cert-name "$1" && openssl x509 -noout -checkend "$2" -in "$3"' 'sh' '<cert-name>' '2592000' '/etc/letsencrypt/live/<cert-name>/fullchain.pem'
    ```
 
@@ -122,6 +123,6 @@ Steps, as built for the command above:
 
    ```
    on: deploy@<host>
-   check: 'sh' '-c' 'served=$(openssl s_client -connect 127.0.0.1:443 -servername "$1" </dev/null 2>/dev/null | openssl x509 -noout -fingerprint -sha256) && [ -n "$served" ] && [ "$served" = "$(openssl x509 -noout -fingerprint -sha256 -in "$2")" ]' 'sh' '<site>' '/etc/letsencrypt/live/<cert-name>/fullchain.pem'
+   check: 'sudo' '-n' 'sh' '-c' 'served=$(openssl s_client -connect "$3" -servername "$1" </dev/null 2>/dev/null | openssl x509 -noout -fingerprint -sha256) && [ -n "$served" ] && [ "$served" = "$(openssl x509 -noout -fingerprint -sha256 -in "$2")" ]' 'sh' '<site>' '/etc/letsencrypt/live/<cert-name>/fullchain.pem' '127.0.0.1:443'
    apply: 'sudo' '-n' 'sh' '-c' 'nginx -t && systemctl reload nginx'
    ```
