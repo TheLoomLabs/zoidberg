@@ -491,7 +491,7 @@ func TestRotateWaitsForTheOldSessionsAndFailsIfTheyStay(t *testing.T) {
 				w.sessions = append(w.sessions, session{"app_a", "shop"})
 				w.mu.Unlock()
 				go func() {
-					time.Sleep(30 * time.Millisecond)
+					time.Sleep(400 * time.Millisecond) // long enough that a loaded machine still sees the session at the first check
 					w.mu.Lock()
 					defer w.mu.Unlock()
 					var keep []session
