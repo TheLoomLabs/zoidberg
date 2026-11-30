@@ -33,11 +33,13 @@ type world struct {
 	mu        sync.Mutex
 	roles     map[string]string // role -> its comment
 	databases map[string]string // database -> owner
+	grants    map[string]bool   // role -> the admin can SET ROLE to it
 	folders   map[string]string // folder -> what its .client file says ("" for none)
 	records   map[string]recordBody
 	repo      map[string]bool // files merged in the config repository
 	// failDB, failFolder and failPut make that many attempts fail.
 	failDB, failFolder, failPut int
+	failCreateDB                int // fail this many CREATE DATABASE statements
 	dnsStatus                   int // answer every DNS request with this status, when set
 	serverDown                  bool
 	log                         []string // each change, in order
@@ -46,7 +48,7 @@ type world struct {
 
 func newWorld() *world {
 	return &world{
-		roles: map[string]string{"postgres": ""}, databases: map[string]string{"postgres": "postgres"},
+		roles: map[string]string{"postgres": ""}, databases: map[string]string{"postgres": "postgres"}, grants: map[string]bool{},
 		folders: map[string]string{}, records: map[string]recordBody{}, repo: map[string]bool{},
 	}
 }
@@ -66,6 +68,7 @@ func (w *world) count(prefix string) int {
 var (
 	doRE     = regexp.MustCompile(`^DO \$do\$ BEGIN CREATE ROLE "([^"]+)" NOLOGIN; COMMENT ON ROLE "([^"]+)" IS '([^']+)'; END \$do\$$`)
 	createRE = regexp.MustCompile(`^CREATE DATABASE "([^"]+)" OWNER "([^"]+)"$`)
+	grantRE  = regexp.MustCompile(`^GRANT "([^"]+)" TO CURRENT_USER WITH SET TRUE$`)
 )
 
 func (w *world) db(c sqlstep.Call) (bool, error) {
@@ -85,7 +88,24 @@ func (w *world) db(c sqlstep.Call) (bool, error) {
 			w.did("create-role " + m[1])
 			return false, nil
 		}
+		if m := grantRE.FindStringSubmatch(c.SQL); m != nil {
+			if _, ok := w.roles[m[1]]; !ok {
+				return false, errors.New("role does not exist")
+			}
+			w.grants[m[1]] = true
+			w.did("grant " + m[1])
+			return false, nil
+		}
 		if m := createRE.FindStringSubmatch(c.SQL); m != nil {
+			// What PostgreSQL 16 and later do: the creator must be able to SET ROLE
+			// to the owner.
+			if w.failCreateDB > 0 {
+				w.failCreateDB--
+				return false, errors.New("could not create database")
+			}
+			if !w.grants[m[2]] {
+				return false, errors.New(`must be able to SET ROLE "` + m[2] + `" (SQLSTATE 42501)`)
+			}
 			if w.failDB > 0 {
 				w.failDB--
 				return false, errors.New("could not create database")
@@ -112,6 +132,8 @@ func (w *world) db(c sqlstep.Call) (bool, error) {
 	case qDBExists:
 		_, ok := w.databases[c.Args[0].(string)]
 		return ok, nil
+	case qCanSetRole:
+		return w.grants[c.Args[0].(string)], nil
 	case qDBIsOurs:
 		owner, ok := w.databases[c.Args[0].(string)]
 		return ok && owner == c.Args[1].(string), nil
@@ -236,13 +258,13 @@ func TestOnboardRunsEveryStepInOrder(t *testing.T) {
 	w := newWorld()
 	res := onboarding(t, w).Run(values)
 	res.AssertOK()
-	res.AssertSteps("check-names skipped", "confirm-onboarding confirmed", "create-role applied", "create-database applied", "create-folder applied",
+	res.AssertSteps("check-names skipped", "confirm-onboarding confirmed", "create-role applied", "grant-role-to-admin applied", "create-database applied", "create-folder applied",
 		"create-dns-record applied", "add-to-config-repo confirmed", "welcome-the-client confirmed")
 	if w.roles["client_acme_corp"] != "client:acme-corp" || w.databases["client_acme_corp"] != "client_acme_corp" ||
 		w.folders["/srv/clients/acme-corp"] != "client:acme-corp" || w.records["acme-corp"] != (recordBody{Value: "192.0.2.30", TTL: 3600}) {
 		t.Errorf("world after the run: %+v %+v %+v %+v", w.roles, w.databases, w.folders, w.records)
 	}
-	if want := "create-role client_acme_corp,create-database client_acme_corp,create-folder /srv/clients/acme-corp,create-dns acme-corp"; strings.Join(w.log, ",") != want {
+	if want := "create-role client_acme_corp,grant client_acme_corp,create-database client_acme_corp,create-folder /srv/clients/acme-corp,create-dns acme-corp"; strings.Join(w.log, ",") != want {
 		t.Errorf("changes were %v", w.log)
 	}
 	out := res.Stdout + res.Stderr
@@ -263,7 +285,7 @@ func TestOnboardARerunAfterAFinishedOnboardingChangesNothing(t *testing.T) {
 	before := len(w.log)
 	res := tool.Run(values)
 	res.AssertOK()
-	res.AssertSteps("check-names skipped", "confirm-onboarding confirmed", "create-role skipped", "create-database skipped", "create-folder skipped",
+	res.AssertSteps("check-names skipped", "confirm-onboarding confirmed", "create-role skipped", "grant-role-to-admin skipped", "create-database skipped", "create-folder skipped",
 		"create-dns-record skipped", "add-to-config-repo skipped", "welcome-the-client confirmed")
 	if len(w.log) != before {
 		t.Errorf("a second run did %v", w.log[before:])
@@ -272,11 +294,11 @@ func TestOnboardARerunAfterAFinishedOnboardingChangesNothing(t *testing.T) {
 
 // A name that something else holds is refused before the question, and nothing
 // is created: another client's, one made by hand, and one that comes out the
-// same (acme-corp and acme_corp are both client_acme_corp).
+// same name (made by hand or by another tool).
 func TestOnboardRefusesANameSomethingElseHolds(t *testing.T) {
 	for name, edit := range map[string]func(*world){
 		"a role made by hand":                   func(w *world) { w.roles["client_acme_corp"] = "" },
-		"another client's role (the same name)": func(w *world) { w.roles["client_acme_corp"] = "client:acme_corp" },
+		"another tool's role (the same name)":   func(w *world) { w.roles["client_acme_corp"] = "client:acme_corp" },
 		"a database another role owns":          func(w *world) { w.databases["client_acme_corp"] = "postgres" },
 		"a folder without a mark":               func(w *world) { w.folders["/srv/clients/acme-corp"] = "" },
 		"a folder another client marked":        func(w *world) { w.folders["/srv/clients/acme-corp"] = "client:acme" },
@@ -308,7 +330,7 @@ func TestOnboardAPartlyOnboardedClientIsFinished(t *testing.T) {
 	w.folders["/srv/clients/acme-corp"] = "client:acme-corp"
 	res := onboarding(t, w).Run(values)
 	res.AssertOK()
-	res.AssertSteps("check-names skipped", "confirm-onboarding confirmed", "create-role skipped", "create-database applied", "create-folder skipped",
+	res.AssertSteps("check-names skipped", "confirm-onboarding confirmed", "create-role skipped", "grant-role-to-admin applied", "create-database applied", "create-folder skipped",
 		"create-dns-record applied", "add-to-config-repo confirmed", "welcome-the-client confirmed")
 }
 
@@ -335,7 +357,7 @@ func TestOnboardAFailureIsFinishedByResumeOrByARerun(t *testing.T) {
 				} else {
 					tool.Run(values).AssertOK()
 				}
-				for _, what := range []string{"create-role", "create-database", "create-folder", "create-dns"} {
+				for _, what := range []string{"create-role", "grant", "create-database", "create-folder", "create-dns"} {
 					if n := w.count(what); n != 1 {
 						t.Errorf("%s happened %d times: %v", what, n, w.log)
 					}
@@ -347,12 +369,25 @@ func TestOnboardAFailureIsFinishedByResumeOrByARerun(t *testing.T) {
 
 // The config entry is a person's work: the step asks, and is skipped when the
 // entry is already merged; a person who says no stops the run there.
+// A CREATE DATABASE that fails after the grant is finished by a rerun without
+// granting again.
+func TestOnboardAFailedDatabaseAfterTheGrantIsFinishedWithoutGrantingAgain(t *testing.T) {
+	w := newWorld()
+	w.failCreateDB = 1
+	tool := onboarding(t, w)
+	tool.Run(values).AssertFailed("create-database", "could not create")
+	tool.Resume(values).AssertOK()
+	if w.count("grant") != 1 || w.count("create-database") != 1 || w.count("create-role") != 1 {
+		t.Errorf("changes were %v", w.log)
+	}
+}
+
 func TestOnboardTheConfigEntryIsAPersonsWork(t *testing.T) {
 	w := newWorld()
 	w.repo["acme-corp.yaml"] = true
 	res := onboarding(t, w).Run(values)
 	res.AssertOK()
-	res.AssertSteps("check-names skipped", "confirm-onboarding confirmed", "create-role applied", "create-database applied", "create-folder applied",
+	res.AssertSteps("check-names skipped", "confirm-onboarding confirmed", "create-role applied", "grant-role-to-admin applied", "create-database applied", "create-folder applied",
 		"create-dns-record applied", "add-to-config-repo skipped", "welcome-the-client confirmed")
 
 	w = newWorld()
@@ -433,7 +468,7 @@ func TestOnboardCommandsAndStatements(t *testing.T) {
 			t.Errorf("no command has %q:\n%s", want, all)
 		}
 	}
-	if len(w.statements) != 2 || !strings.HasPrefix(w.statements[0], "DO $do$ BEGIN CREATE ROLE \"client_acme_corp\" NOLOGIN; COMMENT ON ROLE") {
+	if len(w.statements) != 3 || !strings.HasPrefix(w.statements[0], "DO $do$ BEGIN CREATE ROLE \"client_acme_corp\" NOLOGIN; COMMENT ON ROLE") {
 		t.Errorf("statements were %v", w.statements)
 	}
 }

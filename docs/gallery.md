@@ -36,16 +36,18 @@ flowchart TD
     s1 --> s2
     s3["3. create-role"]
     s2 --> s3
-    s4["4. create-database"]
+    s4["4. grant-role-to-admin"]
     s3 --> s4
-    s5["5. create-folder"]
+    s5["5. create-database"]
     s4 --> s5
-    s6["6. create-dns-record"]
+    s6["6. create-folder"]
     s5 --> s6
-    s7[/"7. add-to-config-repo<br/>by hand"/]
+    s7["7. create-dns-record"]
     s6 --> s7
-    s8[/"8. welcome-the-client<br/>by hand"/]
+    s8[/"8. add-to-config-repo<br/>by hand"/]
     s7 --> s8
+    s9[/"9. welcome-the-client<br/>by hand"/]
+    s8 --> s9
 ```
 
 The [README](../examples/gallery/clientonboard/README.md) says what each step reads and can't see; [DOCS.md](../examples/gallery/clientonboard/DOCS.md) has every flag and step; the code is in [`examples/gallery/clientonboard`](https://github.com/TheLoomLabs/zoidberg/tree/main/examples/gallery/clientonboard).

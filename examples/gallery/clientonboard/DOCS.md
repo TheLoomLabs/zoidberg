@@ -76,16 +76,18 @@ flowchart TD
     s1 --> s2
     s3["3. create-role"]
     s2 --> s3
-    s4["4. create-database"]
+    s4["4. grant-role-to-admin"]
     s3 --> s4
-    s5["5. create-folder"]
+    s5["5. create-database"]
     s4 --> s5
-    s6["6. create-dns-record"]
+    s6["6. create-folder"]
     s5 --> s6
-    s7[/"7. add-to-config-repo<br/>by hand"/]
+    s7["7. create-dns-record"]
     s6 --> s7
-    s8[/"8. welcome-the-client<br/>by hand"/]
+    s8[/"8. add-to-config-repo<br/>by hand"/]
     s7 --> s8
+    s9[/"9. welcome-the-client<br/>by hand"/]
+    s8 --> s9
 ```
 
 ```sh
@@ -143,32 +145,39 @@ Steps, as built for the command above:
    apply: CREATE ROLE "client_<client>" NOLOGIN and COMMENT ON ROLE it as client:<client>, in one statement
    ```
 
-4. `create-database`: the client's own database, owned by its role: the owner is the mark
+4. `grant-role-to-admin`: CREATE DATABASE ... OWNER needs the creator to be able to SET ROLE to the owner, which a role made by a CREATEROLE user does not give it
+
+   ```
+   check: onboarder can SET ROLE to client_<client> (pg_auth_members.set_option)
+   apply: GRANT "client_<client>" TO CURRENT_USER WITH SET TRUE (PostgreSQL 16 and later)
+   ```
+
+5. `create-database`: the client's own database, owned by its role: the owner is the mark
 
    ```
    check: the database client_<client> exists and the role client_<client> owns it
    apply: CREATE DATABASE "client_<client>" OWNER "client_<client>"
    ```
 
-5. `create-folder`: the client's own place for files, with the mark in it
+6. `create-folder`: the client's own place for files, with the mark in it
 
    ```
    check: <clients-dir>/<client> exists on <folder-host> and its .client file says client:<client>
    apply: build the folder beside it with mode 0750, group clients and the .client file in it, and move it into place in one command
    ```
 
-6. `create-dns-record`: the client reaches its service by name
+7. `create-dns-record`: the client reaches its service by name
 
    ```
    check: <client>.<zone> exists and points at <address>
    apply: PUT the record, type A, TTL 3600
    ```
 
-7. `add-to-config-repo`, by hand: the run waits for the operator to confirm it is done.
+8. `add-to-config-repo`, by hand: the run waits for the operator to confirm it is done.
 
    Add <client>.yaml to the config repository (open a pull request with the client's entry and merge it).
    The run goes on when <config-url>/<client>.yaml can be read.
 
-8. `welcome-the-client`, by hand: the run waits for the operator to confirm it is done.
+9. `welcome-the-client`, by hand: the run waits for the operator to confirm it is done.
 
    Send <client> the welcome: the address <client>.<zone>, how to get their login for the database client_<client>, and who to ask for help.

@@ -79,6 +79,10 @@ const (
 	// The database exists and the client's role owns it.
 	qDBIsOurs = "SELECT 1 FROM pg_database d JOIN pg_roles r ON r.oid = d.datdba WHERE d.datname = $1 AND r.rolname = $2"
 	qDBExists = "SELECT 1 FROM pg_database WHERE datname = $1"
+	// The admin can SET ROLE to the client's role (PostgreSQL 16 and later give a
+	// CREATEROLE user only ADMIN on a role it creates, and CREATE DATABASE ...
+	// OWNER needs SET).
+	qCanSetRole = "SELECT 1 FROM pg_auth_members m JOIN pg_roles r ON r.oid = m.roleid WHERE r.rolname = $1 AND m.member = (SELECT oid FROM pg_roles WHERE rolname = current_user) AND m.set_option"
 )
 
 // clientAccountOnboard creates what a client needs. Every resource it makes
@@ -186,6 +190,15 @@ func clientAccountOnboard() cli.Action {
 					},
 				}, "the owner of everything the client has, which nobody can log in as"),
 				engine.Purpose(&funcStep{
+					name: "grant-role-to-admin",
+					doc: "check: " + v["admin-user"] + " can SET ROLE to " + n.role + " (pg_auth_members.set_option)\n" +
+						"apply: GRANT " + sqlexec.Ident(n.role) + " TO CURRENT_USER WITH SET TRUE (PostgreSQL 16 and later)",
+					check: func(ctx context.Context) (bool, error) { return admin.Exists(ctx, qCanSetRole, n.role) },
+					apply: func(ctx context.Context) error {
+						return admin.Exec(ctx, "GRANT "+sqlexec.Ident(n.role)+" TO CURRENT_USER WITH SET TRUE")
+					},
+				}, "CREATE DATABASE ... OWNER needs the creator to be able to SET ROLE to the owner, which a role made by a CREATEROLE user does not give it"),
+				engine.Purpose(&funcStep{
 					name: "create-database",
 					doc: "check: the database " + n.role + " exists and the role " + n.role + " owns it\n" +
 						"apply: CREATE DATABASE " + sqlexec.Ident(n.role) + " OWNER " + sqlexec.Ident(n.role),
@@ -250,7 +263,7 @@ func clientAccountOnboard() cli.Action {
 
 // taken says what a refused name is.
 func taken(what, marker string) error {
-	return fmt.Errorf("%s exists and is not marked %q: it is another client's, or made by hand, so nothing was changed. If two client names come out the same (acme-corp and acme_corp), that is why", what, marker)
+	return fmt.Errorf("%s exists and is not marked %q: it is another client's, or made by hand or by another tool, so nothing was changed", what, marker)
 }
 
 type folderKind int
