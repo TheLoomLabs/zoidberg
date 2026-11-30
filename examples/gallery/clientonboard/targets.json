@@ -1,0 +1,13 @@
+{
+  "targets": {
+    "staging": {
+      "settings": {"host": "pg-staging.example.invalid", "folder-host": "files-staging.example.invalid", "clients-dir": "/srv/clients", "dns-api": "https://dns.example.invalid/v1", "zone": "staging.example.invalid", "address": "192.0.2.30", "config-url": "https://git.example.invalid/raw/config/clients"},
+      "secrets": {"admin-password": "env:PG_ONBOARD_PASSWORD", "dns-token": "env:DNS_TOKEN", "config-token": "env:CONFIG_TOKEN"}
+    },
+    "prod": {
+      "confirm": true,
+      "settings": {"host": "pg-prod.example.invalid", "folder-host": "files-prod.example.invalid", "clients-dir": "/srv/clients", "dns-api": "https://dns.example.invalid/v1", "zone": "example.invalid", "address": "192.0.2.10", "config-url": "https://git.example.invalid/raw/config/clients"},
+      "secrets": {"admin-password": "env:PG_ONBOARD_PASSWORD", "dns-token": "env:DNS_TOKEN", "config-token": "env:CONFIG_TOKEN"}
+    }
+  }
+}

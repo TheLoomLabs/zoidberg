@@ -38,6 +38,7 @@ var pgxUsers = map[string]bool{
 	"examples/postgres":               true,
 	"examples/gallery/pgfailover":     true,
 	"examples/gallery/passwordrotate": true,
+	"examples/gallery/clientonboard":  true,
 }
 
 // A tool that uses only MySQL or only SQL Server neither compiles the
