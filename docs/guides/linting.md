@@ -111,6 +111,9 @@ this: the steps after a gate may depend on a value.
 
 ## uses
 
+A used action's own steps are linted under the used action, which is an action of the tool too; the rules about a
+whole list, such as `gate-last` and this one, see the whole list of the action that uses it.
+
 An action's `Uses` and the steps its `Build` makes disagree: it declares an action it uses and never calls
 `Steps` for it, or it calls `Steps` for one it doesn't declare. A target's rules, the locks and the docs go
 by what an action declares, so a use that isn't declared is not governed, and one that is declared but not

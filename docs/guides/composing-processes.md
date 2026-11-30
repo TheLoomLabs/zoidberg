@@ -62,6 +62,9 @@ action it is of. See the [audit log](../reference/audit-log.md) and [JSON events
 
 ## What the used action keeps
 
+- **Its lint.** A used action's steps are linted under the used action, which the tool registers and `lint` checks on its
+  own; the using action's own rules, such as the order of its gates and `uses`, see the whole list.
+
 - **Its gates and manual steps** are asked inside the run, where they stand in the list. The gate of the
   using action keeps protecting what follows it; a gate of the used action protects the used action's own
   changes. `--yes` passes the gates of both. A gate without a summary shows the plan up to the next
