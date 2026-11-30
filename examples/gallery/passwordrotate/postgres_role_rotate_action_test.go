@@ -63,9 +63,10 @@ type world struct {
 	restarts       int
 	failRestart    int
 	serverDown     bool
-	log            []string // each change, in order
-	statements     []string // every statement the admin connection ran
-	logins         []string // every connection string opened
+	denied         map[string]bool // roles pg_hba.conf refuses (28000), whatever their password
+	log            []string        // each change, in order
+	statements     []string        // every statement the admin connection ran
+	logins         []string        // every connection string opened
 	queriesAsAdmin int
 }
 
@@ -184,7 +185,7 @@ func (w *world) connect(dsn string) (sqlexec.Executor, error) {
 	defer w.mu.Unlock()
 	r := w.roles[u.User.Username()]
 	switch {
-	case r == nil || !r.login:
+	case r == nil || !r.login || w.denied[u.User.Username()]:
 		return nil, &pgconn.PgError{Code: "28000", Message: "role is not permitted to log in"}
 	case !matches(r.verifier, pw):
 		return nil, &pgconn.PgError{Code: "28P01", Message: "password authentication failed"}
@@ -401,6 +402,34 @@ func TestRotateRefusesSwappedRoles(t *testing.T) {
 	}
 }
 
+// The runner doesn't look again after an apply, so the apply proves the new role
+// logs in: a pg_hba.conf that refuses it stops the run before the secret changes
+// and the application moves onto a role it can't use.
+func TestRotateStopsWhenTheNewRoleStillCantLogIn(t *testing.T) {
+	w := newWorld()
+	w.denied = map[string]bool{"app_b": true}
+	res := rotation(t, w).Run(values)
+	res.AssertFailed("set-new-password", "still can't log in")
+	if w.store != (creds{"app_a", oldPassword}) || w.restarts != 0 || w.count("put-secret") != 0 || !w.roles["app_a"].login {
+		t.Errorf("the secret %+v, restarts %d, changes %v", w.store, w.restarts, w.log)
+	}
+}
+
+// A role the catalog says can log in, which the server refuses all the same
+// (pg_hba.conf has no line for it), is an error that names pg_hba before
+// anything is changed: it isn't a role whose password is yet to be set.
+func TestRotateARoleThePgHbaRefusesFailsTheCheckBeforeAnyChange(t *testing.T) {
+	w := newWorld()
+	w.denied = map[string]bool{"app_b": true}
+	v, _ := sqlexec.ScramSHA256(newPassword)
+	w.roles["app_b"] = &role{login: true, verifier: v}
+	res := rotation(t, w).Run(values)
+	res.AssertFailed("set-new-password", "pg_hba.conf")
+	if len(w.statements) != 0 || len(w.log) != 0 {
+		t.Errorf("a refused run changed %v %v", w.statements, w.log)
+	}
+}
+
 func TestRotateTheSameRoleTwiceSaysSo(t *testing.T) {
 	w := newWorld()
 	rotation(t, w).Run(with(values, "role-new", "app_a")).AssertFailed("check-roles", "are the same role")
@@ -590,7 +619,7 @@ func TestLoginAnswers(t *testing.T) {
 	}{
 		"fine":           {nil, true, false},
 		"wrong password": {&pgconn.PgError{Code: "28P01"}, false, false},
-		"cannot log in":  {&pgconn.PgError{Code: "28000"}, false, false},
+		"cannot log in":  {&pgconn.PgError{Code: "28000"}, false, true},
 		"too many":       {&pgconn.PgError{Code: "53300"}, false, true},
 		"network":        {errors.New("connection refused"), false, true},
 	} {

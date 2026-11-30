@@ -138,7 +138,7 @@ Steps, as built for the command above:
 
    ```
    check: a login as <role-new> with the new password works on <host> (a refused password is not done; any other error fails)
-   apply: ALTER ROLE "<role-new>" LOGIN PASSWORD '<a SCRAM verifier of the new password>', as rotator
+   apply: ALTER ROLE "<role-new>" LOGIN PASSWORD '<a SCRAM verifier of the new password>', as rotator, then the same login again: the run stops here if the new role still can't log in
    ```
 
 4. `update-secret`: the application reads the new user and password the next time it starts
