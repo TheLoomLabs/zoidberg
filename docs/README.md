@@ -26,6 +26,7 @@ Writing a process:
 - [Secrets](guides/secrets.md)
 - [Ready-made steps](guides/ready-made-steps.md)
 - [The executors](guides/executors.md): shell commands; then [SQL and other databases](guides/sql.md), [HTTP](guides/http.md) and [SSH](guides/ssh.md).
+- [Composing processes](guides/composing-processes.md): an action made of other actions, as one run.
 - [Documenting an action](guides/documenting-actions.md)
 - [Linting a tool](guides/linting.md): what is wrong with how the actions are written, before any run.
 - [Testing a process](guides/testing.md)
