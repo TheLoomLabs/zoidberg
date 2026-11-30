@@ -236,3 +236,102 @@ func TestGuideDiagramIsFromTheExample(t *testing.T) {
 		t.Errorf("the guide's diagram is not in examples/guide/DOCS.md:\n%s", block)
 	}
 }
+
+// The gallery page shows, for each process in examples/gallery, the diagram
+// `docs` wrote for it, not a copy that can drift; every process has a section
+// and every section has a process; and the page is linked from the README and
+// the documentation index.
+func TestGalleryPageHoldsEachDiagram(t *testing.T) {
+	page, err := os.ReadFile("../../docs/gallery.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The sections, by the folder name their heading starts with.
+	sections := map[string]string{}
+	var heading string
+	var body strings.Builder
+	flush := func() {
+		if heading != "" {
+			sections[heading] = body.String()
+		}
+		body.Reset()
+	}
+	for _, line := range strings.Split(string(page), "\n") {
+		if name, ok := strings.CutPrefix(line, "## "); ok {
+			flush()
+			heading, _, _ = strings.Cut(name, ":")
+			continue
+		}
+		body.WriteString(line + "\n")
+	}
+	flush()
+
+	folders, err := os.ReadDir("../../examples/gallery")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := 0
+	for _, f := range folders {
+		if !f.IsDir() {
+			continue
+		}
+		seen++
+		name := f.Name()
+		section, ok := sections[name]
+		if !ok {
+			t.Errorf("examples/gallery/%s has no section in docs/gallery.md: add a heading %q", name, "## "+name+": what it does")
+			continue
+		}
+		docs, err := os.ReadFile("../../examples/gallery/" + name + "/DOCS.md")
+		if err != nil {
+			t.Error(err)
+			continue
+		}
+		blocks := mermaidBlocks(string(docs))
+		if len(blocks) == 0 {
+			t.Errorf("examples/gallery/%s/DOCS.md has no diagram", name)
+		}
+		for _, b := range blocks {
+			if !strings.Contains(section, "```mermaid\n"+b+"```") {
+				t.Errorf("the section %s of docs/gallery.md doesn't hold the diagram of examples/gallery/%s/DOCS.md; copy this block into it:\n```mermaid\n%s```", name, name, b)
+			}
+		}
+		for _, link := range []string{"../examples/gallery/" + name + "/README.md", "../examples/gallery/" + name + "/DOCS.md"} {
+			if !strings.Contains(section, "]("+link+")") {
+				t.Errorf("the section %s doesn't link %s", name, link)
+			}
+		}
+	}
+	for name := range sections {
+		if _, err := os.Stat("../../examples/gallery/" + name); err != nil {
+			t.Errorf("docs/gallery.md has a section %q and examples/gallery has no such folder", name)
+		}
+	}
+	if seen == 0 {
+		t.Error("examples/gallery has no process")
+	}
+	for _, f := range []string{"../../README.md", "../../docs/README.md"} {
+		text, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(text), "gallery.md") {
+			t.Errorf("%s doesn't link docs/gallery.md", f)
+		}
+	}
+}
+
+// mermaidBlocks returns the text of each mermaid block in a document.
+func mermaidBlocks(doc string) []string {
+	var out []string
+	rest := doc
+	for {
+		_, after, ok := strings.Cut(rest, "```mermaid\n")
+		if !ok {
+			return out
+		}
+		block, tail, _ := strings.Cut(after, "```")
+		out = append(out, block)
+		rest = tail
+	}
+}
