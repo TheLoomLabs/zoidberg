@@ -161,7 +161,7 @@ func TestCutoverRunsEveryStepInOrder(t *testing.T) {
 	res := cutover(t, w).Run(values)
 	res.AssertOK()
 	steps := res.Steps()
-	order := []string{"confirm-cutover confirmed", "lower-ttl applied", "wait-old-ttl waited", "confirm-switch confirmed", "change-record applied",
+	order := []string{"check-record skipped", "confirm-cutover confirmed", "lower-ttl applied", "wait-old-ttl waited", "confirm-switch confirmed", "change-record applied",
 		"verify-1.1.1.1 waited", "verify-9.9.9.9 skipped", "raise-ttl applied"}
 	pos := -1
 	for _, want := range order {
@@ -195,7 +195,7 @@ func TestCutoverARerunAfterAFinishedCutoverChangesNothing(t *testing.T) {
 	before := len(w.patches)
 	res := tool.Run(values)
 	res.AssertOK()
-	res.AssertSteps("confirm-cutover confirmed", "lower-ttl skipped", "wait-old-ttl skipped", "confirm-switch confirmed", "change-record skipped",
+	res.AssertSteps("check-record skipped", "confirm-cutover confirmed", "lower-ttl skipped", "wait-old-ttl skipped", "confirm-switch confirmed", "change-record skipped",
 		"verify-1.1.1.1 skipped", "verify-9.9.9.9 skipped", "raise-ttl skipped")
 	if len(w.patches) != before {
 		t.Errorf("a second run changed %v", w.patches[before:])
@@ -257,9 +257,10 @@ func TestCutoverARecordWithALongerTTLThanTheFlagIsRefused(t *testing.T) {
 	w := newWorld()
 	w.ttl = 86400
 	res := cutover(t, w).Run(values)
-	res.AssertFailed("lower-ttl", "--ttl 86400")
-	if len(w.patches) != 0 {
-		t.Errorf("a refused run changed %v", w.patches)
+	// Refused by a check before the first question, so nobody answered one.
+	res.AssertFailed("check-record", "--ttl 86400")
+	if len(w.patches) != 0 || slices.Contains(res.Steps(), "confirm-cutover confirmed") {
+		t.Errorf("a refused run changed %v and asked %v", w.patches, res.Steps())
 	}
 	w = newWorld()
 	w.ttl = 86400
@@ -271,6 +272,32 @@ func TestCutoverARecordWithALongerTTLThanTheFlagIsRefused(t *testing.T) {
 	if w.ttl != 86400 || w.value != "192.0.2.20" {
 		t.Errorf("record after the run: %s ttl %d", w.value, w.ttl)
 	}
+}
+
+func with(v cli.Values, k, x string) cli.Values {
+	out := cli.Values{}
+	for a, b := range v {
+		out[a] = b
+	}
+	out[k] = x
+	return out
+}
+
+// --low-ttl must be below --ttl: refused before anything runs.
+func TestCutoverRefusesALowTTLThatIsNotBelowTheTTL(t *testing.T) {
+	for _, low := range []string{"600", "700"} {
+		w := newWorld()
+		vals := with(with(values, "ttl", "600"), "low-ttl", low)
+		w.ttl = 600
+		res := cutover(t, w).Run(vals)
+		res.AssertFailed("check-record", "must be below --ttl 600")
+		if len(w.patches) != 0 || len(w.asked) != 0 || slices.Contains(res.Steps(), "confirm-cutover confirmed") {
+			t.Errorf("--low-ttl %s: changes %v, steps %v", low, w.patches, res.Steps())
+		}
+	}
+	w := newWorld()
+	w.ttl = 600
+	cutover(t, w).Run(with(with(values, "ttl", "600"), "low-ttl", "60")).AssertOK()
 }
 
 // A person who declines either question changes nothing past it.
