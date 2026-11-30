@@ -1,0 +1,13 @@
+{
+  "targets": {
+    "staging": {
+      "settings": {"host": "pg-staging.example.invalid", "group": "app", "store-api": "https://secrets.example.invalid/v1", "secret-name": "staging/app-db", "app-host": "app-staging.example.invalid", "app-unit": "shop", "app-name": "shop"},
+      "secrets": {"admin-password": "env:PG_ROTATOR_PASSWORD", "store-token": "env:SECRET_STORE_TOKEN"}
+    },
+    "prod": {
+      "confirm": true,
+      "settings": {"host": "pg-prod.example.invalid", "group": "app", "store-api": "https://secrets.example.invalid/v1", "secret-name": "prod/app-db", "app-host": "app-prod.example.invalid", "app-unit": "shop", "app-name": "shop"},
+      "secrets": {"admin-password": "env:PG_ROTATOR_PASSWORD", "store-token": "env:SECRET_STORE_TOKEN"}
+    }
+  }
+}
