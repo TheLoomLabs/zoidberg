@@ -74,7 +74,7 @@ func dnsRecordCutover() cli.Action {
 			auth := []httpexec.SecretHeader{{Name: "Authorization", Prefix: "Bearer ", Ref: v["token"]}}
 			// patch is a step that changes one field of the record. done says,
 			// from the record, whether that field is already as wanted.
-			patch := func(name, field string, value any, done func(record) bool) *httpexec.Step {
+			patch := func(name, field string, value any, done func(record) (bool, error)) *httpexec.Step {
 				body, _ := json.Marshal(map[string]any{field: value})
 				return &httpexec.Step{
 					StepName:     name,
@@ -86,6 +86,10 @@ func dnsRecordCutover() cli.Action {
 				}
 			}
 			cutOver := func(r record) bool { return r.Value == want }
+			// plain makes the Done of a step whose answer can't be an error.
+			plain := func(f func(record) bool) func(record) (bool, error) {
+				return func(r record) (bool, error) { return f(r), nil }
+			}
 
 			steps := []engine.Step{
 				// Before the first change, on every run and in every environment.
@@ -94,7 +98,18 @@ func dnsRecordCutover() cli.Action {
 					Summary:  fmt.Sprintf("Cut %s.%s over to %s.\nThe TTL goes from %ds to %ds, the run waits %ds, changes the record, checks %s, and sets the TTL back.", v["name"], v["zone"], want, ttl, low, ttl, v["resolvers"]),
 				},
 				// Done when the TTL is low already, or the record is already cut over.
-				engine.Purpose(patch("lower-ttl", "ttl", low, func(r record) bool { return r.TTL <= low || cutOver(r) }),
+				engine.Purpose(patch("lower-ttl", "ttl", low, func(r record) (bool, error) {
+					if cutOver(r) || r.TTL <= low {
+						return true, nil
+					}
+					// The wait is --ttl: a record with a longer TTL has caches that hold
+					// the old address longer than this run would wait, and raise-ttl
+					// would put the record back at the shorter one.
+					if r.TTL > ttl {
+						return false, fmt.Errorf("the record's TTL is %d, longer than --ttl %d: caches may hold the old address for %ds, so pass --ttl %d (the record's TTL) and nothing was changed", r.TTL, ttl, r.TTL, r.TTL)
+					}
+					return false, nil
+				}),
 					"resolvers cache the old address for at most the old TTL, so lower it first"),
 				// Only a check: waits until the record was last changed at least a
 				// TTL ago, which is when every cache has the low TTL. A record
@@ -102,9 +117,9 @@ func dnsRecordCutover() cli.Action {
 				engine.Limit(engine.Purpose(&httpexec.Step{
 					StepName:     "wait-old-ttl",
 					CheckRequest: httpexec.Request{URL: rec, SecretHeaders: auth},
-					Done: recordDone(rec, func(r record) bool {
+					Done: recordDone(rec, plain(func(r record) bool {
 						return cutOver(r) || now().Sub(r.Modified) >= time.Duration(ttl)*time.Second
-					}),
+					})),
 					Exec:    dnsClient,
 					Secrets: dnsSecrets,
 				}, "the old TTL has run out in every cache, so a change reaches everyone within the low TTL"),
@@ -113,7 +128,7 @@ func dnsRecordCutover() cli.Action {
 					StepName: "confirm-switch",
 					Summary:  fmt.Sprintf("The TTL has been low for at least %ds. Change %s.%s to %s now?", ttl, v["name"], v["zone"], want),
 				},
-				engine.Purpose(patch("change-record", "value", want, cutOver), "the cutover itself"),
+				engine.Purpose(patch("change-record", "value", want, plain(cutOver)), "the cutover itself"),
 			}
 			for _, resolver := range strings.Split(v["resolvers"], ",") {
 				steps = append(steps, engine.Limit(engine.Purpose(&funcStep{
@@ -126,7 +141,7 @@ func dnsRecordCutover() cli.Action {
 				}, "the new address is what the public sees"), engine.Limits{Poll: pollEvery, Within: 2*time.Duration(low)*time.Second + time.Minute}))
 			}
 			// Done when the TTL is back, which a record cut over days ago has too.
-			return append(steps, engine.Purpose(patch("raise-ttl", "ttl", ttl, func(r record) bool { return r.TTL >= ttl }),
+			return append(steps, engine.Purpose(patch("raise-ttl", "ttl", ttl, plain(func(r record) bool { return r.TTL >= ttl })),
 				"a long TTL again, so resolvers cache the answer and the provider's servers are not asked all day")), nil
 		},
 	}
@@ -148,7 +163,7 @@ type record struct {
 // recordDone makes the Done of a step that reads the record: it is done when
 // done says so of the record. Anything but a 200 with a record is an error,
 // never "not done": a record that can't be read is not a record to change.
-func recordDone(u string, done func(record) bool) func(int, []byte) (bool, error) {
+func recordDone(u string, done func(record) (bool, error)) func(int, []byte) (bool, error) {
 	return func(status int, body []byte) (bool, error) {
 		if status != http.StatusOK {
 			return false, &httpexec.StatusError{Method: http.MethodGet, URL: u, StatusCode: status, Status: fmt.Sprint(status, " ", http.StatusText(status))}
@@ -160,7 +175,7 @@ func recordDone(u string, done func(record) bool) func(int, []byte) (bool, error
 		if r.Value == "" || r.TTL <= 0 || r.Modified.IsZero() {
 			return false, errors.New("the provider's answer lacks the record's value, ttl or modified_at")
 		}
-		return done(r), nil
+		return done(r)
 	}
 }
 

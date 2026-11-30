@@ -33,7 +33,7 @@ refuses a value that isn't a reference, and the run never prints it.
 | Step | Done when | What it can't see |
 |---|---|---|
 | `confirm-cutover` | a person says yes (asked on every run, in every environment) | |
-| `lower-ttl` | the record's TTL is the low one or lower, or the record already has the new value | a provider that rounds or ignores the TTL it is given |
+| `lower-ttl` | the record's TTL is the low one or lower, or the record already has the new value. A record whose TTL is longer than `--ttl` fails the run before anything changes: pass `--ttl` as the record's TTL, because that is how long the caches hold the old address | a provider that rounds or ignores the TTL it is given |
 | `wait-old-ttl` | (only checks, polled) the record's `modified_at` is at least the normal TTL ago, or the record already has the new value | that `modified_at` is the provider's word; a resolver that ignores TTLs and holds an old answer longer |
 | `confirm-switch` | a person says yes: this is the moment of the change | |
 | `change-record` | the record has the new value | other records for the name (a second A record, an AAAA record) |
