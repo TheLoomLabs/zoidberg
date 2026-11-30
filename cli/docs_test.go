@@ -101,9 +101,17 @@ const wantDocs = "# tool\n\n" +
 	"| 143 | SIGTERM stopped the run. |\n\n" +
 	"`tool runs` lists recent runs, newest first, `tool runs show RUN` shows one run's steps (`--output markdown` writes it as a change record for a ticket), and `tool runs clean` removes old runs.\n\n" +
 	"`tool check` runs the checks of every action, changing nothing, and says which are in place, would change something, or couldn't be checked; `--action` narrows it, and `--target` picks the settings. `--plan FILE` on an action saves its dry run as a plan: `tool plan show FILE` prints it, `tool plan approve FILE` approves it as someone other than the person who planned it, and `tool apply FILE` runs that plan and nothing else. `--revert RUN` on an action undoes what a run changed, in reverse order, with the undo each step declares.\n\n" +
+	"Each action starts with a diagram of its steps, in the order they run. A rectangle is a step the run does itself, a slanted box is one a person does by hand, and a diamond is a confirmation: the run asks before it goes on. A line `undo:` names what `--revert` runs for the step; a line with a time or a number of tries is the step's limit. A step whose check says it is already done is skipped when the action runs, so the diagram shows the order and not what one run does.\n\n" +
 	"## db\n\nThe database\n\n`tool db config show` prints its non-secret configuration and the targets.\n\n" +
 	"### db users\n\nLogin users\n\n" +
-	"#### db users drop\n\nDrop all users\n\n```sh\ntool db users drop\n```\n\n" +
+	"#### db users drop\n\nDrop all users\n\n" +
+	"```mermaid\nflowchart TD\n" +
+	"    s1[\"1. revoke\"]\n" +
+	"    s2{\"2. confirm<br/>asks a person\"}\n    s1 --> s2\n" +
+	"    s3[/\"3. tell-users<br/>by hand\"/]\n    s2 --> s3\n" +
+	"    s4{\"4. last-chance<br/>asks a person\"}\n    s3 --> s4\n" +
+	"    s5[\"5. drop<br/>times out after 5m<br/>tried up to 3 times, 10s apart, doubling\"]\n    s4 --> s5\n" +
+	"```\n\n```sh\ntool db users drop\n```\n\n" +
 	"Steps:\n\n1. `revoke`\n" +
 	"2. `confirm`, a confirmation: the run asks before going on, after showing the plan of the steps up to the next confirmation.\n" +
 	"3. `tell-users`, by hand: the run waits for the operator to confirm it is done.\n\n" +
@@ -111,7 +119,11 @@ const wantDocs = "# tool\n\n" +
 	"4. `last-chance`, a confirmation: the run asks before going on, after showing:\n\n" +
 	"   Drops every user.\n\n" +
 	"5. `drop` (times out after 5m; tried up to 3 times, 10s apart, doubling)\n\n" +
-	"#### db users create\n\nCreate a user\n\n```sh\ntool db users create --name <name>\n```\n\n" +
+	"#### db users create\n\nCreate a user\n\nDrawn from the steps as built for the command below.\n\n" +
+	"```mermaid\nflowchart TD\n" +
+	"    p([\"parameters: --name, --shell, --note\"])\n" +
+	"    s1[\"1. create-#60;name#62;\"]\n    p --> s1\n" +
+	"```\n\n```sh\ntool db users create --name <name>\n```\n\n" +
 	"| Flag | Type | Required | Default | Description |\n|---|---|---|---|---|\n" +
 	"| `--name` | string | yes |  | user name |\n" +
 	"| `--shell` | string | no | `/bin/sh` | login shell \\| none |\n" +

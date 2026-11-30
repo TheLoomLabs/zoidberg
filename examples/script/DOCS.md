@@ -49,6 +49,8 @@ Every action checks each step before changing anything, and takes these flags:
 
 `greet check` runs the checks of every action, changing nothing, and says which are in place, would change something, or couldn't be checked; `--action` narrows it, and `--target` picks the settings. `--plan FILE` on an action saves its dry run as a plan: `greet plan show FILE` prints it, `greet plan approve FILE` approves it as someone other than the person who planned it, and `greet apply FILE` runs that plan and nothing else. `--revert RUN` on an action undoes what a run changed, in reverse order, with the undo each step declares.
 
+Each action starts with a diagram of its steps, in the order they run. A rectangle is a step the run does itself, a slanted box is one a person does by hand, and a diamond is a confirmation: the run asks before it goes on. A line `undo:` names what `--revert` runs for the step; a line with a time or a number of tries is the step's limit. A step whose check says it is already done is skipped when the action runs, so the diagram shows the order and not what one run does.
+
 ## files
 
 Files sent somewhere
@@ -62,6 +64,17 @@ A greeting file
 #### files greeting send
 
 Write a greeting and upload it
+
+Drawn from the steps as built for the command below.
+
+```mermaid
+flowchart TD
+    p(["parameters: --name"])
+    s1["1. write-greeting"]
+    p --> s1
+    s2["2. upload"]
+    s1 --> s2
+```
 
 ```sh
 greet files greeting send --name <name>

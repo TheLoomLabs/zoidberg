@@ -49,6 +49,8 @@ Every action checks each step before changing anything, and takes these flags:
 
 `pgops check` runs the checks of every action, changing nothing, and says which are in place, would change something, or couldn't be checked; `--action` narrows it, and `--target` picks the settings. `--plan FILE` on an action saves its dry run as a plan: `pgops plan show FILE` prints it, `pgops plan approve FILE` approves it as someone other than the person who planned it, and `pgops apply FILE` runs that plan and nothing else. `--revert RUN` on an action undoes what a run changed, in reverse order, with the undo each step declares.
 
+Each action starts with a diagram of its steps, in the order they run. A rectangle is a step the run does itself, a slanted box is one a person does by hand, and a diamond is a confirmation: the run asks before it goes on. A line `undo:` names what `--revert` runs for the step; a line with a time or a number of tries is the step's limit. A step whose check says it is already done is skipped when the action runs, so the diagram shows the order and not what one run does.
+
 ## postgres
 
 Roles, users and extensions on a PostgreSQL server
@@ -62,6 +64,15 @@ Group roles, which hold privileges and can't log in
 #### postgres role create
 
 Create a NOLOGIN group role
+
+Drawn from the steps as built for the command below.
+
+```mermaid
+flowchart TD
+    p(["parameters: --name, --dsn"])
+    s1["1. create-role"]
+    p --> s1
+```
 
 ```sh
 pgops postgres role create --name <name>
@@ -98,6 +109,19 @@ Login roles for people and applications
 #### postgres user create
 
 Create a login role with a password and grant it a group role (password from PGOPS_PASSWORD or PGOPS_PASSWORD_REF)
+
+Drawn from the steps as built for the command below.
+
+```mermaid
+flowchart TD
+    p(["parameters: --name, --role, --dsn"])
+    s1["1. require-role"]
+    p --> s1
+    s2["2. create-user"]
+    s1 --> s2
+    s3["3. grant-role"]
+    s2 --> s3
+```
 
 ```sh
 pgops postgres user create --name <name> --role <role>
@@ -150,6 +174,15 @@ Extensions in the connected database
 #### postgres extension enable
 
 Create an extension in the connected database
+
+Drawn from the steps as built for the command below.
+
+```mermaid
+flowchart TD
+    p(["parameters: --name, --dsn"])
+    s1["1. create-extension"]
+    p --> s1
+```
 
 ```sh
 pgops postgres extension enable --name <name>

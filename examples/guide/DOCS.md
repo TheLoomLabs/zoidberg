@@ -49,6 +49,8 @@ Every action checks each step before changing anything, and takes these flags:
 
 `guide check` runs the checks of every action, changing nothing, and says which are in place, would change something, or couldn't be checked; `--action` narrows it, and `--target` picks the settings. `--plan FILE` on an action saves its dry run as a plan: `guide plan show FILE` prints it, `guide plan approve FILE` approves it as someone other than the person who planned it, and `guide apply FILE` runs that plan and nothing else. `--revert RUN` on an action undoes what a run changed, in reverse order, with the undo each step declares.
 
+Each action starts with a diagram of its steps, in the order they run. A rectangle is a step the run does itself, a slanted box is one a person does by hand, and a diamond is a confirmation: the run asks before it goes on. A line `undo:` names what `--revert` runs for the step; a line with a time or a number of tries is the step's limit. A step whose check says it is already done is skipped when the action runs, so the diagram shows the order and not what one run does.
+
 ## site
 
 A small static website
@@ -62,6 +64,25 @@ Releases of the site
 #### site release deploy
 
 Build a release, upload it and make it current
+
+Drawn from the steps as built for the command below.
+
+```mermaid
+flowchart TD
+    p(["parameters: --version, --notice"])
+    s1["1. releases-dir"]
+    p --> s1
+    s2["2. build"]
+    s1 --> s2
+    s3["3. upload"]
+    s2 --> s3
+    s4{"4. go-live<br/>asks a person"}
+    s3 --> s4
+    s5[/"5. announce<br/>by hand"/]
+    s4 --> s5
+    s6["6. make-current"]
+    s5 --> s6
+```
 
 ```sh
 guide site release deploy --version <version>
