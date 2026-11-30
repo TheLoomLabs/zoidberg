@@ -113,22 +113,37 @@ func markdown(tool string, systems []System) string {
 		"would change something, or couldn't be checked; `--action` narrows it, and `--target` picks the settings. "+
 		"`--plan FILE` on an action saves its dry run as a plan: `%[1]s plan show FILE` prints it, `%[1]s plan approve FILE` approves it as someone other than the person who planned it, and `%[1]s apply FILE` runs that plan and nothing else. `--revert RUN` on an action undoes what a run changed, in reverse order, with the undo each step declares.\n\n", tool)
 
-	toc(&b, systems)
-
+	// The actions are written first: the legend of the diagrams goes before
+	// them, and only when one was drawn.
+	var body strings.Builder
+	drawn := false
 	for _, sys := range systems {
-		p("## %s\n\n", sys.Name)
-		para(printable.Line(sys.Short))
-		p("`%s %s config show` prints its non-secret configuration and the targets.\n\n", tool, sys.Name)
+		fmt.Fprintf(&body, "## %s\n\n", sys.Name)
+		if sys.Short != "" {
+			fmt.Fprintf(&body, "%s\n\n", printable.Line(sys.Short))
+		}
+		fmt.Fprintf(&body, "`%s %s config show` prints its non-secret configuration and the targets.\n\n", tool, sys.Name)
 		for _, res := range sys.Resources {
-			p("### %s %s\n\n", sys.Name, res.Name)
-			para(printable.Line(res.Short))
+			fmt.Fprintf(&body, "### %s %s\n\n", sys.Name, res.Name)
+			if res.Short != "" {
+				fmt.Fprintf(&body, "%s\n\n", printable.Line(res.Short))
+			}
 			for _, act := range res.Actions {
-				p("#### %s %s %s\n\n", sys.Name, res.Name, act.Name)
-				para(printable.Line(act.Short))
-				action(&b, tool+" "+sys.Name+" "+res.Name+" "+act.Name, act)
+				fmt.Fprintf(&body, "#### %s %s %s\n\n", sys.Name, res.Name, act.Name)
+				if act.Short != "" {
+					fmt.Fprintf(&body, "%s\n\n", printable.Line(act.Short))
+				}
+				if action(&body, tool+" "+sys.Name+" "+res.Name+" "+act.Name, act) {
+					drawn = true
+				}
 			}
 		}
 	}
+	if drawn {
+		para(diagramLegend)
+	}
+	toc(&b, systems)
+	b.WriteString(body.String())
 	return strings.TrimSuffix(b.String(), "\n")
 }
 
@@ -171,8 +186,9 @@ func anchor(heading string) string {
 	}, heading)
 }
 
-// action writes an action's command line, parameters and steps.
-func action(b *strings.Builder, path string, act Action) {
+// action writes an action's diagram, command line, parameters and steps. It
+// reports whether it drew a diagram.
+func action(b *strings.Builder, path string, act Action) (drawn bool) {
 	p := func(format string, args ...any) { fmt.Fprintf(b, format, args...) }
 
 	// Required parameters go on the command line as placeholders; Build sees
@@ -188,6 +204,19 @@ func action(b *strings.Builder, path string, act Action) {
 			values[prm.Name] = "<" + prm.Name + ">"
 			command += " --" + prm.Name + " " + values[prm.Name]
 		}
+	}
+	steps, heading, err := act.Steps, "Steps:", error(nil)
+	if act.Build != nil {
+		steps, err = act.Build(values)
+		heading = "Steps, as built for the command above:"
+	}
+	if err == nil && len(steps) > 0 {
+		if act.Build != nil && len(steps) <= maxDiagramSteps {
+			p("Drawn from the steps as built for the command below.\n\n")
+		}
+		d := diagram(steps, act.Params)
+		p("%s", d)
+		drawn = strings.HasPrefix(d, "```mermaid")
 	}
 	p("```sh\n%s\n```\n\n", command)
 
@@ -218,14 +247,9 @@ func action(b *strings.Builder, path string, act Action) {
 		p("Examples:\n\n%ssh\n%s\n%[1]s\n\n", fence(text), text)
 	}
 
-	steps, heading := act.Steps, "Steps:"
-	if act.Build != nil {
-		var err error
-		if steps, err = act.Build(values); err != nil {
-			p("Steps depend on the parameter values.\n\n")
-			return
-		}
-		heading = "Steps, as built for the command above:"
+	if err != nil {
+		p("Steps depend on the parameter values.\n\n")
+		return
 	}
 	if len(steps) == 0 {
 		p("No steps.\n\n")
@@ -235,12 +259,14 @@ func action(b *strings.Builder, path string, act Action) {
 	for i, s := range steps {
 		num := fmt.Sprintf("%d. ", i+1)
 		indent := strings.Repeat(" ", len(num))
-		switch s := s.(type) {
-		case *engine.Manual:
+		switch kindOf(s) {
+		case byHand:
+			s := s.(*engine.Manual)
 			p("%s`%s`, by hand: the run waits for the operator to confirm it is done.\n", num, printable.Line(s.Name()))
 			item(b, indent, s.Instruction)
 			undoDocs(b, indent, s)
-		case *engine.Gate:
+		case confirm:
+			s := s.(*engine.Gate)
 			p("%s`%s`, a confirmation: the run asks before going on", num, printable.Line(s.Name()))
 			if s.Summary == "" {
 				p(", after showing the plan of the steps up to the next confirmation.\n")
@@ -266,6 +292,7 @@ func action(b *strings.Builder, path string, act Action) {
 	if !strings.HasSuffix(b.String(), "\n\n") {
 		p("\n")
 	}
+	return drawn
 }
 
 // undoDocs says how a step is undone, when it can be: what `--revert` runs.

@@ -49,6 +49,8 @@ Every action checks each step before changing anything, and takes these flags:
 
 `demo check` runs the checks of every action, changing nothing, and says which are in place, would change something, or couldn't be checked; `--action` narrows it, and `--target` picks the settings. `--plan FILE` on an action saves its dry run as a plan: `demo plan show FILE` prints it, `demo plan approve FILE` approves it as someone other than the person who planned it, and `demo apply FILE` runs that plan and nothing else. `--revert RUN` on an action undoes what a run changed, in reverse order, with the undo each step declares.
 
+Each action starts with a diagram of its steps, in the order they run. A rectangle is a step the run does itself, a slanted box is one a person does by hand, and a diamond is a confirmation: the run asks before it goes on. A line `undo:` names what `--revert` runs for the step; a line with a time or a number of tries is the step's limit. A step whose check says it is already done is skipped when the action runs, so the diagram shows the order and not what one run does.
+
 ## notes
 
 A toy notes website
@@ -62,6 +64,15 @@ The notes site
 #### notes site publish
 
 Create, write and publish the site
+
+```mermaid
+flowchart TD
+    s1["1. create-dir<br/>undo: remove-dir"]
+    s2["2. write-page<br/>undo: remove-page"]
+    s1 --> s2
+    s3["3. publish<br/>undo: unpublish"]
+    s2 --> s3
+```
 
 ```sh
 demo notes site publish
@@ -110,6 +121,17 @@ Steps:
 
 Take the site down and delete it
 
+```mermaid
+flowchart TD
+    s1{"1. confirm<br/>asks a person"}
+    s2[/"2. tell-readers<br/>by hand"/]
+    s1 --> s2
+    s3["3. unpublish"]
+    s2 --> s3
+    s4["4. delete-dir"]
+    s3 --> s4
+```
+
 ```sh
 demo notes site unpublish
 ```
@@ -137,6 +159,13 @@ Steps:
 #### notes site archive
 
 Save a copy of the page and point LATEST at it
+
+```mermaid
+flowchart TD
+    s1["1. archive"]
+    s2["2. link-latest"]
+    s1 --> s2
+```
 
 ```sh
 demo notes site archive
