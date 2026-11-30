@@ -41,10 +41,45 @@ func newTool() *cobra.Command {
 		Resources: []cli.Resource{{
 			Name:    "release",
 			Short:   "Releases of the site",
-			Actions: []cli.Action{deployAction(root)},
+			Actions: []cli.Action{deployAction(root), hotfixAction(root)},
 		}},
 	}
 	return cli.New("guide", site)
+}
+
+// deployUse is the deploy action as other actions use it: by its command path and
+// the function that makes it.
+func deployUse(root string) cli.Use {
+	return cli.Use{Path: "site release deploy", Action: func() cli.Action { return deployAction(root) }}
+}
+
+// hotfixAction is made of deploy: its own steps, then the steps of deploy for
+// the same version, as one run with one dry run, one resume and one history.
+func hotfixAction(root string) cli.Action {
+	return cli.Action{
+		Name:    "hotfix",
+		Short:   "Deploy a release as a hotfix, and keep a note that it was one",
+		Version: "1",
+		Params: []cli.Param{
+			{Name: "version", Usage: "the release, such as 1.4.1", Required: true, Validate: checkVersion},
+			{Name: "notice", Usage: "minutes of notice the announcement gives", Type: cli.Int, Default: "1", SameRun: true},
+		},
+		Examples: []cli.Example{
+			{Args: "--version 1.4.1", Text: "Deploy 1.4.1 as a hotfix, announcing it a minute ahead"},
+		},
+		// Uses names the actions this one is made of, so that a target's rules, the
+		// locks, lint and the docs know them before Build runs.
+		Uses: []cli.Use{deployUse(root)},
+		Build: func(v cli.Values) ([]engine.Step, error) {
+			release, err := deployUse(root).Steps(v, "release", cli.Values{"version": v["version"], "notice": v["notice"]})
+			if err != nil {
+				return nil, err
+			}
+			steps := []engine.Step{files.Dir("hotfixes-dir", filepath.Join(root, "hotfixes"))}
+			steps = append(steps, release...)
+			return append(steps, files.Dir("note-hotfix", filepath.Join(root, "hotfixes", v["version"]))), nil
+		},
+	}
 }
 
 func deployAction(root string) cli.Action {

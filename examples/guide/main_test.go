@@ -176,3 +176,71 @@ func TestHelpOnTheParametersPage(t *testing.T) {
 			"with the text above, and say so in docs/upgrading.md.", shown)
 	}
 }
+
+// TestHotfix runs the action made of deploy: one run with the steps of both,
+// the steps of deploy under the name release, and the answers asked inside it.
+func TestHotfix(t *testing.T) {
+	old := stepsDir
+	stepsDir = "steps"
+	t.Cleanup(func() { stepsDir = old })
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	t.Setenv("GUIDE_UPLOAD_TOKEN", "tok-123")
+	state := t.TempDir()
+	hotfix := func(answers string, args ...string) (string, error) {
+		root := newTool()
+		var out bytes.Buffer
+		root.SetOut(&out)
+		root.SetErr(&out)
+		root.SetIn(strings.NewReader(answers))
+		root.SetArgs(append([]string{"--state-dir", state, "site", "release", "hotfix"}, args...))
+		err := root.ExecuteContext(t.Context())
+		return out.String(), err
+	}
+
+	out, err := hotfix("yes\nyes\n", "--version", "1.4.1")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	for _, want := range []string{
+		"applied     hotfixes-dir", "applied     release/build", "uploaded 1.4.1", "confirmed   release/go-live",
+		"confirmed   release/announce", "applied     release/make-current", "applied     note-hotfix",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+	root := filepath.Join(tmp, "zoidberg-guide")
+	if target, err := os.Readlink(filepath.Join(root, "current")); err != nil || target != filepath.Join(root, "releases", "1.4.1") {
+		t.Errorf("current -> %q, %v", target, err) // make-current found build's output by the name it knows
+	}
+	if _, err := os.Stat(filepath.Join(root, "hotfixes", "1.4.1")); err != nil {
+		t.Error(err)
+	}
+
+	// Again: the gate asks, everything else is done, and the announcement was made.
+	out, err = hotfix("yes\n", "--version", "1.4.1")
+	if err != nil || !strings.Contains(out, "skipped     release/build") || !strings.Contains(out, "skipped     release/announce") || !strings.Contains(out, "skipped     note-hotfix") {
+		t.Errorf("a rerun: %v\n%s", err, out)
+	}
+
+	// The history says which steps are deploy's, and what it was given.
+	var logs strings.Builder
+	filepath.WalkDir(state, func(path string, d os.DirEntry, err error) error {
+		if err == nil && d.Name() == "audit.jsonl" {
+			b, _ := os.ReadFile(path)
+			logs.Write(b)
+		}
+		return nil
+	})
+	for _, want := range []string{`"scope":"release"`, `"scope_path":"site release deploy"`, `"scope_params":{"notice":"1","version":"1.4.1"}`} {
+		if !strings.Contains(logs.String(), want) {
+			t.Errorf("the history lacks %s", want)
+		}
+	}
+
+	// A value deploy refuses is refused before anything is checked.
+	if out, err := hotfix("", "--version", "1.4.x"); err == nil {
+		t.Errorf("a bad version was accepted:\n%s", out)
+	}
+}
