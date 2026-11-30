@@ -76,7 +76,7 @@ flowchart TD
     s1 --> s2
     s3["3. cordon"]
     s2 --> s3
-    s4["4. drain<br/>times out after 15m"]
+    s4["4. drain<br/>times out after 7m"]
     s3 --> s4
     s5["5. upgrade-kubelet<br/>times out after 10m"]
     s4 --> s5
@@ -99,7 +99,7 @@ nodeupgrade kube node upgrade --node <node> --version <version> --context <conte
 | `--context` | string | yes |  | the kubectl context of the cluster; from the target |
 | `--api-server` | string | yes |  | the API server URL the context must point at, such as https://k8s.example.invalid:6443; from the target: it stops a run against the wrong cluster |
 | `--host` | string | yes |  | the node's address for ssh, a name or address with an optional :port (this node, so not from the target) |
-| `--user` | string | no | `deploy` | the ssh user, which can run sudo apt-get and sudo systemctl |
+| `--user` | string | no | `deploy` | the ssh user, which can run sudo -n apt-get and systemctl without a password |
 | `--drain-timeout` | string | no | `5m` | how long the drain may take, such as 5m |
 
 Examples:
@@ -117,7 +117,7 @@ Steps, as built for the command above:
 1. `check-cluster`
 
    ```
-   check: the context's API server is <api-server>, the node exists there, the new version is the node's minor and not newer than the API server
+   check: the context's API server is <api-server>, the node exists there, the new version is the node's minor and not newer than the API server, and --host is the node (its /etc/machine-id is the one the node reports)
    apply: none, the run fails when a check is wrong
    ```
 
@@ -133,7 +133,7 @@ Steps, as built for the command above:
    apply: kubectl cordon <node>
    ```
 
-4. `drain`: the pods leave through the eviction API, which respects PodDisruptionBudgets (times out after 15m)
+4. `drain`: the pods leave through the eviction API, which respects PodDisruptionBudgets (times out after 7m)
 
    ```
    check: the node is cordoned and only DaemonSet and static pods run on it, or it already reports kubelet v<version>
@@ -146,7 +146,7 @@ Steps, as built for the command above:
    ```
    on: deploy@<host>
    check: 'sh' '-c' 'dpkg-query -W -f='\''${Version}'\'' kubelet | grep -q "^$1-"' 'sh' '<version>'
-   apply: 'sudo' '-n' 'sh' '-c' 'apt-get update -qq && apt-get install -y --allow-change-held-packages "kubelet=$1-*"' 'sh' '<version>'
+   apply: 'sudo' '-n' 'sh' '-c' 'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y --allow-change-held-packages -o Dpkg::Options::=--force-confold "kubelet=$1-*"' 'sh' '<version>'
    ```
 
 6. `restart-kubelet`: the new kubelet is the one running (times out after 2m)

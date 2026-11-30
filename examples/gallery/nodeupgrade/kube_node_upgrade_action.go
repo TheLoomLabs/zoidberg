@@ -46,7 +46,7 @@ func kubeNodeUpgrade() cli.Action {
 			{Name: "context", Usage: "the kubectl context of the cluster; from the target", Required: true, Validate: checkContext},
 			{Name: "api-server", Usage: "the API server URL the context must point at, such as https://k8s.example.invalid:6443; from the target: it stops a run against the wrong cluster", Required: true, Validate: checkServer},
 			{Name: "host", Usage: "the node's address for ssh, a name or address with an optional :port (this node, so not from the target)", Required: true, Validate: checkHost},
-			{Name: "user", Usage: "the ssh user, which can run sudo apt-get and sudo systemctl", Default: "deploy", Validate: checkUser},
+			{Name: "user", Usage: "the ssh user, which can run sudo -n apt-get and systemctl without a password", Default: "deploy", Validate: checkUser},
 			{Name: "drain-timeout", Usage: "how long the drain may take, such as 5m", Default: "5m", Validate: checkTimeout},
 		},
 		Examples: []cli.Example{
@@ -61,9 +61,14 @@ func kubeNodeUpgrade() cli.Action {
 			return []engine.Step{
 				&nodeStep{
 					name: "check-cluster",
-					doc: "check: the context's API server is " + v["api-server"] + ", the node exists there, the new version is the node's minor and not newer than the API server\n" +
+					doc: "check: the context's API server is " + v["api-server"] + ", the node exists there, the new version is the node's minor and not newer than the API server, and --host is the node (its /etc/machine-id is the one the node reports)\n" +
 						"apply: none, the run fails when a check is wrong",
-					check: func(ctx context.Context) (bool, error) { return true, k.guard(ctx, node, version, v["api-server"]) },
+					check: func(ctx context.Context) (bool, error) {
+						if err := k.guard(ctx, node, version, v["api-server"]); err != nil {
+							return false, err
+						}
+						return true, k.sameMachine(ctx, node, v["host"], host)
+					},
 				},
 				// Before the first change, on every run and in every environment.
 				&engine.Gate{
@@ -97,15 +102,16 @@ func kubeNodeUpgrade() cli.Action {
 						_, err := k.out(ctx, "drain", node, "--ignore-daemonsets", "--delete-emptydir-data", "--timeout="+v["drain-timeout"])
 						return err
 					},
-				}, "the pods leave through the eviction API, which respects PodDisruptionBudgets"), engine.Limits{Timeout: 15 * time.Minute}),
+				}, "the pods leave through the eviction API, which respects PodDisruptionBudgets"), engine.Limits{Timeout: drainLimit(v["drain-timeout"])}),
 				engine.Limit(engine.Purpose(&sshexec.Step{
 					StepName: "upgrade-kubelet",
 					// Done when the installed package is this version.
 					CheckCommand: sshexec.Quote("sh", "-c", `dpkg-query -W -f='${Version}' kubelet | grep -q "^$1-"`, "sh", version),
 					// kubelet is held on kubeadm nodes, so the hold is allowed to
-					// change for this install and stays in place.
+					// change for this install and stays in place. No question can be
+					// answered on the node, so dpkg keeps its own config files.
 					ApplyCommand: sshexec.Quote("sudo", "-n", "sh", "-c",
-						`apt-get update -qq && apt-get install -y --allow-change-held-packages "kubelet=$1-*"`, "sh", version),
+						`apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y --allow-change-held-packages -o Dpkg::Options::=--force-confold "kubelet=$1-*"`, "sh", version),
 					Exec: host,
 				}, "the new kubelet package is installed, but the old one is still running"), engine.Limits{Timeout: 10 * time.Minute}),
 				// A second step, not part of the first: if the package installs and
@@ -135,6 +141,17 @@ func kubeNodeUpgrade() cli.Action {
 			}, nil
 		},
 	}
+}
+
+// drainLimit is how long the drain step may run: the drain's own timeout and
+// a margin for kubectl, so the step ends with kubectl's message, not the
+// runner's.
+func drainLimit(timeout string) time.Duration {
+	d, err := time.ParseDuration(timeout)
+	if err != nil {
+		d = 5 * time.Minute // not reached: the parameter is validated
+	}
+	return d + 2*time.Minute
 }
 
 // nodeStep is a step of functions, so its check can read kubectl's answers
@@ -217,6 +234,25 @@ func (k *kubeCtl) drained(ctx context.Context, node string) (bool, error) {
 		}
 	}
 	return true, nil
+}
+
+// sameMachine refuses a --host that is not the node: the machine id the node
+// reports to the API server must be /etc/machine-id on the host that will get
+// the package and the restart. A typo in --host would otherwise upgrade a
+// kubelet that was never drained.
+func (k *kubeCtl) sameMachine(ctx context.Context, node, address string, host sshexec.Executor) error {
+	reported, err := k.out(ctx, "get", "node", node, "-o", "jsonpath={.status.nodeInfo.machineID}")
+	if err != nil {
+		return err
+	}
+	stdout, _, err := host.Run(ctx, sshexec.Quote("cat", "/etc/machine-id"))
+	if err != nil {
+		return fmt.Errorf("couldn't read /etc/machine-id on %s: %w", address, err)
+	}
+	if got := strings.TrimSpace(string(stdout)); reported == "" || got != reported {
+		return fmt.Errorf("%s is not node %s: its machine id is %q and the node reports %q, so nothing was changed", address, node, got, reported)
+	}
+	return nil
 }
 
 // guard refuses a run that is against the wrong cluster, a node that isn't
