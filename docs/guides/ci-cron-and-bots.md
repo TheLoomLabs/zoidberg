@@ -137,14 +137,16 @@ check, before 1.4.0 was deployed:
 ```console
 $ ./guide check; echo "exit $?"
 site release deploy  not checked: needs --version
-1 action: 0 in place, 0 would change, 0 couldn't be checked, 1 not checked
+site release hotfix  not checked: needs --version
+2 actions: 0 in place, 0 would change, 0 couldn't be checked, 2 not checked
 nothing was checked: every action needs a value; give --target, or set a default target in the targets file
 exit 6
 $ ./guide check --target prod; echo "exit $?"
 on target prod
 site release deploy  would change: releases-dir, build, upload, make-current (a person would do go-live, announce)
-1 action: 0 in place, 1 would change, 0 couldn't be checked, 0 not checked
-1 action would change something
+site release hotfix  would change: hotfixes-dir, release/releases-dir, release/build, release/upload, release/make-current, note-hotfix (a person would do release/go-live, release/announce)
+2 actions: 0 in place, 2 would change, 0 couldn't be checked, 0 not checked
+2 actions would change something
 exit 5
 ```
 

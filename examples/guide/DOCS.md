@@ -132,3 +132,79 @@ Steps, as built for the command above:
    Post in #releases that <version> goes live in 5 minutes.
 
 6. `make-current`
+
+#### site release hotfix
+
+Deploy a release as a hotfix, and keep a note that it was one
+
+Drawn from the steps as built for the command below.
+
+```mermaid
+flowchart TD
+    p(["parameters: --version, --notice"])
+    s1["1. hotfixes-dir"]
+    p --> s1
+    s2["2–7. release: site release deploy<br/>asks a person"]
+    s1 --> s2
+    s8["8. note-hotfix"]
+    s2 --> s8
+```
+
+```sh
+guide site release hotfix --version <version>
+```
+
+| Flag | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `--version` | string | yes |  | the release, such as 1.4.1 |
+| `--notice` | int | no | `1` | minutes of notice the announcement gives |
+
+Examples:
+
+```sh
+# Deploy 1.4.1 as a hotfix, announcing it a minute ahead
+guide site release hotfix --version 1.4.1
+```
+
+Steps, as built for the command above:
+
+Steps 2 to 7 are those of [site release deploy](#site-release-deploy), used as `release`; each is named `release/` and its step name.
+
+1. `hotfixes-dir`
+
+   ```
+   directory: $TMPDIR/zoidberg-guide/hotfixes
+   ```
+
+2. `release/releases-dir`
+
+   ```
+   directory: $TMPDIR/zoidberg-guide/releases
+   ```
+
+3. `release/build`
+
+   ```
+   writes: $TMPDIR/zoidberg-guide/releases/<version>/index.html
+   output: dir, the release's directory
+   ```
+
+4. `release/upload`: the CDN serves the release from its upload
+
+   ```
+   check: examples/guide/steps/upload.sh check
+   apply: examples/guide/steps/upload.sh apply
+   secret: UPLOAD_TOKEN from env:GUIDE_UPLOAD_TOKEN
+   ```
+
+5. `release/go-live`, a confirmation: the run asks before going on, after showing the plan of the steps up to the next confirmation.
+6. `release/announce`, by hand: the run waits for the operator to confirm it is done.
+
+   Post in #releases that <version> goes live in 1 minutes.
+
+7. `release/make-current`
+8. `note-hotfix`
+
+   ```
+   directory: $TMPDIR/zoidberg-guide/hotfixes/<version>
+   ```
