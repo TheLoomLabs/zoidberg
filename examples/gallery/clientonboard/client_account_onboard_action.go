@@ -192,12 +192,12 @@ func clientAccountOnboard() cli.Action {
 				engine.Purpose(&funcStep{
 					name: "grant-role-to-admin",
 					doc: "check: " + v["admin-user"] + " can SET ROLE to " + n.role + " (pg_auth_members.set_option)\n" +
-						"apply: GRANT " + sqlexec.Ident(n.role) + " TO CURRENT_USER WITH SET TRUE (PostgreSQL 16 and later)",
+						"apply: GRANT " + sqlexec.Ident(n.role) + " TO CURRENT_USER WITH INHERIT FALSE, SET TRUE (PostgreSQL 16 and later)",
 					check: func(ctx context.Context) (bool, error) { return admin.Exists(ctx, qCanSetRole, n.role) },
 					apply: func(ctx context.Context) error {
-						return admin.Exec(ctx, "GRANT "+sqlexec.Ident(n.role)+" TO CURRENT_USER WITH SET TRUE")
+						return admin.Exec(ctx, "GRANT "+sqlexec.Ident(n.role)+" TO CURRENT_USER WITH INHERIT FALSE, SET TRUE")
 					},
-				}, "CREATE DATABASE ... OWNER needs the creator to be able to SET ROLE to the owner, which a role made by a CREATEROLE user does not give it"),
+				}, "CREATE DATABASE ... OWNER needs the creator to be able to SET ROLE to the owner, which a role made by a CREATEROLE user does not give it; INHERIT FALSE keeps the admin from reading the client's data without SET ROLE"),
 				engine.Purpose(&funcStep{
 					name: "create-database",
 					doc: "check: the database " + n.role + " exists and the role " + n.role + " owns it\n" +

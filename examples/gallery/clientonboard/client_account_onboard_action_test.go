@@ -68,7 +68,7 @@ func (w *world) count(prefix string) int {
 var (
 	doRE     = regexp.MustCompile(`^DO \$do\$ BEGIN CREATE ROLE "([^"]+)" NOLOGIN; COMMENT ON ROLE "([^"]+)" IS '([^']+)'; END \$do\$$`)
 	createRE = regexp.MustCompile(`^CREATE DATABASE "([^"]+)" OWNER "([^"]+)"$`)
-	grantRE  = regexp.MustCompile(`^GRANT "([^"]+)" TO CURRENT_USER WITH SET TRUE$`)
+	grantRE  = regexp.MustCompile(`^GRANT "([^"]+)" TO CURRENT_USER WITH INHERIT FALSE, SET TRUE$`)
 )
 
 func (w *world) db(c sqlstep.Call) (bool, error) {
@@ -470,5 +470,10 @@ func TestOnboardCommandsAndStatements(t *testing.T) {
 	}
 	if len(w.statements) != 3 || !strings.HasPrefix(w.statements[0], "DO $do$ BEGIN CREATE ROLE \"client_acme_corp\" NOLOGIN; COMMENT ON ROLE") {
 		t.Errorf("statements were %v", w.statements)
+	}
+	// The admin may become the client's role to create its database, and does
+	// not inherit its privileges: it can't read the client's data.
+	if len(w.statements) < 2 || w.statements[1] != `GRANT "client_acme_corp" TO CURRENT_USER WITH INHERIT FALSE, SET TRUE` {
+		t.Errorf("the grant was %v", w.statements)
 	}
 }

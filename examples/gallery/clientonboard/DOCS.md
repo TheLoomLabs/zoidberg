@@ -145,11 +145,11 @@ Steps, as built for the command above:
    apply: CREATE ROLE "client_<client>" NOLOGIN and COMMENT ON ROLE it as client:<client>, in one statement
    ```
 
-4. `grant-role-to-admin`: CREATE DATABASE ... OWNER needs the creator to be able to SET ROLE to the owner, which a role made by a CREATEROLE user does not give it
+4. `grant-role-to-admin`: CREATE DATABASE ... OWNER needs the creator to be able to SET ROLE to the owner, which a role made by a CREATEROLE user does not give it; INHERIT FALSE keeps the admin from reading the client's data without SET ROLE
 
    ```
    check: onboarder can SET ROLE to client_<client> (pg_auth_members.set_option)
-   apply: GRANT "client_<client>" TO CURRENT_USER WITH SET TRUE (PostgreSQL 16 and later)
+   apply: GRANT "client_<client>" TO CURRENT_USER WITH INHERIT FALSE, SET TRUE (PostgreSQL 16 and later)
    ```
 
 5. `create-database`: the client's own database, owned by its role: the owner is the mark

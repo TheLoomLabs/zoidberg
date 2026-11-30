@@ -51,9 +51,10 @@ PostgreSQL example, or create them as you do now.
 
 - A PostgreSQL 16 or later user (`admin-user`) with `CREATEROLE` and `CREATEDB`, whose password is a reference.
   Since PostgreSQL 16 a `CREATEROLE` user gets only `ADMIN` on a role it creates, and `CREATE DATABASE ... OWNER`
-  needs the right to `SET ROLE` to the owner, so `grant-role-to-admin` runs `GRANT <role> TO CURRENT_USER WITH SET TRUE`.
-  **It leaves the admin a member of every client role it onboards**, with the right to become it: the admin can
-  act as any client's owner. Revoke it (`REVOKE <role> FROM <admin>`) when you don't want that, after the database exists.
+  needs the right to `SET ROLE` to the owner, so `grant-role-to-admin` runs `GRANT <role> TO CURRENT_USER WITH INHERIT FALSE, SET TRUE`.
+  **It leaves the admin a member of every client role it onboards**, with the right to become it (`SET ROLE`) but
+  not to use its privileges without doing so (`INHERIT FALSE`: PostgreSQL's default would let the admin read every
+  client's tables). Revoke it (`REVOKE <role> FROM <admin>`) when you don't want even that, after the database exists.
 - An ssh user (`user`) on the file server that can run `sudo -n` for `test`, `sh` and `cat` (and `mktemp`, `chmod`, `chgrp`, `mv` and `rm` in the folder's command).
 - A DNS provider and a config repository of the shape in the action file, each with a token.
 
