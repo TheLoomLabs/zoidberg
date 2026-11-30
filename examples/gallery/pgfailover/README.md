@@ -31,6 +31,19 @@ at the fence (when the old primary was rebuilt and runs again, nothing shows it 
 answer is yes) and at the rebuild. The same holds for `--resume` after a failure past the
 promotion: it never promotes twice.
 
+## What is not proved
+
+- **That the application reconnected.** `restart-app` reads that a session with the app's name is on the
+  candidate; it doesn't read the application's own health. The check runs again on the next run, which
+  is the proof.
+- **That the candidate replicates from the old primary.** A standby of another cluster passes
+  `check-candidate`; the process has no way to read which primary a standby follows, so name the right
+  candidate in the target and read the gate.
+- **That two names are two servers.** The candidate and the old primary are refused when they are the same
+  name; the same server by an address and by a DNS name passes.
+- **The ssh half on real hosts.** The fence, the edit of the environment file and the restart ran against
+  fakes; the SQL ran against a real PostgreSQL only in QA's run of it.
+
 ## What you need
 
 - A candidate that streams from the primary, and a PostgreSQL user for the process (`pg-user`) that

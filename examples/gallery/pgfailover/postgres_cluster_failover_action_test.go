@@ -44,6 +44,7 @@ type pg struct {
 	// The old primary.
 	oldLoad, oldActive string
 	oldListening       bool
+	ssMissing          bool // ss is not installed at the old primary
 	oldReachable       bool
 
 	dsns    []string
@@ -112,6 +113,9 @@ func (p *pg) ssh(host string) func(string) ([]byte, []byte, error) {
 		case host == oldHostName && strings.HasPrefix(command, "'systemctl' 'show'"):
 			return []byte("LoadState=" + p.oldLoad + "\nActiveState=" + p.oldActive + "\n"), nil, nil
 		case host == oldHostName && strings.HasPrefix(command, "'ss'"):
+			if p.ssMissing {
+				return nil, []byte("ss: command not found"), &sshexec.ExitError{Command: command, Code: 127}
+			}
 			if p.oldListening {
 				return []byte("LISTEN 0 244 0.0.0.0:5432 0.0.0.0:*\n"), nil, nil
 			}
@@ -264,6 +268,7 @@ func TestFailoverFenceDone(t *testing.T) {
 		"unit not found":         {func(p *pg) { p.oldLoad, p.oldActive, p.oldListening = "not-found", "inactive", false }, false},
 		"unit masked":            {func(p *pg) { p.oldLoad, p.oldActive, p.oldListening = "masked", "inactive", false }, false},
 		"stopped, still listens": {func(p *pg) { p.oldActive = "inactive" }, false},
+		"ss is not installed":    {func(p *pg) { p.oldActive, p.oldListening, p.ssMissing = "inactive", false, true }, false},
 		"host can't be reached":  {func(p *pg) { p.oldReachable = false }, false},
 		// Something else promoted the candidate: that says nothing about the old
 		// primary, which may still take writes.
@@ -465,6 +470,20 @@ func TestFailoverTheLagRefusalNamesMaxLag(t *testing.T) {
 	p := newPG()
 	p.lagOK = false
 	failover(t, p).Run(values).AssertFailed("check-candidate", "--max-lag")
+}
+
+// A candidate on another port: the connection uses it, and the application's
+// host variable still gets the host alone.
+func TestFailoverCandidatePortIsForTheConnectionOnly(t *testing.T) {
+	p := newPG()
+	p.oldActive, p.oldListening = "inactive", false
+	failover(t, p).Run(with(values, "candidate-port", "55432")).AssertOK()
+	if len(p.dsns) != 1 || !strings.Contains(p.dsns[0], "@pg-2.example.invalid:55432/postgres") {
+		t.Errorf("the connection string was %v", p.dsns)
+	}
+	if strings.Contains(p.env, "55432") || !strings.HasSuffix(p.env, "DATABASE_HOST="+candidate+"\n") {
+		t.Errorf("the environment file is %q", p.env)
+	}
 }
 
 func TestFailoverADeclinedGateChangesNothing(t *testing.T) {
