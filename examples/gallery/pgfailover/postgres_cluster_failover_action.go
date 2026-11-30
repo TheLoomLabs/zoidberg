@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -54,7 +55,8 @@ func postgresClusterFailover() cli.Action {
 			{Name: "old-primary", Usage: "the current primary's address for ssh, a name or address with an optional :port; from the target", Required: true, Validate: checkHost},
 			{Name: "old-unit", Usage: "the old primary's systemd unit, which must be stopped before the promotion", Default: "postgresql", Validate: checkUnit},
 			{Name: "old-port", Usage: "the port PostgreSQL listens on at the old primary, which nothing may listen on", Type: cli.Int, Default: "5432", Validate: checkPort},
-			{Name: "candidate", Usage: "the standby to promote, a host name or address with an optional :port, as PostgreSQL clients reach it; from the target", Required: true, Validate: checkHost},
+			{Name: "candidate", Usage: "the standby to promote, a host name or address as PostgreSQL clients reach it, without a port: it is also what the application's host variable is set to; from the target", Required: true, Validate: checkBareHost},
+			{Name: "candidate-port", Usage: "the port PostgreSQL listens on at the candidate", Type: cli.Int, Default: "5432", Validate: checkPort},
 			{Name: "pg-user", Usage: "the PostgreSQL user the process connects to the candidate as: a superuser, or a role that may run pg_promote and read pg_stat_activity (pg_monitor)", Default: "failover", Validate: checkPGName},
 			{Name: "password", Usage: "a secret reference to that user's password, such as env:PG_FAILOVER_PASSWORD; from the target", Required: true, Validate: checkToken},
 			{Name: "database", Usage: "the database to connect to", Default: "postgres", Validate: checkPGName},
@@ -75,6 +77,7 @@ func postgresClusterFailover() cli.Action {
 			maxLag, _ := strconv.Atoi(v["max-lag"])
 			oldPort, _ := strconv.Atoi(v["old-port"])
 			candidate, user := v["candidate"], v["user"]
+			candidateAddr := net.JoinHostPort(candidate, v["candidate-port"])
 			db := &lazyDB{open: func(ctx context.Context) (sqlexec.Executor, error) {
 				pw, err := pgSecrets.Resolve(ctx, v["password"])
 				if err != nil {
@@ -82,7 +85,7 @@ func postgresClusterFailover() cli.Action {
 				}
 				// The host is the candidate parameter, not part of a secret: the
 				// process can only ever connect to the server it was told to promote.
-				u := url.URL{Scheme: "postgres", User: url.UserPassword(v["pg-user"], pw), Host: candidate, Path: "/" + v["database"], RawQuery: "sslmode=" + v["sslmode"]}
+				u := url.URL{Scheme: "postgres", User: url.UserPassword(v["pg-user"], pw), Host: candidateAddr, Path: "/" + v["database"], RawQuery: "sslmode=" + v["sslmode"]}
 				return openDB(u.String())
 			}}
 			oldHost := sshHost(v["old-primary"], user)
@@ -97,6 +100,9 @@ func postgresClusterFailover() cli.Action {
 					doc: "check: on " + candidate + ", it is already the primary, or it is a standby that has replayed everything it received and replayed a transaction within " + v["max-lag"] + "s\n" +
 						"apply: none, the run fails when the candidate is neither",
 					check: func(ctx context.Context) (bool, error) {
+						if hostOf(v["old-primary"]) == candidate {
+							return false, fmt.Errorf("the candidate and the old primary are both %s: a failover needs two servers, so nothing was changed", candidate)
+						}
 						if done, err := db.Exists(ctx, qPromoted); done || err != nil {
 							return done, err
 						}
@@ -105,7 +111,7 @@ func postgresClusterFailover() cli.Action {
 							return false, err
 						}
 						if !ok {
-							return false, fmt.Errorf("%s is not a standby that has caught up within %ds (it is not in recovery, it has received WAL it has not replayed, or it replayed nothing recently): promoting it would lose writes, so nothing was changed", candidate, maxLag)
+							return false, fmt.Errorf("%s is not a standby that has caught up within %ds (it has received WAL it has not replayed, or it replayed nothing recently): promoting it could lose writes, so nothing was changed. If the primary is already down, the last replay is as old as the outage: pass --max-lag above the time since it went down", candidate, maxLag)
 						}
 						return true, nil
 					},
@@ -113,19 +119,19 @@ func postgresClusterFailover() cli.Action {
 				// Before the first change, on every run and in every environment.
 				&engine.Gate{
 					StepName: "confirm-failover",
-					Summary:  fmt.Sprintf("Fail over to %s.\nThe old primary %s must be stopped first (the next step waits for it), then %s is promoted, %s on %s is pointed at it (%s) and restarted.\nThe candidate was a standby within %ds of the primary when this run began; writes after that are lost.", candidate, v["old-primary"], candidate, v["app-unit"], v["app-host"], setting, maxLag),
+					Summary:  fmt.Sprintf("Fail over to %s.\nThe old primary %s must be stopped first (the next step waits for it), then %s is promoted, %s on %s is pointed at it (%s) and restarted.\nBefore this question the candidate had replayed everything it received and a transaction within %ds. Writes the old primary made after that, and any it never sent, are lost. (A primary that is already down replays nothing, so this limit has to be longer than the outage: --max-lag.)", candidate, v["old-primary"], candidate, v["app-unit"], v["app-host"], setting, maxLag),
 				},
 				// Fencing comes before the promotion: promoting while the old primary
 				// can still take writes is the split brain this process is for.
 				&engine.Manual{
 					StepName:    "fence-old-primary",
 					Instruction: fmt.Sprintf("Stop %s on %s so that it can take no more writes: stop the unit, or power the host off, or cut it off at the network. The check is the unit stopped and port %d closed; if you cut the host off at the network, answer yes.", v["old-unit"], v["old-primary"], oldPort),
+					// Only what is read at the old primary counts, never what the
+					// candidate is: a candidate that something else promoted says nothing
+					// about whether the old primary still takes writes. A rerun after a
+					// finished failover, with the old primary rebuilt and running, asks
+					// a person here: that is the honest cost.
 					Done: func(ctx context.Context, _ *engine.Env) (bool, error) {
-						// A candidate that already is the primary has been promoted: the
-						// fence was passed then, and a finished process stays finished.
-						if done, err := db.Exists(ctx, qPromoted); err == nil && done {
-							return true, nil
-						}
 						return stopped(ctx, oldHost, v["old-unit"], oldPort), nil
 					},
 				},
@@ -191,6 +197,14 @@ func postgresClusterFailover() cli.Action {
 	}
 }
 
+// hostOf is an address without its :port.
+func hostOf(addr string) string {
+	if h, _, err := net.SplitHostPort(addr); err == nil {
+		return h
+	}
+	return addr
+}
+
 // stopped says whether the old primary is down: its unit is loaded and is
 // inactive or failed, and nothing listens on its PostgreSQL port. A unit that
 // doesn't exist (a typo in the name) is not a stopped unit, and a host that
@@ -229,7 +243,9 @@ func ranOK(err error) (bool, error) {
 
 // lazyDB opens the connection to the candidate the first time a step uses it,
 // so Build stays free of side effects and docs, --help and a dry run of a
-// target need no password.
+// target need no password. It keeps that first result, error included, for the
+// whole run: a refused connection fails the run, and no later step reconnects
+// after a blip (run it again, or --resume).
 type lazyDB struct {
 	open func(context.Context) (sqlexec.Executor, error)
 	once sync.Once
@@ -281,18 +297,26 @@ func (s *funcStep) Apply(ctx context.Context, _ *engine.Env) error {
 func (s *funcStep) Doc() string { return s.doc }
 
 var (
-	hostRE    = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?$`)
-	userRE    = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
-	unitRE    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.@:-]{0,99}$`)
-	pgNameRE  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]{0,62}$`)
-	pathRE    = regexp.MustCompile(`^/[A-Za-z0-9_./-]{1,200}$`)
-	varRE     = regexp.MustCompile(`^[A-Z_][A-Z0-9_]{0,63}$`)
-	appNameRE = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,63}$`)
+	hostRE     = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?$`)
+	bareHostRE = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$`)
+	userRE     = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
+	unitRE     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.@:-]{0,99}$`)
+	pgNameRE   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]{0,62}$`)
+	pathRE     = regexp.MustCompile(`^/[A-Za-z0-9_./-]{1,200}$`)
+	varRE      = regexp.MustCompile(`^[A-Z_][A-Z0-9_]{0,63}$`)
+	appNameRE  = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,63}$`)
 )
 
 func checkHost(s string) error {
 	if len(s) > 261 || !hostRE.MatchString(s) {
 		return fmt.Errorf("%q is not a host name or address, with an optional :port", s)
+	}
+	return nil
+}
+
+func checkBareHost(s string) error {
+	if len(s) > 253 || !bareHostRE.MatchString(s) {
+		return fmt.Errorf("%q is not a host name or address without a port (the port is --candidate-port)", s)
 	}
 	return nil
 }

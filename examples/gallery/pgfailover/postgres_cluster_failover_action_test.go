@@ -54,7 +54,7 @@ type pg struct {
 const (
 	oldHostName = "pg-1.example.invalid"
 	appHostName = "app.example.invalid"
-	candidate   = "pg-2.example.invalid:5432"
+	candidate   = "pg-2.example.invalid"
 )
 
 func newPG() *pg {
@@ -199,6 +199,10 @@ func TestFailoverRunsEveryStepInOrder(t *testing.T) {
 	}
 	// The connection goes to the candidate parameter, with the password from the
 	// reference, and the password is in no output.
+	// The application's host variable gets the host, never host:port.
+	if strings.Contains(p.env, ":5432") {
+		t.Errorf("the environment file has a port in it: %q", p.env)
+	}
 	if len(p.dsns) != 1 || !strings.HasPrefix(p.dsns[0], "postgres://failover:"+password+"@pg-2.example.invalid:5432/postgres?sslmode=verify-full") {
 		t.Errorf("the connection string was %v", p.dsns)
 	}
@@ -207,8 +211,8 @@ func TestFailoverRunsEveryStepInOrder(t *testing.T) {
 	}
 }
 
-// A finished failover is not done again: the old primary may be a standby now,
-// so the fence is not asked for, and nothing is promoted, edited or restarted.
+// A finished failover is not done again: nothing is promoted, edited or
+// restarted, and a person is asked at the fence and at the rebuild only.
 func TestFailoverARerunAfterAFinishedFailoverChangesNothing(t *testing.T) {
 	p := newPG()
 	tool := failover(t, p)
@@ -217,7 +221,9 @@ func TestFailoverARerunAfterAFinishedFailoverChangesNothing(t *testing.T) {
 	p.execs = nil
 	res := tool.Run(values)
 	res.AssertOK()
-	res.AssertSteps("check-candidate skipped", "confirm-failover confirmed", "fence-old-primary skipped", "promote-candidate skipped",
+	// The fence can't see the old primary stopped, so a person is asked: the
+	// candidate being the primary says nothing about the old one.
+	res.AssertSteps("check-candidate skipped", "confirm-failover confirmed", "fence-old-primary confirmed", "promote-candidate skipped",
 		"repoint-app skipped", "restart-app skipped", "rebuild-old-primary confirmed")
 	if len(p.execs) != 0 {
 		t.Errorf("a second run did %v", p.execs)
@@ -250,17 +256,20 @@ func TestFailoverFenceDone(t *testing.T) {
 		edit func(*pg)
 		want bool
 	}{
-		"inactive":                   {func(p *pg) { p.oldActive, p.oldListening = "inactive", false }, true},
-		"failed":                     {func(p *pg) { p.oldActive, p.oldListening = "failed", false }, true},
-		"active":                     {func(p *pg) {}, false},
-		"activating":                 {func(p *pg) { p.oldActive, p.oldListening = "activating", false }, false},
-		"deactivating":               {func(p *pg) { p.oldActive, p.oldListening = "deactivating", false }, false},
-		"unit not found":             {func(p *pg) { p.oldLoad, p.oldActive, p.oldListening = "not-found", "inactive", false }, false},
-		"unit masked":                {func(p *pg) { p.oldLoad, p.oldActive, p.oldListening = "masked", "inactive", false }, false},
-		"stopped, still listens":     {func(p *pg) { p.oldActive = "inactive" }, false},
-		"host can't be reached":      {func(p *pg) { p.oldReachable = false }, false},
-		"promoted already":           {func(p *pg) { p.recovery = false }, true},
-		"promoted, host unreachable": {func(p *pg) { p.recovery, p.oldReachable = false, false }, true},
+		"inactive":               {func(p *pg) { p.oldActive, p.oldListening = "inactive", false }, true},
+		"failed":                 {func(p *pg) { p.oldActive, p.oldListening = "failed", false }, true},
+		"active":                 {func(p *pg) {}, false},
+		"activating":             {func(p *pg) { p.oldActive, p.oldListening = "activating", false }, false},
+		"deactivating":           {func(p *pg) { p.oldActive, p.oldListening = "deactivating", false }, false},
+		"unit not found":         {func(p *pg) { p.oldLoad, p.oldActive, p.oldListening = "not-found", "inactive", false }, false},
+		"unit masked":            {func(p *pg) { p.oldLoad, p.oldActive, p.oldListening = "masked", "inactive", false }, false},
+		"stopped, still listens": {func(p *pg) { p.oldActive = "inactive" }, false},
+		"host can't be reached":  {func(p *pg) { p.oldReachable = false }, false},
+		// Something else promoted the candidate: that says nothing about the old
+		// primary, which may still take writes.
+		"promoted by something else, old primary up":   {func(p *pg) { p.recovery = false }, false},
+		"promoted by something else, host unreachable": {func(p *pg) { p.recovery, p.oldReachable = false, false }, false},
+		"promoted, old primary stopped":                {func(p *pg) { p.recovery, p.oldActive, p.oldListening = false, "inactive", false }, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := newPG()
@@ -418,6 +427,46 @@ func TestFailoverThePromotionRefusesAServerThatIsNotAStandby(t *testing.T) {
 	t.Fatal("no promote-candidate step")
 }
 
+// A candidate that something else promoted does not skip the fence: with the
+// old primary still up, a person is asked, and an unconfirmed fence goes no
+// further than the questions.
+func TestFailoverACandidateAlreadyPromotedStillNeedsTheFence(t *testing.T) {
+	p := newPG()
+	p.recovery = false
+	res := failover(t, p).Answer("fence-old-primary", false).Run(values)
+	res.AssertCode(cli.ExitFailed)
+	if p.edits != 0 || p.restarts != 0 {
+		t.Errorf("the app was touched with the old primary not shown stopped: %v", p.execs)
+	}
+	p = newPG()
+	p.recovery = false
+	res = failover(t, p).Run(values)
+	res.AssertOK()
+	res.AssertSteps("check-candidate skipped", "confirm-failover confirmed", "fence-old-primary confirmed", "promote-candidate skipped",
+		"repoint-app applied", "restart-app applied", "rebuild-old-primary confirmed")
+}
+
+// The same server as old primary and candidate is refused before the question,
+// with or without a port on the ssh address.
+func TestFailoverRefusesTheSameServerTwice(t *testing.T) {
+	for _, old := range []string{candidate, candidate + ":2222"} {
+		p := newPG()
+		res := failover(t, p).Run(with(values, "old-primary", old))
+		res.AssertFailed("check-candidate", "both "+candidate)
+		if len(p.dsns) != 0 || p.promotions != 0 {
+			t.Errorf("a refused run did %v", p.execs)
+		}
+	}
+}
+
+// When the primary is down the last replay is as old as the outage: the refusal
+// says what to do about it.
+func TestFailoverTheLagRefusalNamesMaxLag(t *testing.T) {
+	p := newPG()
+	p.lagOK = false
+	failover(t, p).Run(values).AssertFailed("check-candidate", "--max-lag")
+}
+
 func TestFailoverADeclinedGateChangesNothing(t *testing.T) {
 	p := newPG()
 	res := failover(t, p).Answer("confirm-failover", false).Run(values)
@@ -450,21 +499,22 @@ func TestFailoverCommandsSayWhatTheyShould(t *testing.T) {
 // refused when it doesn't belong.
 func TestFailoverRefusesValuesThatCouldBecomeCommands(t *testing.T) {
 	for field, bad := range map[string][]string{
-		"old-primary": {"pg;reboot", "$(id)", "-oProxyCommand=x", "a b"},
-		"old-unit":    {"postgresql; id", "$(id)", "-x", "a b", "../x"},
-		"old-port":    {"0", "65536", "x", "5432; id"},
-		"candidate":   {"pg-2;id", "$(id)", "a:b:c", "pg-2/postgres", "pg-2?sslmode=disable", "user@pg-2"},
-		"pg-user":     {"a b", "x;id", "x'y", "x@y"},
-		"password":    {password, "plain", "env:"},
-		"database":    {"a b", "x/y", "x?y", "x;id"},
-		"sslmode":     {"disable", "prefer", "allow", "verify-full&x=1"},
-		"max-lag":     {"0", "3601", "x", "30; id"},
-		"app-host":    {"a;b", "$(id)", "-x"},
-		"app-unit":    {"shop; id", "$(id)", "a b"},
-		"env-file":    {"relative.env", "/etc/../shadow", "/etc/shop/", "/etc/a b", "/etc/x;id"},
-		"env-var":     {"lower", "A B", "A;B", "A|B", "1A"},
-		"app-name":    {"a b", "x;id", "x'y", ""},
-		"user":        {"root; id", "Deploy", "$(id)"},
+		"old-primary":    {"pg;reboot", "$(id)", "-oProxyCommand=x", "a b"},
+		"old-unit":       {"postgresql; id", "$(id)", "-x", "a b", "../x"},
+		"old-port":       {"0", "65536", "x", "5432; id"},
+		"candidate":      {"pg-2;id", "$(id)", "a:b:c", "pg-2:5432", "pg-2/postgres", "pg-2?sslmode=disable", "user@pg-2"},
+		"candidate-port": {"0", "65536", "x", "5432; id"},
+		"pg-user":        {"a b", "x;id", "x'y", "x@y"},
+		"password":       {password, "plain", "env:"},
+		"database":       {"a b", "x/y", "x?y", "x;id"},
+		"sslmode":        {"disable", "prefer", "allow", "verify-full&x=1"},
+		"max-lag":        {"0", "3601", "x", "30; id"},
+		"app-host":       {"a;b", "$(id)", "-x"},
+		"app-unit":       {"shop; id", "$(id)", "a b"},
+		"env-file":       {"relative.env", "/etc/../shadow", "/etc/shop/", "/etc/a b", "/etc/x;id"},
+		"env-var":        {"lower", "A B", "A;B", "A|B", "1A"},
+		"app-name":       {"a b", "x;id", "x'y", ""},
+		"user":           {"root; id", "Deploy", "$(id)"},
 	} {
 		for _, v := range bad {
 			if v == "" {

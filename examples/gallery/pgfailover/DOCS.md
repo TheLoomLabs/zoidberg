@@ -69,7 +69,7 @@ Drawn from the steps as built for the command below.
 
 ```mermaid
 flowchart TD
-    p(["parameters: --old-primary, --old-unit, --old-port, --candidate, --pg-user, --pa…"])
+    p(["parameters: --old-primary, --old-unit, --old-port, --candidate, --candidate-por…"])
     s1["1. check-candidate"]
     p --> s1
     s2{"2. confirm-failover<br/>asks a person"}
@@ -95,7 +95,8 @@ pgfailover postgres cluster failover --old-primary <old-primary> --candidate <ca
 | `--old-primary` | string | yes |  | the current primary's address for ssh, a name or address with an optional :port; from the target |
 | `--old-unit` | string | no | `postgresql` | the old primary's systemd unit, which must be stopped before the promotion |
 | `--old-port` | int | no | `5432` | the port PostgreSQL listens on at the old primary, which nothing may listen on |
-| `--candidate` | string | yes |  | the standby to promote, a host name or address with an optional :port, as PostgreSQL clients reach it; from the target |
+| `--candidate` | string | yes |  | the standby to promote, a host name or address as PostgreSQL clients reach it, without a port: it is also what the application's host variable is set to; from the target |
+| `--candidate-port` | int | no | `5432` | the port PostgreSQL listens on at the candidate |
 | `--pg-user` | string | no | `failover` | the PostgreSQL user the process connects to the candidate as: a superuser, or a role that may run pg_promote and read pg_stat_activity (pg_monitor) |
 | `--password` | string | yes |  | a secret reference to that user's password, such as env:PG_FAILOVER_PASSWORD; from the target |
 | `--database` | string | no | `postgres` | the database to connect to |
@@ -131,7 +132,7 @@ Steps, as built for the command above:
 
    Fail over to <candidate>.
    The old primary <old-primary> must be stopped first (the next step waits for it), then <candidate> is promoted, <app-unit> on <app-host> is pointed at it (DATABASE_HOST=<candidate>) and restarted.
-   The candidate was a standby within 30s of the primary when this run began; writes after that are lost.
+   Before this question the candidate had replayed everything it received and a transaction within 30s. Writes the old primary made after that, and any it never sent, are lost. (A primary that is already down replays nothing, so this limit has to be longer than the outage: --max-lag.)
 
 3. `fence-old-primary`, by hand: the run waits for the operator to confirm it is done.
 
