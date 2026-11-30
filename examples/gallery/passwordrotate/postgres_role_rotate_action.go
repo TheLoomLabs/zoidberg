@@ -172,13 +172,27 @@ func postgresRoleRotate() cli.Action {
 				engine.Purpose(&funcStep{
 					name: "set-new-password",
 					doc: "check: a login as " + newRole + " with the new password works on " + v["host"] + " (a refused password is not done; any other error fails)\n" +
-						"apply: ALTER ROLE " + sqlexec.Ident(newRole) + " LOGIN PASSWORD '<a SCRAM verifier of the new password>', as " + v["admin-user"],
+						"apply: ALTER ROLE " + sqlexec.Ident(newRole) + " LOGIN PASSWORD '<a SCRAM verifier of the new password>', as " + v["admin-user"] + ", then the same login again: the run stops here if the new role still can't log in",
 					check: func(ctx context.Context) (bool, error) {
 						pw, err := newPassword(ctx)
 						if err != nil {
 							return false, err
 						}
-						return canLogIn(ctx, dsn(v, newRole, pw))
+						ok, err := canLogIn(ctx, dsn(v, newRole, pw))
+						if errors.Is(err, errRefused) {
+							// 28000 is a role that may not log in (not yet: setting its
+							// password is what makes it one), and it is also a pg_hba.conf
+							// with no line for it. The catalog tells them apart.
+							noLogin, qerr := admin.Exists(ctx, qNoLogin, newRole)
+							if qerr != nil {
+								return false, qerr
+							}
+							if noLogin {
+								return false, nil
+							}
+							return false, fmt.Errorf("the server refuses %s although the catalog says it can log in: check pg_hba.conf and its CONNECT privilege on %s (%w)", newRole, v["database"], err)
+						}
+						return ok, err
 					},
 					apply: func(ctx context.Context) error {
 						pw, err := newPassword(ctx)
@@ -195,7 +209,22 @@ func postgresRoleRotate() cli.Action {
 						if err != nil {
 							return err
 						}
-						return admin.Exec(ctx, "ALTER ROLE "+sqlexec.Ident(newRole)+" LOGIN PASSWORD "+lit)
+						if err := admin.Exec(ctx, "ALTER ROLE "+sqlexec.Ident(newRole)+" LOGIN PASSWORD "+lit); err != nil {
+							return err
+						}
+						// The runner doesn't check again after an apply, and everything
+						// after this moves the application onto the role: so the proof that
+						// it can log in is here. A pg_hba.conf that admits the old role and
+						// not the new one, or a missing CONNECT privilege, stops the run now,
+						// with the secret and the application untouched.
+						ok, err := canLogIn(ctx, dsn(v, newRole, pw))
+						if errors.Is(err, errRefused) {
+							ok, err = false, nil
+						}
+						if err != nil || !ok {
+							return orErr(err, fmt.Errorf("%s still can't log in after ALTER ROLE: check pg_hba.conf and its CONNECT privilege on %s. The secret and the application were not touched", newRole, v["database"]))
+						}
+						return nil
 					},
 				}, "the spare role can log in with a password nobody else has used"),
 				engine.Purpose(&funcStep{
@@ -261,10 +290,15 @@ func dsn(v cli.Values, user, password string) string {
 	return u.String()
 }
 
+// errRefused is a login the server refused as not permitted (SQLSTATE 28000):
+// a role that can't log in, or no line for it in pg_hba.conf.
+var errRefused = errors.New("the server refused the login")
+
 // canLogIn says whether the server accepts a login with this connection
-// string. A refused password or a role that may not log in is "not yet"; a
-// server that can't be reached, or any other error, is an error: it isn't a
-// reason to set the password.
+// string. A refused password (28P01) is "not yet"; a login refused as not
+// permitted (28000) is errRefused, for the caller to tell a NOLOGIN role from
+// a pg_hba.conf that has no line for it; a server that can't be reached, or
+// any other error, is an error: it isn't a reason to set the password.
 func canLogIn(ctx context.Context, connection string) (bool, error) {
 	db, err := openDB(connection)
 	if err == nil {
@@ -277,8 +311,13 @@ func canLogIn(ctx context.Context, connection string) (bool, error) {
 		}
 	}
 	var pg *pgconn.PgError
-	if errors.As(err, &pg) && (pg.Code == "28P01" || pg.Code == "28000") {
-		return false, nil
+	if errors.As(err, &pg) {
+		switch pg.Code {
+		case "28P01":
+			return false, nil
+		case "28000":
+			return false, fmt.Errorf("%w: %s", errRefused, pg.Message)
+		}
 	}
 	return false, err
 }
