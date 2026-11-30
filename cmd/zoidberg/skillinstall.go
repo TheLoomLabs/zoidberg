@@ -17,6 +17,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/TheLoomLabs/zoidberg/internal/shellquote"
 	"github.com/TheLoomLabs/zoidberg/skills"
 )
 
@@ -97,7 +98,7 @@ func installSkill(w io.Writer, o installOptions) error {
 		switch {
 		case status.refuse != "":
 			refused++
-			fmt.Fprintf(w, "%s: not installed, %s\n  %s\n  to replace it: rm -r %s, then run this again\n", a.name, status.refuse, dest, dest)
+			fmt.Fprintf(w, "%s: not installed, %s\n  %s\n  to replace it: rm -r %s, then run this again\n", a.name, status.refuse, dest, shellquote.Join(dest))
 			continue
 		case status.same:
 			fmt.Fprintf(w, "%s: unchanged, already %s\n  %s\n", a.name, src.version, dest)
@@ -115,7 +116,7 @@ func installSkill(w io.Writer, o installOptions) error {
 			fmt.Fprintf(w, "%s: %supdated, %s to %s\n  %s\n", a.name, verb, status.old, src.version, dest)
 		}
 		if !o.DryRun {
-			fmt.Fprintf(w, "  to undo: rm -r %s\n", dest)
+			fmt.Fprintf(w, "  to undo: rm -r %s\n", shellquote.Join(dest))
 		}
 	}
 	if o.DryRun {
@@ -302,8 +303,12 @@ func writeSkill(dest string, src skillSource) error {
 	}
 	stage, old := filepath.Join(parent, stagingName), filepath.Join(parent, oldName)
 	for _, leftover := range []string{stage, old} {
-		if _, err := os.Lstat(leftover); err != nil {
+		lfi, err := os.Lstat(leftover)
+		if err != nil {
 			continue
+		}
+		if lfi.Mode()&fs.ModeSymlink != 0 {
+			return fmt.Errorf("%s is in the way and is not ours (a link): move it, then run this again", leftover)
 		}
 		if mfi, err := os.Lstat(filepath.Join(leftover, markerFile)); err != nil || !mfi.Mode().IsRegular() {
 			return fmt.Errorf("%s is in the way and is not ours: move it, then run this again", leftover)
@@ -378,16 +383,21 @@ func toolVersionNote(dir, own string) string {
 		return ""
 	}
 	var tool string
+	replaced := false
 	for line := range strings.SplitSeq(string(mod), "\n") {
 		f := strings.Fields(line)
-		if len(f) >= 2 && f[0] == "require" {
+		if len(f) >= 2 && (f[0] == "require" || f[0] == "replace") {
 			f = f[1:]
 		}
-		if len(f) >= 2 && f[0] == modulePath && !strings.Contains(line, "=>") {
+		switch {
+		case len(f) >= 2 && f[0] == modulePath && strings.Contains(line, "=>"):
+			replaced = true
+		case len(f) >= 2 && f[0] == modulePath:
 			tool = f[1]
 		}
 	}
-	if tool == "" || tool == own {
+	// A tool that builds zoidberg from a local folder has no version to name.
+	if tool == "" || tool == own || replaced {
 		return ""
 	}
 	t, tok := parseVersion(tool)
