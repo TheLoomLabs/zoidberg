@@ -75,6 +75,27 @@ func kubeNodeUpgrade() cli.Action {
 					StepName: "confirm-upgrade",
 					Summary:  fmt.Sprintf("Drain node %s of the cluster at %s, upgrade its kubelet to %s and put it back.\nThe pods on it are evicted, so their PodDisruptionBudgets are respected.", node, v["api-server"], version),
 				},
+				// Whether this run cordons the node is written on the node, so a
+				// resume or a rerun still knows, and an operator's own cordon is
+				// never undone: the node is ours only if it carries the mark.
+				engine.Purpose(&nodeStep{
+					name: "mark-node",
+					doc: "check: the node carries the annotation " + cordonMark + ", or it is already cordoned (an operator's cordon, which this process leaves alone), or it already reports kubelet " + reported + "\n" +
+						"apply: kubectl annotate node " + node + " " + cordonMark + "=true",
+					check: func(ctx context.Context) (bool, error) {
+						if done, err := k.reports(ctx, node, reported); done || err != nil {
+							return done, err
+						}
+						if done, err := k.unschedulable(ctx, node); done || err != nil {
+							return done, err
+						}
+						return k.marked(ctx, node)
+					},
+					apply: func(ctx context.Context) error {
+						_, err := k.out(ctx, "annotate", "node", node, cordonMark+"=true", "--overwrite")
+						return err
+					},
+				}, "a cordon that is this process's own is told from an operator's, so only ours is undone"),
 				engine.Purpose(&nodeStep{
 					name: "cordon",
 					doc: "check: kubectl get node " + node + ", spec.unschedulable is true, or the node already reports kubelet " + reported + " (the upgrade is done, and uncordon puts it back)\n" +
@@ -133,11 +154,31 @@ func kubeNodeUpgrade() cli.Action {
 					check: func(ctx context.Context) (bool, error) { return k.ready(ctx, node, reported) },
 				}, "the node is back in service before pods are placed on it again"), engine.Limits{Poll: readyPoll, Within: readyWithin}),
 				engine.Purpose(&nodeStep{
-					name:  "uncordon",
-					doc:   "check: kubectl get node " + node + ", spec.unschedulable is not true\napply: kubectl uncordon " + node,
-					check: func(ctx context.Context) (bool, error) { u, err := k.unschedulable(ctx, node); return !u, err },
+					name: "uncordon",
+					doc: "check: kubectl get node " + node + ", spec.unschedulable is not true, or the node doesn't carry the annotation " + cordonMark + " (it was cordoned by someone else, and stays so)\n" +
+						"apply: kubectl uncordon " + node,
+					check: func(ctx context.Context) (bool, error) {
+						u, err := k.unschedulable(ctx, node)
+						if !u || err != nil {
+							return !u, err
+						}
+						m, err := k.marked(ctx, node)
+						return !m, err
+					},
 					apply: func(ctx context.Context) error { _, err := k.out(ctx, "uncordon", node); return err },
 				}, "pods may be placed on the node again"),
+				&nodeStep{
+					name: "unmark-node",
+					doc:  "check: the node doesn't carry the annotation " + cordonMark + "\napply: kubectl annotate node " + node + " " + cordonMark + "-",
+					check: func(ctx context.Context) (bool, error) {
+						m, err := k.marked(ctx, node)
+						return !m, err
+					},
+					apply: func(ctx context.Context) error {
+						_, err := k.out(ctx, "annotate", "node", node, cordonMark+"-")
+						return err
+					},
+				},
 			}, nil
 		},
 	}
@@ -192,6 +233,16 @@ func (k *kubeCtl) out(ctx context.Context, args ...string) (string, error) {
 		return "", fmt.Errorf("kubectl %s: %w: %s", args[0], err, strings.TrimSpace(string(stderr)))
 	}
 	return strings.TrimSpace(string(stdout)), nil
+}
+
+// cordonMark is the annotation on a node this process cordoned. It has no
+// prefix: a key without one is for you to name, so change it to yours.
+const cordonMark = "zoidberg-cordoned"
+
+// marked says whether the node carries the annotation.
+func (k *kubeCtl) marked(ctx context.Context, node string) (bool, error) {
+	out, err := k.out(ctx, "get", "node", node, "-o", "jsonpath={.metadata.annotations."+cordonMark+"}")
+	return out == "true", err
 }
 
 func (k *kubeCtl) unschedulable(ctx context.Context, node string) (bool, error) {
