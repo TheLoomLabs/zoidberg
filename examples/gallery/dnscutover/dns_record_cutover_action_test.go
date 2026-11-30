@@ -249,6 +249,30 @@ func TestCutoverAFailureIsFinishedByResumeOrByARerun(t *testing.T) {
 	}
 }
 
+// A record whose TTL is longer than --ttl would be waited on for less than its
+// caches hold the old address, and then put back at the shorter TTL: the run
+// stops before changing anything and says which --ttl to pass, and with it the
+// run goes through.
+func TestCutoverARecordWithALongerTTLThanTheFlagIsRefused(t *testing.T) {
+	w := newWorld()
+	w.ttl = 86400
+	res := cutover(t, w).Run(values)
+	res.AssertFailed("lower-ttl", "--ttl 86400")
+	if len(w.patches) != 0 {
+		t.Errorf("a refused run changed %v", w.patches)
+	}
+	w = newWorld()
+	w.ttl = 86400
+	vals := cli.Values{"ttl": "86400"}
+	for k, x := range values {
+		vals[k] = x
+	}
+	cutover(t, w).Run(vals).AssertOK()
+	if w.ttl != 86400 || w.value != "192.0.2.20" {
+		t.Errorf("record after the run: %s ttl %d", w.value, w.ttl)
+	}
+}
+
 // A person who declines either question changes nothing past it.
 func TestCutoverDeclinedGates(t *testing.T) {
 	w := newWorld()
