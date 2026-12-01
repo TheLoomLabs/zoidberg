@@ -287,6 +287,10 @@ func checkOne(ctx context.Context, st store.Store, tgt *target, it checkItem) (r
 			return res
 		}
 	}
+	if miss := confirmMisses(tgt, name, steps); len(miss) > 0 {
+		res.Status, res.Error = checkCouldNot, printable.Line(miss[0])
+		return res
+	}
 	if len(values) == 0 {
 		values = nil
 	}

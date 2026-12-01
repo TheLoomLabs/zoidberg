@@ -95,6 +95,9 @@ func awaitingStep(lines []auditLine, step string, accepted func(l auditLine) boo
 func answerRun(cmd *cobra.Command, g *globals, runArg, step string, decline, yes bool, reason string) error {
 	ctx := cmd.Context()
 	errOut := cmd.ErrOrStderr()
+	if strings.TrimSpace(runArg) == "" {
+		return withCode(ExitUsage, errors.New("give the run's ID, or the start of it, as in the message of the run that waits"))
+	}
 	matches, err := loadRuns(ctx, g, "text", runQuery{
 		keep:  func(r *runInfo) bool { return strings.HasPrefix(r.ID, runArg) },
 		lines: true,
@@ -269,9 +272,9 @@ func answerRun(cmd *cobra.Command, g *globals, runArg, step string, decline, yes
 	switch {
 	case dir.Held(ctx) != nil && errors.Is(dir.Held(ctx), store.ErrLocked):
 		if decline {
-			fmt.Fprintln(cmd.OutOrStdout(), "the run is waiting for it and stops")
+			fmt.Fprintln(cmd.OutOrStdout(), "the run holds its lock, so it is waiting for it and stops")
 		} else {
-			fmt.Fprintln(cmd.OutOrStdout(), "the run is waiting for it and goes on")
+			fmt.Fprintln(cmd.OutOrStdout(), "the run holds its lock, so it is waiting for it and goes on; if its tool was killed, --resume continues it")
 		}
 	default:
 		if !decline {

@@ -757,6 +757,9 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 		if !g.sharedState() {
 			note = localStateNote
 		}
+		if miss := confirmMisses(tgt, strings.Join(path, " "), steps); len(miss) > 0 {
+			return withCode(ExitUsage, errors.New(printable.Line(miss[0])))
+		}
 		handoffs = handoffsFor(g.tool, tgt, strings.Join(path, " "), steps, whoAmI(), note)
 	}
 	r := &engine.Runner{Steps: steps, Options: engine.Options{

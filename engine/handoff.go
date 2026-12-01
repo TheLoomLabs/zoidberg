@@ -198,7 +198,7 @@ func (r *Runner) handOff(ctx context.Context, dir store.Dir, prompt io.Writer, e
 		return rec, fmt.Errorf("declined by %s: %s: %w", printable.Line(ans.User), printable.Line(why), ErrRefused)
 	}
 	rec.Result, rec.ConfirmedBy = Confirmed, ans.User
-	fmt.Fprintf(prompt, "%-11s %s (confirmed by %s)\n", "confirmed", printable.Line(name), printable.Line(ans.User))
+	fmt.Fprintf(prompt, "    confirmed by %s\n", printable.Line(ans.User))
 	return rec, nil
 }
 

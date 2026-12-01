@@ -279,6 +279,17 @@ func TestFindAnswerStopsWhereTheAnswerIsUsedUp(t *testing.T) {
 	if err != nil || got == nil || got.User != "erin" {
 		t.Fatalf("the newest answer: %+v %v", got, err)
 	}
+	// An answer of another run, or of another step, isn't this step's.
+	h3 := newHandoffRun(t, false)
+	h3.answer("run-1", map[string]any{"result": "awaiting"})
+	h3.answer("run-2", map[string]any{"result": "confirmed", "user": "dana"})
+	line, _ := json.Marshal(map[string]any{"run_id": "run-1", "step": "elsewhere", "result": "confirmed", "user": "dana", "via": "confirm", "time": time.Now().UTC()})
+	f, _ := os.OpenFile(h3.r.AuditPath, os.O_APPEND|os.O_WRONLY, 0o644)
+	f.Write(append(line, '\n'))
+	f.Close()
+	if got, err := findAnswer(t.Context(), h3.r.backingAudit(), "run-1", "promote", fingerprint(h3.r.Version, h3.r.Steps), h3.h, &h3.out, map[string]bool{}); err != nil || got != nil {
+		t.Fatalf("an answer of another run or step: %+v %v", got, err)
+	}
 	// An answer of an earlier ask isn't one of a later ask, even when the run
 	// never recorded taking it.
 	h2 := newHandoffRun(t, false)

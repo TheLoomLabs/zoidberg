@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fmt"
 	"strings"
 	"time"
 
@@ -57,6 +58,50 @@ func handoffsFor(tool string, t *target, action string, steps []engine.Step, me 
 			Command: func(runID, step string) string {
 				return tool + " runs confirm " + runID + " " + shellQuote(step)
 			},
+		}
+	}
+	return out
+}
+
+// confirmMisses finds the steps that a confirm rule names and the action it
+// names doesn't have: a rule with such a step hands nothing off, so the person
+// running the process would answer the step themselves. A rule names an action
+// by its command path, the action that is run or one that it uses; a step of a
+// used action is named without the name of its use. Rules that cover actions by
+// a shorter path (a system, a resource) are not held to it: the step may be of
+// another action under it.
+func confirmMisses(t *target, action string, steps []engine.Step) []string {
+	if t == nil || t.Rules == nil {
+		return nil
+	}
+	paths := map[string]bool{action: true}
+	for _, s := range steps {
+		if p, _ := engine.ScopeProcess(s); p != "" {
+			paths[p] = true
+		}
+	}
+	has := func(path, name string) bool {
+		for _, s := range steps {
+			if path == action && s.Name() == name {
+				return true
+			}
+			if p, _ := engine.ScopeProcess(s); p == path && strings.TrimPrefix(s.Name(), engine.ScopeOf(s)+"/") == name {
+				return true
+			}
+		}
+		return false
+	}
+	var out []string
+	for i, rule := range t.Rules.Confirm {
+		for _, a := range rule.Actions {
+			if !paths[a] {
+				continue
+			}
+			for _, n := range rule.Steps {
+				if !has(a, n) {
+					out = append(out, fmt.Sprintf("rules.confirm[%d] of target %s names step %q of %s, which has no such step, so it would hand nothing off and the person running it would answer: fix the step name in the rule", i+1, t.name, n, a))
+				}
+			}
 		}
 	}
 	return out
