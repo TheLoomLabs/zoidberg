@@ -34,6 +34,7 @@ and the new fields `who`, `via` and `confirmed_by`, and the JSON `ask` event has
 either should ignore what it doesn't know. A target's webhook gets an `awaiting` message. A target without `rules.confirm`
 behaves as before. `runs` and `runs show` now keep a run whole when another person's line, such as a refused attempt, was written between
 its lines; before, such a run showed only its newest lines.
+Every action's `--help` lists `--confirm-wait`, so the flag column of the output is a little wider, and a tool's `DOCS.md` has a row for it: regenerate it with `go run . docs > DOCS.md`.
 
 ## v0.14.0
 
