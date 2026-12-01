@@ -279,6 +279,15 @@ func TestFindAnswerStopsWhereTheAnswerIsUsedUp(t *testing.T) {
 	if err != nil || got == nil || got.User != "erin" {
 		t.Fatalf("the newest answer: %+v %v", got, err)
 	}
+	// An answer of an earlier ask isn't one of a later ask, even when the run
+	// never recorded taking it.
+	h2 := newHandoffRun(t, false)
+	for _, l := range []map[string]any{{"result": "awaiting"}, {"result": "confirmed", "user": "dana"}, {"result": "awaiting"}} {
+		h2.answer("run-3", l)
+	}
+	if got, err := findAnswer(t.Context(), h2.r.backingAudit(), "run-3", "promote", fingerprint(h2.r.Version, h2.r.Steps), h2.h, &h2.out, map[string]bool{}); err != nil || got != nil {
+		t.Fatalf("the answer of an earlier ask: %+v %v", got, err)
+	}
 	if other, _ := findAnswer(t.Context(), h.r.backingAudit(), "run-2", "promote", "", h.h, &h.out, map[string]bool{}); other != nil {
 		t.Errorf("another run's answer: %+v", other)
 	}

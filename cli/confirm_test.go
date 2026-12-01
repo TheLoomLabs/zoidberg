@@ -226,7 +226,7 @@ func TestConfirmByAnotherPersonGoesOn(t *testing.T) {
 		wants  []string
 	}{
 		{"text", []string{"confirmed by alice"}},
-		{"markdown", []string{"confirmed by `alice`"}},
+		{"markdown", []string{"| confirmed by `alice` |", "`carol`, confirmed by `alice`"}},
 		{"json", []string{`"confirmed_by":"alice"`, `"user":"carol"`}},
 	} {
 		got := w.mustExec("runs", "show", run, "--output", tc.output)
@@ -324,6 +324,11 @@ func TestConfirmAfterTheRunStoppedThenResume(t *testing.T) {
 	w.as("alice")
 	if got := w.mustExec("runs", "confirm", run, "promote", "--yes"); !strings.Contains(got, "the run has stopped") || !strings.Contains(got, "--resume") {
 		t.Errorf("confirm said:\n%s", got)
+	}
+	// Confirmed once: another person's confirm of the same ask finds it answered.
+	w.as("bob")
+	if _, _, err := w.exec("", "runs", "confirm", run, "promote", "--yes"); ExitCode(err) != ExitUsage || !strings.Contains(err.Error(), "was answered already") {
+		t.Errorf("a second confirm before the run took the first: %v", err)
 	}
 	w.as("carol")
 	out, errOut, err := w.exec("", append(args, "--resume")...)
@@ -497,6 +502,7 @@ func TestConfirmRuleOnAUsedActionHoldsInsideTheComposite(t *testing.T) {
 	people(t, teamPeople)
 	ct := newComposeTool()
 	ct.innerHand = true
+	ct.innerGate = true // not named by the rule: asked of the person running it
 	cfg := writeConfig(t, `{"targets": {"prod": {"settings": {}, "rules": {"confirm": [
 	  {"actions": ["db replica rebuild"], "steps": ["tell"], "groups": ["dba"], "other": true}]}}}}`)
 	state := t.TempDir()
@@ -507,7 +513,7 @@ func TestConfirmRuleOnAUsedActionHoldsInsideTheComposite(t *testing.T) {
 	operator, whopkg.As, confirmPoll = name, name, 5*time.Millisecond
 	t.Cleanup(func() { operator, whopkg.As, confirmPoll = oldOp, oldAs, oldPoll })
 
-	_, errOut, err := execute(t.Context(), state, ct.systems(), strings.NewReader(""),
+	_, errOut, err := execute(t.Context(), state, ct.systems(), strings.NewReader("yes\n"),
 		"--config", cfg, "--target", "prod", "db", "cluster", "failover", "--standby", "h2", "--confirm-wait", "0")
 	if !engine.Awaited(err) || !strings.Contains(errOut, "standby/tell") {
 		t.Fatalf("exit %d, %v\n%s", ExitCode(err), err, errOut)
@@ -670,5 +676,108 @@ func TestConfirmRulesAreChecked(t *testing.T) {
 				t.Errorf("err = %v, want %q", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestTheTargetsGateIsConfirmedByItsName(t *testing.T) {
+	// A step name with a space is quoted in what the other person is told to
+	// type, and confirm takes it as it is.
+	w := newConfirmWorld(t, `{"targets": {"prod": {"confirm": true, "settings": {},
+	  "rules": {"confirm": [{"groups": ["dba"], "other": true}]}}}}`)
+	w.as("carol")
+	args := []string{"--target", "prod", "s", "r", "promote", "--confirm-wait", "0"}
+	_, errOut, err := w.exec("", args...)
+	if !engine.Awaited(err) || !strings.Contains(errOut, "tool runs confirm ") || !strings.Contains(errOut, " 'target prod'") {
+		t.Fatalf("%v\n%s", err, errOut)
+	}
+	run := w.awaiting("target prod")
+	w.as("alice")
+	w.mustExec("runs", "confirm", run, "target prod", "--yes")
+	w.as("carol")
+	if _, _, err := w.exec("", append(args, "--resume")...); !engine.Awaited(err) { // now at promote
+		t.Fatalf("resume: %v", err)
+	}
+	w.as("alice")
+	w.mustExec("runs", "confirm", run, "promote", "--yes")
+	w.as("carol")
+	w.mustExec(append(args, "--resume")...)
+	if w.tool.post.applies != 1 {
+		t.Errorf("post applied %d times", w.tool.post.applies)
+	}
+}
+
+func TestAnAnswerTheRuleDoesNotAllowIsIgnoredByTheRun(t *testing.T) {
+	w := newConfirmWorld(t, confirmConfig)
+	bg := w.start("carol", promoteArgs...)
+	run := w.awaiting("promote")
+	var process string
+	for _, l := range w.lines() {
+		if l.Result == "awaiting" {
+			process = l.Process
+		}
+	}
+	// dave is no dba, and writes a line that says he confirmed.
+	forged, err := json.Marshal(auditLine{Time: now(), RunID: run, Step: "promote", Result: "confirmed", User: "dave", Via: "confirm", Kind: "manual", Target: "prod", Process: process})
+	if err != nil {
+		t.Fatal(err)
+	}
+	filepath.WalkDir(w.state, func(path string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && d.Name() == "audit.jsonl" {
+			f, _ := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
+			f.Write(append(forged, '\n'))
+			f.Close()
+		}
+		return nil
+	})
+	select {
+	case <-bg.done:
+		t.Fatalf("the run went on with an answer the rule doesn't allow:\n%s", bg.errOut)
+	case <-time.After(300 * time.Millisecond):
+	}
+	w.as("bob")
+	w.mustExec("runs", "confirm", run, "promote", "--yes")
+	bg.wait(t)
+	if bg.err != nil || !strings.Contains(bg.errOut, "ignored the confirmed of step promote by dave") || !strings.Contains(bg.errOut, "confirmed by bob") {
+		t.Fatalf("%v\n%s", bg.err, bg.errOut)
+	}
+}
+
+func TestRevertIsNotHandedOff(t *testing.T) {
+	// A revert's manual undo step is asked of the person who runs the revert:
+	// the confirmer could not rebuild the steps of a revert.
+	c := newRevCtx(t)
+	c.cfg = writeConfig(t, `{"targets": {"prod": {"settings": {"host": "db.prod"}, "require_reason": true,
+	  "rules": {"confirm": [{"other": true}]}}}}`)
+	c.tool.manualUndo = &engine.Manual{StepName: "tell", Instruction: "tell the readers it is off"}
+	id := c.ship()
+	c.in = "no\n"
+	_, errOut, err := c.undo(id)
+	wantCode(t, err, ExitFailed, `step "undo a": ask: not confirmed`)
+	if strings.Contains(errOut, "awaiting") || !strings.Contains(errOut, "asking") {
+		t.Errorf("the revert:\n%s", errOut)
+	}
+}
+
+func TestARunWithAnotherPersonsLineBetweenItsLinesIsStillOneRun(t *testing.T) {
+	w := newConfirmWorld(t, confirmConfig)
+	w.as("carol")
+	_, _, err := w.exec("", "--target", "prod", "s", "r", "promote", "--confirm-wait", "0")
+	if !engine.Awaited(err) {
+		t.Fatal(err)
+	}
+	run := w.awaiting("promote")
+	if _, _, err := w.exec("", "runs", "confirm", run, "promote", "--yes"); ExitCode(err) != ExitNotAllowed { // carol, the runner: refused, a line of its own
+		t.Fatal(err)
+	}
+	w.as("alice")
+	w.mustExec("runs", "confirm", run, "promote", "--yes")
+	got := w.mustExec("runs", "--output", "json")
+	for _, want := range []string{`"user":"carol"`, `"resumable":true`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("runs lacks %s:\n%s", want, got)
+		}
+	}
+	if strings.Count(got, `"run_id":"`+run+`"`) < 1 {
+		t.Errorf("runs:\n%s", got)
 	}
 }
