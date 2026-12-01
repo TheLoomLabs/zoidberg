@@ -37,6 +37,9 @@ type scriptStep struct {
 	Prelude int
 	// Notes are things to check about the step, one line each.
 	Notes []string
+	// Manual, when set, makes the step one a person does: the instruction it
+	// shows. A recording makes them for the interactive sessions in it.
+	Manual string
 }
 
 // preludeLine is a line that sets state the commands after it depend on.
@@ -74,6 +77,8 @@ type scriptDraft struct {
 	// Warnings are things to check before committing, said when the action is
 	// made: a literal that looks like a secret, a background job, and so on.
 	Warnings []string
+	// Recorded says the draft is from a recorded shell session, not a script.
+	Recorded bool
 }
 
 // readScript reads and parses the script in file, reading at most one byte
@@ -698,7 +703,8 @@ func flagName(v string) string {
 
 // Literal secrets in a script: each is a kind and the pattern that finds it.
 // Nothing here is a proof that a value is safe: it is a guard against copying
-// one without saying.
+// one without saying. A pattern's group v is the value alone, where it has one
+// (a recording replaces it), f the flag's name and n the variable's name.
 var secretPatterns = []struct {
 	kind string
 	re   *regexp.Regexp
@@ -706,11 +712,11 @@ var secretPatterns = []struct {
 	{"private key", regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----`)},
 	{"cloud access key", regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`)},
 	{"token", regexp.MustCompile(`\b(?:gh[pousr]_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|glpat-[A-Za-z0-9_-]{15,})`)},
-	{"password in a URL", regexp.MustCompile(`://[^/\s:@'"]+:[^/\s@'"$]+@`)},
-	{"authorization header", regexp.MustCompile(`(?i)authorization:\s*(?:bearer|basic|token)\s+['"]?[^\s'"$]{8,}`)},
-	{"password given with -p", regexp.MustCompile(`\s-p(?:['"][^'"$]{3,}['"]|[^\s'"$-][^\s'"]{5,})`)},
-	{"password or token as a flag", regexp.MustCompile(`(?i)\s--?(?:password|passwd|token|secret|api-?key|access-?key)(?:\s+|=)['"]?[^\s'"$-][^\s'"]*`)},
-	{"password or token set to a literal", regexp.MustCompile(`(?i)\b[A-Za-z_]*(?:pass(?:word|wd)?|secret|token|api_?key|access_?key)\w*=['"]?[^\s'"$)(][^\s'"]{2,}`)},
+	{"password in a URL", regexp.MustCompile(`://[^/\s:@'"]+:(?P<v>[^/\s@'"$]+)@`)},
+	{"authorization header", regexp.MustCompile(`(?i)authorization:\s*(?:bearer|basic|token)\s+['"]?(?P<v>[^\s'"$]{8,})`)},
+	{"password given with -p", regexp.MustCompile(`\s-p(?P<v>['"][^'"$]{3,}['"]|[^\s'"$-][^\s'"]{5,})`)},
+	{"password or token as a flag", regexp.MustCompile(`(?i)\s--?(?P<f>password|passwd|token|secret|api-?key|access-?key)(?:\s+|=)['"]?(?P<v>[^\s'"$-][^\s'"]*)`)},
+	{"password or token set to a literal", regexp.MustCompile(`(?i)\b(?P<n>[A-Za-z_]*(?:pass(?:word|wd)?|secret|token|api_?key|access_?key)\w*)=['"]?(?P<v>[^\s'"$)(][^\s'"]{2,})`)},
 }
 
 // findSecrets warns, by line and kind and never by the value, of what looks
@@ -1077,8 +1083,13 @@ func (a action) scriptFile() string {
 
 	w("package main\n\nimport (\n\t\"strings\"\n\n\t\"%s/cli\"\n\t\"%s/engine\"\n\t\"%s/shell\"\n)\n\n", modulePath, modulePath, modulePath)
 	w("%s%s %s %s\n\n", marker, a.System, a.Resource, a.Name)
-	w("// %s is the %s %s %s action, imported from the script %s: one step for each\n", fn, a.System, a.Resource, a.Name, comment(d.Source))
-	w("// command of it, each running that command in %s. The steps have no checks yet,\n", d.Interp)
+	if d.Recorded {
+		w("// %s is the %s %s %s action, recorded from a shell session: one step for each\n", fn, a.System, a.Resource, a.Name)
+		w("// command that was typed, each running that command in %s (a step that is a\n// person's work, such as an editor, is a manual step). The steps have no checks yet,\n", d.Interp)
+	} else {
+		w("// %s is the %s %s %s action, imported from the script %s: one step for each\n", fn, a.System, a.Resource, a.Name, comment(d.Source))
+		w("// command of it, each running that command in %s. The steps have no checks yet,\n", d.Interp)
+	}
 	w("// so a run does every step again that an earlier run didn't finish, and a dry run\n")
 	w("// can't say what would change: lint lists them. Write a check for a step by\n")
 	w("// giving it a CheckArgv, a command that exits 0 when the step's work is done.\n")
@@ -1094,6 +1105,10 @@ func (a action) scriptFile() string {
 				w("%s// %s\n", indent, comment(c))
 			}
 			w("%s// %s, line %d\n", indent, comment(d.Source), s.Line)
+			if s.Manual != "" {
+				w("%s&engine.Manual{StepName: %s, Instruction: %s},\n", indent, strconv.Quote(s.Name), goString(s.Manual))
+				continue
+			}
 			for _, n := range s.Notes {
 				w("%s// check: %s\n", indent, comment(n))
 			}
@@ -1165,8 +1180,21 @@ func (a action) scriptFile() string {
 // printScriptNotes says what the new action is and isn't, and what to check,
 // after zoidberg new --from a script.
 func printScriptNotes(w io.Writer, d *scriptDraft) {
-	fmt.Fprintf(w, "each step runs its command in %s, with no check yet: lint lists the %s without one, and until they have one a run does every step again that an earlier run didn't finish, and a dry run can't say what would change\n", d.Interp, plural(len(d.Steps), "step"))
-	fmt.Fprintln(w, "a step that fails stops the run, as with set -e, whether or not the script had it: a command whose failure the script ignored now stops the action there")
+	manual := 0
+	for _, s := range d.Steps {
+		if s.Manual != "" {
+			manual++
+		}
+	}
+	fmt.Fprintf(w, "each step runs its command in %s, with no check yet: lint lists the %s without one, and until they have one a run does every step again that an earlier run didn't finish, and a dry run can't say what would change\n", d.Interp, plural(len(d.Steps)-manual, "step"))
+	if manual > 0 {
+		fmt.Fprintf(w, "%s stop the run for a person: they stand for the interactive sessions of the recording, where the work was done by hand\n", plural(manual, "manual step"))
+	}
+	if d.Recorded {
+		fmt.Fprintln(w, "a step that fails stops the run: the commands that failed while recording are not in it")
+	} else {
+		fmt.Fprintln(w, "a step that fails stops the run, as with set -e, whether or not the script had it: a command whose failure the script ignored now stops the action there")
+	}
 	if len(d.Prelude) > 0 {
 		fmt.Fprintf(w, "%s that set state (set, cd, export, assignments, functions) are not steps: each step gets the ones above it in the script\n", plural(len(d.Prelude), "line"))
 	}

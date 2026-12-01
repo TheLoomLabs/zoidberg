@@ -220,7 +220,7 @@ time, since the list replaces the step's; a shorter list removes a module.`,
 
 	releaseCmd.Flags().StringArrayVar(&releasePrivate, "private", nil, "a private module the tool imports, as written in go.mod, such as github.com/acme-consulting/steps (repeatable; one owner; give all of them, since the list replaces the step's): the workflows get a step that gives git a token for it, added or updated in place")
 
-	root.AddCommand(initCmd, newCmd, releaseCmd, skillCommand())
+	root.AddCommand(initCmd, newCmd, recordCmd(), releaseCmd, skillCommand())
 	return root
 }
 
