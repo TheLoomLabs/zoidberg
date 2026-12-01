@@ -42,10 +42,10 @@ type RehearseResult struct {
 	// Error is what broke, or why the action was skipped.
 	Error string `json:"error,omitempty"`
 	RunID string `json:"run_id,omitempty"`
-	// Reverted says the run was undone afterwards (Rehearsal.Undo). Left is why
-	// it wasn't, when it was meant to be.
-	Reverted bool   `json:"reverted,omitzero"`
-	Left     string `json:"left,omitempty"`
+	// Reverted says the run was undone afterwards (Rehearsal.Undo). NothingToDo
+	// says every step was in place already, so the run changed nothing.
+	Reverted    bool `json:"reverted,omitzero"`
+	NothingToDo bool `json:"nothing_to_do,omitzero"`
 	// Output is the tail of what a broken run printed, for text output.
 	output string
 }
@@ -89,12 +89,13 @@ not forced. Gates are passed as --yes does. A manual step can't be done by nobod
 action is reported as needing a person at that step, which is not a break.
 
 An action that sets Rehearse.Undo is undone afterwards with its own undos, when it
-worked or needed a person, so the next rehearsal starts from the same place. One that
-broke is left as it is: the unfinished run is what a person reads (runs show), then
-resumes or reverts.
+worked or needed a person, so the next rehearsal starts from the same place; an undo that
+fails, or a step with no undo, is a break. A run that broke is left as it is: the unfinished
+run is what a person reads (runs show), then resumes or reverts. Until then the action isn't
+started again, and each night it is reported as still broken, which is exit 1. A person's own
+unfinished run is skipped, and doesn't change the exit code.
 
-An action whose target holds an unfinished run (a person's, or a rehearsal that broke)
-is skipped, so that run's state is kept for --resume. The exit code is 0 when something
+The exit code is 0 when something
 was rehearsed and nothing broke, 1 when any action broke, 6 when every action was
 skipped, so a job can't pass having rehearsed nothing, and 2 when the rehearsal wasn't
 allowed to start.`,
@@ -140,37 +141,45 @@ allowed to start.`,
 			ctx, stop := cancelOnSignal(cmd.Context())
 			defer stop()
 			var results []RehearseResult
+			report := func() rehearseSummary {
+				sum := rehearseSummary{Type: "summary", Target: tgt.name, Actions: len(results)}
+				for _, r := range results {
+					switch r.Status {
+					case rehearsedOK:
+						sum.OK++
+					case rehearsedBroke:
+						sum.Broke++
+					case rehearsedNeeds:
+						sum.NeedsPerson++
+					default:
+						sum.Skipped++
+					}
+				}
+				out := cmd.OutOrStdout()
+				if output == "json" {
+					for _, r := range results {
+						writeJSON(out, r)
+					}
+					writeJSON(out, sum)
+				} else {
+					writeRehearseText(out, results, sum)
+				}
+				return sum
+			}
 			for _, it := range items {
 				if ctx.Err() != nil {
-					return withCode(runCode(ctx, ctx.Err()), ctx.Err())
+					break
 				}
 				results = append(results, rehearseOne(ctx, cmd, g, st, cfg, tgt, it))
 			}
 			if ctx.Err() != nil {
+				// Stopped: say what was done, so the actions already rehearsed aren't lost.
+				if len(results) > 0 {
+					report()
+				}
 				return withCode(runCode(ctx, ctx.Err()), ctx.Err())
 			}
-			sum := rehearseSummary{Type: "summary", Target: tgt.name, Actions: len(results)}
-			for _, r := range results {
-				switch r.Status {
-				case rehearsedOK:
-					sum.OK++
-				case rehearsedBroke:
-					sum.Broke++
-				case rehearsedNeeds:
-					sum.NeedsPerson++
-				default:
-					sum.Skipped++
-				}
-			}
-			out := cmd.OutOrStdout()
-			if output == "json" {
-				for _, r := range results {
-					writeJSON(out, r)
-				}
-				writeJSON(out, sum)
-			} else {
-				writeRehearseText(out, results, sum)
-			}
+			sum := report()
 			switch {
 			case sum.Broke > 0:
 				cmd.SilenceErrors = true
@@ -235,12 +244,24 @@ func rehearseOne(ctx context.Context, parent *cobra.Command, g *globals, st stor
 		res.Status, res.Error = rehearsedSkipped, skipReason(ExitLocked, nil)
 		return res
 	}
-	waiting, _ := readRuns(ctx, st, runQuery{action: name, target: tgt.name, limit: 1, keep: func(r *runInfo) bool {
+	waiting, rerr := readRuns(ctx, st, runQuery{action: name, target: tgt.name, limit: 1, keep: func(r *runInfo) bool {
 		return r.log == key && r.Resumable
 	}}, io.Discard)
+	if rerr != nil {
+		// Without the history it can't be known that no run is waiting.
+		res.Status, res.Error = rehearsedSkipped, "its history couldn't be read: "+rerr.Error()
+		return res
+	}
 	if len(waiting) > 0 {
-		res.Status, res.Error = rehearsedSkipped, fmt.Sprintf("unfinished run %s, not replaced: resume it or undo it first (runs show %s)", short(waiting[0].ID), short(waiting[0].ID))
-		res.RunID = waiting[0].ID
+		w := waiting[0]
+		res.RunID, res.Step = w.ID, w.FailedStep
+		if w.Reason == rehearsalReason {
+			// A rehearsal's own run that nobody has settled: it is still broken.
+			res.Status = rehearsedBroke
+			res.Error = fmt.Sprintf("still broken since %s, run %s: resume it or undo it first (runs show %s)", w.Ended.UTC().Format("2006-01-02 15:04 MST"), short(w.ID), short(w.ID))
+			return res
+		}
+		res.Status, res.Error = rehearsedSkipped, fmt.Sprintf("unfinished run %s, not replaced: resume it or undo it first (runs show %s)", short(w.ID), short(w.ID))
 		return res
 	}
 	var buf bytes.Buffer
@@ -285,15 +306,39 @@ func rehearseOne(ctx context.Context, parent *cobra.Command, g *globals, st stor
 		res.Status, res.Error = rehearsedSkipped, skipReason(code, err)
 		return res
 	}
-	if it.act.Rehearse.Undo && id != "" {
+	changed := changedSomething(ctx, st, name, tgt.name, id)
+	res.NothingToDo = !changed && res.Status == rehearsedOK
+	if it.act.Rehearse.Undo && id != "" && changed {
 		buf.Reset()
-		if _, rerr := runIt(id); rerr != nil {
-			res.Left = "couldn't be undone: " + rerr.Error()
+		if undoID, rerr := runIt(id); rerr != nil {
+			// The undo is part of the process, and it failed: staging is half
+			// undone, or a step has no undo. The undo's own run is what a person reads.
+			res.Status, res.RunID = rehearsedBroke, undoID
+			if se, ok := errors.AsType[*engine.StepError](rerr); ok {
+				res.Step = se.Step
+			}
+			res.Error = fmt.Sprintf("the undo of run %s failed: %v", short(id), rerr)
+			res.output = tailLines(buf.String(), 8)
 		} else {
 			res.Reverted = true
 		}
 	}
 	return res
+}
+
+// changedSomething says whether the run applied any step: a run that found
+// everything in place changed nothing, and has nothing to undo.
+func changedSomething(ctx context.Context, st store.Store, name, target, id string) bool {
+	runs, err := readRuns(ctx, st, runQuery{action: name, target: target, lines: true, limit: 1, keep: func(r *runInfo) bool { return r.ID == id }}, io.Discard)
+	if err != nil || len(runs) == 0 {
+		return true // can't tell: undo it
+	}
+	for _, l := range runs[0].Lines {
+		if l.Step != "" && l.Result == string(engine.Applied) {
+			return true
+		}
+	}
+	return false
 }
 
 // skipReason says why an action wasn't run, in words for the report.
@@ -359,13 +404,13 @@ func writeRehearseText(out io.Writer, results []RehearseResult, sum rehearseSumm
 	fmt.Fprintf(out, "%s: %d ok, %d broke, %d needed a person, %d skipped\n", plural(sum.Actions, "action"), sum.OK, sum.Broke, sum.NeedsPerson, sum.Skipped)
 }
 
-// undone says whether a rehearsal was undone, for the text.
+// undone says what became of a rehearsal that worked, for the text.
 func undone(r RehearseResult) string {
 	switch {
+	case r.NothingToDo:
+		return ", nothing to do"
 	case r.Reverted:
 		return ", undone"
-	case r.Left != "":
-		return ", " + r.Left
 	}
 	return ""
 }
