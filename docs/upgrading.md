@@ -18,6 +18,12 @@ listed below.
 
 ## Unreleased
 
+**New:** `<tool> rot` says which processes may have rotted: never run, not run successfully in a while, last run failed or
+was stopped, run only on staging, or changed since the last successful run ([Run history](guides/run-history.md#which-processes-may-have-rotted)).
+Nothing changes unless you run it. A target in the targets file can say `"production": true`, which only `rot` reads. `rot --exit-code` exits
+with the new code 11. The audit lines `runs` reads gain `scope` and `scope_path` fields, and `engine.Fingerprint` is exported
+so a program can compare a process with what a run recorded.
+
 **New:** an action can use another action: `cli.Use` and `Action.Uses` put the used action's steps in the list of the one that
 uses it, as one run, so its dry run, gates, resume, revert, plan, rules and lock cover them ([Composing
 processes](guides/composing-processes.md)). The events and the audit log gain `scope`, `scope_path` and, on the first line of a
