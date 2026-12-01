@@ -517,3 +517,14 @@ func TestRecordedDraftStopsWhenASecretVariableIsNotSet(t *testing.T) {
 		t.Errorf("the step does not get both prelude lines:\n%s", src)
 	}
 }
+
+func TestRecordedDraftOnlyRequiresTheSecretsItUses(t *testing.T) {
+	lines := prepareRecording([]captured{{Status: 1, Command: "mysql -u root -pS3cretpw1"}, {Status: 0, Command: "make deploy"}})
+	d, err := recordedDraft("a b c", "bash", lines)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Prelude) != 0 || strings.Contains(generateScript(t, d), "PASSWORD") {
+		t.Errorf("a secret of a line left out is required: %+v", d.Prelude)
+	}
+}
