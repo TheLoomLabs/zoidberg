@@ -65,10 +65,12 @@ sets for the next one would be lost, so the lines that set state aren't steps. T
 `alias` and function definitions. So `set -euo pipefail` and `cd /srv/db` apply to the steps after them, and a `cd /b` on
 line 30 doesn't change a step on line 10. `cd dir || exit 1` is state; `cd dir && make deploy` is a command, and a step.
 
-- **A value made by a command can't be shared**, since the command would run again in every step. `ID=$(create-thing)`
-  is refused, at its line, with the way out: put the assignment and the commands that use it in one `{ ... }` block, which is one
-  step, or make a step that writes the value to a file. Commands that only read (`date`, `hostname`, `basename`, `dirname`, `pwd`,
-  `uname`, `whoami`, `id`, `realpath`, `echo`, `cat`, `grep`, `sed` and a few more) are carried and run in each step.
+- **A value made by a command can't be shared**, since the command would run again in every step, with its own result:
+  a `date` differs between steps, and across a `--resume` the next day. So any `$( )` or backtick in a line that sets state
+  (`ID=$(create-thing)`, `TS=$(date +%s)`, `cd "$(dirname "$0")"`, `export X=$(...)`) is refused, at its line, with the way out: put the
+  assignment and the commands that use it in one `{ ... }` block, which is one step, or make a step that writes the value to a file.
+  There is no list of commands that are safe to repeat. `$RANDOM`, `$$`, `$SECONDS` and a process substitution (`<( )`) are refused
+  for the same reason. `$(( ))` arithmetic is not a command.
 - `trap` (it would fire at the end of every step), `exec`, `read` (nobody is there to answer), and an `exit` in the middle
   are refused with their line. A last `exit` or `exit 0` is dropped.
 - A `source`d file is carried as a line, not copied: each step sources it.
@@ -76,12 +78,17 @@ line 30 doesn't change a step on line 10. `cd dir || exit 1` is state; `cd dir &
 ## Variables become parameters
 
 A variable the script reads and never sets (`$HOST`, `${HOST:-x}`) is a parameter, `--host`, a string. Names are lower-cased with `-`
-(`HOST_NAME` is `--host-name`). It is required when the script says `${HOST:?}`, or has `set -u` and gives no default; otherwise
-it is optional, and when left empty the environment's own value stays. The script's arguments `$1`, `$2` are `--arg1`, `--arg2`.
-Variables the shell has (`HOME`, `PATH`, `USER`, `PWD`, `TMPDIR`...) and variables the script sets are not parameters. The
-values reach the shell as arguments, never pasted into the command's text.
+(`HOST_NAME` is `--host-name`). The script's arguments `$1`, `$2`, `${3:-x}` are `--arg1`, `--arg2`, `--arg3`. A parameter is
+**required** when the script would stop without it (`${HOST:?}`, or `set -u` and no default) and when it is used in a command that changes or
+removes something (`rm`, `mv`, `cp`, `chmod`, `systemctl`, `docker`, `git`...) with no default, so that `rm -rf "$1/data"` can't run as
+`rm -rf /data`. Otherwise it is optional, and when left empty the environment's own value stays. Variables the shell has (`HOME`, `PATH`, `USER`,
+`PWD`, `TMPDIR`...) and variables the script sets are not parameters. The values reach the shell as arguments, never pasted into the command's text.
 
-A variable whose name looks like a credential (`PASSWORD`, `TOKEN`, `SECRET`, `KEY`, `API_KEY`...) is **not** a parameter:
+`$@`, `$*`, `$#`, `shift` and `getopts` are refused, with their line: each step is a shell of its own, started with the arguments as
+given, so they would not mean what they mean in the script. Use `$1`, `$2`. In a function's own text they are the function's, and stay.
+
+A variable whose name looks like a credential (`PASSWORD`, `PWD`, `TOKEN`, `PAT`, `SECRET`, `KEY`, `API_KEY`, `WEBHOOK`, `DSN`, `COOKIE`,
+`SESSION`...; the list can't be complete) is **not** a parameter:
 a parameter's value goes into the audit log, `runs`, a plan and the shell's argument list. It stays in the environment the run
 inherits, and the output says which. To keep it out of the environment of the tool, give the step `Secrets` from a target's
 secret reference: [Secrets](secrets.md).
@@ -93,8 +100,12 @@ secret reference: [Secrets](secrets.md).
   a `TODO` above it. After a failure `--resume` skips the steps that finished.
 - **A failing command stops the run**, as with `set -e`, whether or not the script had it. A command whose failure the script ignored
   (`rm old.pid` on a missing file) now stops the action at that step: add `|| true` to it, or write the check that says it is done.
+- **State set in a block or a chain is lost.** A variable set inside an `if`, a `{ }` or an `&&` chain (`if x; then MODE=fast; fi`) is
+  refused when a later step reads it, naming both lines; set it on a line of its own above. A `cd` inside a block or a chain
+  (`mkdir -p d && cd d`) doesn't apply to the steps after it: it is warned about, at its line, in the output and above the step. A
+  subshell `( cd x && cmd )` keeps its state to itself, as in the script.
 - **A background job** (`&`) ends its step when it is started, not when it finishes. The output and the step's comment say so.
-- **Secrets in the text.** A literal that looks like a credential (`--password=...`, a `token=` or `api_key=` value, a password in a URL,
+- **Secrets in the text.** A literal that looks like a credential (`--password=...`, a `token=` or `api_key=` value, an `Authorization: Bearer` header, `mysql -p"..."`, a password in a URL,
   an AWS or GitHub token, a private key) is copied as the script has it and warned about by line and kind, never by value. The step gets
   a comment, and the output says to check before committing. Move the value to a secret.
 - The importer refuses an unterminated quote, here-document or block (it can't tell where the command ends), a script with no
