@@ -19,6 +19,7 @@ the name of one of the tool's systems.
 | `plan` | Show and approve a saved plan. |
 | `plan approve` | Approve a plan, as someone other than the person who planned it. |
 | `plan show` | Show a plan: what was planned, by whom, and what the steps would do. |
+| `rehearse` | Run the actions that set `Rehearse` on a target that isn't production, unattended, and say which broke: [Rehearsing on staging](../guides/ci-cron-and-bots.md#rehearsing-on-staging). Exits 2 when it isn't allowed to start: a production target, a target the file doesn't name, or no target marked production. |
 | `rot` | Say which processes may have rotted, from their history: [Which processes may have rotted](../guides/run-history.md#which-processes-may-have-rotted). Exits 2 when the report can't be made: a bad flag, a store that can't be opened, a targets file that is wrong. |
 | `runs` | List recent runs, newest first. |
 | `runs clean` | Remove old runs from the history. |
@@ -78,6 +79,8 @@ Every action takes these, besides its own parameters. A parameter can't have one
 | `lint --action` | Only this action, such as `"site release deploy"`, or all the actions under `"site release"` or `"site"`. |
 | `lint --output` | `text`, or `json` for one JSON object per finding and a summary. |
 | `plan show --output` | `text`, or `json` for the plan file's content. |
+| `rehearse --action` | Only this action, such as `"site release deploy"`, or all the actions under `"site release"` or `"site"`; only those that set `Rehearse` are run. |
+| `rehearse --output` | `text`, or `json` for one JSON object per action and a summary. |
 | `rot --action` | Only this action, such as `"site release deploy"`, or all the actions under `"site release"` or `"site"`. |
 | `rot --all` | List the processes found fine too, with no reasons. |
 | `rot --exit-code` | Exit with code 11 when any process is listed, 0 when none is. |

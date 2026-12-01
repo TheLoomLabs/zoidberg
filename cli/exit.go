@@ -17,12 +17,12 @@ import (
 // exits with the result, so scripts can tell these apart.
 const (
 	ExitOK            = 0   // the run succeeded, or the command printed what was asked
-	ExitFailed        = 1   // a step failed or was refused, or the run couldn't keep its state; lint found something
+	ExitFailed        = 1   // a step failed or was refused, or the run couldn't keep its state; lint found something; rehearse found a break
 	ExitUsage         = 2   // a wrong command line, or a --resume that can't continue
 	ExitNeedsPerson   = 3   // a manual step or gate needed an answer, and the run couldn't ask
 	ExitLocked        = 4   // another run of the same action is in progress
 	ExitWouldChange   = 5   // with --dry-run --exit-code, or check: a step would change something
-	ExitCouldntCheck  = 6   // check couldn't check an action (a check failed, or a run of it is in progress), or checked none; lint could build none
+	ExitCouldntCheck  = 6   // check couldn't check an action (a check failed, or a run of it is in progress), or checked none; lint could build none; rehearse ran none
 	ExitOutsideWindow = 7   // the target's maintenance window is closed, and --outside-window wasn't given
 	ExitPlanRefused   = 8   // a plan can't be used: not approved, expired, applied, edited or out of date; or the target needs one
 	ExitNotAllowed    = 9   // the target's rules don't let this user do it
