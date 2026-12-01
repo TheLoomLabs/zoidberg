@@ -423,6 +423,13 @@ var (
 	unstableRE = regexp.MustCompile(`\$(?:\{?(?:RANDOM|SRANDOM|SECONDS|EPOCHSECONDS|EPOCHREALTIME|BASHPID)\b|\$|\{\$\})`)
 )
 
+// scriptDirRE finds the script's own folder being asked for: dirname of $0 or
+// of BASH_SOURCE, the first line of many scripts.
+var scriptDirRE = regexp.MustCompile(`dirname\s+["']?\$\{?(?:0|BASH_SOURCE(?:\[\d\])?)\}?["']?`)
+
+// portMapRE is a port mapping such as -p8080:80, which is not a password.
+var portMapRE = regexp.MustCompile(`^\s-p[\d.]*\d(?::\d+){1,2}(?:/\w+)?$`)
+
 // hasSubstitution says text has a command substitution, $( ) or backticks,
 // outside single quotes. $(( )) is arithmetic, not a command.
 func hasSubstitution(text string) bool {
@@ -478,6 +485,9 @@ func classify(text string, words []string, line int) (prelude bool, err error) {
 	// A command in the value would run again in every step, with its own result,
 	// and so can't be carried: no command is safe to repeat in all cases (even a
 	// date differs between steps and across a resume).
+	if scriptDirRE.MatchString(t) {
+		return false, fmt.Errorf("line %d: this goes to the script's own folder, which the tool doesn't have: its steps run in the folder you start it from, and $0 is only the script's file name. Take the folder as a parameter instead (cd \"$WORKDIR\", or an absolute path), or start the tool from that folder and remove the line", line)
+	}
 	if hasSubstitution(t) {
 		return false, fmt.Errorf("line %d: a value made by a command can't be shared between steps, since each step is its own shell and the command would run again in every one, with its own result. Put it and the commands that use it in one { ... } block, or make it a step that writes the value to a file", line)
 	}
@@ -709,7 +719,7 @@ func (d *scriptDraft) findSecrets(lines []string) map[int][]string {
 	hits := map[int][]string{}
 	for i, l := range lines {
 		for _, p := range secretPatterns {
-			if p.re.MatchString(l) {
+			if p.re.MatchString(l) && !onlyPortMaps(p.kind, p.re, l) {
 				hits[i+1] = append(hits[i+1], p.kind)
 				d.Warnings = append(d.Warnings, fmt.Sprintf("line %d may hold a %s: the script's text is copied as it is, so check it, and move the value to a secret (docs/guides/secrets.md) before committing", i+1, p.kind))
 				break
@@ -717,6 +727,20 @@ func (d *scriptDraft) findSecrets(lines []string) map[int][]string {
 		}
 	}
 	return hits
+}
+
+// onlyPortMaps says the "-p" matches on a line are all port mappings, as in
+// docker run -p8080:80.
+func onlyPortMaps(kind string, re *regexp.Regexp, l string) bool {
+	if kind != "password given with -p" {
+		return false
+	}
+	for _, m := range re.FindAllString(l, -1) {
+		if !portMapRE.MatchString(m) {
+			return false
+		}
+	}
+	return true
 }
 
 // parseScript turns a shell script into a draft. Nothing in it is run: it is
@@ -934,6 +958,11 @@ func (d *scriptDraft) checkLostState() error {
 					return fmt.Errorf("line %d: %s is set inside this command, and the step at line %d reads it: each step is a shell of its own, so it would be empty there. Set it on a line of its own above, outside any block or chain", st.Line, name, later.Line)
 				}
 			}
+		}
+		if raw := blankSingles(st.Text); scriptDirRE.MatchString(raw) || strings.Contains(raw, "BASH_SOURCE") {
+			note := fmt.Sprintf("line %d uses the script's own path: here $0 is only the script's file name and the steps run in the folder the tool is started from, so a path made from it differs from the script's", st.Line)
+			st.Notes = append(st.Notes, note)
+			d.Warnings = append(d.Warnings, note)
 		}
 		if cdRE.MatchString(text) {
 			note := fmt.Sprintf("line %d changes the directory inside a block or a chain: the steps after it don't run there, since each step is a shell of its own. Put the cd on a line of its own, or write paths in full", st.Line)
