@@ -12,6 +12,7 @@ import (
 func TestRecordCleaningReplacesEachKindOfSecret(t *testing.T) {
 	for _, tc := range []struct{ line, want string }{
 		{`mysql -u root -pS3cretpw1 -e "select 1"`, `mysql -u root -p"${PASSWORD}" -e "select 1"`},
+		{`mysql -pS3cretpw1 --token=abcdefgh1234 -u x`, `mysql -p"${PASSWORD}" --token="${TOKEN}" -u x`},
 		{`mysql -p'S3cr3tpw' db`, `mysql -p"${PASSWORD}" db`},
 		{`tool --token=abcdefgh1234`, `tool --token="${TOKEN}"`},
 		{`tool --password hunter2xx`, `tool --password "${PASSWORD}"`},
@@ -165,6 +166,7 @@ func TestRecordInteractive(t *testing.T) {
 		"redis-cli -h cache":              "redis-cli",
 		"sqlite3 app.db":                  "sqlite3",
 		"cd /x && vim f":                  "vim",
+		"env EDITOR=x vim f":              "vim",
 		// A command is given: it is a step.
 		"psql -c 'select 1'":               "",
 		"psql -f fix.sql":                  "",
@@ -262,6 +264,9 @@ func TestRecordedDraftHasAManualStepWhereTheSessionWas(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if got, want := d.Steps[1].Manual, manualInstruction("vim /etc/app.conf"); got != want {
+		t.Errorf("the manual step shows %q, want %q", got, want)
+	}
 	var manual []string
 	for _, s := range d.Steps {
 		if s.Manual != "" {
@@ -339,5 +344,51 @@ func TestSweepRecordingsRemovesOnlyTheDeadOnes(t *testing.T) {
 		if _, err := os.Stat(p); (err == nil) != wantExists {
 			t.Errorf("%s: exists = %v, want %v", filepath.Base(p), err == nil, wantExists)
 		}
+	}
+}
+
+func TestRecordLearnedValuesNeedSixCharacters(t *testing.T) {
+	lines := prepareRecording([]captured{
+		{0, "mysql -p'abcdef' x"}, {0, "echo abcdef"},
+		{0, "mysql -p'vwxyz' x"}, {0, "echo vwxyz"},
+	})
+	if got := lines[1].Text; got != `echo "${PASSWORD}"` {
+		t.Errorf("a value of six characters: %q", got)
+	}
+	if got := lines[3].Text; got != "echo vwxyz" {
+		t.Errorf("a value of five characters: %q", got)
+	}
+}
+
+func TestRecordFiveWaysAWordIsNotASecret(t *testing.T) {
+	// What looks like a secret by name but is a variable, a flag without a value
+	// or a path is left as it is.
+	for _, l := range []string{`echo "$TOKEN"`, `tool --password "$PASS"`, `ls /etc/passwd`, `tool --token`, `grep password file`} {
+		if got := newSecretNames().clean(l); got.Text != l {
+			t.Errorf("%q became %q", l, got.Text)
+		}
+	}
+}
+
+func TestRecordManualInstruction(t *testing.T) {
+	want := "The recording had an interactive session here:\n\n    vim /etc/a.conf\n\nDo the same by hand and say what you did, or replace this step with one that does the work."
+	if got := manualInstruction("vim /etc/a.conf"); got != want {
+		t.Errorf("got %q", got)
+	}
+	if got := manualInstruction("a \\\n  b"); !strings.Contains(got, "    a \\\n      b\n") {
+		t.Errorf("a command of two lines: %q", got)
+	}
+}
+
+func TestWriteNewNeverWritesOverAFile(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "x.sh")
+	if err := writeNew(file, []byte("one")); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeNew(file, []byte("two")); err == nil {
+		t.Error("it wrote over a file")
+	}
+	if b, _ := os.ReadFile(file); string(b) != "one" {
+		t.Errorf("the file is %q", b)
 	}
 }
