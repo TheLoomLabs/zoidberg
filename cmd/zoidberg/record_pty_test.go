@@ -52,6 +52,15 @@ func recordOnTerminal(t *testing.T, answer string, lines ...string) (string, err
 	controller.WriteString(answer + "\n")
 	select {
 	case err := <-done:
+		// What it wrote last is still on its way from the terminal: wait until
+		// nothing more comes.
+		for last, same := -1, 0; same < 4; time.Sleep(50 * time.Millisecond) {
+			if n := len(seen.String()); n == last {
+				same++
+			} else {
+				last, same = n, 0
+			}
+		}
 		return seen.String(), err
 	case <-time.After(20 * time.Second):
 		t.Fatalf("it did not end:\n%s", seen.String())
