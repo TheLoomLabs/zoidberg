@@ -100,6 +100,9 @@ recording. Your own shell history is not changed.`,
 				}
 			}
 			if a.Script, err = recordedDraft(a.path(), kind, lines); err != nil {
+				if strings.HasPrefix(err.Error(), "no commands found") {
+					return errors.New("only lines of state (cd, export, set) were left: there is no step to make, so nothing was written")
+				}
 				return fmt.Errorf("%w\n(the recording as a script: use --save FILE to write it, and fix it there; its line numbers are the ones above)", err)
 			}
 			file, existing, err := newAction(".", a)
