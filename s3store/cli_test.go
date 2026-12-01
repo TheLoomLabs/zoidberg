@@ -74,15 +74,16 @@ func (s *step) count() int { s.mu.Lock(); defer s.mu.Unlock(); return s.applied 
 // A tool is the same program on every machine, so its steps are shared here:
 // what one machine's run did, the next sees, as it would in the world. The
 // steps' own "was it done" is the world's.
-type tool struct{ a, b, c *step }
+type tool struct{ a, b, c, post *step }
 
 func newTool() *tool {
-	return &tool{a: &step{name: "a"}, b: &step{name: "b"}, c: &step{name: "c"}}
+	return &tool{a: &step{name: "a"}, b: &step{name: "b"}, c: &step{name: "c"}, post: &step{name: "post"}}
 }
 
 func (tl *tool) systems(secretStep engine.Step) []cli.System {
 	return []cli.System{{Name: "s", Resources: []cli.Resource{{Name: "r", Actions: []cli.Action{
 		{Name: "ship", Steps: []engine.Step{engine.Undo(tl.a, &step{name: "un-a", always: true}), engine.Undo(tl.b, &step{name: "un-b", always: true}), tl.c}},
+		{Name: "promote", Steps: []engine.Step{&engine.Manual{StepName: "promote", Instruction: "Promote the replica in the console."}, tl.post}},
 		{Name: "leak", Params: []cli.Param{{Name: "dsn"}}, Build: func(v cli.Values) ([]engine.Step, error) {
 			return []engine.Step{&step{name: "leak", failMsg: "connect to " + v["dsn"] + " failed"}}, nil
 		}},
@@ -151,8 +152,8 @@ func (m *machine) runIn(ctx context.Context, secretStep engine.Step, args ...str
 	root.SetErr(&errOut)
 	root.SetIn(strings.NewReader(""))
 	root.SetArgs(append([]string{"--config", m.sh.cfg}, args...))
-	m.sh.t.Setenv("XDG_STATE_HOME", m.state)
 	whoMu.Lock()
+	m.sh.t.Setenv("XDG_STATE_HOME", m.state) // under the lock: machines run side by side
 	whoNow = m.user
 	whoMu.Unlock()
 	err := root.ExecuteContext(ctx)
