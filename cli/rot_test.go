@@ -485,7 +485,7 @@ func TestRotActionFilterAndText(t *testing.T) {
 	good := rotHistory{}
 	good.run("s r alpha", "prod", 1, "a1", "ok", "")
 	out, _, _ = execute(t.Context(), good.write(t), rotSystems(), strings.NewReader(""), "--config", cfg, "rot", "--action", "s r alpha")
-	if strings.Contains(out, "ACTION") || !strings.Contains(out, "none of the 1 process may have rotted") {
+	if strings.Contains(out, "ACTION") || !strings.Contains(out, "no process may have rotted (1 process checked)") {
 		t.Errorf("a healthy report:\n%s", out)
 	}
 }
@@ -560,4 +560,15 @@ func TestRotChangedLooksPastAUse(t *testing.T) {
 	h.run("s r inner", "prod", 5, "i1", "ok", "0123456789abcdef") // not the steps it has now
 	h.lines("s r outer", "prod", 1, "o1", "ok", rotFP(), scoped)
 	wantCodes(t, rot(t, h.write(t), rotConfig), "s r inner", "changed")
+}
+
+func TestRotSummaryPlural(t *testing.T) {
+	h := rotHistory{}
+	h.run("s r alpha", "prod", 1, "a1", "ok", "")
+	setClock(t, rotNow, "UTC")
+	cfg := writeConfig(t, rotConfig)
+	out, _, err := execute(t.Context(), h.write(t), rotSystems(), strings.NewReader(""), "--config", cfg, "rot")
+	if err != nil || !strings.Contains(out, "3 of 4 processes may have rotted") {
+		t.Errorf("%v\n%s", err, out)
+	}
 }
