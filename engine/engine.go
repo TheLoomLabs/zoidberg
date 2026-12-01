@@ -191,6 +191,9 @@ const (
 	Confirmed Result = "confirmed" // The operator answered yes, or Env.Yes passed a gate.
 	Refused   Result = "refused"   // The operator answered something else; the run stopped.
 	WouldAsk  Result = "would-ask" // Dry run: the step would ask the operator.
+	// Awaiting is a manual step or gate handed to another person (see Handoff):
+	// the run waits for them to confirm it, or stops.
+	Awaiting Result = "awaiting"
 )
 
 // Options configures a Runner.
@@ -256,6 +259,20 @@ type Options struct {
 	// that stops before, such as one that finds another run holding the
 	// lock, never calls it.
 	Started func()
+	// Handoffs name the manual steps and gates that another person answers,
+	// by step name: the run records that it awaits them and waits, instead of
+	// asking its operator. They need a Dir, which is how the other person's
+	// answer reaches the run. See Handoff.
+	Handoffs map[string]Handoff
+	// ConfirmWait is how long a run waits for a handed-off step to be
+	// answered, polling the audit log; zero stops at once, and the run ends
+	// with an error that is ErrNeedsPerson, for --resume to go on from.
+	ConfirmWait time.Duration
+	// ConfirmPoll is how often it looks, 3 seconds when zero.
+	ConfirmPoll time.Duration
+	// Awaiting, if set, is called once when a run starts to await a
+	// handed-off step: for a message to the person who must answer.
+	Awaiting func(step, who, command string)
 }
 
 // Runner executes steps in order.
@@ -335,6 +352,14 @@ type auditRecord struct {
 	// Kind is "manual" or "gate" on the line of a manual step or gate that
 	// asked or would have. Audit logs from before it was written lack it.
 	Kind string `json:"kind,omitempty"`
+	// Who is on the awaiting line of a handed-off step: who may answer it.
+	Who string `json:"who,omitempty"`
+	// Via is "confirm" on the line a person writes to answer a handed-off step
+	// with the confirm or decline command: the run goes on, or stops, by it.
+	Via string `json:"via,omitempty"`
+	// ConfirmedBy is on the result line of a handed-off step that another
+	// person confirmed: who. User stays the person running it.
+	ConfirmedBy string `json:"confirmed_by,omitempty"`
 	// Process is the fingerprint of the process that ran the step.
 	Process string `json:"process,omitempty"`
 	// Attempt numbers the attempts of a step that Limits let be tried more
@@ -727,7 +752,8 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 			emit(Event{Event: "step", Step: name, Result: WouldWait, Wait: short(limits.Poll), Within: short(limits.Within)})
 		case env.DryRun && asks:
 			text, _ := q.question()
-			emit(Event{Event: "step", Step: name, Result: WouldAsk, Text: text})
+			h, handed := r.Handoffs[name]
+			emit(Event{Event: "step", Step: name, Result: WouldAsk, Text: text, HandedOff: handed, Who: h.Who})
 		case env.DryRun:
 			// A dry run writes no audit log: the event is all there is.
 			env.WouldChange++
@@ -748,7 +774,15 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 				err = complete(name)
 			}
 		case asks:
-			rec, askErr := ask(ctx, env, prompt, in, q, r.Steps[i+1:], emit)
+			var (
+				rec    auditRecord
+				askErr error
+			)
+			if h, handed := r.Handoffs[name]; handed {
+				rec, askErr = r.handOff(ctx, dir, prompt, emit, appendAudit, st.RunID, process, q, h)
+			} else {
+				rec, askErr = ask(ctx, env, prompt, in, q, r.Steps[i+1:], emit)
+			}
 			if askErr != nil {
 				askErr = lockLost(ctx, askErr)
 				stepErr := &StepError{Step: name, Phase: "ask", Err: askErr}
@@ -813,6 +847,9 @@ func (r *Runner) backing() (dir store.Dir, keepsState, keepsAudit bool) {
 func (r *Runner) validate() error {
 	if _, keepsState, _ := r.backing(); r.Resume && !keepsState {
 		return errors.New("resume needs a state file")
+	}
+	if _, _, keepsAudit := r.backing(); len(r.Handoffs) > 0 && !keepsAudit {
+		return errors.New("a handed-off step needs an audit log (a Dir or an AuditPath): the other person's answer reaches the run through its audit log")
 	}
 	seen := make(map[string]bool, len(r.Steps))
 	for _, s := range r.Steps {

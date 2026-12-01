@@ -23,6 +23,9 @@ const EventVersion = 1
 //	            Kind, Text. It comes before the question, and also when the
 //	            run can't ask and the step fails. A gate without a Summary
 //	            has the plan of the steps up to the next gate as its Text
+//	            A step handed to another person (Options.Handoffs) has
+//	            HandedOff, Who and Command instead of a question: the run
+//	            waits for them, or stops
 //	step        a step's result: Step, Result, and Error when it failed;
 //	            Text for a dry run's would-ask; Changes for a would-apply
 //	            whose step is a Describer. A step whose Limits allow
@@ -64,6 +67,11 @@ type Event struct {
 	// Text is a manual step's instruction or a gate's summary.
 	Text  string `json:"text,omitempty"`
 	Error string `json:"error,omitempty"`
+	// HandedOff says the step is answered by another person: Who may, and
+	// Command is what they type. On an ask event, and on a dry run's would-ask.
+	HandedOff bool   `json:"handed_off,omitzero"`
+	Who       string `json:"who,omitempty"`
+	Command   string `json:"command,omitempty"`
 	// Changes says what a dry run's would-apply step would change, one
 	// change a line, from its Describe.
 	Changes string `json:"changes,omitempty"`
