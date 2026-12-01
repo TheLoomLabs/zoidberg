@@ -52,8 +52,9 @@ written (`--save` is the way to change the list first).
 - **An interactive session is a manual step**: an editor (`vim`, `nano`), `psql` or `mysql` with no command, `ssh` with no command, a shell
   (`sudo -i`), `docker exec -it`. It is often where the change happened, so it is not dropped: the step shows the command and
   stops the run for a person, who does the same by hand and says so ([Manual steps](manual-steps.md)), or replaces it with a step that does the work.
-- **A here-document written in bash is a manual step**: bash's history keeps `cat > conf <<EOF` without its text, so the tool can't repeat it. The
-  step shows the command and asks a person to do the same, or to replace it with a step that writes the file (zsh keeps the whole text, so there it is a step).
+- **A here-document is a step when the shell hands over its text, and a manual step when it doesn't.** zsh and bash 5 keep the whole text (the body is cleaned of secrets
+  like any line), so it is a step. bash 3.2, the `/bin/bash` of macOS, keeps `cat > conf <<EOF` without its body, so the tool can't repeat it: the
+  step shows the command and asks a person to do the same, or to replace it with a step that writes the file.
   A secret inside a *quoted* here-document (`<<'EOF'`) can't be replaced by a variable, which a quoted one doesn't read: that is a manual step too.
 - **A command that is an alias or a function of your shell is a manual step**, since the tool doesn't have your aliases (`k get pods` where `k` is `kubectl`). An alias or function
   you defined during the recording is carried as state, as in a script, and its use is a step. Only the first word of a line is looked at.
