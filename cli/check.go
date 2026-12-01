@@ -163,7 +163,7 @@ run is in progress can't be checked, because its steps are half done.`,
 				if ctx.Err() != nil {
 					return withCode(runCode(ctx, ctx.Err()), ctx.Err())
 				}
-				results = append(results, checkOne(ctx, st, tgt, it))
+				results = append(results, checkOne(ctx, g, st, tgt, it))
 			}
 			if ctx.Err() != nil {
 				return withCode(runCode(ctx, ctx.Err()), ctx.Err())
@@ -260,7 +260,7 @@ func writeCheckText(out io.Writer, tgt *target, results []checkResult, counts [4
 // what they found. The dry run takes no lock and writes no state or audit
 // log, but a run in progress has changed some steps and not others, so it
 // can't be checked until it ends: the lock is looked at, and let go at once.
-func checkOne(ctx context.Context, st store.Store, tgt *target, it checkItem) (res checkResult) {
+func checkOne(ctx context.Context, g *globals, st store.Store, tgt *target, it checkItem) (res checkResult) {
 	name := strings.Join(it.path, " ")
 	res = checkResult{Action: name, Status: checkInPlace}
 	if tgt != nil {
@@ -287,7 +287,7 @@ func checkOne(ctx context.Context, st store.Store, tgt *target, it checkItem) (r
 			return res
 		}
 	}
-	if miss := confirmMisses(tgt, name, steps); len(miss) > 0 {
+	if miss := g.confirmMisses(tgt, name, steps); len(miss) > 0 {
 		res.Status, res.Error = checkCouldNot, printable.Line(miss[0])
 		return res
 	}

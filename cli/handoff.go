@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -63,44 +64,90 @@ func handoffsFor(tool string, t *target, action string, steps []engine.Step, me 
 	return out
 }
 
-// confirmMisses finds the steps that a confirm rule names and the action it
-// names doesn't have: a rule with such a step hands nothing off, so the person
-// running the process would answer the step themselves. A rule names an action
-// by its command path, the action that is run or one that it uses; a step of a
-// used action is named without the name of its use. Rules that cover actions by
-// a shorter path (a system, a resource) are not held to it: the step may be of
-// another action under it.
-func confirmMisses(t *target, action string, steps []engine.Step) []string {
+// confirmMisses finds the steps that a confirm rule names and none of the
+// actions it names has: such a rule hands nothing off for that step, so the
+// person running the process would answer it themselves. It is judged per rule:
+// a step name is a typo only when none of the rule's actions has it. A rule names
+// actions by command path (the action that is run, one that it uses, or a
+// system or resource with the actions under it; none means every action).
+//
+// An action whose steps depend on its parameters can't be judged: the step may
+// come with other values, so a rule is not refused for it. Of an action that
+// is not this run's, the steps are the fixed ones, or those it builds with
+// no parameters.
+func (g *globals) confirmMisses(t *target, action string, steps []engine.Step) []string {
 	if t == nil || t.Rules == nil {
 		return nil
 	}
-	paths := map[string]bool{action: true}
-	for _, s := range steps {
-		if p, _ := engine.ScopeProcess(s); p != "" {
-			paths[p] = true
-		}
+	under := func(prefix, path string) bool {
+		return prefix == "" || path == prefix || strings.HasPrefix(path, prefix+" ")
 	}
-	has := func(path, name string) bool {
+	named := func(steps []engine.Step, n string) bool {
 		for _, s := range steps {
-			if path == action && s.Name() == name {
-				return true
-			}
-			if p, _ := engine.ScopeProcess(s); p == path && strings.TrimPrefix(s.Name(), engine.ScopeOf(s)+"/") == name {
+			if s.Name() == n || strings.TrimPrefix(s.Name(), engine.ScopeOf(s)+"/") == n {
 				return true
 			}
 		}
 		return false
 	}
+	// The actions of this run: the one that is run, and those it uses, whose
+	// steps are in steps with their real values.
+	ofRun := map[string]bool{action: true}
+	for _, s := range steps {
+		if p, _ := engine.ScopeProcess(s); p != "" {
+			ofRun[p] = true
+		}
+	}
 	var out []string
 	for i, rule := range t.Rules.Confirm {
-		for _, a := range rule.Actions {
-			if !paths[a] {
+		entries := rule.Actions
+		if len(entries) == 0 {
+			entries = []string{""}
+		}
+		applies := false
+		for _, e := range entries {
+			applies = applies || under(e, action)
+			for p := range ofRun {
+				applies = applies || under(e, p)
+			}
+		}
+		for _, n := range rule.Steps {
+			if !applies || named(steps, n) {
 				continue
 			}
-			for _, n := range rule.Steps {
-				if !has(a, n) {
-					out = append(out, fmt.Sprintf("rules.confirm[%d] of target %s names step %q of %s, which has no such step, so it would hand nothing off and the person running it would answer: fix the step name in the rule", i+1, t.name, n, a))
+			found, unsure := false, false
+			for _, it := range g.all {
+				path := strings.Join(it.path, " ")
+				if !slices.ContainsFunc(entries, func(e string) bool { return under(e, path) }) {
+					continue
 				}
+				built := it.act.Build != nil && len(it.act.Params) > 0 // its steps may depend on its values
+				if ofRun[path] {
+					unsure = unsure || built // its real steps were looked at above
+					continue
+				}
+				if built {
+					unsure = true
+					continue
+				}
+				other := it.act.Steps
+				if it.act.Build != nil {
+					var err error
+					if other, err = it.act.Build(Values{}); err != nil {
+						unsure = true
+						continue
+					}
+				}
+				if named(other, n) {
+					found = true
+				}
+			}
+			if !found && !unsure {
+				where := strings.Join(rule.Actions, ", ")
+				if where == "" {
+					where = "any action of this tool"
+				}
+				out = append(out, fmt.Sprintf("rules.confirm[%d] of target %s names step %q of %s, which has no such step, so it would hand nothing off and the person running it would answer: fix the step name in the rule", i+1, t.name, n, where))
 			}
 		}
 	}
