@@ -420,7 +420,7 @@ func TestRecordMoreShapesOfSecret(t *testing.T) {
 		"docker run -u 1000:1000 img", "docker exec -u app:app c ls", "curl -u admin https://x",
 		"ssh -p 2222 host", "vault login -method=userpass username=foo", "vault status",
 		`curl -H "Accept: application/json" https://x`, `curl -H "X-Request-Id: abc" https://x`,
-		"redis-cli -h cache ping", "htpasswd -n alice", "mongosh --host db",
+		"redis-cli -h cache ping", "htpasswd -n alice", "mongosh --host db", `echo "monkey: banana-split"`,
 	} {
 		if got := newSecretNames().clean(l); got.Text != l {
 			t.Errorf("%q became %q", l, got.Text)
@@ -446,8 +446,9 @@ func TestRecordAHereDocumentIsAManualStepAndSoIsASecretInAQuotedOne(t *testing.T
 		{Status: 0, Command: "cat > /tmp/ok <<EOF\nname=a\nEOF"},
 		{Status: 0, Command: "cat > /tmp/q <<'EOF'\npassword=Hunter22xxyy\nEOF"},
 		{Status: 0, Command: "cat > /tmp/u <<EOF\npassword=Hunter22xxyy\nEOF"},
+		{Status: 0, Command: "cat > /tmp/p <<'EOF'\nplain text\nEOF"}, // quoted, with nothing secret in it
 	})
-	if got, want := uses(lines), "1:manual 2:step 3:manual 4:step"; got != want {
+	if got, want := uses(lines), "1:manual 2:step 3:manual 4:step 5:step"; got != want {
 		t.Errorf("got %s, want %s", got, want)
 	}
 	if lines[0].Manual != hereDoc || lines[2].Manual != quotedHereDoc {
@@ -478,8 +479,10 @@ func TestRecordAnAliasOrFunctionOfTheShellIsAManualStep(t *testing.T) {
 		{Status: 0, Command: "other() { :; }"},               //
 		{Status: 0, Command: "other 1", Alias: true},
 		{Status: 0, Command: "ll", Alias: true},
+		{Status: 1, Command: "bad() { :; }"}, // a definition that failed is not one
+		{Status: 0, Command: "bad x", Alias: true},
 	})
-	if got, want := uses(lines), "1:manual 2:step 3:step 4:step 5:step 6:step 7:step 8:manual"; got != want {
+	if got, want := uses(lines), "1:manual 2:step 3:step 4:step 5:step 6:step 7:step 8:manual 9:left 10:manual"; got != want {
 		t.Errorf("got %s, want %s", got, want)
 	}
 	if lines[0].Manual != aliasOrFunc || !strings.Contains(lines[0].Why, "k is an alias or a function of your shell") {
@@ -506,6 +509,9 @@ func TestRecordedDraftStopsWhenASecretVariableIsNotSet(t *testing.T) {
 		t.Fatal(err)
 	}
 	src := generateScript(t, d)
+	if !strings.Contains(src, "// a secret the recording replaced by a variable: the run stops if it is not set") {
+		t.Errorf("the prelude line has no comment:\n%s", src)
+	}
 	if !strings.Contains(src, `: "${PASSWORD:?PASSWORD is not set: give it in the environment of the run}"`) || strings.Contains(src, "S3cretpw1") {
 		t.Errorf("%s", src)
 	}
