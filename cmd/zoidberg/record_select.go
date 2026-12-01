@@ -52,10 +52,10 @@ var lookSub = map[string][]string{
 	"docker":  {"ps", "logs", "inspect", "images"},
 }
 
-// onlyLooks says a line shows something and changes nothing. A redirection or
-// tee makes any command a step; date and git branch only look when bare.
+// onlyLooks says a line shows something and changes nothing. A redirection makes
+// any command a step (tee is not on the list, so it is one too); date and git branch only look when bare.
 func onlyLooks(line string) bool {
-	if strings.ContainsAny(line, ">`") || strings.Contains(line, "$(") || strings.Contains(line, "tee") {
+	if strings.ContainsAny(line, ">`") || strings.Contains(line, "$(") {
 		return false
 	}
 	for _, seg := range segmentSplit.Split(line, -1) {

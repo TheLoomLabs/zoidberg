@@ -49,7 +49,7 @@ func TestRecordMakesTheAction(t *testing.T) {
 		"recorded ", "left out: it only looks", "left out: it failed (exit 1)",
 		`true -u root -p"${PASSWORD}"`, "a secret on a command line was replaced by ${PASSWORD}",
 		"read the list: a secret in a form no pattern knows is not replaced",
-		"created app_db_rebuild_action.go with ", "manual step",
+		"created app_db_rebuild_action.go with ", "manual step", "the commands that failed while recording are not in it",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the output lacks %q:\n%s", want, out)
