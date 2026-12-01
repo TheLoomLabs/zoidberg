@@ -134,6 +134,9 @@ func printRecording(w io.Writer, lines []recLine) {
 	var names []string
 	for _, l := range lines {
 		label := "step"
+		if l.State {
+			label = "state: carried to the steps after it"
+		}
 		switch l.Use {
 		case useManual:
 			label = "manual step: " + l.Why
@@ -152,7 +155,7 @@ func printRecording(w io.Writer, lines []recLine) {
 		}
 	}
 	if len(names) > 0 {
-		fmt.Fprintf(w, "a secret on a command line was replaced by %s: the run reads each from its environment; keep the values out of the tool's files\n", "${"+strings.Join(names, "}, ${")+"}")
+		fmt.Fprintf(w, "a secret on a command line was replaced by %s: the run reads each from its environment, and stops at a step when one is not set; keep the values out of the tool's files\n", "${"+strings.Join(names, "}, ${")+"}")
 	}
 	fmt.Fprintln(w, "read the list: a secret in a form no pattern knows is not replaced")
 }

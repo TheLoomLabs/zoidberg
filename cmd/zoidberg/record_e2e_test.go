@@ -154,6 +154,22 @@ func TestRecordEndToEnd(t *testing.T) {
 	if out, code := ops("app", "release", "again"); code != 0 {
 		t.Fatalf("second run: exit %d\n%s", code, out)
 	}
+	// Without the secret in the environment a step stops and says which variable.
+	noSecret := slicesWithout(env, "PASSWORD=")
+	if err := os.RemoveAll(filepath.Join(work, "out")); err != nil {
+		t.Fatal(err)
+	}
+	c := exec.Command("./ops", "app", "release", "again")
+	c.Env = noSecret
+	if out, err := c.CombinedOutput(); err == nil || !strings.Contains(string(out), "PASSWORD is not set") {
+		t.Errorf("a run without the secret: %v\n%s", err, out)
+	}
+	if err := os.RemoveAll(filepath.Join(work, "out")); err != nil {
+		t.Fatal(err)
+	}
+	if out, code := ops("app", "release", "again"); code != 0 {
+		t.Fatalf("second run again: exit %d\n%s", code, out)
+	}
 	if read("one") != "first\nagain\n" || read("two") != "ok\n" || read("region") != "eu\n" {
 		t.Errorf("one %q two %q region %q", read("one"), read("two"), read("region"))
 	}
@@ -166,4 +182,15 @@ func TestRecordEndToEnd(t *testing.T) {
 		return nil
 	})
 	t.Logf("first run: exit %d\n%s", code, out)
+}
+
+// slicesWithout is env without the entries that start with prefix.
+func slicesWithout(env []string, prefix string) []string {
+	var out []string
+	for _, e := range env {
+		if !strings.HasPrefix(e, prefix) {
+			out = append(out, e)
+		}
+	}
+	return out
 }

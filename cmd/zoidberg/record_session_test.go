@@ -271,3 +271,23 @@ func TestRecordShellKinds(t *testing.T) {
 		}
 	}
 }
+
+func TestRecordSessionMarksAliasesAndFunctions(t *testing.T) {
+	for _, shell := range []string{"bash", "zsh"} {
+		t.Run(shell, func(t *testing.T) {
+			s, _, _ := startSession(t, shell, "alias k='echo from-alias'\nmyfn() { echo from-fn; }\n")
+			s.type_("k a", "myfn", "echo plain")
+			end := s.finish()
+			if end.err != nil {
+				t.Fatal(end.err)
+			}
+			alias := map[string]bool{}
+			for _, c := range end.caps {
+				alias[c.Command] = c.Alias
+			}
+			if !alias["k a"] || !alias["myfn"] || alias["echo plain"] {
+				t.Errorf("aliases: %v", alias)
+			}
+		})
+	}
+}

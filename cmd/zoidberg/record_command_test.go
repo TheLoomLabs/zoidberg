@@ -177,3 +177,30 @@ func TestRecordASecretAnywhereIsNotInTheListOrTheFiles(t *testing.T) {
 		}
 	}
 }
+
+func TestRecordAHereDocumentInEachShell(t *testing.T) {
+	for _, tc := range []struct{ shell, want string }{
+		// bash 3.2's history keeps the first line and not the body: a manual step.
+		{"bash", "manual step: a here-document"},
+		{"zsh", "\n        step\n"},
+	} {
+		t.Run(tc.shell, func(t *testing.T) {
+			if _, err := exec.LookPath(tc.shell); err != nil {
+				t.Skip("no " + tc.shell)
+			}
+			recordProject(t)
+			file := filepath.Join(t.TempDir(), "conf")
+			out, err := recordIn(t, "cat > "+file+" <<EOF\nname=a\nEOF\necho after\nexit\n", "app", "db", "rebuild", "--shell", tc.shell)
+			if err != nil {
+				t.Fatalf("%v\n%s", err, out)
+			}
+			_, ours, _ := strings.Cut(out, "recorded ")
+			if !strings.Contains(ours, tc.want) {
+				t.Errorf("the list lacks %q:\n%s", tc.want, ours)
+			}
+			if b, _ := os.ReadFile(file); string(b) != "name=a\n" {
+				t.Errorf("the session itself did not write the file: %q", b)
+			}
+		})
+	}
+}

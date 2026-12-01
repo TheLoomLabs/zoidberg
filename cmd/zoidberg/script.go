@@ -708,15 +708,27 @@ func flagName(v string) string {
 var secretPatterns = []struct {
 	kind string
 	re   *regexp.Regexp
+	// base is the name of the variable a recording gives the value, when the
+	// kind has one name.
+	base string
 }{
-	{"private key", regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----`)},
-	{"cloud access key", regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`)},
-	{"token", regexp.MustCompile(`\b(?:gh[pousr]_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|glpat-[A-Za-z0-9_-]{15,})`)},
-	{"password in a URL", regexp.MustCompile(`://[^/\s:@'"]+:(?P<v>[^/\s@'"$]+)@`)},
-	{"authorization header", regexp.MustCompile(`(?i)authorization:\s*(?:bearer|basic|token)\s+['"]?(?P<v>[^\s'"$]{8,})`)},
-	{"password given with -p", regexp.MustCompile(`\s-p(?P<v>['"][^'"$]{3,}['"]|[^\s'"$-][^\s'"]{5,})`)},
-	{"password or token as a flag", regexp.MustCompile(`(?i)\s--?(?P<f>password|passwd|token|secret|api-?key|access-?key)(?:\s+|=)['"]?(?P<v>[^\s'"$-][^\s'"]*)`)},
-	{"password or token set to a literal", regexp.MustCompile(`(?i)\b(?P<n>[A-Za-z_]*(?:pass(?:word|wd)?|secret|token|api_?key|access_?key)\w*)=['"]?(?P<v>[^\s'"$)(][^\s'"]{2,})`)},
+	{"private key", regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----`), ""},
+	{"cloud access key", regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`), ""},
+	{"token", regexp.MustCompile(`\b(?:gh[pousr]_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|glpat-[A-Za-z0-9_-]{15,})`), ""},
+	{"password in a URL", regexp.MustCompile(`://[^/\s:@'"]+:(?P<v>[^/\s@'"$]+)@`), ""},
+	{"authorization header", regexp.MustCompile(`(?i)authorization:\s*(?:bearer|basic|token)\s+['"]?(?P<v>[^\s'"$]{8,})`), ""},
+	{"password given with -p", regexp.MustCompile(`\s-p(?P<v>['"][^'"$]{3,}['"]|[^\s'"$-][^\s'"]{5,})`), ""},
+	{"password or token as a flag", regexp.MustCompile(`(?i)\s--?(?P<f>password|passwd|token|secret|api-?key|access-?key)(?:\s+|=)['"]?(?P<v>[^\s'"$-][^\s'"]*)`), ""},
+	{"password or token set to a literal", regexp.MustCompile(`(?i)\b(?P<n>[A-Za-z_]*(?:pass(?:word|wd)?|secret|token|api_?key|access_?key)\w*)=['"]?(?P<v>[^\s'"$)(][^\s'"]{2,})`), ""},
+	{"password given as user:password", regexp.MustCompile(`(?i)\b(?:curl|wget|https?|xh)\b[^|;&\n]*?\s(?:-u|--user|--proxy-user)(?:\s+|=)['"]?[^\s:'"$]+:(?P<v>[^\s'"$]*[^\s'"$\d][^\s'"$]*)`), "PASSWORD"},
+	{"password given to sshpass", regexp.MustCompile(`\bsshpass\s+(?:-\w+\s+)*?-p\s*['"]?(?P<v>[^\s'"$]+)`), "PASSWORD"},
+	{"key or token in a header", regexp.MustCompile(`(?i)(?:-H|--header)[=\s]+['"]?[\w-]*(?:key|token|secret)[\w-]*:\s*(?P<v>[^\s'"$]{4,})`), "API_KEY"},
+	{"password given to htpasswd", regexp.MustCompile(`\bhtpasswd\s+(?:-\w+\s+)*?-\w*b\w*\s+(?:-\w+\s+)*\S+\s+\S+\s+['"]?(?P<v>[^\s'"$]+)`), "PASSWORD"},
+	{"password given with -a", regexp.MustCompile(`\bredis-cli\b[^|;&\n]*?\s-a\s+['"]?(?P<v>[^\s'"$]+)`), "PASSWORD"},
+	{"password given to mongo", regexp.MustCompile(`\bmongo(?:sh|dump|restore|export|import)?\b[^|;&\n]*?\s(?:-p|--password)\s+['"]?(?P<v>[^\s'"$]+)`), "PASSWORD"},
+	{"password or token in a quoted pair", regexp.MustCompile(`(?i)["']?(?:password|passwd|token|secret|api_?key|access_?key)["']?\s*:\s*["'](?P<v>[^"'$\s]{3,})["']`), ""},
+	{"token given to vault login", regexp.MustCompile(`\bvault\s+login\s+(?:-\S+\s+)*(?P<v>[^\s'"$=-][^\s'"$=]*)(?:\s|$)`), "TOKEN"},
+	{"password piped to sudo", regexp.MustCompile(`\becho\s+-?n?\s*['"]?(?P<v>[^\s'"$|]+)['"]?\s*\|\s*sudo\s+-S\b`), "PASSWORD"},
 }
 
 // findSecrets warns, by line and kind and never by the value, of what looks
@@ -1150,6 +1162,10 @@ func (a action) scriptFile() string {
 	if len(d.Prelude) > 0 {
 		w("// %sPrelude is the script's lines that set state for the commands after\n// them. A step gets only the lines above it in the script.\nvar %sPrelude = []string{\n", fn, fn)
 		for _, p := range d.Prelude {
+			if p.Line == 0 {
+				w("\t// a secret the recording replaced by a variable: the run stops if it is not set\n\t%s,\n", goString(p.Text))
+				continue
+			}
 			w("\t// line %d\n\t%s,\n", p.Line, goString(p.Text))
 		}
 		w("}\n\n")
