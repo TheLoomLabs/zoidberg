@@ -100,13 +100,17 @@ secret reference: [Secrets](secrets.md).
   a `TODO` above it. After a failure `--resume` skips the steps that finished.
 - **A failing command stops the run**, as with `set -e`, whether or not the script had it. A command whose failure the script ignored
   (`rm old.pid` on a missing file) now stops the action at that step: add `|| true` to it, or write the check that says it is done.
+- **The script's own folder.** `cd "$(dirname "$0")"`, the first line of many scripts, is refused with a hint of its own, since the
+  tool doesn't have the script's folder: its steps run in the folder you start it from, and `$0` is only the script's file name. Take the
+  folder as a parameter (`cd "$WORKDIR"`, or an absolute path), or start the tool from that folder and remove the line. A step
+  that builds a path from `$(dirname "$0")` or `BASH_SOURCE` is warned about, at its line.
 - **State set in a block or a chain is lost.** A variable set inside an `if`, a `{ }` or an `&&` chain (`if x; then MODE=fast; fi`) is
   refused when a later step reads it, naming both lines; set it on a line of its own above. A `cd` inside a block or a chain
   (`mkdir -p d && cd d`) doesn't apply to the steps after it: it is warned about, at its line, in the output and above the step. A
   subshell `( cd x && cmd )` keeps its state to itself, as in the script.
 - **A background job** (`&`) ends its step when it is started, not when it finishes. The output and the step's comment say so.
 - **Secrets in the text.** A literal that looks like a credential (`--password=...`, a `token=` or `api_key=` value, an `Authorization: Bearer` header, `mysql -p"..."`, a password in a URL,
-  an AWS or GitHub token, a private key) is copied as the script has it and warned about by line and kind, never by value. The step gets
+  an AWS or GitHub token, a private key; a port mapping such as `docker run -p8080:80` is not one) is copied as the script has it and warned about by line and kind, never by value. The step gets
   a comment, and the output says to check before committing. Move the value to a secret.
 - The importer refuses an unterminated quote, here-document or block (it can't tell where the command ends), a script with no
   commands, one that isn't UTF-8 text, one over 1 MiB or with more than 500 commands, and a file that isn't a regular file. Nothing is

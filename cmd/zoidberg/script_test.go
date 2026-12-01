@@ -264,7 +264,7 @@ func TestScriptAValueMadeByACommandIsRefused(t *testing.T) {
 	}
 	refused(t, "ID=$(create-thing)\n", "line 1: a value made by a command can't be shared")
 	// No command is safe to repeat: even one that only reads is refused, but arithmetic is not a command.
-	for _, text := range []string{"ME=$(whoami)\necho a\n", "cd \"$(dirname \"$0\")\"\necho a\n", "H=`hostname`\necho a\n"} {
+	for _, text := range []string{"ME=$(whoami)\necho a\n", "cd \"$(git rev-parse --show-toplevel)\"\necho a\n", "H=`hostname`\necho a\n"} {
 		refused(t, text, "can't be shared between steps")
 	}
 	if d := mustParse(t, "N=$((1+2))\necho $N\n"); len(d.Prelude) != 1 || len(d.Steps) != 1 {
@@ -676,6 +676,42 @@ func TestScriptMoreSecretShapesAreWarned(t *testing.T) {
 	for _, no := range []string{"line 4", "line 5", "line 6", "line 7", "line 8", "S3cretPass", "0123456789abcdef"} {
 		if strings.Contains(got, no) {
 			t.Errorf("%q in:\n%s", no, got)
+		}
+	}
+}
+
+// The script's own folder is the most common first line, and gets its own hint.
+func TestScriptTheScriptsOwnFolderHasAHint(t *testing.T) {
+	for _, text := range []string{
+		"cd \"$(dirname \"$0\")\"\necho a\n",
+		"SCRIPT_DIR=$(cd \"$(dirname \"${BASH_SOURCE[0]}\")\" && pwd)\necho a\n",
+		"cd $(dirname $0)\necho a\n",
+		"source \"$(dirname \"$0\")/lib.sh\"\necho a\n",
+	} {
+		refused(t, text, "this goes to the script's own folder, which the tool doesn't have")
+	}
+	refused(t, "cd \"$(dirname \"$0\")\"\n", "Take the folder as a parameter instead")
+	// Another substitution keeps the general message.
+	refused(t, "cd \"$(mktemp -d)\"\necho a\n", "a value made by a command")
+	// In a step it is warned about, by line.
+	d := mustParse(t, "echo a\n./$(dirname \"$0\")/run.sh\necho \"usage: $0\"\n")
+	if len(d.Warnings) != 1 || !strings.Contains(d.Warnings[0], "line 2 uses the script's own path") || len(d.Steps[1].Notes) != 1 || len(d.Steps[2].Notes) != 0 {
+		t.Errorf("warnings %q, notes %q / %q", d.Warnings, d.Steps[1].Notes, d.Steps[2].Notes)
+	}
+}
+
+func TestScriptPortMapsAreNotPasswords(t *testing.T) {
+	d := mustParse(t, "docker run -p8080:80 img\ndocker run -p127.0.0.1:8080:80/tcp img\ndocker run -p 8080:80 img\ndocker run -p5432:5432 -p8443:443 img\n"+
+		"mysql -pS3cretPass db\nmysql -p\"S3:cret\" db\ndocker run -p8080:80 -pS3cretPass img\nmysql -p123456 db\n")
+	got := strings.Join(d.Warnings, "\n")
+	for _, want := range []string{"line 5 may hold a password given with -p", "line 6 may hold", "line 7 may hold", "line 8 may hold a password given with -p"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no %q in:\n%s", want, got)
+		}
+	}
+	for _, no := range []string{"line 1 ", "line 2 ", "line 3 ", "line 4 "} {
+		if strings.Contains(got, no) {
+			t.Errorf("%q warned:\n%s", no, got)
 		}
 	}
 }
