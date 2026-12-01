@@ -166,6 +166,45 @@ milliseconds for it. A step with `Limits.Poll` that isn't done counts as in plac
 `--dry-run`: it would wait, which changes nothing. The cron job above becomes
 `./guide check --target prod`.
 
+## Rehearsing on staging
+
+`check` only looks. To find out that a process no longer works, run it, on a target where that doesn't matter, on a
+quiet night. `<tool> rehearse` runs, unattended, the actions whose author set the `Rehearse` field on them
+(`Rehearse: &cli.Rehearsal{Undo: true}`), against one target. The author decides: an action that sends mail or pages people doesn't set it, and is never rehearsed. A cron line and the
+morning report:
+
+```sh
+0 2 * * *  ops --target staging rehearse --output json > /var/log/ops/rehearse.json; ops rot --exit-code
+```
+
+```console
+$ ops --target staging rehearse
+rehearsed on target staging
+site release deploy  ok, undone
+db replica rebuild   BROKE at step restore: connection refused (run 1a2b3c4d, left as it stopped; see runs show)
+site cert renew      needs a person at step approve; the target is left as the run stopped
+db users sync        skipped: busy: a run of it is in progress, so it is left alone
+4 actions: 1 ok, 1 broke, 1 needed a person, 1 skipped
+```
+
+- **Where.** It refuses a target marked `"production": true`, a target the targets file doesn't name, and a file in
+  which no target is marked production (it couldn't tell staging from production). Nothing is overridden: `--outside-window`
+  and `--reason` aren't offered, and a closed window, a target that requires a plan, rules that don't let the cron user
+  run the action, or a lock a person's run holds each make the action `skipped`, with the reason.
+- **What it does.** Each action runs as `run --yes --non-interactive` does, with the reason `rehearsal`, so it is an ordinary
+  run: `runs` lists it, `rot` counts it (the process stops being stale, and is still `staging-only`), and the target's webhook,
+  if it has one, hears of every rehearsal and every undo. A gate is passed. A manual step can't be done by nobody, so the action is
+  reported as needing a person at that step: not a break. With `Undo` the steps after it are never rehearsed.
+- **After.** With `Undo: true` a rehearsal that worked, or that stopped at a manual step, is undone with the process's own
+  undos, so tomorrow starts from the same place. Without it staging stays as the run left it, which a process that is safe to
+  repeat finds in place. A rehearsal that **broke** is never undone: the unfinished run is the evidence. `runs show` reads it, and
+  `--resume` or `--revert` settles it. Until then `rehearse` skips that action, as it skips any action with an unfinished run, a
+  person's too, so it never replaces a run that is waiting to be resumed.
+- **Exit code.** 0 when something was rehearsed and nothing broke, 1 when any action broke, 6 when every action was
+  skipped (a job doesn't pass having rehearsed nothing), and 2 when it wasn't allowed to start. `--output json` writes one
+  object per action (`action`, `target`, `status` of `ok`, `broke`, `needs-person` or `skipped`, `step`, `error`, `run_id`,
+  `reverted`) and a `summary` line.
+
 ## Many items
 
 An action works on one thing per run: one release, one user, one host. For many, run the tool
