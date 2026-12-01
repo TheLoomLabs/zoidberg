@@ -334,11 +334,12 @@ func New(tool string, systems ...System) *cobra.Command {
 	g.target = root.PersistentFlags().String("target", "",
 		"the target to run against, from the targets file (default: its default target, if any)")
 
-	sysNames := names(tool, "help", "completion", "docs", "runs", "check", "lint", "plan", "apply") // cobra adds help and completion
+	sysNames := names(tool, "help", "completion", "docs", "runs", "check", "lint", "rot", "plan", "apply") // cobra adds help and completion
 	root.AddCommand(docsCmd(tool, systems))
 	root.AddCommand(runsCmd(g))
 	root.AddCommand(checkCmd(g))
 	root.AddCommand(lintCmd(g))
+	root.AddCommand(rotCmd(g))
 	root.AddCommand(planCmd(g))
 	root.AddCommand(applyCmd(g))
 	for _, sys := range systems {

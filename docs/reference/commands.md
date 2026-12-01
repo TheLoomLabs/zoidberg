@@ -19,6 +19,7 @@ the name of one of the tool's systems.
 | `plan` | Show and approve a saved plan. |
 | `plan approve` | Approve a plan, as someone other than the person who planned it. |
 | `plan show` | Show a plan: what was planned, by whom, and what the steps would do. |
+| `rot` | Say which processes may have rotted, from their history: [Which processes may have rotted](../guides/run-history.md#which-processes-may-have-rotted). Exits 2 when the report can't be made: a bad flag, a store that can't be opened, a targets file that is wrong. |
 | `runs` | List recent runs, newest first. |
 | `runs clean` | Remove old runs from the history. |
 | `runs report` | Rank the manual steps by the time people spent on them. |
@@ -77,6 +78,11 @@ Every action takes these, besides its own parameters. A parameter can't have one
 | `lint --action` | Only this action, such as `"site release deploy"`, or all the actions under `"site release"` or `"site"`. |
 | `lint --output` | `text`, or `json` for one JSON object per finding and a summary. |
 | `plan show --output` | `text`, or `json` for the plan file's content. |
+| `rot --action` | Only this action, such as `"site release deploy"`, or all the actions under `"site release"` or `"site"`. |
+| `rot --all` | List the processes found fine too, with no reasons. |
+| `rot --exit-code` | Exit with code 11 when any process is listed, 0 when none is. |
+| `rot --older-than` | A process whose last successful run ended longer ago than this is listed: a [length of time](#lengths-of-time) such as `30d`, `2w` or `12h`. `30d` when left out. |
+| `rot --output` | `text`, or `json` for one JSON object per process and a summary. |
 | `runs --action` | Only runs of this action, or of the actions under a system or resource. |
 | `runs --fleet` | Only the runs of this fleet run, by ID or the start of one. |
 | `runs --limit` | Show at most this many runs. 20 when left out; 0 shows all. |
