@@ -67,14 +67,14 @@ func TestRecordCredentialOnlyLines(t *testing.T) {
 
 func TestRecordASecretFoundAnywhereIsReplacedEverywhere(t *testing.T) {
 	lines := prepareRecording([]captured{
-		{0, "curl -u admin:abcdef123456 https://early"}, // before it is found: replaced too
-		{0, "export TOKEN=abcdef123456"},
-		{0, "echo abcdef123456 | docker login --password-stdin"},
-		{1, "failed abcdef123456"},    // a failed line is listed cleaned
-		{0, "mysql -p'otherpass1' x"}, // another value: another name
-		{0, "mysql -p'otherpass1' y"}, // the same value: the same name
-		{0, "mysql --password=root1x z"},
-		{0, "ssh root@h chown root:root /x"}, // "root" is under the length limit
+		{Status: 0, Command: "curl -u admin:abcdef123456 https://early"}, // before it is found: replaced too
+		{Status: 0, Command: "export TOKEN=abcdef123456"},
+		{Status: 0, Command: "echo abcdef123456 | docker login --password-stdin"},
+		{Status: 1, Command: "failed abcdef123456"},    // a failed line is listed cleaned
+		{Status: 0, Command: "mysql -p'otherpass1' x"}, // another value: another name
+		{Status: 0, Command: "mysql -p'otherpass1' y"}, // the same value: the same name
+		{Status: 0, Command: "mysql --password=root1x z"},
+		{Status: 0, Command: "ssh root@h chown root:root /x"}, // "root" is under the length limit
 	})
 	var out []string
 	for _, l := range lines {
@@ -83,14 +83,15 @@ func TestRecordASecretFoundAnywhereIsReplacedEverywhere(t *testing.T) {
 			t.Errorf("a secret is left in line %d: %s", l.Number, l.Text)
 		}
 	}
+	// The first line finds it by curl -u, so that is the name it has everywhere.
 	want := []string{
-		`curl -u admin:"${TOKEN}" https://early`,
-		`export TOKEN="${TOKEN}"`,
-		`echo "${TOKEN}" | docker login --password-stdin`,
-		`failed "${TOKEN}"`,
-		`mysql -p"${PASSWORD}" x`,
-		`mysql -p"${PASSWORD}" y`,
-		`mysql --password="${PASSWORD_2}" z`,
+		`curl -u admin:"${PASSWORD}" https://early`,
+		`export TOKEN="${PASSWORD}"`,
+		`echo "${PASSWORD}" | docker login --password-stdin`,
+		`failed "${PASSWORD}"`,
+		`mysql -p"${PASSWORD_2}" x`,
+		`mysql -p"${PASSWORD_2}" y`,
+		`mysql --password="${PASSWORD_3}" z`,
 		`ssh root@h chown root:root /x`,
 	}
 	if !slices.Equal(out, want) {
@@ -104,7 +105,7 @@ func TestRecordASecretFoundAnywhereIsReplacedEverywhere(t *testing.T) {
 func TestRecordALineStillLookingLikeASecretIsNotShown(t *testing.T) {
 	// More secrets than the cleaning will go through: what is left is not shown.
 	line := strings.Repeat("x --token=abcdef123456 ", 1) + strings.Repeat("-pAAAAAAA ", 70)
-	got := prepareRecording([]captured{{0, line}})[0]
+	got := prepareRecording([]captured{{Status: 0, Command: line}})[0]
 	if got.Use != useLeft || strings.Contains(got.Text, "AAAAAAA") || strings.Contains(got.Why, "could not be cleaned") == false {
 		t.Errorf("%+v", got)
 	}
@@ -199,17 +200,17 @@ func uses(lines []recLine) string {
 
 func TestRecordWhatBecomesOfEachCommand(t *testing.T) {
 	lines := prepareRecording([]captured{
-		{0, "cd /srv/app"},           // 1 state, kept
-		{0, "export REGION=eu"},      // 2 state, kept
-		{0, "ls"},                    // 3 looks
-		{2, "systemctl stop app"},    // 4 failed
-		{0, "systemctl stop app"},    // 5 retried: a step
-		{0, "vim /etc/app.conf"},     // 6 manual
-		{0, "read -r X"},             // 7 slice 1 refuses it
-		{0, "systemctl restart app"}, // 8
-		{0, "systemctl restart app"}, // 9 on purpose, twice
-		{0, "ID=$(create)"},          // 10 refused
-		{0, "  "},                    // 11 empty
+		{Status: 0, Command: "cd /srv/app"},           // 1 state, kept
+		{Status: 0, Command: "export REGION=eu"},      // 2 state, kept
+		{Status: 0, Command: "ls"},                    // 3 looks
+		{Status: 2, Command: "systemctl stop app"},    // 4 failed
+		{Status: 0, Command: "systemctl stop app"},    // 5 retried: a step
+		{Status: 0, Command: "vim /etc/app.conf"},     // 6 manual
+		{Status: 0, Command: "read -r X"},             // 7 slice 1 refuses it
+		{Status: 0, Command: "systemctl restart app"}, // 8
+		{Status: 0, Command: "systemctl restart app"}, // 9 on purpose, twice
+		{Status: 0, Command: "ID=$(create)"},          // 10 refused
+		{Status: 0, Command: "  "},                    // 11 empty
 	})
 	if got, want := uses(lines), "1:step 2:step 3:left 4:left 5:step 6:manual 7:left 8:step 9:step 10:left 11:left"; got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
@@ -221,8 +222,8 @@ func TestRecordWhatBecomesOfEachCommand(t *testing.T) {
 
 func TestRecordedDraftIsTheDraftTheScriptMakes(t *testing.T) {
 	caps := []captured{
-		{0, "cd /srv/app"}, {0, "export REGION=eu"}, {0, "systemctl stop app"}, {1, "oops"},
-		{0, "tar czf /tmp/b.tgz data"}, {0, "systemctl start app"},
+		{Status: 0, Command: "cd /srv/app"}, {Status: 0, Command: "export REGION=eu"}, {Status: 0, Command: "systemctl stop app"}, {Status: 1, Command: "oops"},
+		{Status: 0, Command: "tar czf /tmp/b.tgz data"}, {Status: 0, Command: "systemctl start app"},
 	}
 	lines := prepareRecording(caps)
 	d, err := recordedDraft("app db rebuild", "bash", lines)
@@ -255,10 +256,10 @@ func TestRecordedDraftIsTheDraftTheScriptMakes(t *testing.T) {
 
 func TestRecordedDraftHasAManualStepWhereTheSessionWas(t *testing.T) {
 	lines := prepareRecording([]captured{
-		{0, "systemctl stop app"},
-		{0, "vim /etc/app.conf"},
-		{0, "psql -U app"},
-		{0, "systemctl start app"},
+		{Status: 0, Command: "systemctl stop app"},
+		{Status: 0, Command: "vim /etc/app.conf"},
+		{Status: 0, Command: "psql -U app"},
+		{Status: 0, Command: "systemctl start app"},
 	})
 	d, err := recordedDraft("app db rebuild", "bash", lines)
 	if err != nil {
@@ -284,7 +285,7 @@ func TestRecordedDraftHasAManualStepWhereTheSessionWas(t *testing.T) {
 		t.Errorf("the instruction lacks the command:\n%s", src)
 	}
 	// The cleaned text is what a manual step shows.
-	lines = prepareRecording([]captured{{0, "mysql -u root -pS3cretpw1"}})
+	lines = prepareRecording([]captured{{Status: 0, Command: "mysql -u root -pS3cretpw1"}})
 	d, err = recordedDraft("a b c", "bash", lines)
 	if err != nil {
 		t.Fatal(err)
@@ -295,7 +296,7 @@ func TestRecordedDraftHasAManualStepWhereTheSessionWas(t *testing.T) {
 }
 
 func TestRecordedSecretsStayInTheEnvironment(t *testing.T) {
-	lines := prepareRecording([]captured{{0, "mysql -u root -pS3cretpw1 -e 'drop table t'"}, {0, "export REGION=eu"}})
+	lines := prepareRecording([]captured{{Status: 0, Command: "mysql -u root -pS3cretpw1 -e 'drop table t'"}, {Status: 0, Command: "export REGION=eu"}})
 	d, err := recordedDraft("a b c", "bash", lines)
 	if err != nil {
 		t.Fatal(err)
@@ -312,7 +313,7 @@ func TestRecordedSecretsStayInTheEnvironment(t *testing.T) {
 }
 
 func TestRecordingScriptForAFile(t *testing.T) {
-	lines := prepareRecording([]captured{{0, "cd /x"}, {0, "vim f"}, {0, "make"}, {1, "no"}})
+	lines := prepareRecording([]captured{{Status: 0, Command: "cd /x"}, {Status: 0, Command: "vim f"}, {Status: 0, Command: "make"}, {Status: 1, Command: "no"}})
 	text := recordingScript("a b c", "zsh", lines, false)
 	want := "#!/usr/bin/env zsh\n# a b c, recorded from a shell session\n\ncd /x\n# by hand (an interactive session): vim f\nmake\n"
 	if text != want {
@@ -349,8 +350,8 @@ func TestSweepRecordingsRemovesOnlyTheDeadOnes(t *testing.T) {
 
 func TestRecordLearnedValuesNeedSixCharacters(t *testing.T) {
 	lines := prepareRecording([]captured{
-		{0, "mysql -p'abcdef' x"}, {0, "echo abcdef"},
-		{0, "mysql -p'vwxyz' x"}, {0, "echo vwxyz"},
+		{Status: 0, Command: "mysql -p'abcdef' x"}, {Status: 0, Command: "echo abcdef"},
+		{Status: 0, Command: "mysql -p'vwxyz' x"}, {Status: 0, Command: "echo vwxyz"},
 	})
 	if got := lines[1].Text; got != `echo "${PASSWORD}"` {
 		t.Errorf("a value of six characters: %q", got)
@@ -390,5 +391,129 @@ func TestWriteNewNeverWritesOverAFile(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(file); string(b) != "one" {
 		t.Errorf("the file is %q", b)
+	}
+}
+
+func TestRecordMoreShapesOfSecret(t *testing.T) {
+	for _, tc := range []struct{ line, want string }{
+		{`sshpass -p S2cretpass1 ssh host uptime`, `sshpass -p "${PASSWORD}" ssh host uptime`},
+		{`curl -u admin:S3cretpass1 https://x`, `curl -u admin:"${PASSWORD}" https://x`},
+		{`curl --user admin:S3cretpass1 https://x`, `curl --user admin:"${PASSWORD}" https://x`},
+		{`wget --user=admin:S3cretpass1 https://x`, `wget --user=admin:"${PASSWORD}" https://x`},
+		{`curl -H "X-Api-Key: S7cretvalue1" https://x`, `curl -H "X-Api-Key: ${API_KEY}" https://x`},
+		{`curl -H 'X-Auth-Token: S7cretvalue1' https://x`, `curl -H 'X-Auth-Token: '"${API_KEY}"'' https://x`},
+		{`htpasswd -b /etc/pw alice S12cretpass`, `htpasswd -b /etc/pw alice "${PASSWORD}"`},
+		{`htpasswd -bc /etc/pw alice S12cretpass`, `htpasswd -bc /etc/pw alice "${PASSWORD}"`},
+		{`redis-cli -h cache -a S10cretpass ping`, `redis-cli -h cache -a "${PASSWORD}" ping`},
+		{`mongosh -u admin -p S11cretpass db`, `mongosh -u admin -p "${PASSWORD}" db`},
+		{`curl -d '{"password":"S12cretpass","user":"a"}' u`, `curl -d '{"password":"'"${PASSWORD}"'","user":"a"}' u`},
+		{`vault login S2cretvalue1`, `vault login "${TOKEN}"`},
+		{`echo S7cretpass1 | sudo -S ls`, `echo "${PASSWORD}" | sudo -S ls`},
+	} {
+		got := newSecretNames().clean(tc.line)
+		if got.Text != tc.want || got.Unsafe {
+			t.Errorf("%s\n got  %s\n want %s", tc.line, got.Text, tc.want)
+		}
+	}
+	// What looks alike and is not a secret is left as it is.
+	for _, l := range []string{
+		"docker run -u 1000:1000 img", "docker exec -u app:app c ls", "curl -u admin https://x",
+		"ssh -p 2222 host", "vault login -method=userpass username=foo", "vault status",
+		`curl -H "Accept: application/json" https://x`, `curl -H "X-Request-Id: abc" https://x`,
+		"redis-cli -h cache ping", "htpasswd -n alice", "mongosh --host db",
+	} {
+		if got := newSecretNames().clean(l); got.Text != l {
+			t.Errorf("%q became %q", l, got.Text)
+		}
+	}
+	// The same shapes in a script are warned of, as slice 1 does for the others.
+	d, err := parseScript("x.sh", []byte("#!/bin/sh\nsshpass -p S2cretpass1 ssh host uptime\n"))
+	if err != nil || len(d.Warnings) != 1 || !strings.Contains(d.Warnings[0], "sshpass") || strings.Contains(d.Warnings[0], "S2cret") {
+		t.Errorf("%v %v", d, err)
+	}
+}
+
+func TestRecordExportOfATokenIsNotAStep(t *testing.T) {
+	line := prepareRecording([]captured{{Status: 0, Command: "export TOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123"}})[0]
+	if line.Use != useLeft || !strings.Contains(line.Why, "credential") || strings.Contains(line.Text, "ghp_") {
+		t.Errorf("%+v", line)
+	}
+}
+
+func TestRecordAHereDocumentIsAManualStepAndSoIsASecretInAQuotedOne(t *testing.T) {
+	lines := prepareRecording([]captured{
+		{Status: 0, Command: "cat > /tmp/conf <<EOF"}, // what bash's history keeps of it
+		{Status: 0, Command: "cat > /tmp/ok <<EOF\nname=a\nEOF"},
+		{Status: 0, Command: "cat > /tmp/q <<'EOF'\npassword=Hunter22xxyy\nEOF"},
+		{Status: 0, Command: "cat > /tmp/u <<EOF\npassword=Hunter22xxyy\nEOF"},
+	})
+	if got, want := uses(lines), "1:manual 2:step 3:manual 4:step"; got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+	if lines[0].Manual != hereDoc || lines[2].Manual != quotedHereDoc {
+		t.Errorf("kinds %q %q", lines[0].Manual, lines[2].Manual)
+	}
+	if strings.Contains(lines[2].Text, "Hunter22xxyy") || strings.Contains(lines[3].Text, "Hunter22xxyy") {
+		t.Errorf("a secret is left: %q %q", lines[2].Text, lines[3].Text)
+	}
+	d, err := recordedDraft("a b c", "bash", lines)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := generateScript(t, d)
+	for _, want := range []string{"A here-document was written here, and the shell's history doesn't keep its text:", "A secret was in a quoted here-document here"} {
+		if !strings.Contains(src, want) {
+			t.Errorf("the source lacks %q", want)
+		}
+	}
+}
+
+func TestRecordAnAliasOrFunctionOfTheShellIsAManualStep(t *testing.T) {
+	lines := prepareRecording([]captured{
+		{Status: 0, Command: "k get pods -n x", Alias: true}, // an alias from the user's rc
+		{Status: 0, Command: "deploy() { echo d; }"},         // defined in the session
+		{Status: 0, Command: "deploy now", Alias: true},      // so the tool has it
+		{Status: 0, Command: "alias gs='git status'"},        //
+		{Status: 0, Command: "gs --short", Alias: true},      // an alias made in the session
+		{Status: 0, Command: "other() { :; }"},               //
+		{Status: 0, Command: "other 1", Alias: true},
+		{Status: 0, Command: "ll", Alias: true},
+	})
+	if got, want := uses(lines), "1:manual 2:step 3:step 4:step 5:step 6:step 7:step 8:manual"; got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+	if lines[0].Manual != aliasOrFunc || !strings.Contains(lines[0].Why, "k is an alias or a function of your shell") {
+		t.Errorf("%+v", lines[0])
+	}
+}
+
+func TestRecordTheListSaysWhichLinesAreState(t *testing.T) {
+	lines := prepareRecording([]captured{{Status: 0, Command: "cd /srv"}, {Status: 0, Command: "make deploy"}})
+	if !lines[0].State || lines[1].State {
+		t.Errorf("%+v", lines)
+	}
+	var out strings.Builder
+	printRecording(&out, lines)
+	if !strings.Contains(out.String(), "cd /srv\n        state: carried to the steps after it\n") || !strings.Contains(out.String(), "make deploy\n        step\n") {
+		t.Errorf("%s", out.String())
+	}
+}
+
+func TestRecordedDraftStopsWhenASecretVariableIsNotSet(t *testing.T) {
+	lines := prepareRecording([]captured{{Status: 0, Command: "cd /srv"}, {Status: 0, Command: "mysql -u root -pS3cretpw1 -e 'x'"}})
+	d, err := recordedDraft("a b c", "bash", lines)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := generateScript(t, d)
+	if !strings.Contains(src, `: "${PASSWORD:?PASSWORD is not set: give it in the environment of the run}"`) || strings.Contains(src, "S3cretpw1") {
+		t.Errorf("%s", src)
+	}
+	// The step gets the stop line, then the cd, then its command.
+	if d.Steps[0].Prelude != 2 || d.Prelude[0].Line != 0 || d.Prelude[1].Text != "cd /srv" {
+		t.Errorf("%+v steps %+v", d.Prelude, d.Steps)
+	}
+	if !strings.Contains(src, "dbSh(") && !strings.Contains(src, "Sh(2,") {
+		t.Errorf("the step does not get both prelude lines:\n%s", src)
 	}
 }

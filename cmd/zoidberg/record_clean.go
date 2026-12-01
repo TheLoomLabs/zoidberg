@@ -105,6 +105,10 @@ func findSecret(l string) *secretMatch {
 				start, end = m[2*v], m[2*v+1]
 			}
 			got := &secretMatch{start: start, end: end, value: l[start:end]}
+			if p.base != "" {
+				got.base = p.base
+				return got
+			}
 			switch p.kind {
 			case "private key":
 				got.base = "PRIVATE_KEY"
@@ -122,6 +126,8 @@ func findSecret(l string) *secretMatch {
 			case "password or token as a flag":
 				f := p.re.SubexpIndex("f")
 				got.base = strings.ToUpper(strings.ReplaceAll(l[m[2*f]:m[2*f+1]], "-", "_"))
+			case "password or token in a quoted pair":
+				got.base = "PASSWORD"
 			default:
 				n := p.re.SubexpIndex("n")
 				got.base = l[m[2*n]:m[2*n+1]]
@@ -158,15 +164,17 @@ func (n *secretNames) clean(line string) cleaned {
 			break
 		}
 		name := n.name(m.base, m.value)
-		if m.assign && credentialOnlyRE.MatchString(out.Text) {
-			out.CredentialOnly = true
-		}
 		ref := varRef(quoteAt(out.Text, m.start), name)
 		out.Text = out.Text[:m.start] + ref + out.Text[m.end:]
 		out.Names = append(out.Names, name)
 	}
 	if findSecret(out.Text) != nil {
 		out.Unsafe = true
+	}
+	// A line that only sets a variable to a secret (export TOKEN=ghp_...) is not
+	// a step: the run reads the variable from its environment.
+	if len(out.Names) > 0 && credentialOnlyRE.MatchString(line) {
+		out.CredentialOnly = true
 	}
 	return out
 }

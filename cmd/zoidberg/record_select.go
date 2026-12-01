@@ -12,6 +12,9 @@ import (
 type captured struct {
 	Status  int
 	Command string
+	// Alias says the command's first word is an alias or a function of the shell
+	// it was typed in.
+	Alias bool
 }
 
 // How a recorded command is used.
@@ -27,8 +30,14 @@ type recLine struct {
 	Text   string
 	Use    string
 	Why    string // for a command left out or made manual
+	// Manual says what kind of manual step it is: "" for an interactive
+	// session, hereDoc or quotedHereDoc.
+	Manual string
 	// Names are the variables its secrets were replaced by.
 	Names []string
+	// State says the line only sets state (cd, export, set): the steps after it
+	// get it, and it is not a step of its own.
+	State bool
 }
 
 var segmentSplit = regexp.MustCompile(`\|\||&&|\||;`)
@@ -216,14 +225,43 @@ func flagValueOf(rest []string, word string) bool {
 	return false
 }
 
+// The kinds of manual step that are not an interactive session.
+const (
+	hereDoc       = "heredoc"
+	quotedHereDoc = "quoted"
+	aliasOrFunc   = "alias"
+)
+
+// definesRE finds what a line defines for the shell: a function or an alias.
+var definesRE = regexp.MustCompile(`^\s*(?:function\s+([A-Za-z_][\w.-]*)|([A-Za-z_][\w.-]*)\s*\(\)|alias\s+([A-Za-z_][\w.-]*)=)`)
+
+var quotedHereDocRE = regexp.MustCompile(`<<-?\s*(?:'[^']*'|"[^"]*"|\\\w)`)
+
 // manualInstruction is what a manual step shows for an interactive session.
-func manualInstruction(cmd string) string {
+func manualInstruction(cmd string) string { return manualText("", cmd) }
+
+// manualText is the instruction of a manual step of the kind: the cleaned
+// command, and what to do.
+func manualText(kind, cmd string) string {
+	lead := "The recording had an interactive session here:"
+	tail := "Do the same by hand and say what you did, or replace this step with one that does the work."
+	switch kind {
+	case hereDoc:
+		lead = "A here-document was written here, and the shell's history doesn't keep its text:"
+		tail = "Do the same by hand and say what you did, or replace this step with one that writes the file."
+	case aliasOrFunc:
+		lead = "This command is an alias or a function of the shell it was typed in, which the tool does not have:"
+		tail = "Write out what it does and make that a step, or do it by hand and say what you did."
+	case quotedHereDoc:
+		lead = "A secret was in a quoted here-document here, where a variable is not read, so it is not in the text below:"
+		tail = "Do the same by hand and say what you did, or replace this step with one that writes the file, with the secret from the environment."
+	}
 	var b strings.Builder
-	b.WriteString("The recording had an interactive session here:\n\n")
+	b.WriteString(lead + "\n\n")
 	for l := range strings.SplitSeq(cmd, "\n") {
 		b.WriteString("    " + l + "\n")
 	}
-	b.WriteString("\nDo the same by hand and say what you did, or replace this step with one that does the work.")
+	b.WriteString("\n" + tail)
 	return b.String()
 }
 
@@ -237,6 +275,7 @@ func prepareRecording(caps []captured) []recLine {
 	for i, c := range caps {
 		clean[i] = names.clean(strings.TrimRight(c.Command, "\n"))
 	}
+	defined := map[string]bool{} // what an earlier line of the recording defined
 	for i, c := range caps {
 		cl := clean[i]
 		l := recLine{Number: i + 1, Names: cl.Names}
@@ -259,19 +298,47 @@ func prepareRecording(caps []captured) []recLine {
 		default:
 			if prog, ok := interactive(text); ok {
 				l.Use, l.Why = useManual, "an interactive session ("+prog+")"
+			} else if first := firstWord(text); c.Alias && !defined[first] {
+				l.Use, l.Manual, l.Why = useManual, aliasOrFunc, first+" is an alias or a function of your shell, which the tool does not have"
+			} else if len(l.Names) > 0 && quotedHereDocRE.MatchString(text) {
+				// A variable is not read in a quoted here-document: the file would
+				// get the text ${NAME}, not the secret.
+				l.Use, l.Manual, l.Why = useManual, quotedHereDoc, "a secret in a quoted here-document, which can't read a variable"
 			} else if onlyLooks(text) {
 				l.Use, l.Why = useLeft, "it only looks, there is nothing to repeat"
 			} else {
 				l.Use = useStep
 				// Whatever slice 1 refuses on its own is left out, with its reason.
-				if _, err := parseScript("recording", []byte("#!/usr/bin/env bash\n"+text+"\n")); err != nil && !strings.HasPrefix(err.Error(), "no commands found") {
-					l.Use, l.Why = useLeft, strings.TrimPrefix(err.Error(), "line 2: ")
+				_, err := parseScript("recording", []byte("#!/usr/bin/env bash\n"+text+"\n"))
+				if err != nil && strings.HasPrefix(err.Error(), "no commands found") {
+					l.State = true
+				} else if err != nil {
+					if strings.Contains(err.Error(), "here-document") && strings.Contains(err.Error(), "never closed") {
+						// bash's history keeps the line without the body: the change
+						// was made there, so it is a manual step, as an editor is.
+						l.Use, l.Manual, l.Why = useManual, hereDoc, "a here-document: the shell's history doesn't keep its text"
+					} else {
+						l.Use, l.Why = useLeft, strings.TrimPrefix(err.Error(), "line 2: ")
+					}
 				}
 			}
 		}
 		lines[i] = l
+		if c.Status == 0 {
+			if m := definesRE.FindStringSubmatch(text); m != nil {
+				defined[m[1]+m[2]+m[3]] = true
+			}
+		}
 	}
 	return lines
+}
+
+// firstWord is the first word of a command line.
+func firstWord(text string) string {
+	if f := strings.Fields(text); len(f) > 0 {
+		return f[0]
+	}
+	return ""
 }
 
 // recordingMarker is the text of the step that stands for a manual step while
@@ -312,6 +379,30 @@ func recordedDraft(name, shell string, lines []recLine) (*scriptDraft, error) {
 		return nil, err
 	}
 	d.Recorded = true
+	// A secret the recording replaced is read from the environment of the run: a
+	// step stops, naming the variable, when it is not set, instead of running with
+	// an empty value (mysql -p"" asks for a password nobody is there to type).
+	var required []string
+	for _, l := range lines {
+		if l.Use == useLeft {
+			continue
+		}
+		for _, n := range l.Names {
+			if !contains(required, n) {
+				required = append(required, n)
+			}
+		}
+	}
+	if len(required) > 0 {
+		var pre []preludeLine
+		for _, n := range required {
+			pre = append(pre, preludeLine{Text: `: "${` + n + `:?` + n + ` is not set: give it in the environment of the run}"`})
+		}
+		d.Prelude = append(pre, d.Prelude...)
+		for i := range d.Steps {
+			d.Steps[i].Prelude += len(pre)
+		}
+	}
 	seen := map[string]bool{}
 	for _, s := range d.Steps {
 		if !markerStepRE.MatchString(s.Text) {
@@ -324,13 +415,13 @@ func recordedDraft(name, shell string, lines []recLine) (*scriptDraft, error) {
 		if m == nil {
 			continue
 		}
-		var cmd string
+		var cmd, kind string
 		for _, l := range lines {
 			if fmt.Sprint(l.Number) == m[1] {
-				cmd = l.Text
+				cmd, kind = l.Text, l.Manual
 			}
 		}
-		s.Manual = manualInstruction(cmd)
+		s.Manual = manualText(kind, cmd)
 		s.Name = uniqueName("by-hand-"+commandName(cmd, i+1), seen)
 		s.Text = cmd
 		s.Notes, s.Comment = nil, nil

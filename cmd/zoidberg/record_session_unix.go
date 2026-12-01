@@ -48,7 +48,9 @@ __zr_note() {
 	{
 		if __zr_num && [ "$__zr_n" != "$__zr_last" ]; then
 			__zr_last=$__zr_n
-			[ -n "$__zr_l" ] && kill -0 "$__ZR_PID" && printf '%s\0%s\0' "$s" "$__zr_l" > "$__ZR_FIFO"
+			__zr_a=
+			case $(type -t "${__zr_l%%[[:space:]]*}") in alias|function) __zr_a=a ;; esac
+			[ -n "$__zr_l" ] && kill -0 "$__ZR_PID" && printf '%s\0%s\0' "$s$__zr_a" "$__zr_l" > "$__ZR_FIFO"
 		fi
 	} 2>/dev/null
 	return $s
@@ -78,10 +80,11 @@ SAVEHIST=0
 __zr_cmd=
 __zr_pre() { __zr_cmd=$1 }
 __zr_post() {
-	local s=$? l=$__zr_cmd
+	local s=$? l=$__zr_cmd a=
 	__zr_cmd=
 	{
-		[[ -n $l && $l != [[:space:]]* ]] && kill -0 "$__ZR_PID" && printf '%s\0%s\0' "$s" "$l" > "$__ZR_FIFO"
+		case "$(whence -w "${l%%[[:space:]]*}")" in *": alias"|*": function") a=a ;; esac
+		[[ -n $l && $l != [[:space:]]* ]] && kill -0 "$__ZR_PID" && printf '%s\0%s\0' "$s$a" "$l" > "$__ZR_FIFO"
 	} 2>/dev/null
 	return $s
 }
@@ -240,7 +243,8 @@ func recordSession(shell string, stdin io.Reader, stdout, stderr io.Writer) ([]c
 }
 
 // readRecorded reads the hook's frames, a status and a command each ended by a
-// NUL, until the end frame.
+// NUL, until the end frame. A status followed by "a" says the command's first
+// word is an alias or a function of the shell.
 func readRecorded(r io.Reader) []captured {
 	br := bufio.NewReader(r)
 	var caps []captured
@@ -257,10 +261,11 @@ func readRecorded(r io.Reader) []captured {
 		if status == "end" {
 			return caps
 		}
-		n, err := strconv.Atoi(status)
+		alias := strings.HasSuffix(status, "a")
+		n, err := strconv.Atoi(strings.TrimSuffix(status, "a"))
 		if err != nil || len(cmd) > maxRecordedLine || strings.TrimSpace(cmd) == "" {
 			continue
 		}
-		caps = append(caps, captured{Status: n, Command: cmd})
+		caps = append(caps, captured{Status: n, Command: cmd, Alias: alias})
 	}
 }
