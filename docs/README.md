@@ -22,6 +22,7 @@ Writing a process:
 - [Manual steps and gates](guides/manual-steps.md)
 - [Starting from a runbook](guides/from-a-runbook.md): one manual step for each step of a Markdown runbook.
 - [Starting from a script](guides/from-a-script.md): one step for each command of a shell script, with its parameters, and no checks yet.
+- [Recording a session](guides/recording-a-session.md): do the work in a shell, and have the commands become an action, with the secrets on them cleaned.
 - [Timeouts and retries](guides/timeouts-and-retries.md)
 - [Script steps](guides/script-steps.md)
 - [Secrets](guides/secrets.md)

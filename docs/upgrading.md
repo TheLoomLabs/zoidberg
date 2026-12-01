@@ -21,6 +21,9 @@ listed below.
 **New:** `zoidberg new <system> <resource> <action> --from script.sh` makes an action from a shell script, with a step for each command,
 the variables it reads as parameters, and no checks yet, so `lint` lists the steps ([Starting from a script](guides/from-a-script.md)).
 `--from` chooses by the file: `.sh`, `.bash`, or a `#!` line naming a shell is a script, and everything else is read as a runbook, as before.
+`zoidberg record <system> <resource> <action>` does the same from a shell session: it starts your shell (bash or zsh), and when you type `exit` makes the
+action from the commands you ran, with secrets on a command line replaced by variables and an interactive session (an editor, a database prompt) as a manual step
+([Recording a session](guides/recording-a-session.md)). A saved list of commands works with `--from`, as a script does.
 Nothing in an existing tool changes.
 
 ## v0.14.0
