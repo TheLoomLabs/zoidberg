@@ -51,6 +51,8 @@ type action struct {
 	// Runbook, when set, gives the new action one manual step per runbook
 	// step instead of the failing stub.
 	Runbook *runbook
+	// Script, when set, gives it one step per command of a shell script.
+	Script *scriptDraft
 }
 
 func (a action) path() string { return a.System + " " + a.Resource + " " + a.Name }
@@ -234,7 +236,9 @@ func newAction(dir string, a action) (string, bool, error) {
 	if a.Runbook != nil {
 		tmpl = runbookTmpl
 	}
-	if err := tmpl.Execute(&src, a); err != nil {
+	if a.Script != nil {
+		src.WriteString(a.scriptFile())
+	} else if err := tmpl.Execute(&src, a); err != nil {
 		return "", false, err
 	}
 	out, err := format.Source(src.Bytes())

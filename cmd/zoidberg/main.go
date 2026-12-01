@@ -68,8 +68,8 @@ func command() *cobra.Command {
 
 	var from string
 	newCmd := &cobra.Command{
-		Use:   "new <system> <resource> <action> [--from runbook.md]",
-		Short: "Add an action to the tool in the current directory: a stub, or one made from a runbook",
+		Use:   "new <system> <resource> <action> [--from runbook.md|script.sh]",
+		Short: "Add an action to the tool in the current directory: a stub, or one made from a runbook or a shell script",
 		Long: `Add an action to the tool in the current directory. Without --from it is a
 stub whose one step fails until you write the steps.
 
@@ -85,7 +85,18 @@ title stands above all the others (level 1 headings are titles and
 sections, not steps, when level 2 headings exist). Text that is in no step, such as an
 introduction or a rollback section, goes in front of the next step's
 instruction, or at the end of the last. Nothing in the runbook is run. Check the
-instructions for secrets before committing them.`,
+instructions for secrets before committing them.
+
+With --from a shell script (a .sh or .bash file, or one that starts with #! and
+a shell), the action has one step for each command of it, each running that
+command in the shell the script names. A whole if, for, while or case block is one
+step. Lines that set state (set, cd, export, assignments, functions, source) are
+not steps: each step gets the ones above it. A variable the script reads and never
+sets becomes a parameter, and $1, $2 become --arg1, --arg2; one that looks like a
+credential stays in the environment. The steps have no checks yet: lint lists them.
+A value made by a command (ID=$(create)), trap, exec, read and an exit in the middle
+are refused, since each step runs in a shell of its own. Nothing in the script is
+run. Check the draft for secrets before committing it.`,
 		Args: cobra.ExactArgs(3),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			a := action{System: args[0], Resource: args[1], Name: args[2]}
@@ -96,11 +107,21 @@ instructions for secrets before committing them.`,
 				if err := checkAction(a); err != nil {
 					return err
 				}
-				rb, err := readRunbook(from)
+				head, err := readFrom(from, 4096)
 				if err != nil {
 					return err
 				}
-				a.Runbook = rb
+				isScript, err := fromKind(from, head)
+				if err != nil {
+					return err
+				}
+				if isScript {
+					if a.Script, err = readScript(from); err != nil {
+						return err
+					}
+				} else if a.Runbook, err = readRunbook(from); err != nil {
+					return err
+				}
 			}
 			file, existing, err := newAction(".", a)
 			if err != nil {
@@ -111,10 +132,14 @@ instructions for secrets before committing them.`,
 				fmt.Fprintf(cmd.OutOrStdout(), "registered existing %s in %s\n", file, registry)
 			case a.Runbook != nil:
 				fmt.Fprintf(cmd.OutOrStdout(), "created %s with %s from %s and updated %s\n", file, plural(len(a.Runbook.Steps), "manual step"), from, registry)
+			case a.Script != nil:
+				fmt.Fprintf(cmd.OutOrStdout(), "created %s with %s from %s and updated %s\n", file, plural(len(a.Script.Steps), "step"), from, registry)
 			default:
 				fmt.Fprintf(cmd.OutOrStdout(), "created %s and updated %s\n", file, registry)
 			}
-			if a.Runbook != nil && !existing {
+			if a.Script != nil && !existing {
+				printScriptNotes(cmd.OutOrStdout(), a.Script)
+			} else if a.Runbook != nil && !existing {
 				fmt.Fprintln(cmd.OutOrStdout(), "next: check the instructions for anything that must not be committed, then update the docs: go run . docs > DOCS.md")
 			} else {
 				fmt.Fprintln(cmd.OutOrStdout(), "next: write its steps, then update the docs: go run . docs > DOCS.md")
@@ -122,7 +147,7 @@ instructions for secrets before committing them.`,
 			return nil
 		},
 	}
-	newCmd.Flags().StringVar(&from, "from", "", "make the action's manual steps from this Markdown runbook")
+	newCmd.Flags().StringVar(&from, "from", "", "make the action from this Markdown runbook (manual steps) or shell script (a step for each command)")
 
 	releaseCmd := &cobra.Command{
 		Use:   "release-setup",

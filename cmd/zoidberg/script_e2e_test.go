@@ -1,0 +1,185 @@
+//go:build integration && (darwin || linux)
+
+package main
+
+import (
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const e2eScript = `#!/bin/bash
+# Put a release in place.
+set -eu
+
+cd "$WORK"
+
+# Make the folder.
+mkdir -p out
+echo x >> counter
+cd out
+
+# Needs a file somebody has to provide.
+cat "$WORK/needed" > copied
+pwd > where
+echo "$GREETING $1" > greet
+echo "${SECRET_TOKEN:-none}" > token
+for n in 1 2; do echo "n$n" >> loop; done
+cat <<EOT > heredoc
+greeting is $GREETING
+EOT
+`
+
+// TestScriptEndToEnd makes an action from a script, builds the tool and runs
+// it: the steps run in the order and the directory the script had, the values
+// are parameters, a secret-looking variable stays in the environment and out of
+// the audit log, a failure stops at its step and --resume goes on from there,
+// and lint says the steps have no checks. It needs the same setup as
+// TestEndToEnd.
+func TestScriptEndToEnd(t *testing.T) {
+	repo, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile("release.sh", []byte(e2eScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := initProject("ops", project{Tool: "ops", Module: "example.com/ops", Replace: repo}); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir("ops")
+	state := t.TempDir()
+	work := t.TempDir()
+	env := append(os.Environ(), "GOFLAGS=-mod=mod", "GOPROXY=off", "XDG_STATE_HOME="+state, "SECRET_TOKEN=s3cr3t-value")
+	goCmd := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("go", args...)
+		cmd.Env = env
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("go %s: %v\n%s", strings.Join(args, " "), err, out)
+		}
+	}
+
+	cmd := command()
+	var made strings.Builder
+	cmd.SetOut(&made)
+	cmd.SetArgs([]string{"new", "app", "release", "put", "--from", "../release.sh"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"8 steps", "--work, --greeting, --arg1", "SECRET_TOKEN look like credentials and are not parameters"} {
+		if !strings.Contains(made.String(), want) {
+			t.Errorf("the output lacks %q:\n%s", want, made.String())
+		}
+	}
+	goCmd("mod", "tidy")
+	goCmd("build", "-o", "ops", ".")
+	goCmd("vet", ".")
+
+	ops := func(args ...string) (string, int) {
+		t.Helper()
+		c := exec.Command("./ops", args...)
+		c.Env = env
+		out, err := c.CombinedOutput()
+		var exit *exec.ExitError
+		switch {
+		case errors.As(err, &exit):
+			return string(out), exit.ExitCode()
+		case err != nil:
+			t.Fatal(err)
+		}
+		return string(out), 0
+	}
+	run := []string{"app", "release", "put", "--work", work, "--greeting", "hello", "--arg1", "world"}
+
+	// lint says every step has no check, and the parameters are required by set -u.
+	if out, code := ops("lint"); code != 1 || strings.Count(out, "CheckArgv is empty") < 8 {
+		t.Errorf("lint: exit %d\n%s", code, out)
+	}
+	if out, code := ops(append([]string{"app", "release", "put"}, "--greeting", "hi")...); code == 0 || !strings.Contains(out, "--work") {
+		t.Errorf("a missing parameter: exit %d\n%s", code, out)
+	}
+
+	// A dry run changes nothing and says the steps would run.
+	if out, code := ops(append(slicesClone(run), "--dry-run")...); code != 0 || !strings.Contains(out, "would-apply") {
+		t.Errorf("dry run: exit %d\n%s", code, out)
+	}
+	if _, err := os.Stat(filepath.Join(work, "counter")); err == nil {
+		t.Error("a dry run made a file")
+	}
+
+	// The run stops at the step whose file is missing: the earlier steps ran.
+	out, code := ops(run...)
+	if code != 1 || !strings.Contains(out, `step "cat-work-needed-copied"`) && !strings.Contains(out, "cat") {
+		t.Fatalf("first run: exit %d\n%s", code, out)
+	}
+	read := func(name string) string {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join(work, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	if read("counter") != "x\n" {
+		t.Errorf("counter %q", read("counter"))
+	}
+	if _, err := os.Stat(filepath.Join(work, "out", "greet")); err == nil {
+		t.Error("a step after the failing one ran")
+	}
+
+	// Provide the file and resume: the finished steps are not run again.
+	if err := os.WriteFile(filepath.Join(work, "needed"), []byte("from a person\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, code := ops(append(slicesClone(run), "--resume")...); code != 0 || !strings.Contains(out, "resumed") {
+		t.Fatalf("resume: exit %d\n%s", code, out)
+	}
+	if read("counter") != "x\n" {
+		t.Errorf("a finished step ran again: counter %q", read("counter"))
+	}
+	if got := read("out/copied"); got != "from a person\n" {
+		t.Errorf("copied %q", got)
+	}
+	// cd out was carried to the steps below it, and cd "$WORK" to all of them.
+	where := strings.TrimSpace(read("out/where"))
+	wantDir, _ := filepath.EvalSymlinks(filepath.Join(work, "out"))
+	if gotDir, _ := filepath.EvalSymlinks(where); gotDir != wantDir {
+		t.Errorf("pwd %q, want %q", where, wantDir)
+	}
+	if read("out/greet") != "hello world\n" {
+		t.Errorf("greet %q", read("out/greet"))
+	}
+	if read("out/token") != "s3cr3t-value\n" {
+		t.Errorf("the secret-looking variable didn't reach the script from the environment: %q", read("out/token"))
+	}
+	if read("out/loop") != "n1\nn2\n" || read("out/heredoc") != "greeting is hello\n" {
+		t.Errorf("a block or here-document: %q %q", read("out/loop"), read("out/heredoc"))
+	}
+
+	// The audit log has the parameters, and not the secret.
+	audit, err := os.ReadFile(filepath.Join(state, "ops", "app", "release", "put"))
+	if err == nil {
+		_ = audit
+	}
+	var all strings.Builder
+	filepath.WalkDir(state, func(path string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			b, _ := os.ReadFile(path)
+			all.Write(b)
+		}
+		return nil
+	})
+	if strings.Contains(all.String(), "s3cr3t-value") {
+		t.Error("the secret is in the audit log or state")
+	}
+	if !strings.Contains(all.String(), `"greeting":"hello"`) {
+		t.Errorf("the audit log lacks the parameters:\n%s", all.String())
+	}
+}
+
+func slicesClone(s []string) []string { return append([]string(nil), s...) }
