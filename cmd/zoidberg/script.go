@@ -419,59 +419,23 @@ var (
 	stateWords = []string{"set", "shopt", "umask", "export", "unset", "cd", "source", ".", "readonly", "alias", "ulimit", "declare", "typeset", "local", "pushd", "popd"}
 	// pureCommands are commands that can run again in every step without
 	// harm: they only read.
-	pureCommands = []string{"date", "hostname", "whoami", "basename", "dirname", "pwd", "uname", "id", "realpath", "readlink", "cd", "echo", "printf", "true", "false", "tr", "cut", "head", "tail", "sed", "awk", "grep", "sort", "uniq", "wc", "cat", "test", "["}
+	// unstable are variables whose value differs between steps.
+	unstableRE = regexp.MustCompile(`\$(?:\{?(?:RANDOM|SRANDOM|SECONDS|EPOCHSECONDS|EPOCHREALTIME|BASHPID)\b|\$|\{\$\})`)
 )
 
-// substitutions are the command words inside the $( ) and backticks of text,
-// not counting $(( )).
-func substitutions(text string) []string {
-	var out []string
-	add := func(inner string) {
-		for _, seg := range regexp.MustCompile(`&&|\|\||[;|&\n]`).Split(inner, -1) {
-			f := strings.Fields(seg)
-			for len(f) > 0 && assignRE.MatchString(f[0]) {
-				f = f[1:]
-			}
-			if len(f) > 0 {
-				out = append(out, f[0])
-			}
+// hasSubstitution says text has a command substitution, $( ) or backticks,
+// outside single quotes. $(( )) is arithmetic, not a command.
+func hasSubstitution(text string) bool {
+	t := blankSingles(text)
+	if strings.Contains(t, "`") {
+		return true
+	}
+	for i := 0; i+1 < len(t); i++ {
+		if t[i] == '$' && t[i+1] == '(' && !strings.HasPrefix(t[i:], "$((") {
+			return true
 		}
 	}
-	for i := 0; i < len(text); i++ {
-		switch {
-		case strings.HasPrefix(text[i:], "$(("):
-			// arithmetic: skip to the closing ))
-			if j := strings.Index(text[i:], "))"); j >= 0 {
-				i += j + 1
-			}
-		case strings.HasPrefix(text[i:], "$("):
-			depth := 0
-			j := i + 1
-			for ; j < len(text); j++ {
-				if text[j] == '(' {
-					depth++
-				} else if text[j] == ')' {
-					depth--
-					if depth == 0 {
-						break
-					}
-				}
-			}
-			if j > len(text) {
-				j = len(text)
-			}
-			add(text[i+2 : min(j, len(text))])
-			i = j
-		case text[i] == '`':
-			j := strings.IndexByte(text[i+1:], '`')
-			if j < 0 {
-				return out
-			}
-			add(text[i+1 : i+1+j])
-			i += j + 1
-		}
-	}
-	return out
+	return false
 }
 
 // classify says what a complete command is: state for the commands after it
@@ -490,6 +454,8 @@ func classify(text string, words []string, line int) (prelude bool, err error) {
 		return false, fmt.Errorf("line %d: exec replaces the shell the script runs in, which each step has to itself. Remove it, or make the command a step without exec", line)
 	case "read":
 		return false, fmt.Errorf("line %d: read waits for input from a person, and the steps run with nobody there. Use a parameter for the value", line)
+	case "shift", "getopts":
+		return false, fmt.Errorf("line %d: %s changes the script's arguments for the commands after it, and each step runs in a shell of its own with the arguments as given. Take the values as parameters instead", line, w)
 	case "exit":
 		if t == "exit" || t == "exit 0" {
 			return false, nil // the end of the script: dropped if it is the last command
@@ -503,11 +469,17 @@ func classify(text string, words []string, line int) (prelude bool, err error) {
 	if funcRE.MatchString(t) {
 		return true, nil
 	}
-	// A command in the value would run again in every step.
-	for _, c := range substitutions(t) {
-		if !slices.Contains(pureCommands, filepathBase(c)) {
-			return false, fmt.Errorf("line %d: a value made by %s can't be shared between steps, since each step is its own shell and the command would run again in every one. Put it and the commands that use it in one { ... } block, or make it a step that writes the value to a file", line, c)
-		}
+	if strings.Contains(t, "<(") || strings.Contains(t, ">(") {
+		return false, fmt.Errorf("line %d: a process substitution runs again in every step, and what it makes is gone by the next. Put it and the commands that use it in one { ... } block", line)
+	}
+	if m := unstableRE.FindString(t); m != "" && w != "set" {
+		return false, fmt.Errorf("line %d: %s has a different value in each step, so the steps would not agree. Put it and the commands that use it in one { ... } block, or make a step that writes the value to a file", line, m)
+	}
+	// A command in the value would run again in every step, with its own result,
+	// and so can't be carried: no command is safe to repeat in all cases (even a
+	// date differs between steps and across a resume).
+	if hasSubstitution(t) {
+		return false, fmt.Errorf("line %d: a value made by a command can't be shared between steps, since each step is its own shell and the command would run again in every one, with its own result. Put it and the commands that use it in one { ... } block, or make it a step that writes the value to a file", line)
 	}
 	if w == "cd" || w == "source" || w == "." || w == "pushd" || w == "popd" {
 		// cd dir || exit 1 is state; cd dir && make deploy is a command.
@@ -523,8 +495,6 @@ func classify(text string, words []string, line int) (prelude bool, err error) {
 	}
 	return true, nil
 }
-
-func filepathBase(s string) string { return filepath.Base(s) }
 
 // assignOnly says every word of the command is an assignment, as in A=1 B=2.
 func assignOnly(words []string) bool {
@@ -542,10 +512,15 @@ func assignOnly(words []string) bool {
 var (
 	// credentialName is a variable name that looks like a credential: it is
 	// never made a parameter, whose value goes into the audit log and the plan.
-	credentialName = regexp.MustCompile(`(?i)(pass(word|wd|phrase)?|secret|token|credential|api_?key|access_?key|private_?key|auth|cert(ificate)?_?key|(^|_)key($|_))`)
-	varRE          = regexp.MustCompile(`\$(?:([A-Za-z_]\w*)|\{[#!]?([A-Za-z_]\w*)([^}]*)\}|(\d)|\{(\d+)\})`)
-	assignedRE     = regexp.MustCompile(`(?:^|[\s;&|({])(?:(?:export|local|declare|typeset|readonly)\s+(?:-\w+\s+)*)?([A-Za-z_]\w*)\+?=`)
-	loopVarRE      = regexp.MustCompile(`\b(?:for|select)\s+([A-Za-z_]\w*)\b|\bread\s+(?:-\w+\s+)*([A-Za-z_]\w*)|\bgetopts\s+\S+\s+([A-Za-z_]\w*)`)
+	credentialName = regexp.MustCompile(`(?i)(pass(word|wd|phrase)?|secret|token|credential|api_?key|access_?key|private_?key|auth|cert(ificate)?_?key|(^|_)(key|pwd|pat|dsn)($|_)|webhook|cookie|session|conn(ection)?_?str|(database|db)_?url)`)
+	varRE          = regexp.MustCompile(`\$(?:([A-Za-z_]\w*)|\{[#!]?([A-Za-z_]\w*)([^}]*)\}|(\d)|\{(\d+)([^}]*)\})`)
+	// destructiveRE are commands that change or remove what a path names: a
+	// variable used in one of them is required, never empty.
+	destructiveRE = regexp.MustCompile(`(?:^|[\s;&|({])(?:rm|mv|cp|rsync|chmod|chown|chgrp|ln|dd|mkfs|truncate|shred|unlink|rmdir|tee|kill|pkill|systemctl|service|docker|kubectl|git|sudo)\b`)
+	// argsRE is all of the script's arguments at once.
+	argsRE     = regexp.MustCompile(`\$(?:[@*#]|\{[@*#]\})`)
+	assignedRE = regexp.MustCompile(`(?:^|[\s;&|({])(?:(?:export|local|declare|typeset|readonly)\s+(?:-\w+\s+)*)?([A-Za-z_]\w*)\+?=`)
+	loopVarRE  = regexp.MustCompile(`\b(?:for|select)\s+([A-Za-z_]\w*)\b|\bread\s+(?:-\w+\s+)*([A-Za-z_]\w*)|\bgetopts\s+\S+\s+([A-Za-z_]\w*)`)
 	// shellVars are variables the shell or the environment normally has.
 	shellVars = map[string]bool{
 		"HOME": true, "PATH": true, "USER": true, "LOGNAME": true, "PWD": true, "OLDPWD": true, "SHELL": true, "TERM": true,
@@ -592,7 +567,10 @@ func blankSingles(text string) string {
 
 // findParams reads the variables the script reads and never sets: its
 // arguments, and the names it expects the caller to provide. A name that looks
-// like a credential is not one.
+// like a credential is not one. A parameter is required when the script would
+// stop without it (set -u and no default, or ${X:?}), and when it is used in a
+// command that changes or removes something, where an empty value could do
+// harm the script would not have done.
 func (d *scriptDraft) findParams(texts []string) {
 	all := blankSingles(strings.Join(texts, "\n"))
 	assigned := map[string]bool{}
@@ -615,38 +593,92 @@ func (d *scriptDraft) findParams(texts []string) {
 			setU = true
 		}
 	}
-	seen := map[string]bool{}
-	maxPos := 0
-	for _, m := range varRE.FindAllStringSubmatch(all, -1) {
-		switch {
-		case m[4] != "" || m[5] != "":
-			n, _ := strconv.Atoi(m[4] + m[5])
-			if n >= 1 {
-				maxPos = max(maxPos, n)
-			}
-		default:
-			name, rest := m[1], ""
-			if name == "" {
-				name, rest = m[2], m[3]
-			}
-			if assigned[name] || shellVars[name] || seen[name] {
+	// The variables a command that changes something uses are required.
+	destructive := map[string]bool{}
+	for _, t := range texts {
+		bt := blankSingles(t)
+		for line := range strings.SplitSeq(bt, "\n") {
+			if !destructiveRE.MatchString(line) {
 				continue
 			}
-			seen[name] = true
-			if credentialName.MatchString(name) {
-				d.Secrets = append(d.Secrets, name)
-				continue
+			for _, m := range varRE.FindAllStringSubmatch(line, -1) {
+				destructive[cmpFirst(m[1], m[2], m[4], m[5])] = true
 			}
-			required := strings.HasPrefix(rest, ":?") || strings.HasPrefix(rest, "?")
-			if setU && !strings.HasPrefix(rest, ":-") && !strings.HasPrefix(rest, "-") && !strings.HasPrefix(rest, ":=") && !strings.HasPrefix(rest, ":+") {
-				required = true
-			}
-			d.Params = append(d.Params, scriptParam{Var: name, Flag: flagName(name), Required: required})
 		}
 	}
-	for n := 1; n <= maxPos; n++ {
-		d.Params = append(d.Params, scriptParam{Var: strconv.Itoa(n), Flag: "arg" + strconv.Itoa(n), Positional: n})
+	defaulted := func(rest string) bool {
+		return strings.HasPrefix(rest, ":-") || strings.HasPrefix(rest, "-") || strings.HasPrefix(rest, ":=") || strings.HasPrefix(rest, ":+")
 	}
+	type use struct{ required, hasDefault bool }
+	uses := map[string]*use{}
+	var order []string
+	for _, m := range varRE.FindAllStringSubmatch(all, -1) {
+		name, rest := m[1], ""
+		switch {
+		case name != "":
+		case m[2] != "":
+			name, rest = m[2], m[3]
+		case m[4] != "":
+			name = m[4]
+		default:
+			name, rest = m[5], m[6]
+		}
+		if name == "0" {
+			continue
+		}
+		positional := name[0] >= '0' && name[0] <= '9'
+		if !positional && (assigned[name] || shellVars[name]) {
+			continue
+		}
+		u := uses[name]
+		if u == nil {
+			u = &use{}
+			uses[name] = u
+			order = append(order, name)
+		}
+		if strings.HasPrefix(rest, ":?") || strings.HasPrefix(rest, "?") {
+			u.required = true
+		}
+		if defaulted(rest) {
+			u.hasDefault = true
+		} else if setU {
+			u.required = true // under set -u the script stops without it
+		}
+	}
+	maxPos := 0
+	var named []string
+	for _, name := range order {
+		if name[0] >= '0' && name[0] <= '9' {
+			n, _ := strconv.Atoi(name)
+			maxPos = max(maxPos, n)
+		} else {
+			named = append(named, name)
+		}
+	}
+	for _, name := range named {
+		if credentialName.MatchString(name) {
+			d.Secrets = append(d.Secrets, name)
+			continue
+		}
+		u := uses[name]
+		d.Params = append(d.Params, scriptParam{Var: name, Flag: flagName(name), Required: u.required || (destructive[name] && !u.hasDefault)})
+	}
+	for n := 1; n <= maxPos; n++ {
+		name := strconv.Itoa(n)
+		u := uses[name]
+		req := u != nil && (u.required || (destructive[name] && !u.hasDefault))
+		d.Params = append(d.Params, scriptParam{Var: name, Flag: "arg" + name, Positional: n, Required: req})
+	}
+}
+
+// cmpFirst is the first of the strings that isn't empty.
+func cmpFirst(s ...string) string {
+	for _, x := range s {
+		if x != "" {
+			return x
+		}
+	}
+	return ""
 }
 
 // flagName is a parameter name from a variable: HOST_NAME is host-name.
@@ -665,6 +697,8 @@ var secretPatterns = []struct {
 	{"cloud access key", regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`)},
 	{"token", regexp.MustCompile(`\b(?:gh[pousr]_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|glpat-[A-Za-z0-9_-]{15,})`)},
 	{"password in a URL", regexp.MustCompile(`://[^/\s:@'"]+:[^/\s@'"$]+@`)},
+	{"authorization header", regexp.MustCompile(`(?i)authorization:\s*(?:bearer|basic|token)\s+['"]?[^\s'"$]{8,}`)},
+	{"password given with -p", regexp.MustCompile(`\s-p(?:['"][^'"$]{3,}['"]|[^\s'"$-][^\s'"]{5,})`)},
 	{"password or token as a flag", regexp.MustCompile(`(?i)\s--?(?:password|passwd|token|secret|api-?key|access-?key)(?:\s+|=)['"]?[^\s'"$-][^\s'"]*`)},
 	{"password or token set to a literal", regexp.MustCompile(`(?i)\b[A-Za-z_]*(?:pass(?:word|wd)?|secret|token|api_?key|access_?key)\w*=['"]?[^\s'"$)(][^\s'"]{2,}`)},
 }
@@ -830,6 +864,15 @@ func parseScript(source string, data []byte) (*scriptDraft, error) {
 		return nil, fmt.Errorf("the script has %d commands; at most %d are imported, so split it into one script per process", len(d.Steps), maxScriptSteps)
 	}
 
+	for _, st := range d.Steps {
+		if m := argsRE.FindString(blankSingles(st.Text)); m != "" {
+			return nil, fmt.Errorf("line %d: %s stands for all of the script's arguments, which this tool can't pass on one at a time. Use $1, $2... for the arguments the script takes", st.Line, m)
+		}
+	}
+	if err := d.checkLostState(); err != nil {
+		return nil, err
+	}
+
 	texts := make([]string, 0, len(d.Steps)+len(d.Prelude))
 	for _, p := range d.Prelude {
 		texts = append(texts, p.Text)
@@ -863,6 +906,42 @@ func parseScript(source string, data []byte) (*scriptDraft, error) {
 		}
 	}
 	return d, nil
+}
+
+var (
+	cdRE     = regexp.MustCompile(`(?:^|[\s;&|{])(?:cd|pushd|popd)\s`)
+	subRE    = regexp.MustCompile(`\$\([^()]*\)`)
+	inlineRE = regexp.MustCompile(`(?:^|[\s;&|({])(?:(?:export|declare|typeset|readonly)\s+(?:-\w+\s+)*)?([A-Za-z_]\w*)\+?=`)
+)
+
+// checkLostState finds state a block or a chain of commands sets that the steps
+// after it would not see, since each step is a shell of its own: a variable they
+// read is refused, and a cd is warned about, naming the line.
+func (d *scriptDraft) checkLostState() error {
+	for n := range d.Steps {
+		st := &d.Steps[n]
+		if strings.HasPrefix(strings.TrimSpace(st.Text), "(") {
+			continue // a subshell keeps its state to itself, as in the script
+		}
+		text := subRE.ReplaceAllString(blankSingles(st.Text), "")
+		for _, m := range inlineRE.FindAllStringSubmatchIndex(text, -1) {
+			if m[0] == 0 || strings.TrimSpace(text[:m[0]]) == "" {
+				continue // VAR=value command: the value is that command's own
+			}
+			name := text[m[2]:m[3]]
+			for _, later := range d.Steps[n+1:] {
+				if regexp.MustCompile(`\$\{?` + regexp.QuoteMeta(name) + `\b`).MatchString(blankSingles(later.Text)) {
+					return fmt.Errorf("line %d: %s is set inside this command, and the step at line %d reads it: each step is a shell of its own, so it would be empty there. Set it on a line of its own above, outside any block or chain", st.Line, name, later.Line)
+				}
+			}
+		}
+		if cdRE.MatchString(text) {
+			note := fmt.Sprintf("line %d changes the directory inside a block or a chain: the steps after it don't run there, since each step is a shell of its own. Put the cd on a line of its own, or write paths in full", st.Line)
+			st.Notes = append(st.Notes, note)
+			d.Warnings = append(d.Warnings, note)
+		}
+	}
+	return nil
 }
 
 // hasBackground says a command line ends a command with a lone &.
@@ -1068,6 +1147,7 @@ func printScriptNotes(w io.Writer, d *scriptDraft) {
 			flags = append(flags, "--"+p.Flag)
 		}
 		fmt.Fprintf(w, "the variables the script reads and never sets are parameters: %s\n", strings.Join(flags, ", "))
+		fmt.Fprintln(w, "a parameter's value is recorded in the audit log, runs and plans: if one of these holds a secret, keep it in the environment instead of giving it as a parameter")
 	}
 	if len(d.Secrets) > 0 {
 		fmt.Fprintf(w, "%s look like credentials and are not parameters: they stay in the environment of the run, or give a step Secrets from a target's secret reference (docs/guides/secrets.md)\n", strings.Join(d.Secrets, ", "))
