@@ -68,9 +68,12 @@ checks as for confirm apply.`
 }
 
 // awaitingStep finds the awaiting line of the step in the run's lines that no
-// answer has followed: the newest one, unless a line after it answers the step
-// or the run took an answer for it.
-func awaitingStep(lines []auditLine, step string) *auditLine {
+// answer has followed: the newest one, unless the run took an answer for it
+// after, or a line after it answers the step by someone accepted returns true
+// for (nobody, when it is nil: the lines that people wrote with confirm don't
+// count, since the rule isn't known yet, and a line by someone it doesn't allow
+// is no answer, as the run itself ignores it).
+func awaitingStep(lines []auditLine, step string, accepted func(user string) bool) *auditLine {
 	var aw *auditLine
 	for i := range lines {
 		l := lines[i]
@@ -81,7 +84,9 @@ func awaitingStep(lines []auditLine, step string) *auditLine {
 		case "awaiting":
 			aw = &lines[i]
 		case "confirmed", "refused":
-			aw = nil
+			if l.Via != "confirm" || (accepted != nil && accepted(l.User)) {
+				aw = nil
+			}
 		}
 	}
 	return aw
@@ -108,11 +113,11 @@ func answerRun(cmd *cobra.Command, g *globals, runArg, step string, decline, yes
 	if decline {
 		verb = "decline"
 	}
-	aw := awaitingStep(r.Lines, step)
+	aw := awaitingStep(r.Lines, step, nil)
 	if aw == nil {
 		var waiting []string
 		for _, l := range r.Lines {
-			if l.Result == "awaiting" && awaitingStep(r.Lines, l.Step) != nil && !slices.Contains(waiting, l.Step) {
+			if l.Result == "awaiting" && awaitingStep(r.Lines, l.Step, nil) != nil && !slices.Contains(waiting, l.Step) {
 				waiting = append(waiting, l.Step)
 			}
 		}
@@ -190,6 +195,10 @@ func answerRun(cmd *cobra.Command, g *globals, runArg, step string, decline, yes
 			Error: fmt.Sprintf("%s tried to %s step %s of run %s: %s", me.name, verb, step, short(r.ID), why),
 		}, errOut)
 		return withCode(ExitNotAllowed, errors.New(why+me.unread(len(rule.Groups))+refusalNotes(tgt, "confirm")))
+	}
+
+	if awaitingStep(r.Lines, step, func(user string) bool { return rule.refuses(tgt, user, aw.User) == "" }) == nil {
+		return withCode(ExitUsage, fmt.Errorf("step %s of run %s was answered already: the run goes on with it, or --resume does", printable.Line(step), short(r.ID)))
 	}
 
 	// What the person answers, before they answer it.
