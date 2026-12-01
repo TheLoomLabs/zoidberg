@@ -250,7 +250,7 @@ func rotRow(ctx context.Context, st store.Store, cfg *config, it checkItem, name
 		switch r.result {
 		case "failed":
 		case "unfinished":
-			if r.log != "" && st.Dir(r.log).Held(ctx) != nil {
+			if r.log != "" && errors.Is(st.Dir(r.log).Held(ctx), store.ErrLocked) {
 				continue // it holds its lock: it is running now
 			}
 		default:
@@ -325,6 +325,14 @@ func builtWith(act Action, params map[string]string) ([]engine.Step, bool) {
 	}
 	steps, err := act.Build(maps.Clone(Values(params)))
 	return steps, err == nil
+}
+
+// rotCount is a number of processes, with the right plural.
+func rotCount(n int) string {
+	if n == 1 {
+		return "1 process"
+	}
+	return fmt.Sprintf("%d processes", n)
 }
 
 func onTarget(t string) string {
@@ -472,11 +480,10 @@ func writeRotText(out io.Writer, rows []RotRow, sum rotSummary) {
 		}
 		w.Flush()
 	}
-	switch {
-	case sum.Rotted == 0:
-		fmt.Fprintf(out, "none of the %s may have rotted\n", plural(sum.Actions, "process")[:0]+plural(sum.Actions, "process"))
-	default:
-		fmt.Fprintf(out, "%d of %s may have rotted\n", sum.Rotted, plural(sum.Actions, "process"))
+	if sum.Rotted == 0 {
+		fmt.Fprintf(out, "no process may have rotted (%s checked)\n", rotCount(sum.Actions))
+	} else {
+		fmt.Fprintf(out, "%d of %s may have rotted\n", sum.Rotted, rotCount(sum.Actions))
 	}
 	if sum.NoProduction {
 		fmt.Fprintln(out, `note: no target is marked "production": true, so a process that never succeeded on production isn't reported`)
