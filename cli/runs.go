@@ -67,6 +67,10 @@ type auditLine struct {
 	// Process is the fingerprint of the steps that ran. Logs from before it
 	// was recorded lack it.
 	Process string `json:"process,omitempty"`
+	// Scope and ScopePath are on the lines of a step of an action that another
+	// action uses: the name of the use, and the used action's command path.
+	Scope     string `json:"scope,omitempty"`
+	ScopePath string `json:"scope_path,omitempty"`
 }
 
 // runInfo is one run, from its lines in the audit log: a first run and
