@@ -15,12 +15,12 @@ only word on how they ended.
 | Code | Constant | `result` | Meaning |
 |---|---|---|---|
 | 0 | `ExitOK` | `ok` | The run succeeded, or a dry run, `--help` or `docs` printed what was asked. |
-| 1 | `ExitFailed` | `failed` | A step failed or was refused, or the run couldn't keep its state. `--resume` continues it. `docs --check` also exits 1 when the file is out of date, and `lint` when it found something. |
+| 1 | `ExitFailed` | `failed` | A step failed or was refused, or the run couldn't keep its state. `--resume` continues it. `docs --check` also exits 1 when the file is out of date, `lint` when it found something, and `rehearse` when an action broke. |
 | 2 | `ExitUsage` | `usage` | A wrong command line: an unknown flag or command, a missing parameter, `--resume` with nothing to resume or with steps that changed. |
 | 3 | `ExitNeedsPerson` | `needs-person` | A manual step or gate needed a person, and the run couldn't ask. |
 | 4 | `ExitLocked` | `locked` | Another run of the same action is in progress. |
 | 5 | `ExitWouldChange` | `would-change` | A dry run with `--exit-code`, or `check`, found a step that would change something. A gate or manual step that would ask doesn't count. |
-| 6 | `ExitCouldntCheck` | `could-not-check` | `check` couldn't check an action (a check failed, or a run of it is in progress), or checked none; `lint` could build the steps of none. |
+| 6 | `ExitCouldntCheck` | `could-not-check` | `check` couldn't check an action (a check failed, or a run of it is in progress), or checked none; `lint` could build the steps of none; `rehearse` ran none of its actions (all were skipped). |
 | 7 | `ExitOutsideWindow` | `outside-window` | The target's maintenance window is closed, and `--outside-window` wasn't given. |
 | 8 | `ExitPlanRefused` | `plan-refused` | A plan can't be used: it isn't approved, has expired, was applied, was edited or is out of date; or the target needs a plan. |
 | 9 | `ExitNotAllowed` | `not-allowed` | The target's rules don't let this user do it: run, resume, apply, revert, run outside the window, or approve a plan. |

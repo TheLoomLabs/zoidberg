@@ -249,6 +249,14 @@ func action(b *strings.Builder, path string, act Action) (drawn bool) {
 		p("Examples:\n\n%ssh\n%s\n%[1]s\n\n", fence(text), text)
 	}
 
+	if act.Rehearse != nil {
+		if act.Rehearse.Undo {
+			p("Rehearsed: the `rehearse` command runs it on a target that isn't production, and undoes it afterwards.\n\n")
+		} else {
+			p("Rehearsed: the `rehearse` command runs it on a target that isn't production.\n\n")
+		}
+	}
+
 	if err != nil {
 		p("Steps depend on the parameter values.\n\n")
 		return

@@ -213,6 +213,21 @@ type Action struct {
 	// locks, lint and the docs know them before Build runs, and so that tool
 	// registration can refuse a cycle. See Use.
 	Uses []Use
+
+	// Rehearse, when set, opts the action in to `rehearse`: the command that runs
+	// the actions that have it, unattended, against a target that isn't
+	// production, to find the ones that no longer work. Leave it nil for an
+	// action that sends mail, pages people or must not run by surprise.
+	Rehearse *Rehearsal
+}
+
+// Rehearsal says how an action is rehearsed.
+type Rehearsal struct {
+	// Undo reverts a rehearsal that ended ok, or that stopped at a manual step,
+	// with the process's own undos, so that the next one starts from the same
+	// place. Without it the target is left as the run changed it. A rehearsal that
+	// broke is never undone: what it left is what a person reads.
+	Undo bool
 }
 
 // Example is one way to run an action, such as {"--name app --target prod",
@@ -334,12 +349,13 @@ func New(tool string, systems ...System) *cobra.Command {
 	g.target = root.PersistentFlags().String("target", "",
 		"the target to run against, from the targets file (default: its default target, if any)")
 
-	sysNames := names(tool, "help", "completion", "docs", "runs", "check", "lint", "rot", "plan", "apply") // cobra adds help and completion
+	sysNames := names(tool, "help", "completion", "docs", "runs", "check", "lint", "rot", "rehearse", "plan", "apply") // cobra adds help and completion
 	root.AddCommand(docsCmd(tool, systems))
 	root.AddCommand(runsCmd(g))
 	root.AddCommand(checkCmd(g))
 	root.AddCommand(lintCmd(g))
 	root.AddCommand(rotCmd(g))
+	root.AddCommand(rehearseCmd(g))
 	root.AddCommand(planCmd(g))
 	root.AddCommand(applyCmd(g))
 	for _, sys := range systems {
