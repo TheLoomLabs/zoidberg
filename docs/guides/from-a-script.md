@@ -8,6 +8,8 @@ Markdown runbook; `--from` reads a file as a script when it is named `.sh` or `.
 that names a shell (sh, bash, dash, zsh or ksh), and as a runbook otherwise. A `#!` line that names another language is
 refused: wrap that script with the [script package](script-steps.md) instead.
 
+No script yet? [Record a session](recording-a-session.md) instead: do the work in a shell and the commands become the action. A list of commands you saved (a history excerpt, one command to a line, with no line numbers, in a file named `.sh`) is a script to `--from`; one you made by hand is not cleaned of secrets as a recording is.
+
 A script, `failover.sh`:
 
 ```sh
