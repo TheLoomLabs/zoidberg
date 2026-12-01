@@ -865,50 +865,154 @@ func TestARecordedGroupCountsOnlyWhereTheRuleNamesIt(t *testing.T) {
 	}
 }
 
-func TestARuleThatNamesAStepTheActionLacksRefusesTheRun(t *testing.T) {
-	// "steps": ["promot"] would hand nothing off, and the runner would answer
+func TestARuleThatNamesAStepNoActionOfItHasRefusesTheRun(t *testing.T) {
+	// "steps": ["shipp"] would hand nothing off, and the runner would answer
 	// the step herself: it fails closed, and check says so.
-	w := newConfirmWorld(t, `{"targets": {"prod": {"settings": {},
-	  "rules": {"confirm": [{"actions": ["s r promote"], "steps": ["promot"], "groups": ["dba"], "other": true}]}}}}`)
-	w.as("carol")
-	_, _, err := w.exec("", "--target", "prod", "s", "r", "promote", "--confirm-wait", "0")
-	if ExitCode(err) != ExitUsage || err == nil || !strings.Contains(err.Error(), `rules.confirm[1] of target prod names step "promot" of s r promote, which has no such step`) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	people(t, teamPeople)
+	rt := newRuleTool() // s r ship, s r drop, s rx go, s q other: fixed steps, no parameters
+	rule := func(actions, steps string) string {
+		return `{"targets": {"prod": {"settings": {}, "rules": {"confirm": [{"actions": ` + actions + `, "steps": ` + steps + `, "groups": ["dba"], "other": true}]}}}}`
+	}
+	run := func(cfg string, args ...string) (string, string, error) {
+		return execute(t.Context(), t.TempDir(), rt.systems(), strings.NewReader(""), append([]string{"--config", writeConfig(t, cfg), "--target", "prod"}, args...)...)
+	}
+	_, _, err := run(rule(`["s r ship"]`, `["shipp"]`), "s", "r", "ship")
+	if ExitCode(err) != ExitUsage || err == nil || !strings.Contains(err.Error(), `rules.confirm[1] of target prod names step "shipp" of s r ship, which has no such step`) {
 		t.Fatalf("exit %d, %v", ExitCode(err), err)
 	}
-	if len(w.lines()) != 0 || w.tool.pre.applies != 0 {
-		t.Errorf("the run started: %+v", w.lines())
+	if rt.ship.checks != 0 {
+		t.Error("the run started")
 	}
-	out, _, err := w.exec("", "--target", "prod", "check", "--action", "s r promote")
-	if ExitCode(err) != ExitCouldntCheck || !strings.Contains(out, `could not check: rules.confirm[1] of target prod names step "promot"`) {
+	out, _, err := run(rule(`["s r ship"]`, `["shipp"]`), "check", "--action", "s r ship")
+	if ExitCode(err) != ExitCouldntCheck || !strings.Contains(out, `could not check: rules.confirm[1] of target prod names step "shipp"`) {
 		t.Errorf("check: exit %d, %v\n%s", ExitCode(err), err, out)
 	}
-	// A rule that names the action and a step it has is not an error.
-	w3 := newConfirmWorld(t, `{"targets": {"prod": {"settings": {},
-	  "rules": {"confirm": [{"actions": ["s r promote"], "steps": ["promote"], "groups": ["dba"], "other": true}]}}}}`)
-	w3.as("carol")
-	if _, _, err := w3.exec("", "--target", "prod", "s", "r", "promote", "--confirm-wait", "0"); !engine.Awaited(err) {
-		t.Errorf("a rule that names a step the action has: %v", err)
+	// A typo among the actions of a system or resource, or in a rule for every action.
+	for name, cfg := range map[string]string{
+		"a resource":                           rule(`["s r"]`, `["shipp"]`),
+		"every action":                         `{"targets": {"prod": {"settings": {}, "rules": {"confirm": [{"steps": ["shipp"], "groups": ["dba"], "other": true}]}}}}`,
+		"two actions":                          rule(`["s r ship", "s r drop"]`, `["ship", "dropp"]`),
+		"a step of an action outside the rule": rule(`["s r ship"]`, `["drop"]`),
+	} {
+		if _, _, err := run(cfg, "s", "r", "ship"); ExitCode(err) != ExitUsage || err == nil || !strings.Contains(err.Error(), "which has no such step") {
+			t.Errorf("%s: exit %d, %v", name, ExitCode(err), err)
+		}
 	}
-	// A rule by a shorter path names steps of other actions under it: no error.
-	w2 := newConfirmWorld(t, `{"targets": {"prod": {"settings": {},
-	  "rules": {"confirm": [{"actions": ["s"], "steps": ["go"], "groups": ["dba"], "other": true}]}}}}`)
-	w2.as("carol")
-	if _, _, err := w2.exec("", "--target", "prod", "s", "r", "promote", "--confirm-wait", "0"); !engine.Awaited(err) && ExitCode(err) != ExitFailed {
-		t.Errorf("a rule by a shorter path: %v", err)
+	if !strings.Contains(func() string { _, _, e := run(rule(`[]`, `["shipp"]`), "s", "r", "ship"); return e.Error() }(), "any action of this tool") {
+		t.Error("a rule for every action says which actions")
+	}
+	// Not typos: a step of the action, of another action the rule names, or of one under its prefix.
+	for name, cfg := range map[string]string{
+		"its own step":             rule(`["s r ship"]`, `["ship"]`),
+		"a step of each of two":    rule(`["s r ship", "s r drop"]`, `["ship", "drop"]`),
+		"a step of another under":  rule(`["s r"]`, `["drop"]`),
+		"a rule of another action": rule(`["s r drop"]`, `["dropp"]`),
+		"a step of another system": rule(`["s"]`, `["go"]`),
+	} {
+		if _, _, err := run(cfg, "s", "r", "ship"); err != nil && !engine.Awaited(err) && ExitCode(err) == ExitUsage {
+			t.Errorf("%s was refused: %v", name, err)
+		}
 	}
 }
 
-func TestARuleOnAUsedActionThatNamesAMissingStepRefusesTheComposite(t *testing.T) {
+func TestARuleIsNotRefusedForAStepThatDependsOnTheValues(t *testing.T) {
+	// "drain" is a step only with --drain yes: with --drain no the run has no
+	// such step, and the rule is right all the same.
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	people(t, teamPeople)
+	post := &fakeStep{name: "post"}
+	systems := []System{{Name: "s", Resources: []Resource{{Name: "r", Actions: []Action{{
+		Name:   "up",
+		Params: []Param{{Name: "drain"}},
+		Build: func(v Values) ([]engine.Step, error) {
+			steps := []engine.Step{}
+			if v["drain"] == "yes" {
+				steps = append(steps, &engine.Manual{StepName: "drain", Instruction: "Drain the node."})
+			}
+			return append(steps, post), nil
+		},
+	}}}}}}
+	cfg := writeConfig(t, `{"targets": {"prod": {"settings": {},
+	  "rules": {"confirm": [{"actions": ["s r up"], "steps": ["drain"], "groups": ["dba"], "other": true}]}}}}`)
+	asBoth(t, "carol")
+	for _, drain := range []string{"no", "yes"} {
+		_, _, err := execute(t.Context(), t.TempDir(), systems, strings.NewReader(""), "--config", cfg, "--target", "prod", "s", "r", "up", "--drain", drain, "--confirm-wait", "0")
+		if drain == "no" && err != nil || drain == "yes" && !engine.Awaited(err) {
+			t.Errorf("--drain %s: exit %d, %v", drain, ExitCode(err), err)
+		}
+	}
+	if post.applies != 1 {
+		t.Errorf("post applied %d times, want 1 (--drain no)", post.applies)
+	}
+	out, _, err := execute(t.Context(), t.TempDir(), systems, strings.NewReader(""), "--config", cfg, "--target", "prod", "check", "--action", "s r up")
+	if strings.Contains(out, "could not check") {
+		t.Errorf("check: %v\n%s", err, out)
+	}
+}
+
+func TestARuleIsNotJudgedWhileAnActionOfItBuildsFromParameters(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	people(t, teamPeople)
+	fixed := &fakeStep{name: "fixed"}
+	systems := []System{{Name: "s", Resources: []Resource{{Name: "r", Actions: []Action{
+		{Name: "a", Steps: []engine.Step{fixed}},
+		{Name: "b", Params: []Param{{Name: "mode"}}, Build: func(v Values) ([]engine.Step, error) {
+			return []engine.Step{&engine.Manual{StepName: "pick-" + v["mode"], Instruction: "x"}}, nil
+		}},
+	}}}}}
+	cfg := writeConfig(t, `{"targets": {"prod": {"settings": {},
+	  "rules": {"confirm": [{"actions": ["s r"], "steps": ["pick-fast"], "groups": ["dba"], "other": true}]}}}}`)
+	asBoth(t, "carol")
+	// s r b may come with pick-fast, so the rule is not called a typo while running s r a.
+	if _, _, err := execute(t.Context(), t.TempDir(), systems, strings.NewReader(""), "--config", cfg, "--target", "prod", "s", "r", "a"); err != nil {
+		t.Errorf("exit %d, %v", ExitCode(err), err)
+	}
+}
+
+func TestAStepOfAnActionBuiltWithoutParametersIsAStepOfTheRule(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	people(t, teamPeople)
+	systems := []System{{Name: "s", Resources: []Resource{{Name: "r", Actions: []Action{
+		{Name: "a", Steps: []engine.Step{&fakeStep{name: "fixed"}}},
+		{Name: "c", Build: func(Values) ([]engine.Step, error) {
+			return []engine.Step{&engine.Manual{StepName: "tell", Instruction: "x"}}, nil
+		}},
+	}}}}}
+	for step, refused := range map[string]bool{"tell": false, "tel": true} {
+		cfg := writeConfig(t, `{"targets": {"prod": {"settings": {},
+		  "rules": {"confirm": [{"actions": ["s r"], "steps": ["`+step+`"], "groups": ["dba"], "other": true}]}}}}`)
+		asBoth(t, "carol")
+		_, _, err := execute(t.Context(), t.TempDir(), systems, strings.NewReader(""), "--config", cfg, "--target", "prod", "s", "r", "a")
+		if (ExitCode(err) == ExitUsage) != refused {
+			t.Errorf("step %q: exit %d, %v", step, ExitCode(err), err)
+		}
+	}
+}
+
+func TestARuleNamingTwoActionsAndAStepOfEachIsNotRefused(t *testing.T) {
+	w := newConfirmWorld(t, `{"targets": {"prod": {"settings": {},
+	  "rules": {"confirm": [{"actions": ["s r promote", "s r go"], "steps": ["promote", "go"], "groups": ["dba"], "other": true}]}}}}`)
+	w.as("carol")
+	for _, action := range []string{"promote", "go"} {
+		if _, _, err := w.exec("", "--target", "prod", "s", "r", action, "--confirm-wait", "0"); !engine.Awaited(err) {
+			t.Errorf("s r %s: exit %d, %v", action, ExitCode(err), err)
+		}
+	}
+}
+
+func TestARuleNamingACompositeAndItsUsedActionIsNotRefused(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	people(t, teamPeople)
 	ct := newComposeTool()
 	ct.innerHand = true
 	cfg := writeConfig(t, `{"targets": {"prod": {"settings": {}, "rules": {"confirm": [
-	  {"actions": ["db replica rebuild"], "steps": ["tel"], "groups": ["dba"], "other": true}]}}}}`)
-	_, _, err := execute(t.Context(), t.TempDir(), ct.systems(), strings.NewReader(""),
+	  {"actions": ["db cluster failover", "db replica rebuild"], "steps": ["tell", "pre"], "groups": ["dba"], "other": true}]}}}}`)
+	asBoth(t, "carol")
+	_, _, err := execute(t.Context(), t.TempDir(), ct.systems(), strings.NewReader("yes\n"),
 		"--config", cfg, "--target", "prod", "db", "cluster", "failover", "--standby", "h2", "--confirm-wait", "0")
-	if ExitCode(err) != ExitUsage || err == nil || !strings.Contains(err.Error(), `names step "tel" of db replica rebuild`) {
-		t.Errorf("exit %d, %v", ExitCode(err), err)
+	if ExitCode(err) == ExitUsage {
+		t.Errorf("refused: %v", err)
 	}
 }
 
@@ -938,5 +1042,16 @@ func TestADeclineAfterTheStopIsReportedByTheFirstResumeAndThenItAsksAgain(t *tes
 	}
 	if _, _, err := w.exec("", append(args, "--resume")...); !engine.Awaited(err) {
 		t.Fatalf("the second resume: %v", err)
+	}
+}
+
+func TestARuleByAPrefixIsNotJudgedWhenAnActionUnderItBuildsFromParameters(t *testing.T) {
+	// s r go and s r promote take --host, so their step names may be values:
+	// the rule's "go" is not called a typo.
+	w := newConfirmWorld(t, `{"targets": {"prod": {"settings": {},
+	  "rules": {"confirm": [{"actions": ["s r"], "steps": ["gone"], "groups": ["dba"], "other": true}]}}}}`)
+	w.as("carol")
+	if _, _, err := w.exec("", "--target", "prod", "s", "r", "promote", "--confirm-wait", "0"); ExitCode(err) == ExitUsage {
+		t.Errorf("an action whose steps depend on its parameters was judged: %v", err)
 	}
 }

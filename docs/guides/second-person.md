@@ -20,9 +20,11 @@ doesn't have to know. In the [targets file](../reference/targets-file.md#a-confi
 - `actions` and `steps` say which manual steps and gates. A rule that leaves them out covers every manual step and
   gate. The first rule that covers a step decides.
 - `users` and `groups` say who may confirm. `other: true` says the person running the process may not.
-- A rule that names a step its action doesn't have, such as `"steps": ["promot"]`, refuses the run of that action (exit
-  2) and `check` reports it: a rule that handed nothing off would let the person running the process answer. A rule
-  that names a whole system or resource is not held to it, since the step may be of another action under it.
+- A step name that none of the rule's actions has, such as `"steps": ["promot"]`, refuses the run (exit 2) and `check`
+  reports it: a rule that handed nothing off would let the person running the process answer. It is judged per rule:
+  the actions are those it names, with the actions under a system or resource it names, or all of them when it names
+  none. A step of any of them is no typo. An action whose steps depend on its parameters is not judged, since the
+  step may come with other values; so a typo is found only when every action of the rule has fixed steps.
 - A step of an action that another [uses](composing-processes.md) is held to the rules of the action it is of, and
   to the rules of the action that is run: a rule on `db replica promote` also holds when `db cluster failover`,
   made of it, is run. In a rule for the action that is run, the step is named as that run names it (`standby/promote`).
