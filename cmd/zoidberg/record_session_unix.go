@@ -186,6 +186,18 @@ func recordSession(shell string, stdin io.Reader, stdout, stderr io.Writer) ([]c
 
 	cmd := exec.Command(program, args...)
 	cmd.Env, cmd.Stdin, cmd.Stdout, cmd.Stderr = env, stdin, stdout, stderr
+	if _, ok := stdin.(*os.File); !ok {
+		// The shell's input is not a file of ours (a test's): give it a pipe,
+		// so that waiting for the shell does not wait for that input to end.
+		r, w, err := os.Pipe()
+		if err != nil {
+			return nil, err
+		}
+		defer r.Close()
+		go func() { io.Copy(w, stdin); w.Close() }()
+		defer w.Close()
+		cmd.Stdin = r
+	}
 	if err := cmd.Start(); err != nil {
 		pipe.Write([]byte("end\x00\x00"))
 		<-got
