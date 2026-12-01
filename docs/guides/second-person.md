@@ -20,6 +20,9 @@ doesn't have to know. In the [targets file](../reference/targets-file.md#a-confi
 - `actions` and `steps` say which manual steps and gates. A rule that leaves them out covers every manual step and
   gate. The first rule that covers a step decides.
 - `users` and `groups` say who may confirm. `other: true` says the person running the process may not.
+- A rule that names a step its action doesn't have, such as `"steps": ["promot"]`, refuses the run of that action (exit
+  2) and `check` reports it: a rule that handed nothing off would let the person running the process answer. A rule
+  that names a whole system or resource is not held to it, since the step may be of another action under it.
 - A step of an action that another [uses](composing-processes.md) is held to the rules of the action it is of, and
   to the rules of the action that is run: a rule on `db replica promote` also holds when `db cluster failover`,
   made of it, is run. In a rule for the action that is run, the step is named as that run names it (`standby/promote`).
@@ -63,11 +66,14 @@ Type yes to confirm; anything else leaves it waiting:
   so nobody confirms blind. It refuses too when it can't check: the steps can't be built with the run's values, or the
   run is from a version that didn't record its steps.
 
+Several people confirming at once each write a line, and the step is answered once; the run goes on with the first.
+
 Then it asks you to type `yes`. `--yes` skips the question, never the checks. Without a terminal and without `--yes` it
 exits 3. A refusal is written to the history like any other refusal of the rules, and exits 9.
 
 `runs decline RUN STEP --reason WHY` stops the run as failed ("declined by dana: the dashboard still shows writes",
-exit 1). `--resume` asks again.
+exit 1). `--resume` asks again, except that a decline written after the run stopped is reported by the first `--resume`
+(it stops there with the decline), and the next `--resume` asks again.
 
 A confirmation can come after the run stopped: `--resume` finds it and goes on without waiting. An answer is used
 once.

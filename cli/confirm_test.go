@@ -864,3 +864,79 @@ func TestARecordedGroupCountsOnlyWhereTheRuleNamesIt(t *testing.T) {
 		})
 	}
 }
+
+func TestARuleThatNamesAStepTheActionLacksRefusesTheRun(t *testing.T) {
+	// "steps": ["promot"] would hand nothing off, and the runner would answer
+	// the step herself: it fails closed, and check says so.
+	w := newConfirmWorld(t, `{"targets": {"prod": {"settings": {},
+	  "rules": {"confirm": [{"actions": ["s r promote"], "steps": ["promot"], "groups": ["dba"], "other": true}]}}}}`)
+	w.as("carol")
+	_, _, err := w.exec("", "--target", "prod", "s", "r", "promote", "--confirm-wait", "0")
+	if ExitCode(err) != ExitUsage || err == nil || !strings.Contains(err.Error(), `rules.confirm[1] of target prod names step "promot" of s r promote, which has no such step`) {
+		t.Fatalf("exit %d, %v", ExitCode(err), err)
+	}
+	if len(w.lines()) != 0 || w.tool.pre.applies != 0 {
+		t.Errorf("the run started: %+v", w.lines())
+	}
+	out, _, err := w.exec("", "--target", "prod", "check", "--action", "s r promote")
+	if ExitCode(err) != ExitCouldntCheck || !strings.Contains(out, `could not check: rules.confirm[1] of target prod names step "promot"`) {
+		t.Errorf("check: exit %d, %v\n%s", ExitCode(err), err, out)
+	}
+	// A rule that names the action and a step it has is not an error.
+	w3 := newConfirmWorld(t, `{"targets": {"prod": {"settings": {},
+	  "rules": {"confirm": [{"actions": ["s r promote"], "steps": ["promote"], "groups": ["dba"], "other": true}]}}}}`)
+	w3.as("carol")
+	if _, _, err := w3.exec("", "--target", "prod", "s", "r", "promote", "--confirm-wait", "0"); !engine.Awaited(err) {
+		t.Errorf("a rule that names a step the action has: %v", err)
+	}
+	// A rule by a shorter path names steps of other actions under it: no error.
+	w2 := newConfirmWorld(t, `{"targets": {"prod": {"settings": {},
+	  "rules": {"confirm": [{"actions": ["s"], "steps": ["go"], "groups": ["dba"], "other": true}]}}}}`)
+	w2.as("carol")
+	if _, _, err := w2.exec("", "--target", "prod", "s", "r", "promote", "--confirm-wait", "0"); !engine.Awaited(err) && ExitCode(err) != ExitFailed {
+		t.Errorf("a rule by a shorter path: %v", err)
+	}
+}
+
+func TestARuleOnAUsedActionThatNamesAMissingStepRefusesTheComposite(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	people(t, teamPeople)
+	ct := newComposeTool()
+	ct.innerHand = true
+	cfg := writeConfig(t, `{"targets": {"prod": {"settings": {}, "rules": {"confirm": [
+	  {"actions": ["db replica rebuild"], "steps": ["tel"], "groups": ["dba"], "other": true}]}}}}`)
+	_, _, err := execute(t.Context(), t.TempDir(), ct.systems(), strings.NewReader(""),
+		"--config", cfg, "--target", "prod", "db", "cluster", "failover", "--standby", "h2", "--confirm-wait", "0")
+	if ExitCode(err) != ExitUsage || err == nil || !strings.Contains(err.Error(), `names step "tel" of db replica rebuild`) {
+		t.Errorf("exit %d, %v", ExitCode(err), err)
+	}
+}
+
+func TestConfirmNeedsARunID(t *testing.T) {
+	w := newConfirmWorld(t, confirmConfig)
+	w.as("carol")
+	_, _, _ = w.exec("", "--target", "prod", "s", "r", "promote", "--confirm-wait", "0")
+	w.as("alice")
+	if _, _, err := w.exec("", "runs", "confirm", "", "promote", "--yes"); ExitCode(err) != ExitUsage || !strings.Contains(err.Error(), "give the run's ID") {
+		t.Errorf("an empty run ID: exit %d, %v", ExitCode(err), err)
+	}
+}
+
+func TestADeclineAfterTheStopIsReportedByTheFirstResumeAndThenItAsksAgain(t *testing.T) {
+	w := newConfirmWorld(t, confirmConfig)
+	w.as("carol")
+	args := []string{"--target", "prod", "s", "r", "promote", "--confirm-wait", "0"}
+	if _, _, err := w.exec("", args...); !engine.Awaited(err) {
+		t.Fatal(err)
+	}
+	run := w.awaiting("promote")
+	w.as("alice")
+	w.mustExec("runs", "decline", run, "promote", "--reason", "not yet")
+	w.as("carol")
+	if _, _, err := w.exec("", append(args, "--resume")...); ExitCode(err) != ExitFailed || !strings.Contains(err.Error(), "declined by alice: not yet") {
+		t.Fatalf("the first resume: exit %d, %v", ExitCode(err), err)
+	}
+	if _, _, err := w.exec("", append(args, "--resume")...); !engine.Awaited(err) {
+		t.Fatalf("the second resume: %v", err)
+	}
+}
