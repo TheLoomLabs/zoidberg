@@ -28,9 +28,11 @@ type Handoff struct {
 	// running it".
 	Who string
 	// Accept returns why the user who wrote an answer may not answer, or "".
-	// The run asks it of every answer it reads, so a line by someone the rules
-	// don't allow is ignored.
-	Accept func(user string) string
+	// groups are the groups the line says its writer was in where they wrote
+	// it, which may be a machine that this one doesn't know them on. The run
+	// asks it of every answer it reads, so a line by someone the rules don't
+	// allow is ignored.
+	Accept func(user string, groups []string) string
 	// Command is what the other person types to answer, for the message.
 	Command func(runID, step string) string
 	// Note, if set, is a line the run adds to the message, such as a limit of
@@ -64,15 +66,16 @@ func (e errAwaiting) Is(target error) bool { return target == ErrNeedsPerson }
 
 // answerLine is what the run reads of a line that answers a handed-off step.
 type answerLine struct {
-	RunID   string `json:"run_id"`
-	Step    string `json:"step"`
-	Result  Result `json:"result"`
-	User    string `json:"user"`
-	Via     string `json:"via"`
-	Process string `json:"process"`
-	Error   string `json:"error"`
-	Run     string `json:"run"`
-	Resume  bool   `json:"resume"`
+	RunID   string   `json:"run_id"`
+	Step    string   `json:"step"`
+	Result  Result   `json:"result"`
+	User    string   `json:"user"`
+	Via     string   `json:"via"`
+	Groups  []string `json:"groups"`
+	Process string   `json:"process"`
+	Error   string   `json:"error"`
+	Run     string   `json:"run"`
+	Resume  bool     `json:"resume"`
 }
 
 // answerVia marks the line of a confirmation or a decline.
@@ -104,7 +107,7 @@ func findAnswer(ctx context.Context, audit store.Audit, runID, step, process str
 		if a.Via != answerVia || (a.Result != Confirmed && a.Result != Refused) {
 			return true
 		}
-		if why := h.Accept(a.User); why != "" {
+		if why := h.Accept(a.User, a.Groups); why != "" {
 			if key := a.User + "/" + string(a.Result); !said[key] {
 				said[key] = true
 				fmt.Fprintf(prompt, "warning: ignored the %s of step %s by %s: %s\n", a.Result, printable.Line(step), printable.Line(a.User), printable.Line(why))

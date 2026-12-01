@@ -781,3 +781,86 @@ func TestARunWithAnotherPersonsLineBetweenItsLinesIsStillOneRun(t *testing.T) {
 		t.Errorf("runs:\n%s", got)
 	}
 }
+
+func TestRehearseOfAHandedOffGateIsWaitingEveryNight(t *testing.T) {
+	c := newRehCtx(t)
+	people(t, teamPeople)
+	asBoth(t, "carol")
+	c.cfg = writeConfig(t, `{"targets": {"prod": {"production": true}, "stg": {"settings": {"host": "db.stg"},
+	  "rules": {"confirm": [{"actions": ["s r"], "groups": ["dba"], "other": true}]}}}}`)
+	c.tool.extra = []Action{{Name: "gated", Rehearse: &Rehearsal{}, Steps: []engine.Step{&engine.Gate{StepName: "confirm", Summary: "Do it."}, &simStep{rt: c.tool, name: "after-gate"}}}}
+	for night := 1; night <= 3; night++ {
+		o := c.rehearse("stg", "--action", "s r gated")
+		r := o.rows["s r gated"]
+		if o.err != nil || r.Status != rehearsedNeeds || r.Step != "confirm" {
+			t.Fatalf("night %d: %v %+v", night, o.err, r)
+		}
+		if night > 1 && !strings.Contains(r.Error, "still waiting for a person at step confirm since ") {
+			t.Errorf("night %d: %q", night, r.Error)
+		}
+	}
+	if c.tool.on["after-gate"] {
+		t.Error("the step after the gate ran")
+	}
+}
+
+func TestAGroupRuleHoldsOnAMachineThatDoesNotKnowTheConfirmer(t *testing.T) {
+	// alice is in the dba group on her machine, which the line says; the machine
+	// that runs the process doesn't know her at all.
+	w := newConfirmWorld(t, confirmConfig)
+	w.as("carol")
+	args := []string{"--target", "prod", "s", "r", "promote", "--confirm-wait", "0"}
+	if _, _, err := w.exec("", args...); !engine.Awaited(err) {
+		t.Fatal(err)
+	}
+	run := w.awaiting("promote")
+	w.as("alice")
+	w.mustExec("runs", "confirm", run, "promote", "--yes")
+	var groups []string
+	for _, l := range w.lines() {
+		if l.Via == "confirm" {
+			groups = l.Groups
+		}
+	}
+	if !equalStrings(groups, []string{"dba"}) {
+		t.Fatalf("the line's groups: %v", groups)
+	}
+	people(t, map[string][]string{"carol": nil, "bob": {"dba"}}) // the run's machine: no alice
+	// alice's line answers the ask, so another confirm of it is refused as answered.
+	w.as("bob")
+	if _, _, err := w.exec("", "runs", "confirm", run, "promote", "--yes"); ExitCode(err) != ExitUsage || !strings.Contains(err.Error(), "was answered already") {
+		t.Errorf("a second confirm: %v", err)
+	}
+	w.as("carol")
+	out, errOut, err := w.exec("", append(args, "--resume")...)
+	if err != nil || w.tool.post.applies != 1 {
+		t.Fatalf("%v (post %d)\n%s\n%s", err, w.tool.post.applies, out, errOut)
+	}
+}
+
+func TestARecordedGroupCountsOnlyWhereTheRuleNamesIt(t *testing.T) {
+	for _, tc := range []struct {
+		name, rule, user string
+		groups           []string
+		want             string // "" accepted
+	}{
+		{"a group the rule names", `{"groups": ["dba"], "other": true}`, "zed", []string{"dba"}, ""},
+		{"a group it doesn't", `{"groups": ["dba"], "other": true}`, "zed", []string{"leads"}, "allows group dba"},
+		{"no group claimed, user unknown here", `{"groups": ["dba"], "other": true}`, "zed", nil, "couldn't be read on this machine"},
+		{"users are by name, a claimed group doesn't help", `{"users": ["alice"], "other": true}`, "zed", []string{"dba"}, "allows user alice"},
+		{"other still compares the runner", `{"groups": ["dba"], "other": true}`, "carol", []string{"dba"}, "the person running it"},
+		{"a group claimed with nobody named is nothing to check", `{"other": true}`, "zed", nil, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			people(t, teamPeople)
+			var rule confirmRule
+			if err := json.Unmarshal([]byte(tc.rule), &rule); err != nil {
+				t.Fatal(err)
+			}
+			got := rule.refuses(&target{name: "prod"}, tc.user, "carol", tc.groups)
+			if (tc.want == "") != (got == "") || !strings.Contains(got, tc.want) {
+				t.Errorf("refuses = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

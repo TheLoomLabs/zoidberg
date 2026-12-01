@@ -359,10 +359,17 @@ func rehearseOne(ctx context.Context, parent *cobra.Command, g *globals, st stor
 }
 
 // stoppedAtManualStep says the run stopped because a manual step needed a person,
-// not because a step failed.
+// not because a step failed: a manual step, or a step, a gate too, that the
+// target's rules handed to another person, which the run says by awaiting it.
 func stoppedAtManualStep(r *runInfo) bool {
+	handedOff := false
 	for _, l := range r.Lines {
-		if l.Step != "" && l.Step == r.FailedStep && l.Kind == "manual" {
+		if l.Step != "" && l.Step == r.FailedStep && l.Result == string(engine.Awaiting) {
+			handedOff = true
+		}
+	}
+	for _, l := range r.Lines {
+		if l.Step != "" && l.Step == r.FailedStep && (l.Kind == "manual" || handedOff && l.Kind == "gate") {
 			return true
 		}
 	}

@@ -93,6 +93,13 @@ Who someone is, is the operating system user and groups, as for the rest of the 
 between people who trust each other, not access control. Whoever can write to the history can write a line that says
 anything; the run ignores a confirmation by someone the rule does not allow, and says so.
 
+A group rule works across machines. `runs confirm` records, in its line, the groups of the rule that the confirmer is
+in on their machine (`groups`), and the run accepts a line whose recorded group satisfies the rule, so the machine that
+runs the process need not know the confirmer. A rule that names `users` is still checked by name, and `other` still
+compares the person running the process with the confirmer. The recorded groups are the confirmer's own word, like the
+`user` beside them: they add nothing a person who can write to the history could not already say. When a run does
+ignore a confirmation for a group, its warning says whether the groups of the person could not be read on its machine.
+
 ## Other commands
 
 - **A webhook** on the target gets an `awaiting` message when a run starts to wait, with the step, who may confirm

@@ -46,9 +46,12 @@ type auditLine struct {
 	// Who is on the awaiting line of a step another person confirms: who may.
 	// Via is "confirm" on the line a person writes to answer it, and
 	// ConfirmedBy is on the run's own line of a step they confirmed: who.
-	Who         string `json:"who,omitempty"`
-	Via         string `json:"via,omitempty"`
-	ConfirmedBy string `json:"confirmed_by,omitempty"`
+	Who string `json:"who,omitempty"`
+	Via string `json:"via,omitempty"`
+	// Groups are the groups of a rules.confirm rule that the person who wrote a
+	// confirmation was in, where they wrote it.
+	Groups      []string `json:"groups,omitempty"`
+	ConfirmedBy string   `json:"confirmed_by,omitempty"`
 	// Plan is on the start line of an invocation that carried out an
 	// approved plan.
 	Plan *engine.PlanRef `json:"plan,omitempty"`

@@ -21,7 +21,7 @@ type handoffRun struct {
 	after  *fakeStep
 	h      Handoff
 	runID  chan string
-	accept func(user string) string
+	accept func(user string, groups []string) string
 	out    bytes.Buffer
 }
 
@@ -33,7 +33,7 @@ func newHandoffRun(t *testing.T, gate bool) *handoffRun {
 		first = &Gate{StepName: "promote", Summary: "Go live."}
 	}
 	h := &handoffRun{t: t, r: runner(t, first, after), after: after, runID: make(chan string, 4)}
-	h.accept = func(user string) string {
+	h.accept = func(user string, _ []string) string {
 		if user == Operator() {
 			return "that is the person running it"
 		}
@@ -41,7 +41,7 @@ func newHandoffRun(t *testing.T, gate bool) *handoffRun {
 	}
 	h.h = Handoff{
 		Who:     "group dba, not the person running it",
-		Accept:  func(u string) string { return h.accept(u) },
+		Accept:  func(u string, g []string) string { return h.accept(u, g) },
 		Command: func(run, step string) string { h.runID <- run; return "tool runs confirm " + run + " " + step },
 	}
 	h.r.Handoffs = map[string]Handoff{"promote": h.h}

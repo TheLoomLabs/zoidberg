@@ -36,6 +36,7 @@ of the same shape: see [JSON events](json-events.md).
 | `kind` | `manual` or `gate`, on the line of a manual step or gate that asked or would have. Logs from before it was written lack it. |
 | `who` | On the `awaiting` line of a step [handed to another person](../guides/second-person.md): who may confirm it. |
 | `via` | `confirm` on the line a person writes with `runs confirm` or `runs decline` to answer a handed-off step. |
+| `groups` | On the line of `runs confirm` or `runs decline`: the groups of the rule the person was in, as their machine finds them, so a run on a machine that doesn't know them accepts the line. |
 | `confirmed_by` | On the `confirmed` line the run writes for a handed-off step another person confirmed: who. `user` on that line is the person running it. |
 | `process` | The fingerprint of the process that ran the step. |
 | `attempt` | The number of the attempt, from 1, of a step that its retries let be tried more than once. |
