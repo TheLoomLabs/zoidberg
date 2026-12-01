@@ -174,7 +174,8 @@ quiet night. `<tool> rehearse` runs, unattended, the actions whose author set th
 morning report:
 
 ```sh
-0 2 * * *  ops --target staging rehearse --output json > /var/log/ops/rehearse.json; ops rot --exit-code
+0 2 * * *  ops --target staging rehearse --output json > /var/log/ops/rehearse.json
+30 2 * * * ops rot --exit-code
 ```
 
 ```console
@@ -196,11 +197,16 @@ db users sync        skipped: busy: a run of it is in progress, so it is left al
   if it has one, hears of every rehearsal and every undo. A gate is passed. A manual step can't be done by nobody, so the action is
   reported as needing a person at that step: not a break. With `Undo` the steps after it are never rehearsed.
 - **After.** With `Undo: true` a rehearsal that worked, or that stopped at a manual step, is undone with the process's own
-  undos, so tomorrow starts from the same place. Without it staging stays as the run left it, which a process that is safe to
-  repeat finds in place. A rehearsal that **broke** is never undone: the unfinished run is the evidence. `runs show` reads it, and
-  `--resume` or `--revert` settles it. Until then `rehearse` skips that action, as it skips any action with an unfinished run, a
-  person's too, so it never replaces a run that is waiting to be resumed.
-- **Exit code.** 0 when something was rehearsed and nothing broke, 1 when any action broke, 6 when every action was
+  undos, so tomorrow starts from the same place; one that found everything in place changed nothing, is reported
+  `ok, nothing to do`, and has nothing to undo. `Undo: true` says the process can be undone, so an undo that fails, or a step
+  that changed something and has no undo, is a break: staging is left half undone, and the report names the undo's step and its run.
+  Without `Undo` staging stays as the run left it, which a process that is safe to repeat finds in place. A rehearsal that
+  **broke** is never undone: the unfinished run is the evidence. `runs show` reads it, and `--resume` or `--revert` settles it.
+  Until then `rehearse` doesn't start the action again, and every night it reports it `still broken since <time>, run <id>`
+  and exits 1, so a break isn't forgotten after the first night. A person's own unfinished run is left alone too, and reported
+  `skipped`: it doesn't change the exit code. A signal stops `rehearse` after the action it is running, and the report of the actions
+  done so far is printed.
+- **Exit code.** 0 when something was rehearsed and nothing broke, 1 when any action broke or is still broken, 6 when every action was
   skipped (a job doesn't pass having rehearsed nothing), and 2 when it wasn't allowed to start. `--output json` writes one
   object per action (`action`, `target`, `status` of `ok`, `broke`, `needs-person` or `skipped`, `step`, `error`, `run_id`,
   `reverted`) and a `summary` line.

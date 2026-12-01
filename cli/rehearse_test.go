@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -26,11 +27,34 @@ func newRehTool() *rehTool {
 	return &rehTool{on: map[string]bool{}, applies: map[string]int{}, failB: true}
 }
 
+// simStep sets on[name], and finds it in place when it is set already.
+type simStep struct {
+	rt   *rehTool
+	name string
+	undo bool // clears it instead
+	fail error
+}
+
+func (s *simStep) Name() string { return s.name }
+func (s *simStep) Check(context.Context, *engine.Env) (bool, error) {
+	return !s.undo && s.rt.on[s.name], nil
+}
+func (s *simStep) Apply(context.Context, *engine.Env) error {
+	if s.fail != nil {
+		return s.fail
+	}
+	if s.undo {
+		s.rt.on[strings.TrimPrefix(s.name, "un-")] = false
+		return nil
+	}
+	s.rt.on[s.name] = true
+	s.rt.applies[s.name]++
+	return nil
+}
+
 // thing is a step that sets on[name], and the step that clears it.
-func (rt *rehTool) thing(name string) (do, undo *fakeStep) {
-	do = &fakeStep{name: name, onApply: func() { rt.on[name] = true; rt.applies[name]++ }}
-	undo = &fakeStep{name: "un-" + name, onApply: func() { rt.on[name] = false }}
-	return do, undo
+func (rt *rehTool) thing(name string) (do, undo *simStep) {
+	return &simStep{rt: rt, name: name}, &simStep{rt: rt, name: "un-" + name, undo: true}
 }
 
 func (rt *rehTool) systems() []System {
@@ -44,11 +68,9 @@ func (rt *rehTool) systems() []System {
 		if rt.failB {
 			b.applyErr = errors.New("the system said no")
 		}
-		return []engine.Step{step("a-of-break"), b}, nil
+		return []engine.Step{undoable("a-of-break"), engine.Undo(b, &fakeStep{name: "un-b"})}, nil
 	}
-	inner := Use{Path: "s r inner", Action: func() Action {
-		return Action{Name: "inner", Steps: []engine.Step{step("inner")}}
-	}}
+	inner := Use{Path: "s r inner", Action: func() Action { return inner0(rt) }}
 	actions := []Action{
 		{Name: "alpha", Rehearse: &Rehearsal{}, Build: func(Values) ([]engine.Step, error) { return []engine.Step{step("alpha")}, nil }},
 		{Name: "undoable", Rehearse: &Rehearsal{Undo: true}, Build: func(Values) ([]engine.Step, error) { return []engine.Step{undoable("undoable")}, nil }},
@@ -64,7 +86,7 @@ func (rt *rehTool) systems() []System {
 }
 
 func inner0(rt *rehTool) Action {
-	return Action{Name: "inner", Steps: []engine.Step{&fakeStep{name: "inner", onApply: func() { rt.on["inner"] = true; rt.applies["inner"]++ }}}}
+	return Action{Name: "inner", Steps: []engine.Step{&simStep{rt: rt, name: "inner"}}}
 }
 
 const rehConfig = `{"targets": {
@@ -200,11 +222,11 @@ func TestRehearseABreakIsReportedWithItsStepAndLeftAlone(t *testing.T) {
 	before := c.tool.applies["a-of-break"]
 	o = c.rehearse("stg", "--action", "s r breaks")
 	r2 := o.rows["s r breaks"]
-	if r2.Status != rehearsedSkipped || !strings.Contains(r2.Error, "unfinished run "+short(r.RunID)+", not replaced") || c.tool.applies["a-of-break"] != before {
+	if r2.Status != rehearsedBroke || !strings.Contains(r2.Error, "still broken since ") || !strings.Contains(r2.Error, "run "+short(r.RunID)) || r2.RunID != r.RunID || r2.Step != "b" || c.tool.applies["a-of-break"] != before {
 		t.Errorf("%+v", r2)
 	}
-	if ExitCode(o.err) != ExitCouldntCheck {
-		t.Errorf("a night that ran nothing: exit %d", ExitCode(o.err))
+	if ExitCode(o.err) != ExitFailed {
+		t.Errorf("a rehearsal still broken every night is exit 1: exit %d", ExitCode(o.err))
 	}
 	// The person resumes it: it is the same run, and the system is mended.
 	c.tool.failB = false
@@ -239,6 +261,11 @@ func TestRehearseAPersonsUnfinishedRunIsNotReplaced(t *testing.T) {
 	r := o.rows["s r asks-left"]
 	if r.Status != rehearsedSkipped || !strings.Contains(r.Error, "unfinished run "+short(id)) || c.tool.applies["asks-left"] != applies {
 		t.Errorf("%+v", r)
+	}
+	// A person's unfinished run is skipped, and doesn't change the exit code of a
+	// night in which something else ran.
+	if o := c.rehearse("stg", "--action", "s r alpha"); o.err != nil {
+		t.Errorf("%v", o.err)
 	}
 	// The person's run is still the one --resume continues.
 	if out, errOut, err := c.run("--target", "stg", "s", "r", "asks-left", "--resume", "--yes", "--non-interactive"); ExitCode(err) != ExitNeedsPerson {
@@ -465,5 +492,100 @@ func TestDocsSayWhichActionsAreRehearsed(t *testing.T) {
 	}
 	if got := section("never"); strings.Contains(got, "Rehearsed") {
 		t.Errorf("never:\n%s", got)
+	}
+}
+
+func TestRehearseAFailedUndoIsABreak(t *testing.T) {
+	c := newRehCtx(t)
+	failing := &fakeStep{name: "un-uf", applyErr: errors.New("undo said no")}
+	do := &fakeStep{name: "uf", onApply: func() { c.tool.on["uf"] = true }}
+	c.tool.extra = []Action{{Name: "undo-fails", Rehearse: &Rehearsal{Undo: true}, Steps: []engine.Step{engine.Undo(do, failing)}}}
+	o := c.rehearse("stg", "--action", "s r undo-fails")
+	r := o.rows["s r undo-fails"]
+	if r.Status != rehearsedBroke || r.Step != "undo uf" || !strings.Contains(r.Error, "the undo of run ") || !strings.Contains(r.Error, "undo said no") || r.Reverted || r.RunID == "" || ExitCode(o.err) != ExitFailed {
+		t.Fatalf("%+v exit %d", r, ExitCode(o.err))
+	}
+	// The run it names is the undo's, which is the unfinished one.
+	o = c.rehearse("stg", "--action", "s r undo-fails")
+	if r2 := o.rows["s r undo-fails"]; r2.Status != rehearsedBroke || !strings.Contains(r2.Error, "still broken since ") || !strings.Contains(r2.Error, short(r.RunID)) {
+		t.Errorf("%+v (undo run %s)", r2, r.RunID)
+	}
+}
+
+// Rehearse{Undo} says the process can be undone: a step with no undo is a break.
+func TestRehearseAStepWithNoUndoIsABreak(t *testing.T) {
+	c := newRehCtx(t)
+	do := &fakeStep{name: "nu", onApply: func() { c.tool.on["nu"] = true }}
+	c.tool.extra = []Action{{Name: "no-undo", Rehearse: &Rehearsal{Undo: true}, Steps: []engine.Step{do}}}
+	o := c.rehearse("stg", "--action", "s r no-undo")
+	r := o.rows["s r no-undo"]
+	if ExitCode(o.err) != ExitFailed || r.Status != rehearsedBroke || r.Reverted || !strings.Contains(r.Error, "no undo is declared for nu") || r.RunID == "" {
+		t.Errorf("%v %+v", o.err, r)
+	}
+}
+
+func TestRehearseSaysNothingToDoWhenEverythingWasInPlace(t *testing.T) {
+	c := newRehCtx(t)
+	c.rehearse("stg", "--action", "s r alpha")
+	o := c.rehearse("stg", "--action", "s r alpha")
+	r := o.rows["s r alpha"]
+	if r.Status != rehearsedOK || !r.NothingToDo || r.Reverted || c.tool.applies["alpha"] != 1 {
+		t.Errorf("%+v applies %d", r, c.tool.applies["alpha"])
+	}
+	out, _, _ := c.run("--target", "stg", "rehearse", "--action", "s r alpha")
+	if !strings.Contains(out, "ok, nothing to do") {
+		t.Errorf("text:\n%s", out)
+	}
+	// An action that changes something and is undone isn't "nothing to do".
+	if r := c.rehearse("stg", "--action", "s r undoable").rows["s r undoable"]; r.NothingToDo || !r.Reverted {
+		t.Errorf("%+v", r)
+	}
+}
+
+func TestRehearsePassesAGateAndShowsWhatABrokenRunPrinted(t *testing.T) {
+	c := newRehCtx(t)
+	do := &simStep{rt: c.tool, name: "after-gate"}
+	c.tool.extra = []Action{{Name: "gated", Rehearse: &Rehearsal{}, Steps: []engine.Step{&engine.Gate{StepName: "confirm", Summary: "Do it."}, do}}}
+	o := c.rehearse("stg", "--action", "s r gated")
+	if o.err != nil || o.status("gated") != rehearsedOK || !c.tool.on["after-gate"] {
+		t.Fatalf("a gate stopped it: %v %+v", o.err, o.rows)
+	}
+	out, _, err := c.run("--target", "stg", "rehearse", "--action", "s r breaks")
+	if ExitCode(err) != ExitFailed || !strings.Contains(out, "output of s r breaks before it broke:") || !strings.Contains(out, "a-of-break") {
+		t.Errorf("%v\n%s", err, out)
+	}
+}
+
+func TestRehearseActionIsNotAWordPrefix(t *testing.T) {
+	c := newRehCtx(t)
+	_, _, err := c.run("--target", "stg", "rehearse", "--action", "s r alph")
+	if ExitCode(err) != ExitUsage {
+		t.Errorf("exit %d", ExitCode(err))
+	}
+}
+
+// A signal stops the rehearsal after the action that is running, and the report
+// of the ones already rehearsed is printed.
+func TestRehearseAnInterruptReportsWhatWasDone(t *testing.T) {
+	c := newRehCtx(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	c.tool.extra = []Action{{Name: "zz-stops", Rehearse: &Rehearsal{}, Steps: []engine.Step{&fakeStep{name: "stop", onApply: cancel}}}}
+	out, _, err := execute(ctx, c.state, c.tool.systems(), strings.NewReader(""), "--config", c.cfg, "--target", "stg", "rehearse", "--action", "s r", "--output", "json")
+	if err == nil || ExitCode(err) != ExitInterrupted {
+		t.Fatalf("exit %d: %v", ExitCode(err), err)
+	}
+	if !strings.Contains(out, `"action":"s r alpha"`) || !strings.Contains(out, `"type":"summary"`) {
+		t.Errorf("no report of what was done:\n%s", out)
+	}
+}
+
+// A run that found everything in place has nothing to undo: the undo is not run.
+func TestRehearseDoesNotUndoWhatItDidNotChange(t *testing.T) {
+	c := newRehCtx(t)
+	c.tool.on["undoable"] = true // already there
+	r := c.rehearse("stg", "--action", "s r undoable").rows["s r undoable"]
+	if r.Status != rehearsedOK || !r.NothingToDo || r.Reverted || !c.tool.on["undoable"] {
+		t.Errorf("%+v on=%v", r, c.tool.on)
 	}
 }
