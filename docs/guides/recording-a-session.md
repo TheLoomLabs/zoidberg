@@ -52,6 +52,11 @@ written (`--save` is the way to change the list first).
 - **An interactive session is a manual step**: an editor (`vim`, `nano`), `psql` or `mysql` with no command, `ssh` with no command, a shell
   (`sudo -i`), `docker exec -it`. It is often where the change happened, so it is not dropped: the step shows the command and
   stops the run for a person, who does the same by hand and says so ([Manual steps](manual-steps.md)), or replaces it with a step that does the work.
+- **A here-document written in bash is a manual step**: bash's history keeps `cat > conf <<EOF` without its text, so the tool can't repeat it. The
+  step shows the command and asks a person to do the same, or to replace it with a step that writes the file (zsh keeps the whole text, so there it is a step).
+  A secret inside a *quoted* here-document (`<<'EOF'`) can't be replaced by a variable, which a quoted one doesn't read: that is a manual step too.
+- **A command that is an alias or a function of your shell is a manual step**, since the tool doesn't have your aliases (`k get pods` where `k` is `kubectl`). An alias or function
+  you defined during the recording is carried as state, as in a script, and its use is a step. Only the first word of a line is looked at.
 - **A command [Starting from a script](from-a-script.md) refuses** (`read`, `trap`, a value made by a command in a line of state) is left out
   with its reason. A problem that spans commands, such as a variable set inside a block that a later step reads, stops the whole recording with
   the line: `--save` and fix it in the file.
@@ -65,10 +70,11 @@ A password you type at a prompt (`sudo`, `ssh`, `psql`, `read -s`) is read from 
 it never reaches the recording: nothing sees it, and nothing is written.
 
 A secret on a command line is cleaned **before** anything is kept: `mysql -pS3cret`, `--token=...`, `--password ...`,
-an `Authorization: Bearer ...` header, a password in a URL, `DB_PASS=value cmd`, an AWS or GitHub token or a private key. The value is
+an `Authorization: Bearer ...` header or one named `*-key`, `*-token` or `*-secret`, a password in a URL, `curl -u user:password`, `sshpass -p`, `htpasswd -b`,
+`redis-cli -a`, `mongosh -p`, `vault login <token>`, `echo password | sudo -S`, a `"password": "..."` pair in a JSON body, `DB_PASS=value cmd`, an AWS or GitHub token or a private key. The value is
 replaced by a variable that reads it from the environment (`mysql -p"${PASSWORD}"`), in the list, the files and the action, and the variable is one
 of the names that stays in the environment of a run and is never a parameter. A line that only sets a credential (`export TOKEN=...`) is
-left out. A value found on one line is replaced on every other line where it appears, before or after (`curl -u admin:value` after
+left out. The action stops at a step, naming the variable, when one of these variables is not set in the environment of the run, rather than running it with an empty value. A value found on one line is replaced on every other line where it appears, before or after (`curl -u admin:value` after
 `export TOKEN=value`), when it is at least six characters; the same value has the same name, another value another (`PASSWORD_2`).
 
 Nothing typed is written to a file while you work. The shell sends each line down a pipe, in a private folder, to the `record`
