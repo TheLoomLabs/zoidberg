@@ -134,8 +134,8 @@ func TestScriptVariablesBecomeParameters(t *testing.T) {
 	for _, p := range d.Params {
 		req[p.Flag] = p.Required
 	}
-	// set -u makes a variable with no default required; a default, or none and no set -u, doesn't.
-	if !req["hosts"] || req["region"] || !req["tier"] || req["arg1"] {
+	// set -u makes a variable with no default required, the script's arguments too; a default doesn't.
+	if !req["hosts"] || req["region"] || !req["tier"] || !req["arg1"] || !req["arg2"] {
 		t.Errorf("required %v", req)
 	}
 	// And without set -u a variable is optional, unless the script says ${X:?}.
@@ -262,13 +262,16 @@ func TestScriptAValueMadeByACommandIsRefused(t *testing.T) {
 	} {
 		refused(t, text, "can't be shared between steps")
 	}
-	refused(t, "ID=$(create-thing)\n", "line 1: a value made by create-thing")
-	// Commands that only read are carried; the same assignment inside a block is the block's.
-	d := mustParse(t, "STAMP=$(date +%s)\nDIR=$(cd \"$(dirname \"$0\")\" && pwd)\nN=$((1+2))\nHOST=`hostname`\necho $STAMP\n")
-	if len(d.Prelude) != 4 || len(d.Steps) != 1 {
+	refused(t, "ID=$(create-thing)\n", "line 1: a value made by a command can't be shared")
+	// No command is safe to repeat: even one that only reads is refused, but arithmetic is not a command.
+	for _, text := range []string{"ME=$(whoami)\necho a\n", "cd \"$(dirname \"$0\")\"\necho a\n", "H=`hostname`\necho a\n"} {
+		refused(t, text, "can't be shared between steps")
+	}
+	if d := mustParse(t, "N=$((1+2))\necho $N\n"); len(d.Prelude) != 1 || len(d.Steps) != 1 {
 		t.Errorf("prelude %d steps %d", len(d.Prelude), len(d.Steps))
 	}
-	d = mustParse(t, "{ ID=$(create-thing); echo $ID; }\n")
+	// Inside a block it is the block's own.
+	d := mustParse(t, "{ ID=$(create-thing); echo $ID; }\n")
 	if len(d.Steps) != 1 || !d.Steps[0].Block {
 		t.Errorf("%+v", d.Steps)
 	}
@@ -537,5 +540,142 @@ func TestScriptParameterPreludeInTheShell(t *testing.T) {
 	// A value with quotes and a dollar is a value, not shell text.
 	if got := run(nil, `a"b $(echo x)`, "r", "c", "d"); got != `a"b $(echo x)|r|c|d` {
 		t.Errorf("a hostile value: %q", got)
+	}
+}
+
+// A value that differs between steps can't be shared by repeating it.
+func TestScriptAValueThatDiffersBetweenStepsIsRefused(t *testing.T) {
+	for _, text := range []string{
+		"TS=$(date +%s%N)\nmkdir /tmp/$TS\n",
+		"STAMP=`date +%Y%m%d`\necho $STAMP\n",
+		"ID=$RANDOM\necho $ID\n",
+		"export PIDFILE=/tmp/run.$$\necho a\n",
+		"T=$SECONDS\necho a\n",
+		"D=$(mktemp -d)\necho a\n",
+		"U=$(uuidgen)\necho a\n",
+		"N=$(sed -i s/a/b/ f; echo 1)\necho a\n",
+		"N=$(echo hi > /tmp/f)\necho a\n",
+	} {
+		_, err := parseScript("x.sh", []byte(text))
+		if err == nil || (!strings.Contains(err.Error(), "can't be shared between steps") && !strings.Contains(err.Error(), "different value in each step")) {
+			t.Errorf("error = %v for:\n%s", err, text)
+		}
+	}
+}
+
+// A command inside a substitution inside a substitution runs too, and so does a
+// process substitution.
+func TestScriptNestedSubstitutionsAreSeen(t *testing.T) {
+	for _, text := range []string{
+		"ID=$(echo \"$(touch /tmp/zz)\")\necho a\n",
+		"ID=$(echo `touch /tmp/zz`)\necho a\n",
+		"ID=`echo $(touch /tmp/zz)`\necho a\n",
+		"ID=$(dirname \"$(mktemp -d)\")\necho a\n",
+	} {
+		refused(t, text, "can't be shared between steps")
+	}
+	refused(t, "source <(printf 'export A=1\\n')\necho $A\n", "a process substitution runs again in every step")
+}
+
+func TestScriptMoreCredentialNamesStayOutOfParameters(t *testing.T) {
+	d := mustParse(t, "mysql -u root -p\"$MYSQL_PWD\" -h $DBHOST\ncurl -H \"Authorization: Bearer $GITHUB_PAT\" $SLACK_WEBHOOK_URL\necho $SESSION_ID $COOKIE_JAR $CONN_STR $DATABASE_URL $DSN $PATTERN\n")
+	var flags []string
+	for _, p := range d.Params {
+		flags = append(flags, p.Flag)
+	}
+	if !slices.Equal(flags, []string{"dbhost", "pattern"}) {
+		t.Errorf("params %q, secrets %q", flags, d.Secrets)
+	}
+	var out strings.Builder
+	printScriptNotes(&out, d)
+	if !strings.Contains(out.String(), "a parameter's value is recorded in the audit log, runs and plans") {
+		t.Errorf("notes:\n%s", out.String())
+	}
+}
+
+// $1 under set -u, a default, and a path in a command that changes something.
+func TestScriptArgumentsAreRequiredWhereAnEmptyValueCouldDoHarm(t *testing.T) {
+	req := func(text string) map[string]bool {
+		d := mustParse(t, text)
+		m := map[string]bool{}
+		for _, p := range d.Params {
+			m[p.Flag] = p.Required
+		}
+		return m
+	}
+	if m := req("set -eu\nprintf '%s\\n' \"$1\" > out\n"); !m["arg1"] {
+		t.Errorf("$1 under set -u is not required: %v", m)
+	}
+	if m := req("echo ${1:?usage}\n"); !m["arg1"] {
+		t.Errorf("${1:?} is not required: %v", m)
+	}
+	// Without set -u the script runs with $1 empty, unless a command changes something with it.
+	if m := req("echo \"$1\"\n"); m["arg1"] {
+		t.Errorf("$1 in echo is required: %v", m)
+	}
+	if m := req("rm -rf \"$1/data\"\n"); !m["arg1"] {
+		t.Errorf("$1 in rm is not required: %v", m)
+	}
+	if m := req("mv $SRC /backup/x\n"); !m["src"] {
+		t.Errorf("$SRC in mv is not required: %v", m)
+	}
+	// A default makes it optional, and gives the script's own argument a parameter.
+	m := req("set -eu\nrm -rf \"${1:-/tmp/work}/data\" \"${DIR:-/tmp}/x\"\n")
+	if m["arg1"] || m["dir"] {
+		t.Errorf("a variable with a default is required: %v", m)
+	}
+	if _, ok := m["arg1"]; !ok {
+		t.Errorf("${1:-x} has no parameter: %v", m)
+	}
+}
+
+func TestScriptArgumentsThatCannotBePassedAreRefused(t *testing.T) {
+	refused(t, "echo a\nshift\necho $1\n", "line 2: shift changes the script's arguments")
+	refused(t, "getopts ab: o\n", "getopts changes the script's arguments")
+	refused(t, "for f in \"$@\"; do echo $f; done\n", "line 1: $@ stands for all of the script's arguments")
+	refused(t, "echo $#\n", "$# stands for all")
+	refused(t, "echo ${*}\n", "stands for all")
+	// In a function they are the function's own, and in single quotes they are text.
+	mustParse(t, "log() { echo \"$*\"; }\necho '$@ $# $*'\nlog hi\n")
+	// ${#VAR} is a length.
+	mustParse(t, "N=ab\necho ${#N}\n")
+}
+
+func TestScriptStateLostInABlockOrAChainIsRefusedOrWarned(t *testing.T) {
+	// A variable set in a block and read below is refused, naming both lines.
+	refused(t, "if true; then MODE=fast; fi\necho \"mode=$MODE\"\n", "line 1: MODE is set inside this command, and the step at line 2 reads it")
+	refused(t, "true && X=1\necho $X\n", "X is set inside this command")
+	refused(t, "{ export Y=2; }\necho $Y\n", "Y is set inside")
+	// Not read below, or only the command's own prefix: fine.
+	mustParse(t, "if true; then MODE=fast; echo $MODE; fi\necho done\n")
+	mustParse(t, "FOO=bar run-it\necho $FOO\n")
+	// A cd inside a chain or a block is warned about, by line, in the output and above the step.
+	d := mustParse(t, "mkdir -p d && cd d\ntouch f\n( cd /tmp && ls )\necho $(cd /x && pwd)\n")
+	if len(d.Warnings) != 1 || !strings.Contains(d.Warnings[0], "line 1 changes the directory inside a block or a chain") {
+		t.Errorf("warnings %q", d.Warnings)
+	}
+	if len(d.Steps[0].Notes) != 1 || len(d.Steps[2].Notes) != 0 || len(d.Steps[3].Notes) != 0 {
+		t.Errorf("notes %q / %q / %q", d.Steps[0].Notes, d.Steps[2].Notes, d.Steps[3].Notes)
+	}
+	var out strings.Builder
+	printScriptNotes(&out, d)
+	if !strings.Contains(out.String(), "warning: line 1 changes the directory") {
+		t.Errorf("not in the output:\n%s", out.String())
+	}
+}
+
+func TestScriptMoreSecretShapesAreWarned(t *testing.T) {
+	d := mustParse(t, "curl -H \"Authorization: Bearer 0123456789abcdef0123456789abcdef\" x\nmysql -p\"S3cretPass\" db\nmysql -pS3cretPass db\n"+
+		"mkdir -pv /x\nfind . -print0\nssh -p22 h\nls -ltrp\ncurl -H \"Authorization: Bearer $TOKEN\" x\n")
+	got := strings.Join(d.Warnings, "\n")
+	for _, want := range []string{"line 1 may hold a authorization header", "line 2 may hold a password given with -p", "line 3 may hold a password given with -p"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no %q in:\n%s", want, got)
+		}
+	}
+	for _, no := range []string{"line 4", "line 5", "line 6", "line 7", "line 8", "S3cretPass", "0123456789abcdef"} {
+		if strings.Contains(got, no) {
+			t.Errorf("%q in:\n%s", no, got)
+		}
 	}
 }
