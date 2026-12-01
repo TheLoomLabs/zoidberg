@@ -16,6 +16,13 @@ Runs that a tool started before an upgrade can be continued with `--resume` afte
 release so far reads the state and audit files the earlier ones wrote. The exceptions are
 listed below.
 
+## Unreleased
+
+**New:** `zoidberg new <system> <resource> <action> --from script.sh` makes an action from a shell script, with a step for each command,
+the variables it reads as parameters, and no checks yet, so `lint` lists the steps ([Starting from a script](guides/from-a-script.md)).
+`--from` chooses by the file: `.sh`, `.bash`, or a `#!` line naming a shell is a script, and everything else is read as a runbook, as before.
+Nothing in an existing tool changes.
+
 ## v0.14.0
 
 From v0.13.0.
