@@ -26,6 +26,15 @@ action from the commands you ran, with secrets on a command line replaced by var
 ([Recording a session](guides/recording-a-session.md)). A saved list of commands works with `--from`, as a script does.
 Nothing in an existing tool changes.
 
+**New:** a target's `rules` can hand a manual step or gate to another person with `rules.confirm`: the run says who must confirm and
+how, waits up to `--confirm-wait` (15 minutes; `apply` has the flag too), then stops with exit code 3 and `--resume` goes on. The other
+person confirms with `<tool> runs confirm RUN STEP` (or `runs decline RUN STEP --reason ...`) from their own terminal, against a store
+they share with the run ([A step another person confirms](guides/second-person.md)). The audit log has the new result `awaiting`
+and the new fields `who`, `via` and `confirmed_by`, and the JSON `ask` event has `handed_off`, `who` and `command`; a program that reads
+either should ignore what it doesn't know. A target's webhook gets an `awaiting` message. A target without `rules.confirm`
+behaves as before. `runs` and `runs show` now keep a run whole when another person's line, such as a refused attempt, was written between
+its lines; before, such a run showed only its newest lines.
+
 ## v0.14.0
 
 From v0.13.0.

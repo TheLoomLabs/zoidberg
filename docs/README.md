@@ -20,6 +20,7 @@ Writing a process:
 - [Writing actions](guides/writing-actions.md): steps that check, then apply, and an action from start to finish.
 - [Parameters and passing data](guides/parameters-and-data.md)
 - [Manual steps and gates](guides/manual-steps.md)
+- [A step another person confirms](guides/second-person.md): hand a manual step or gate to a second person, who confirms it from their own terminal.
 - [Starting from a runbook](guides/from-a-runbook.md): one manual step for each step of a Markdown runbook.
 - [Starting from a script](guides/from-a-script.md): one step for each command of a shell script, with its parameters, and no checks yet.
 - [Recording a session](guides/recording-a-session.md): do the work in a shell, and have the commands become an action, with the secrets on them cleaned.
