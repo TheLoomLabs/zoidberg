@@ -344,7 +344,9 @@ func onTarget(t string) string {
 
 // spanText is a length of time in the unit a person would say it in.
 func spanText(d time.Duration) string {
-	d = d.Round(time.Minute)
+	if d >= time.Minute {
+		d = d.Round(time.Minute)
+	}
 	switch {
 	case d >= 24*time.Hour:
 		return plural(int(d/(24*time.Hour)), "day")
@@ -353,7 +355,7 @@ func spanText(d time.Duration) string {
 	case d >= time.Minute:
 		return plural(int(d/time.Minute), "minute")
 	}
-	return "less than a minute"
+	return plural(int(max(d, time.Second)/time.Second), "second")
 }
 
 // countingWriter counts the warnings written through it.
@@ -390,6 +392,8 @@ uses it, as "via". A revert is not a run of the process. A dry run leaves no
 history, so it doesn't count. Nothing is guessed: a target the targets file
 doesn't know is not shown to be staging, and with no target marked production
 the staging-only reason isn't given, which the report says.
+
+It reports on every target: --target, which every command takes, is not used.
 
 The exit code is 0 when the report was made; with --exit-code it is 11 when
 any process is listed.`,

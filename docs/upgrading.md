@@ -20,7 +20,7 @@ listed below.
 
 **New:** `<tool> rot` says which processes may have rotted: never run, not run successfully in a while, last run failed or
 was stopped, run only on staging, or changed since the last successful run ([Run history](guides/run-history.md#which-processes-may-have-rotted)).
-Nothing changes unless you run it. A target in the targets file can say `"production": true`, which only `rot` reads. `rot --exit-code` exits
+Nothing changes unless you run it. A target in the targets file can say `"production": true`, which only `rot` reads. (An earlier version refuses a targets file with that key, so remove it before going back.) `rot --exit-code` exits
 with the new code 11. The audit lines `runs` reads gain `scope` and `scope_path` fields, and `engine.Fingerprint` is exported
 so a program can compare a process with what a run recorded.
 

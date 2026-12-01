@@ -572,3 +572,79 @@ func TestRotSummaryPlural(t *testing.T) {
 		t.Errorf("%v\n%s", err, out)
 	}
 }
+
+// The newest successful run says whether a process is stale, not the oldest.
+func TestRotStaleUsesTheNewestSuccess(t *testing.T) {
+	h := rotHistory{}
+	h.run("s r alpha", "prod", 60, "a-old", "ok", "")
+	h.run("s r alpha", "prod", 5, "a-new", "ok", "")
+	wantCodes(t, rot(t, h.write(t), rotConfig), "s r alpha")
+}
+
+// A revert that failed undid nothing: the failed run stays listed.
+func TestRotAFailedRevertDoesNotClear(t *testing.T) {
+	h := rotHistory{}
+	h.run("s r alpha", "prod", 5, "a-ok", "ok", "")
+	h.run("s r alpha", "prod", 3, "a-bad", "failed", "")
+	h["s/r/alpha/target-prod"] = append(h["s/r/alpha/target-prod"],
+		fmt.Sprintf(`{"time":%q,"run_id":"a-undo","run":"start","user":"ann","reverts":"a-bad","target":"prod"}`, rat(2, 0)),
+		fmt.Sprintf(`{"time":%q,"run_id":"a-undo","run":"end","result":"failed","target":"prod"}`, rat(2, 2)))
+	wantCodes(t, rot(t, h.write(t), rotConfig), "s r alpha", "last-failed")
+}
+
+// Only the newest direct run says whether the process changed.
+func TestRotChangedComparesTheNewestRunOnly(t *testing.T) {
+	h := rotHistory{}
+	h.run("s r beta", "prod", 6, "b-old", "ok", "0123456789abcdef")
+	h.run("s r beta", "prod", 2, "b-new", "ok", rotFP())
+	wantCodes(t, rot(t, h.write(t), rotConfig), "s r beta")
+}
+
+// One process listed is enough for --exit-code.
+func TestRotExitCodeForOneProcess(t *testing.T) {
+	h := rotHistory{}
+	for _, a := range []string{"s r beta", "s r inner", "s r outer"} {
+		h.run(a, "prod", 1, "x-"+strings.ReplaceAll(a, " ", "-"), "ok", map[bool]string{true: rotFP()}[a == "s r beta"])
+	}
+	h.run("s r alpha", "prod", 40, "a1", "ok", "")
+	if o := rot(t, h.write(t), rotConfig, "--exit-code"); ExitCode(o.err) != ExitRotted || o.sum.Rotted != 1 {
+		t.Errorf("exit %d, summary %+v", ExitCode(o.err), o.sum)
+	}
+}
+
+// --action names a system, a resource or an action, not the start of a word.
+func TestRotActionIsNotAWordPrefix(t *testing.T) {
+	setClock(t, rotNow, "UTC")
+	cfg := writeConfig(t, rotConfig)
+	_, _, err := execute(t.Context(), t.TempDir(), rotSystems(), strings.NewReader(""), "--config", cfg, "rot", "--action", "s r alph")
+	if ExitCode(err) != ExitUsage {
+		t.Errorf("exit %d (%v)", ExitCode(err), err)
+	}
+}
+
+// last_ok is newest first by when a run ended, which a resumed run can change.
+func TestRotLastOKIsNewestFirst(t *testing.T) {
+	h := rotHistory{}
+	// Started long ago on prod, resumed and ended ok a day ago.
+	h["s/r/alpha/target-prod"] = []string{
+		fmt.Sprintf(`{"time":%q,"run_id":"p1","run":"start","user":"ann","target":"prod"}`, rat(10, 0)),
+		fmt.Sprintf(`{"time":%q,"run_id":"p1","step":"x","result":"failed","target":"prod"}`, rat(10, 1)),
+		fmt.Sprintf(`{"time":%q,"run_id":"p1","run":"end","result":"failed","target":"prod"}`, rat(10, 2)),
+		fmt.Sprintf(`{"time":%q,"run_id":"p1","run":"start","resume":true,"user":"ann","target":"prod"}`, rat(1, 0)),
+		fmt.Sprintf(`{"time":%q,"run_id":"p1","step":"x","result":"applied","target":"prod"}`, rat(1, 1)),
+		fmt.Sprintf(`{"time":%q,"run_id":"p1","run":"end","result":"ok","target":"prod"}`, rat(1, 2)),
+	}
+	h.run("s r alpha", "staging", 5, "s1", "ok", "")
+	l := rot(t, h.write(t), rotConfig).rows["s r alpha"].LastOK
+	if len(l) != 2 || l[0].Target != "prod" || l[1].Target != "staging" {
+		t.Errorf("last ok %+v", l)
+	}
+}
+
+func TestRotShortSpans(t *testing.T) {
+	for d, want := range map[time.Duration]string{30 * time.Second: "30 seconds", time.Second: "1 second", 0: "1 second", 90 * time.Second: "2 minutes", 36 * time.Hour: "1 day"} {
+		if got := spanText(d); got != want {
+			t.Errorf("%v: %q, want %q", d, got, want)
+		}
+	}
+}
