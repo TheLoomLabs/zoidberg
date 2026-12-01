@@ -16,7 +16,9 @@ Runs that a tool started before an upgrade can be continued with `--resume` afte
 release so far reads the state and audit files the earlier ones wrote. The exceptions are
 listed below.
 
-## Unreleased
+## v0.14.0
+
+From v0.13.0.
 
 **New:** `<tool> rehearse` runs, unattended, the actions that set the new `Action.Rehearse` field against a target that isn't
 production, and says which broke ([Rehearsing on staging](guides/ci-cron-and-bots.md#rehearsing-on-staging)). Nothing changes unless
