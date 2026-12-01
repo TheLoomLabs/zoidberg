@@ -17,9 +17,12 @@ import (
 // environment, a manual step stops the run for a person, and a dry run changes
 // nothing. It needs the same setup as TestEndToEnd.
 func TestRecordEndToEnd(t *testing.T) {
-	if _, err := exec.LookPath("bash"); err != nil {
-		t.Skip("no bash")
+	for _, sc := range shellCases() {
+		t.Run(sc.name, func(t *testing.T) { recordEndToEnd(t, sc.path) })
 	}
+}
+
+func recordEndToEnd(t *testing.T, shell string) {
 	repo, err := filepath.Abs("../..")
 	if err != nil {
 		t.Fatal(err)
@@ -40,7 +43,7 @@ func TestRecordEndToEnd(t *testing.T) {
 	}
 	t.Chdir("ops")
 	t.Setenv("HOME", t.TempDir())
-	t.Setenv("SHELL", "/bin/bash")
+	t.Setenv("SHELL", shell)
 	work := t.TempDir()
 	state := t.TempDir()
 	secret := "Zq9-very-secret-9Zq"
