@@ -18,6 +18,11 @@ listed below.
 
 ## Unreleased
 
+**New:** `<tool> rehearse` runs, unattended, the actions that set the new `Action.Rehearse` field against a target that isn't
+production, and says which broke ([Rehearsing on staging](guides/ci-cron-and-bots.md#rehearsing-on-staging)). Nothing changes unless
+you set the field on an action and run the command: it refuses a production target, and needs one target marked `"production": true`.
+Its runs are ordinary runs with the reason `rehearsal`. The exit codes are the existing 0, 1, 2 and 6.
+
 **New:** `<tool> rot` says which processes may have rotted: never run, not run successfully in a while, last run failed or
 was stopped, run only on staging, or changed since the last successful run ([Run history](guides/run-history.md#which-processes-may-have-rotted)).
 Nothing changes unless you run it. A target in the targets file can say `"production": true`, which only `rot` reads. (An earlier version refuses a targets file with that key, so remove it before going back.) `rot --exit-code` exits
