@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 	"text/tabwriter"
@@ -90,9 +91,11 @@ action is reported as needing a person at that step, which is not a break.
 
 An action that sets Rehearse.Undo is undone afterwards with its own undos, when it
 worked or needed a person, so the next rehearsal starts from the same place; an undo that
-fails, or a step with no undo, is a break. A run that broke is left as it is: the unfinished
-run is what a person reads (runs show), then resumes or reverts. Until then the action isn't
-started again, and each night it is reported as still broken, which is exit 1. A person's own
+fails, or a step with no undo, is a break (the missing undo is seen before anything runs).
+A run that broke is left as it is: the unfinished run is what a person reads (runs show),
+then resumes or reverts. Until then the action isn't started again, and each night it is
+reported as still broken, which is exit 1; one that stopped at a manual step is reported as
+still waiting for a person, which is not. A person's own
 unfinished run is skipped, and doesn't change the exit code.
 
 The exit code is 0 when something
@@ -232,10 +235,33 @@ func rehearseOne(ctx context.Context, parent *cobra.Command, g *globals, st stor
 	for _, p := range it.act.Params {
 		flags[p.Name] = &paramValue{p: p, value: p.Default}
 	}
-	_, run, err := actionValues(name, it.act.Params, tgt, flags)
+	values, run, err := actionValues(name, it.act.Params, tgt, flags)
 	if err != nil {
 		res.Status, res.Error = rehearsedSkipped, strings.TrimPrefix(err.Error(), name+" ")
 		return res
+	}
+	if it.act.Rehearse.Undo {
+		// Undo says the process can be undone, and that can be seen without a run: a
+		// step with no undo is a break every night, not once.
+		steps := it.act.Steps
+		if it.act.Build != nil {
+			var berr error
+			if steps, berr = it.act.Build(maps.Clone(values)); berr != nil {
+				res.Status, res.Error = rehearsedSkipped, berr.Error()
+				return res
+			}
+		}
+		for _, st := range steps {
+			switch st.(type) {
+			case *engine.Gate, *engine.Manual:
+				continue // not a change a run makes
+			}
+			if engine.UndoOf(st) == nil {
+				res.Status, res.Step = rehearsedBroke, st.Name()
+				res.Error = fmt.Sprintf("Rehearse.Undo is set, but step %s has no undo, so the process can't be undone: give it one, or leave Undo off", st.Name())
+				return res
+			}
+		}
 	}
 	// A run waiting to be resumed is somebody's: a person's, or a rehearsal that
 	// broke and is yet to be read. A new run would replace its state.
@@ -244,7 +270,7 @@ func rehearseOne(ctx context.Context, parent *cobra.Command, g *globals, st stor
 		res.Status, res.Error = rehearsedSkipped, skipReason(ExitLocked, nil)
 		return res
 	}
-	waiting, rerr := readRuns(ctx, st, runQuery{action: name, target: tgt.name, limit: 1, keep: func(r *runInfo) bool {
+	waiting, rerr := readRuns(ctx, st, runQuery{action: name, target: tgt.name, limit: 1, lines: true, keep: func(r *runInfo) bool {
 		return r.log == key && r.Resumable
 	}}, io.Discard)
 	if rerr != nil {
@@ -255,6 +281,12 @@ func rehearseOne(ctx context.Context, parent *cobra.Command, g *globals, st stor
 	if len(waiting) > 0 {
 		w := waiting[0]
 		res.RunID, res.Step = w.ID, w.FailedStep
+		if w.Reason == rehearsalReason && stoppedAtManualStep(w) {
+			// It asked for a person, as on the first night: still waiting, not broken.
+			res.Status = rehearsedNeeds
+			res.Error = fmt.Sprintf("still waiting for a person at step %s since %s, run %s (runs show %s)", w.FailedStep, w.Ended.UTC().Format("2006-01-02 15:04 MST"), short(w.ID), short(w.ID))
+			return res
+		}
 		if w.Reason == rehearsalReason {
 			// A rehearsal's own run that nobody has settled: it is still broken.
 			res.Status = rehearsedBroke
@@ -326,6 +358,17 @@ func rehearseOne(ctx context.Context, parent *cobra.Command, g *globals, st stor
 	return res
 }
 
+// stoppedAtManualStep says the run stopped because a manual step needed a person,
+// not because a step failed.
+func stoppedAtManualStep(r *runInfo) bool {
+	for _, l := range r.Lines {
+		if l.Step != "" && l.Step == r.FailedStep && l.Kind == "manual" {
+			return true
+		}
+	}
+	return false
+}
+
 // changedSomething says whether the run applied any step: a run that found
 // everything in place changed nothing, and has nothing to undo.
 func changedSomething(ctx context.Context, st store.Store, name, target, id string) bool {
@@ -379,10 +422,14 @@ func writeRehearseText(out io.Writer, results []RehearseResult, sum rehearseSumm
 				line += " at step " + r.Step
 			}
 			line += ": " + r.Error
-			if r.RunID != "" {
+			if r.RunID != "" && !strings.Contains(r.Error, short(r.RunID)) {
 				line += " (run " + short(r.RunID) + ", left as it stopped; see runs show)"
 			}
 		case rehearsedNeeds:
+			if r.Error != "" {
+				line = r.Error // still waiting, from an earlier night
+				break
+			}
 			line = "needs a person at step " + r.Step + undone(r)
 			if !r.Reverted {
 				line += "; the target is left as the run stopped"

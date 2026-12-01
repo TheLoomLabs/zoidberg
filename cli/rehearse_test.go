@@ -61,7 +61,7 @@ func (rt *rehTool) systems() []System {
 	step := func(name string) engine.Step { do, _ := rt.thing(name); return do }
 	undoable := func(name string) engine.Step { do, undo := rt.thing(name); return engine.Undo(do, undo) }
 	asks := func(name string) []engine.Step {
-		return []engine.Step{undoable(name), &engine.Manual{StepName: "tell", Instruction: "tell them"}, step(name + "-after")}
+		return []engine.Step{undoable(name), &engine.Manual{StepName: "tell", Instruction: "tell them"}, undoable(name + "-after")}
 	}
 	brk := func() ([]engine.Step, error) {
 		b := &fakeStep{name: "b"}
@@ -512,18 +512,6 @@ func TestRehearseAFailedUndoIsABreak(t *testing.T) {
 	}
 }
 
-// Rehearse{Undo} says the process can be undone: a step with no undo is a break.
-func TestRehearseAStepWithNoUndoIsABreak(t *testing.T) {
-	c := newRehCtx(t)
-	do := &fakeStep{name: "nu", onApply: func() { c.tool.on["nu"] = true }}
-	c.tool.extra = []Action{{Name: "no-undo", Rehearse: &Rehearsal{Undo: true}, Steps: []engine.Step{do}}}
-	o := c.rehearse("stg", "--action", "s r no-undo")
-	r := o.rows["s r no-undo"]
-	if ExitCode(o.err) != ExitFailed || r.Status != rehearsedBroke || r.Reverted || !strings.Contains(r.Error, "no undo is declared for nu") || r.RunID == "" {
-		t.Errorf("%v %+v", o.err, r)
-	}
-}
-
 func TestRehearseSaysNothingToDoWhenEverythingWasInPlace(t *testing.T) {
 	c := newRehCtx(t)
 	c.rehearse("stg", "--action", "s r alpha")
@@ -587,5 +575,78 @@ func TestRehearseDoesNotUndoWhatItDidNotChange(t *testing.T) {
 	r := c.rehearse("stg", "--action", "s r undoable").rows["s r undoable"]
 	if r.Status != rehearsedOK || !r.NothingToDo || r.Reverted || !c.tool.on["undoable"] {
 		t.Errorf("%+v on=%v", r, c.tool.on)
+	}
+}
+
+// A rehearsal that asked for a person is waiting, not broken, every night.
+func TestRehearseAManualStepIsStillNotABreakOnTheSecondNight(t *testing.T) {
+	c := newRehCtx(t)
+	c.rehearse("stg", "--action", "s r asks-left")
+	for night := 2; night <= 3; night++ {
+		o := c.rehearse("stg", "--action", "s r asks-left")
+		r := o.rows["s r asks-left"]
+		if o.err != nil || r.Status != rehearsedNeeds || r.Step != "tell" || !strings.Contains(r.Error, "still waiting for a person at step tell since ") || r.RunID == "" {
+			t.Fatalf("night %d: %v %+v", night, o.err, r)
+		}
+	}
+	out, _, err := c.run("--target", "stg", "rehearse", "--action", "s r asks-left")
+	if err != nil || !strings.Contains(out, "still waiting for a person at step tell since") || strings.Contains(out, "BROKE") {
+		t.Errorf("%v\n%s", err, out)
+	}
+	if c.tool.applies["asks-left"] != 1 {
+		t.Errorf("it ran again: %d", c.tool.applies["asks-left"])
+	}
+}
+
+// Undo on a process with a step that has no undo is a break every night, before anything runs.
+func TestRehearseAStepWithNoUndoIsCaughtBeforeItRuns(t *testing.T) {
+	c := newRehCtx(t)
+	do := &simStep{rt: c.tool, name: "nu"}
+	c.tool.extra = []Action{{Name: "no-undo", Rehearse: &Rehearsal{Undo: true}, Steps: []engine.Step{do}}}
+	for night := 1; night <= 2; night++ {
+		o := c.rehearse("stg", "--action", "s r no-undo")
+		r := o.rows["s r no-undo"]
+		if ExitCode(o.err) != ExitFailed || r.Status != rehearsedBroke || r.Step != "nu" || !strings.Contains(r.Error, "step nu has no undo") || r.RunID != "" {
+			t.Fatalf("night %d: %v %+v", night, o.err, r)
+		}
+	}
+	if c.tool.applies["nu"] != 0 {
+		t.Error("it ran")
+	}
+}
+
+// A gate, a manual step and a used action's undoable steps need no undo of their own.
+func TestRehearseUndoCheckLeavesGatesManualStepsAndUsedActionsAlone(t *testing.T) {
+	c := newRehCtx(t)
+	do, undo := c.tool.thing("u1")
+	inner := Use{Path: "s r inner-u", Action: func() Action {
+		return Action{Name: "inner-u", Steps: []engine.Step{engine.Undo(&simStep{rt: c.tool, name: "iu"}, &simStep{rt: c.tool, name: "un-iu", undo: true})}}
+	}}
+	c.tool.extra = []Action{
+		{Name: "inner-u", Steps: []engine.Step{engine.Undo(&simStep{rt: c.tool, name: "iu"}, &simStep{rt: c.tool, name: "un-iu", undo: true})}},
+		{Name: "mixed", Rehearse: &Rehearsal{Undo: true}, Steps: []engine.Step{&engine.Gate{StepName: "ok?", Summary: "go"}, engine.Undo(do, undo), &engine.Manual{StepName: "m", Instruction: "tell"}}},
+		{Name: "composed", Rehearse: &Rehearsal{Undo: true}, Uses: []Use{inner}, Build: func(v Values) ([]engine.Step, error) { return inner.Steps(v, "in", Values{}) }},
+	}
+	o := c.rehearse("stg", "--action", "s r mixed")
+	if r := o.rows["s r mixed"]; r.Status != rehearsedNeeds || strings.Contains(r.Error, "no undo") {
+		t.Errorf("mixed: %+v", r)
+	}
+	o = c.rehearse("stg", "--action", "s r composed")
+	if r := o.rows["s r composed"]; r.Status != rehearsedOK || !r.Reverted {
+		t.Errorf("composed: %+v", r)
+	}
+}
+
+// A line says a run once.
+func TestRehearseTextNamesAStillBrokenRunOnce(t *testing.T) {
+	c := newRehCtx(t)
+	id := c.rehearse("stg", "--action", "s r breaks").rows["s r breaks"].RunID
+	out, _, _ := c.run("--target", "stg", "rehearse", "--action", "s r breaks")
+	line, _, _ := strings.Cut(strings.SplitN(out, "BROKE", 2)[1], "\n")
+	if !strings.Contains(line, "still broken since") || strings.Count(line, short(id)) != 2 { // "run <id>" and "(runs show <id>)"
+		t.Errorf("%q", line)
+	}
+	if strings.Contains(line, "left as it stopped") {
+		t.Errorf("the run is named again: %q", line)
 	}
 }
