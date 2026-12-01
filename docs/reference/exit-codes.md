@@ -25,6 +25,7 @@ only word on how they ended.
 | 8 | `ExitPlanRefused` | `plan-refused` | A plan can't be used: it isn't approved, has expired, was applied, was edited or is out of date; or the target needs a plan. |
 | 9 | `ExitNotAllowed` | `not-allowed` | The target's rules don't let this user do it: run, resume, apply, revert, run outside the window, or approve a plan. |
 | 10 | `ExitFleet` | `mixed` | A fleet run (`--targets`): the targets that didn't succeed ended in different ways, such as one failed and one refused. When they all ended the same way, the run exits with that code, so one failure among forty exits 1; the summary says which targets succeeded. Targets that were not started because `--canary`, `--max-failures` or a store that didn't answer stopped the fleet don't change the code: the ones that did not succeed do, so a fleet that was stopped never exits 0. |
+| 11 | `ExitRotted` | `rotted` | `rot --exit-code` found a process that may have rotted: the report lists it. Without the flag `rot` exits 0 when it made the report. |
 | 129 | `ExitHangup` | `hangup` | SIGHUP stopped the run, as when an ssh session drops. `--resume` continues it. |
 | 130 | `ExitInterrupted` | `interrupted` | SIGINT (Ctrl-C) stopped the run. `--resume` continues it. |
 | 143 | `ExitTerminated` | `terminated` | SIGTERM stopped the run. `--resume` continues it. |

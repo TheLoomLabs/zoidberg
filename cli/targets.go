@@ -58,6 +58,9 @@ type config struct {
 // target is one environment the tool's actions run against.
 type target struct {
 	name string
+	// Production says the target is where it matters: `rot` reports a process
+	// that has never succeeded on a production target. Nothing else reads it.
+	Production bool `json:"production"`
 	// Confirm makes every run against the target ask first, as a gate does.
 	Confirm  bool              `json:"confirm"`
 	Settings map[string]string `json:"settings"`

@@ -143,6 +143,12 @@ func fingerprint(version string, steps []Step) string {
 	return hex.EncodeToString(h.Sum(nil))[:16]
 }
 
+// Fingerprint is the fingerprint of a process with this Version and these
+// steps, which the state and every audit line of a run record as its process:
+// a program that wants to know whether a process is still the one a run
+// recorded builds the steps with that run's values and compares.
+func Fingerprint(version string, steps []Step) string { return fingerprint(version, steps) }
+
 // savedOutput is one output as the state file stores it. JSON strings must
 // be valid UTF-8, so an output whose key or value isn't is stored in base64.
 type savedOutput struct {

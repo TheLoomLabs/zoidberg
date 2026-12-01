@@ -27,6 +27,7 @@ const (
 	ExitPlanRefused   = 8   // a plan can't be used: not approved, expired, applied, edited or out of date; or the target needs one
 	ExitNotAllowed    = 9   // the target's rules don't let this user do it
 	ExitFleet         = 10  // a fleet run: the targets that didn't succeed ended in different ways
+	ExitRotted        = 11  // rot --exit-code: some process may have rotted
 	ExitHangup        = 129 // SIGHUP stopped the run, as when an ssh session drops (128 + 1)
 	ExitInterrupted   = 130 // SIGINT stopped the run (128 + 2, as shells report it)
 	ExitTerminated    = 143 // SIGTERM stopped the run (128 + 15)
@@ -124,6 +125,7 @@ var endResults = map[int]string{
 	ExitPlanRefused:   "plan-refused",
 	ExitNotAllowed:    "not-allowed",
 	ExitFleet:         "mixed",
+	ExitRotted:        "rotted",
 	ExitHangup:        "hangup",
 	ExitInterrupted:   "interrupted",
 	ExitTerminated:    "terminated",
