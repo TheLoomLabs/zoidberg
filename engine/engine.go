@@ -357,6 +357,9 @@ type auditRecord struct {
 	// Via is "confirm" on the line a person writes to answer a handed-off step
 	// with the confirm or decline command: the run goes on, or stops, by it.
 	Via string `json:"via,omitempty"`
+	// Groups are on the line of a confirmation: the groups of the rule that
+	// the person was in where they wrote it, which the run reads (see Handoff).
+	Groups []string `json:"groups,omitempty"`
 	// ConfirmedBy is on the result line of a handed-off step that another
 	// person confirmed: who. User stays the person running it.
 	ConfirmedBy string `json:"confirmed_by,omitempty"`
