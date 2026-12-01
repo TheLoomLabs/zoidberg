@@ -420,6 +420,9 @@ type runOpts struct {
 	revert string
 	// undoOnFailure undoes the steps a run changed when a step of it fails.
 	undoOnFailure bool
+	// confirmWait is how long the run waits for a step that another person
+	// confirms; zero stops it at once, exit code 3, for --resume to go on.
+	confirmWait time.Duration
 	// unlock breaks the lock held on the action and target, and starts no run.
 	unlock bool
 	// fleet is the id of the fleet run this run is one target of (see
@@ -746,7 +749,20 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 			return withCode(ExitUsage, fmt.Errorf("no previous run to resume for %s; run without --resume", name))
 		}
 	}
+	// A revert's steps can't be rebuilt by the person who would confirm one, so a
+	// manual undo step is asked of the person who runs the revert.
+	var handoffs map[string]engine.Handoff
+	if reverting == nil {
+		note := ""
+		if !g.sharedState() {
+			note = localStateNote
+		}
+		handoffs = handoffsFor(g.tool, tgt, strings.Join(path, " "), steps, whoAmI(), note)
+	}
 	r := &engine.Runner{Steps: steps, Options: engine.Options{
+		Handoffs:      handoffs,
+		ConfirmWait:   o.confirmWait,
+		ConfirmPoll:   confirmPoll,
 		Dir:           dir,
 		Resume:        resume,
 		Params:        values,
@@ -784,6 +800,7 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 		// signal stops the start message at once, as it stops the
 		// run.
 		r.Started = func() { wh.start(ctx) }
+		r.Awaiting = func(step, who, command string) { wh.awaiting(ctx, step, who, command) }
 		defer func() { wh.end(cmd.Context(), err) }()
 	}
 	err = r.Run(ctx, env)
@@ -868,6 +885,7 @@ func actionCmd(g *globals, path []string, act Action) *cobra.Command {
 	var dryRun, resume, yes, allowChanged, nonInteractive, exitCode, outsideWindow bool
 	var output, reason, planFile, revertRun string
 	var undoOnFailure, unlock bool
+	var confirmWait time.Duration
 	var fleet fleetOpts
 	flagValues := make(map[string]*paramValue, len(act.Params))
 	cmd := &cobra.Command{
@@ -882,6 +900,7 @@ func actionCmd(g *globals, path []string, act Action) *cobra.Command {
 			o := &runOpts{
 				dryRun: dryRun, resume: resume, yes: yes, allowChanged: allowChanged, nonInteractive: nonInteractive,
 				exitCode: exitCode, outsideWindow: outsideWindow, output: output, reason: reason, flagValues: flagValues, plan: planFile, revert: revertRun, undoOnFailure: undoOnFailure, unlock: unlock,
+				confirmWait: confirmWait,
 			}
 			fleet.concurrencyGiven = cmd.Flags().Changed("concurrency")
 			fleet.canaryGiven, fleet.maxFailuresGiven, fleet.fleetGiven = cmd.Flags().Changed("canary"), cmd.Flags().Changed("max-failures"), cmd.Flags().Changed("fleet")
@@ -924,6 +943,7 @@ func actionCmd(g *globals, path []string, act Action) *cobra.Command {
 	f.StringVar(&fleet.maxFailures, "max-failures", "", "with --targets: stop starting targets once more than this many failed (0: the first failure stops it): a number, or a percentage of the targets, such as 10% (rounded down); running targets finish")
 	f.StringVar(&fleet.fleetID, "fleet", "", "with --targets and --resume: the fleet run to continue, by ID or the start of one, from its summary or 'runs --fleet': failed and interrupted targets resume their runs, targets that didn't start start, targets that succeeded are left alone")
 	f.IntVar(&fleet.concurrency, "concurrency", 1, "with --targets: how many targets run at once (1: one after another, and a person can be asked)")
+	f.DurationVar(&confirmWait, "confirm-wait", 15*time.Minute, "how long to wait for a step that the target's rules hand to another person (rules.confirm): they confirm it with `runs confirm`; when none does in time the run stops, exit code 3, and --resume goes on; 0 stops at once")
 	f.StringVar(&reason, "reason", "", `why you run it, such as "CHG-1234 rotate the keys"; the audit log, runs and the target's webhook record it`)
 	for _, p := range act.Params {
 		usage := p.Usage
@@ -987,7 +1007,7 @@ func examples(command string, exs []Example, indent string) string {
 
 // sharedFlags are the flags every action takes, which a parameter can't be
 // named.
-var sharedFlags = []string{"dry-run", "explain", "resume", "yes", "allow-changed", "non-interactive", "output", "exit-code", "reason", "outside-window", "plan", "revert", "undo-on-failure", "unlock", "targets", "concurrency", "canary", "max-failures", "fleet", "state-dir", "config", "target", "help"}
+var sharedFlags = []string{"dry-run", "explain", "resume", "yes", "allow-changed", "non-interactive", "output", "exit-code", "reason", "outside-window", "confirm-wait", "plan", "revert", "undo-on-failure", "unlock", "targets", "concurrency", "canary", "max-failures", "fleet", "state-dir", "config", "target", "help"}
 
 // maxReason bounds --reason: a line, such as a ticket and a few words.
 const maxReason = 500

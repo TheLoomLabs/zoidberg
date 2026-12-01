@@ -61,6 +61,18 @@ page is an error, not something ignored, so a misspelled key can't quietly do no
 | `run` | Who may run actions on the target: a run, a resume, an apply, a revert and the undo of `--undo-on-failure`. A list of [grants](#a-grant). Without it anyone may; with it only what a grant allows is allowed. |
 | `approve` | Who may approve a plan of the target, other than the person who made it: [people](#people). Without it anyone but the planner may. |
 | `override_window` | Who may run outside the target's window with `--outside-window`: [people](#people). Without it anyone may. |
+| `confirm` | Manual steps and gates that another person confirms from their own terminal: a list of [confirm rules](#a-confirm-rule). Without it the person running the process answers them. |
+
+### A confirm rule
+
+| Field | Meaning |
+|---|---|
+| `actions` | The actions it covers, as command paths such as `db replica promote` (which includes `db replica promote standby`). Every action when left out. A step of an action that another [uses](../guides/composing-processes.md) counts for the action it is of, and for the one that uses it. |
+| `steps` | The names of the manual steps and gates it covers. Every one of the actions when left out. A step of a used action is named without the name of its use. |
+| `users`, `groups` | Who may confirm: [people](#people). Anyone, when both are left out. |
+| `other` | `true` when the person running the process may not confirm. Needs `users` or `groups` when `false` or left out. |
+
+The first rule that covers a step decides. See [A step another person confirms](../guides/second-person.md).
 
 ### A grant
 

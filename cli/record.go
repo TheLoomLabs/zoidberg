@@ -144,6 +144,9 @@ func writeRecord(w io.Writer, r *runInfo, resume string) {
 			if l.Yes {
 				by += " (--yes)"
 			}
+			if l.ConfirmedBy != "" {
+				by += ", confirmed by " + mdCode(l.ConfirmedBy)
+			}
 			p("| %s | %s | %s | %s | %s |\n", clock(l.Time), step, result, took, strings.TrimSpace(by))
 			if l.Error != "" {
 				errs = append(errs, l)
@@ -198,6 +201,16 @@ func stepResult(l auditLine) string {
 		s = "done, after waiting"
 	case "confirmed":
 		s = "confirmed"
+		if l.ConfirmedBy != "" {
+			s = "confirmed by " + mdCode(l.ConfirmedBy)
+		} else if l.Via != "" {
+			s = "confirmed, from their own terminal"
+		}
+	case "awaiting":
+		s = "waiting for another person"
+		if l.Who != "" {
+			s += ": " + mdText(l.Who)
+		}
 	case "not-undone":
 		s = "not undone: it has no undo"
 	case "would-apply":

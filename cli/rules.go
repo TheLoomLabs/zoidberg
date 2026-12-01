@@ -23,6 +23,7 @@ import (
 //	  "run": [{"actions": ["postgres role"], "users": ["alice"], "groups": ["dba"]},
 //	          {"groups": ["ops"]}],
 //	  "approve": {"groups": ["leads"]},
+//	  "confirm": [{"actions": ["db replica promote"], "steps": ["promote"], "groups": ["dba"], "other": true}],
 //	  "override_window": {"users": ["alice"]}
 //	}}
 //
@@ -39,6 +40,29 @@ type rules struct {
 	// OverrideWindow is who may run outside the maintenance window, with
 	// --outside-window. Without it anyone may.
 	OverrideWindow *who `json:"override_window"`
+	// Confirm hands manual steps and gates to another person: the run stops at
+	// one that a rule names, for someone the rule allows to confirm it from their
+	// own terminal. The first rule that names a step decides.
+	Confirm []confirmRule `json:"confirm"`
+}
+
+// confirmRule says who answers the manual steps and gates it names, for the
+// actions it names. A step it names is answered by someone who is in Users or
+// Groups, when it gives them, and who is not the person running it when Other
+// is set. A person running the process who is allowed to answer, and needn't be
+// another, is asked as before: the step is handed off only when they are not.
+type confirmRule struct {
+	// Actions are command paths, as in a run grant; none means every action. A
+	// step of an action that another uses counts for the action it is of, and
+	// for the action that uses it.
+	Actions []string `json:"actions"`
+	// Steps are step names; none means every manual step and gate of the
+	// actions. A step of a used action is named without the name of its use.
+	Steps  []string `json:"steps"`
+	Users  []string `json:"users"`
+	Groups []string `json:"groups"`
+	// Other says the person running the process may not answer.
+	Other bool `json:"other"`
 }
 
 // who is a set of people: the named users and the members of the named
@@ -127,6 +151,34 @@ func (r *rules) check(actions map[string][]Param) (warnings map[string][]string,
 			}
 		}
 		note("run", g.Users, g.Groups)
+	}
+	if r.Confirm != nil && len(r.Confirm) == 0 {
+		return nil, errors.New("rules.confirm is empty: leave it out, or list the steps that someone else confirms")
+	}
+	for i, c := range r.Confirm {
+		where := fmt.Sprintf("rules.confirm[%d]", i+1)
+		if len(c.Users)+len(c.Groups) == 0 && !c.Other {
+			return nil, fmt.Errorf("%s: name who confirms (users or groups) or set \"other\": true; a rule that holds nobody to anything hands nothing off", where)
+		}
+		if len(c.Users)+len(c.Groups) > 0 {
+			if err := checkNames(where, c.Users, c.Groups); err != nil {
+				return nil, err
+			}
+		}
+		for _, a := range c.Actions {
+			if a == "" || a != strings.Join(strings.Fields(a), " ") {
+				return nil, fmt.Errorf("%s: action %q: write a command path with single spaces, such as \"db replica promote\"", where, a)
+			}
+			if !slices.ContainsFunc(slices.Collect(mapKeys(actions)), func(k string) bool { return k == a || strings.HasPrefix(k, a+" ") }) {
+				return nil, fmt.Errorf("%s: no action starts with %q, so this rule would never apply; actions are written as the command path, such as \"db replica promote\"", where, a)
+			}
+		}
+		for _, st := range c.Steps {
+			if st == "" || strings.TrimSpace(st) != st || strings.ContainsFunc(st, unicode.IsControl) {
+				return nil, fmt.Errorf("%s: %q isn't a step name", where, st)
+			}
+		}
+		note("confirm", c.Users, c.Groups)
 	}
 	for _, rule := range []string{"approve", "override_window"} {
 		w := map[string]*who{"approve": r.Approve, "override_window": r.OverrideWindow}[rule]
@@ -298,6 +350,17 @@ func (r *rules) show() []string {
 	if r.OverrideWindow != nil {
 		lines = append(lines, "run outside the window: "+r.OverrideWindow.String())
 	}
+	for _, c := range r.Confirm {
+		what := "every manual step and gate"
+		if len(c.Steps) > 0 {
+			what = strings.Join(c.Steps, ", ")
+		}
+		of := ""
+		if len(c.Actions) > 0 {
+			of = " of " + strings.Join(c.Actions, ", ")
+		}
+		lines = append(lines, fmt.Sprintf("confirm %s%s: %s", what, of, c.whoText()))
+	}
 	return lines
 }
 
@@ -387,4 +450,65 @@ func (t *target) allWarnings() []string {
 	}
 	slices.Sort(all)
 	return slices.Compact(all)
+}
+
+// whoText says who confirms: "group dba, not the person running it".
+func (c confirmRule) whoText() string {
+	text := who{c.Users, c.Groups}.String()
+	switch {
+	case text == "":
+		return "anyone but the person running it"
+	case c.Other:
+		return text + ", not the person running it"
+	}
+	return text
+}
+
+// covers reports whether the rule names the step of the action: an action that
+// starts with one of its actions, and a step name it lists.
+func (c confirmRule) covers(action, step string) bool {
+	if len(c.Actions) > 0 && !slices.ContainsFunc(c.Actions, func(a string) bool { return action == a || strings.HasPrefix(action, a+" ") }) {
+		return false
+	}
+	return len(c.Steps) == 0 || slices.Contains(c.Steps, step)
+}
+
+// satisfiedBy reports whether the person who runs the process may answer the
+// step themselves: they are who the rule names (or it names nobody), and it
+// doesn't say another person must.
+func (c confirmRule) satisfiedBy(name string, groups []string) bool {
+	return !c.Other && (len(c.Users)+len(c.Groups) == 0 || who{c.Users, c.Groups}.has(name, groups))
+}
+
+// refuses is why the user may not answer a step the rule hands off, or "".
+// runner is the person running the process.
+func (c confirmRule) refuses(t *target, user, runner string) string {
+	if c.Other && user == runner {
+		return "that is the person running it, and rules.confirm of target " + t.name + " wants another"
+	}
+	if len(c.Users)+len(c.Groups) == 0 {
+		return ""
+	}
+	groups, err := groupsOf(user)
+	if err != nil {
+		groups = nil
+	}
+	if (who{c.Users, c.Groups}).has(user, groups) {
+		return ""
+	}
+	return fmt.Sprintf("rules.confirm of target %s allows %s", t.name, who{c.Users, c.Groups})
+}
+
+// confirmRuleFor is the first rule of the target that names the step of an
+// action, or nil.
+func (t *target) confirmRuleFor(action, step string) *confirmRule {
+	if t == nil || t.Rules == nil {
+		return nil
+	}
+	for i := range t.Rules.Confirm {
+		if t.Rules.Confirm[i].covers(action, step) {
+			return &t.Rules.Confirm[i]
+		}
+	}
+	return nil
 }

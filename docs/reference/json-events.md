@@ -49,6 +49,9 @@ targets interleave, and every one carries `target`.
 | `step` | The step's name, on `step-start`, `ask` and `step`. |
 | `result` | The step's [result](#step-results), on `step`. |
 | `kind` | `manual` or `gate`, on `ask`. |
+| `handed_off` | `true` on an `ask` event, and on a dry run's `would-ask`, of a step [handed to another person](../guides/second-person.md). |
+| `who` | With `handed_off`: who may confirm it. |
+| `command` | With `handed_off`, on `ask`: what that person types to answer. |
 | `text` | The instruction of a manual step or the summary of a gate, on `ask`; for a gate without a summary, the plan of the steps up to the next gate, when the run can ask. On `step`, the question of a dry run's `would-ask`. |
 | `error` | Why a step failed, or why an attempt that will be repeated failed, on `step`; why a step is `unknown`, that is, what output its check is waiting for. |
 | `changes` | What a dry run's `would-apply` would change, one change a line, when the step can say. |
@@ -94,6 +97,7 @@ The `result` of a `step` event, and of the same line in the [audit log](audit-lo
 | `confirmed` | The operator answered yes, or `--yes` passed a gate. |
 | `refused` | The operator answered something else, and the run stopped. |
 | `would-ask` | A dry run: the step would ask the operator. |
+| `awaiting` | A step handed to another person: the run waits for them. A line of the audit log; the event is `ask`. |
 
 ## The end event
 

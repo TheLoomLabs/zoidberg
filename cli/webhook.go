@@ -30,7 +30,7 @@ var webhookTimeout = 5 * time.Second
 // left out, since it can quote what a step printed.
 type runMessage struct {
 	V     int    `json:"v"`
-	Event string `json:"event"` // start or end
+	Event string `json:"event"` // start, awaiting or end
 	// Text says it in one line, for a person.
 	Text   string            `json:"text"`
 	Tool   string            `json:"tool"`
@@ -49,7 +49,12 @@ type runMessage struct {
 	// ok, failed, needs-person, interrupted, ...
 	Result     string `json:"result,omitempty"`
 	FailedStep string `json:"failed_step,omitempty"`
-	Time       string `json:"time"`
+	// Step, Who and Command are on an awaiting message: the step another person
+	// must confirm, who may, and what they type.
+	Step    string `json:"step,omitempty"`
+	Who     string `json:"who,omitempty"`
+	Command string `json:"command,omitempty"`
+	Time    string `json:"time"`
 }
 
 // webhook posts a run's start and end to a target's webhook. Nothing it
@@ -103,6 +108,20 @@ func (w *webhook) start(ctx context.Context) {
 		// asked to stop now, so don't wait for it again at the end.
 		w.url = ""
 	}
+}
+
+// awaiting tells the webhook that the run waits for another person to confirm
+// a step, so that whoever may can be told. It is sent when the run starts to
+// wait; the run's other messages are start and end.
+func (w *webhook) awaiting(ctx context.Context, step, who, command string) {
+	if w == nil || w.url == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, webhookTimeout)
+	defer cancel()
+	w.msg.Step, w.msg.Who, w.msg.Command = step, who, command
+	defer func() { w.msg.Step, w.msg.Who, w.msg.Command = "", "", "" }()
+	w.send(ctx, "awaiting", "waiting for "+who+" to confirm step "+step+": they type "+command)
 }
 
 // end sends the end message, for a run that ended with err, if start
