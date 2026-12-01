@@ -178,25 +178,32 @@ func TestRecordASecretAnywhereIsNotInTheListOrTheFiles(t *testing.T) {
 	}
 }
 
+// The list says what a here-document is in each shell: whatever the shell hands
+// over, a step when the body is there and a manual step when it is not.
 func TestRecordAHereDocumentInEachShell(t *testing.T) {
-	for _, tc := range []struct{ shell, want string }{
-		// bash 3.2's history keeps the first line and not the body: a manual step.
-		{"bash", "manual step: a here-document"},
-		{"zsh", "\n        step\n"},
-	} {
-		t.Run(tc.shell, func(t *testing.T) {
-			if _, err := exec.LookPath(tc.shell); err != nil {
-				t.Skip("no " + tc.shell)
+	for _, sc := range shellCases() {
+		t.Run(sc.name, func(t *testing.T) {
+			recordProject(t)
+			s, _, _ := startSession(t, sc.path)
+			s.type_("cat > /dev/null <<EOF", "name=a", "EOF")
+			probe := s.finish()
+			hasBody := false
+			for _, c := range probe.caps {
+				hasBody = hasBody || strings.Contains(c.Command, "name=a")
 			}
 			recordProject(t)
 			file := filepath.Join(t.TempDir(), "conf")
-			out, err := recordIn(t, "cat > "+file+" <<EOF\nname=a\nEOF\necho after\nexit\n", "app", "db", "rebuild", "--shell", tc.shell)
+			out, err := recordIn(t, "cat > "+file+" <<EOF\nname=a\nEOF\necho after\nexit\n", "app", "db", "rebuild", "--shell", sc.path)
 			if err != nil {
 				t.Fatalf("%v\n%s", err, out)
 			}
 			_, ours, _ := strings.Cut(out, "recorded ")
-			if !strings.Contains(ours, tc.want) {
-				t.Errorf("the list lacks %q:\n%s", tc.want, ours)
+			want := "manual step: a here-document"
+			if hasBody {
+				want = "(2 more lines)\n        step\n"
+			}
+			if !strings.Contains(ours, want) {
+				t.Errorf("the shell hands over the body: %v; the list lacks %q:\n%s", hasBody, want, ours)
 			}
 			if b, _ := os.ReadFile(file); string(b) != "name=a\n" {
 				t.Errorf("the session itself did not write the file: %q", b)

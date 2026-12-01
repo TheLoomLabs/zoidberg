@@ -15,6 +15,34 @@ import (
 	"time"
 )
 
+// shellCase is a shell on this machine to record: every bash that is here (the
+// one on the PATH, and Homebrew's, which is newer on macOS) and zsh.
+type shellCase struct{ name, path string }
+
+func shellCases() []shellCase {
+	var out []shellCase
+	seen := map[string]bool{}
+	add := func(program, versionVar string) {
+		path, err := exec.LookPath(program)
+		if err != nil {
+			return
+		}
+		real, err := filepath.EvalSymlinks(path)
+		if err != nil || seen[real] {
+			return
+		}
+		seen[real] = true
+		version, _ := exec.Command(path, "-c", "echo $"+versionVar).Output()
+		v, _, _ := strings.Cut(strings.TrimSpace(string(version)), "(")
+		out = append(out, shellCase{filepath.Base(program) + "-" + v, path})
+	}
+	add("bash", "BASH_VERSION")
+	add("/opt/homebrew/bin/bash", "BASH_VERSION")
+	add("/usr/local/bin/bash", "BASH_VERSION")
+	add("zsh", "ZSH_VERSION")
+	return out
+}
+
 // syncBuf is an output the session writes while a test reads it.
 type syncBuf struct {
 	mu sync.Mutex
@@ -63,7 +91,7 @@ func startSession(t *testing.T, shell string, rc ...string) (*liveSession, strin
 		t.Fatal(err)
 	}
 	if len(rc) > 0 {
-		file := map[string]string{"bash": ".bashrc", "zsh": ".zshrc"}[shell]
+		file := map[string]string{"bash": ".bashrc", "zsh": ".zshrc"}[filepath.Base(shell)]
 		if err := os.WriteFile(filepath.Join(home, file), []byte(rc[0]), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -144,8 +172,9 @@ func recordingFolder(t *testing.T, tmp string, secrets ...string) []string {
 }
 
 func TestRecordSessionCapturesWhatWasTyped(t *testing.T) {
-	for _, shell := range []string{"bash", "zsh"} {
-		t.Run(shell, func(t *testing.T) {
+	for _, sc := range shellCases() {
+		shell := sc.path
+		t.Run(sc.name, func(t *testing.T) {
 			s, tmp, hist := startSession(t, shell)
 			work := t.TempDir()
 			s.type_("cd "+work, "export REGION=eu", "true", "false")
@@ -213,8 +242,9 @@ func TestRecordSessionCapturesWhatWasTyped(t *testing.T) {
 }
 
 func TestRecordSessionReadsTheUsersOwnStartupFile(t *testing.T) {
-	for _, shell := range []string{"bash", "zsh"} {
-		t.Run(shell, func(t *testing.T) {
+	for _, sc := range shellCases() {
+		shell := sc.path
+		t.Run(sc.name, func(t *testing.T) {
 			// The user's rc runs (an alias, and a history setting that would drop
 			// repeated lines), and the recording still sees every line.
 			s, _, _ := startSession(t, shell, "alias hello='echo from-the-alias'\nHISTCONTROL=ignoredups\nsetopt HIST_IGNORE_DUPS 2>/dev/null\n")
@@ -273,8 +303,9 @@ func TestRecordShellKinds(t *testing.T) {
 }
 
 func TestRecordSessionMarksAliasesAndFunctions(t *testing.T) {
-	for _, shell := range []string{"bash", "zsh"} {
-		t.Run(shell, func(t *testing.T) {
+	for _, sc := range shellCases() {
+		shell := sc.path
+		t.Run(sc.name, func(t *testing.T) {
 			s, _, _ := startSession(t, shell, "alias k='echo from-alias'\nmyfn() { echo from-fn; }\n")
 			s.type_("k a", "myfn", "echo plain")
 			end := s.finish()
@@ -287,6 +318,67 @@ func TestRecordSessionMarksAliasesAndFunctions(t *testing.T) {
 			}
 			if !alias["k a"] || !alias["myfn"] || alias["echo plain"] {
 				t.Errorf("aliases: %v", alias)
+			}
+		})
+	}
+}
+
+// What a shell hands the hook for a here-document differs: bash 3.2 keeps the
+// first line only, bash 5 and zsh the whole text. The recording acts on the text
+// it receives: a body that is there is cleaned and is a step, and a body that is
+// not is a manual step. A secret in a body is never in any file.
+func TestRecordAHereDocumentIsTreatedByWhatTheShellHandsOver(t *testing.T) {
+	for _, sc := range shellCases() {
+		t.Run(sc.name, func(t *testing.T) {
+			s, _, _ := startSession(t, sc.path)
+			s.type_("cat > /dev/null <<EOF", "name=a", "password=Hunter22xxyy", "EOF")
+			end := s.finish()
+			if end.err != nil {
+				t.Fatal(end.err)
+			}
+			var got string
+			for _, c := range end.caps {
+				if strings.HasPrefix(c.Command, "cat > /dev/null") {
+					got = c.Command
+				}
+			}
+			if got == "" {
+				t.Fatalf("the here-document was not recorded: %v", end.caps)
+			}
+			hasBody := strings.Contains(got, "Hunter22xxyy")
+			lines := prepareRecording([]captured{{Status: 0, Command: got}})
+			if hasBody {
+				if lines[0].Use != useStep || strings.Contains(lines[0].Text, "Hunter22xxyy") || !strings.Contains(lines[0].Text, `password="${password}"`) {
+					t.Errorf("the body arrived whole, and is not a cleaned step: %+v", lines[0])
+				}
+			} else if lines[0].Use != useManual || lines[0].Manual != hereDoc {
+				t.Errorf("the body did not arrive, and is not a manual step: %+v", lines[0])
+			}
+			t.Logf("%s hands over the body: %v", sc.name, hasBody)
+		})
+	}
+}
+
+// The user's own PROMPT_COMMAND may be an array (bash 5.1 and later): the hook
+// goes in front of it either way.
+func TestRecordSessionWithAnArrayPromptCommand(t *testing.T) {
+	for _, sc := range shellCases() {
+		if !strings.HasPrefix(sc.name, "bash") {
+			continue
+		}
+		t.Run(sc.name, func(t *testing.T) {
+			s, _, _ := startSession(t, sc.path, "PROMPT_COMMAND=(true)\n")
+			s.type_("echo one", "echo two")
+			end := s.finish()
+			if end.err != nil {
+				t.Fatal(end.err)
+			}
+			var got []string
+			for _, c := range end.caps {
+				got = append(got, c.Command)
+			}
+			if !contains(got, "echo one") || !contains(got, "echo two") {
+				t.Errorf("recorded %q", got)
 			}
 		})
 	}
