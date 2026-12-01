@@ -23,6 +23,7 @@ Every action checks each step before changing anything, and takes these flags:
 | `--concurrency` | With `--targets`, how many targets run at once; 1, the default, runs them one after another and can ask a person. With more, nothing can be asked: a target that needs an answer fails (exit code 3), and a run whose steps would certainly ask is refused before any target starts. |
 | `--undo-on-failure` | When a step fails, undo the steps this run changed, in reverse order, as `--revert` does. Off by default: a half-done change is often better fixed forward with `--resume`, which a run that was undone can't do. |
 | `--outside-window` | Run although the target's maintenance window is closed. It needs `--reason`; the audit log, `runs`, the webhook and the change record say so. |
+| `--confirm-wait` | How long to wait for a manual step or gate that the target's rules hand to another person (`rules.confirm`): they confirm it from their own terminal with `runs confirm`. When nobody does in time the run stops, exit code 3, and `--resume` goes on; `0` stops at once. 15 minutes when left out. |
 | `--target NAME` | Run against a target from `$XDG_CONFIG_HOME/guide/targets.json`: its settings and secret references give the parameters of the same name their values. Runs against different targets keep separate state. |
 | `--config FILE` | The targets file to use instead. |
 | `--reason TEXT` | Why you run it, such as a change ticket. The audit log, `runs` and the target's webhook record it; a target with `require_reason` needs it. |
