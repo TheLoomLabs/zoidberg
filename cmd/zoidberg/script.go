@@ -1,0 +1,1079 @@
+package main
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+)
+
+// Limits on a script: a hand-written one is far below both.
+const (
+	maxScriptBytes = 1 << 20
+	maxScriptSteps = 500
+)
+
+// scriptStep is one step of an imported script: one command, or one block.
+type scriptStep struct {
+	Name string
+	// Comment is the comment lines directly above the command, without the #.
+	Comment []string
+	// Text is the command as the script has it: its lines, with continuation
+	// lines and here-documents.
+	Text string
+	// Line is where the command starts in the script, counting from 1.
+	Line int
+	// Block says the step is a whole if, for, while, case or { } block.
+	Block bool
+	// Prelude is how many of the script's state lines come before the step:
+	// only those are put in front of it.
+	Prelude int
+	// Notes are things to check about the step, one line each.
+	Notes []string
+}
+
+// preludeLine is a line that sets state the commands after it depend on.
+type preludeLine struct {
+	Text string
+	Line int
+}
+
+// scriptParam is a variable the script reads and doesn't set.
+type scriptParam struct {
+	// Var is the shell variable, such as HOST; Flag is its parameter name,
+	// host. Positional is the script's argument number for $1, $2 and so on,
+	// 0 for a named variable.
+	Var, Flag  string
+	Positional int
+	Required   bool
+}
+
+// scriptDraft is a parsed script, ready to become an action. The step-making
+// is here, apart from the reading of a script, so that a list of commands from
+// another source can become a draft the same way.
+type scriptDraft struct {
+	// Source is the script's file name, for the comments in the action.
+	Source string
+	// Title is the script's header comment, or "".
+	Title string
+	// Interp is the shell that runs each step: the one the script names.
+	Interp  string
+	Prelude []preludeLine
+	Params  []scriptParam
+	Steps   []scriptStep
+	// Secrets are the variables the script reads that look like credentials:
+	// they stay in the environment, and are not parameters.
+	Secrets []string
+	// Warnings are things to check before committing, said when the action is
+	// made: a literal that looks like a secret, a background job, and so on.
+	Warnings []string
+}
+
+// readScript reads and parses the script in file, reading at most one byte
+// over the size limit.
+func readScript(file string) (*scriptDraft, error) {
+	data, err := readFrom(file, maxScriptBytes)
+	if err != nil {
+		return nil, err
+	}
+	d, err := parseScript(filepath.Base(file), data)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", file, err)
+	}
+	return d, nil
+}
+
+// readFrom reads a regular file of at most limit bytes (one byte more is read,
+// so that a larger file is seen as one).
+func readFrom(file string, limit int) ([]byte, error) {
+	f, err := os.Open(file)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if st, err := f.Stat(); err == nil && !st.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", file)
+	}
+	return io.ReadAll(io.LimitReader(f, int64(limit)+1))
+}
+
+// fromKind says whether the file --from names is a script or a runbook: a
+// .sh or .bash file, or one whose first line is a #! naming a shell, is a
+// script; a #! naming anything else is refused; the rest is a runbook.
+func fromKind(file string, head []byte) (script bool, err error) {
+	line, _, _ := strings.Cut(string(head), "\n")
+	if shebang, ok := strings.CutPrefix(strings.TrimPrefix(line, "\ufeff"), "#!"); ok {
+		interp := shebangShell(shebang)
+		if interp == "" {
+			word := strings.Fields(shebang)
+			name := "that program"
+			if len(word) > 0 {
+				name = filepath.Base(word[0])
+				if name == "env" && len(word) > 1 {
+					name = filepath.Base(word[len(word)-1])
+				}
+			}
+			return false, fmt.Errorf("%s starts with #!%s, which is not a shell: --from reads shell scripts and Markdown runbooks. To use a script in another language as a step, see the script package (docs/guides/script-steps.md)", file, strings.TrimSpace(shebang)+" ("+name+")")
+		}
+		return true, nil
+	}
+	switch strings.ToLower(filepath.Ext(file)) {
+	case ".sh", ".bash":
+		return true, nil
+	}
+	return false, nil
+}
+
+// shebangShell is the shell a #! line (without the #!) names, or "" when it
+// names another program.
+func shebangShell(shebang string) string {
+	f := strings.Fields(shebang)
+	if len(f) == 0 {
+		return ""
+	}
+	name := filepath.Base(f[0])
+	if name == "env" {
+		for _, w := range f[1:] {
+			if !strings.HasPrefix(w, "-") {
+				name = filepath.Base(w)
+				break
+			}
+		}
+	}
+	switch name {
+	case "sh", "bash", "dash", "zsh", "ksh":
+		return name
+	}
+	return ""
+}
+
+// The words that open and close a compound command.
+var (
+	openers = map[string]bool{"if": true, "for": true, "while": true, "until": true, "select": true, "case": true}
+	closers = map[string]bool{"fi": true, "done": true, "esac": true}
+)
+
+// scanner reads a script's lines one at a time and knows when a command is
+// complete: its quotes and brackets are closed, it doesn't end in a
+// continuation, and the compound command it began is closed.
+type scanner struct {
+	stack     []byte // open '"', '$' for $( ), '(' , '`' and '{' for ${ }
+	sq        bool
+	compound  int
+	brace     int
+	cases     int
+	cmdPos    bool
+	cont      bool // the line ended in a backslash or an operator
+	word      []byte
+	quoted    bool // the word has a quote in it
+	heredocs  []heredoc
+	firstWord string   // the first word of the command
+	list      []string // every word at the top level of the command, quotes and all
+	words     int
+	err       string
+}
+
+type heredoc struct {
+	delim string
+	tabs  bool
+}
+
+func (s *scanner) top() byte {
+	if len(s.stack) == 0 {
+		return 0
+	}
+	return s.stack[len(s.stack)-1]
+}
+
+func (s *scanner) push(c byte) { s.stack = append(s.stack, c) }
+func (s *scanner) pop()        { s.stack = s.stack[:len(s.stack)-1] }
+
+// complete says the command read so far is whole.
+func (s *scanner) complete() bool {
+	return len(s.stack) == 0 && !s.sq && s.compound == 0 && s.brace == 0 && !s.cont && len(s.heredocs) == 0
+}
+
+// endWord finishes the word being read and updates what is next.
+func (s *scanner) endWord() {
+	if len(s.word) == 0 && !s.quoted {
+		return
+	}
+	w := string(s.word)
+	q := s.quoted
+	s.word, s.quoted = s.word[:0], false
+	if s.words == 0 {
+		s.firstWord = w
+	}
+	s.words++
+	s.list = append(s.list, w)
+	if !s.cmdPos || q {
+		s.cmdPos = false
+		return
+	}
+	switch {
+	case openers[w]:
+		s.compound++
+		s.cmdPos = w != "for" && w != "select" && w != "case"
+		if w == "case" {
+			s.cases++
+		}
+	case closers[w]:
+		s.compound--
+		if w == "esac" {
+			s.cases--
+		}
+		s.cmdPos = false
+	case w == "then" || w == "do" || w == "else" || w == "elif" || w == "!" || w == "time":
+		s.cmdPos = true
+	case w == "{":
+		s.brace++
+		s.cmdPos = true
+	case w == "}":
+		s.brace--
+		s.cmdPos = false
+	default:
+		s.cmdPos = false
+	}
+}
+
+// line reads one physical line. It returns an error text when the line shows
+// the command can't be followed.
+func (s *scanner) line(l string) {
+	if s.cont && len(s.stack) == 0 && !s.sq && strings.TrimSpace(l) == "" {
+		return // a blank line doesn't end a command that goes on
+	}
+	if len(s.stack) == 0 && !s.sq && !s.cont {
+		s.cmdPos = true // a new line starts a command, unless the last one went on
+	}
+	s.cont = false
+	lastOp := "" // the operator the line ends in, if its last word is one
+	for i := 0; i < len(l); i++ {
+		c := l[i]
+		if s.sq {
+			j := strings.IndexByte(l[i:], '\'')
+			if j < 0 {
+				return
+			}
+			i += j
+			s.sq = false
+			continue
+		}
+		top := s.top()
+		if c == '\\' {
+			if i == len(l)-1 {
+				s.cont = true
+				return
+			}
+			if top == 0 {
+				s.word = append(s.word, l[i+1])
+				s.quoted = true
+			}
+			i++
+			continue
+		}
+		if top == '"' {
+			switch {
+			case c == '"':
+				s.pop()
+			case c == '$' && i+1 < len(l) && l[i+1] == '(':
+				s.push('$')
+				i++
+			case c == '$' && i+1 < len(l) && l[i+1] == '{':
+				s.push('{')
+				i++
+			case c == '`':
+				s.push('`')
+			}
+			continue
+		}
+		base := top == 0
+		switch c {
+		case '\'':
+			s.sq = true
+			if base {
+				s.quoted = true
+			}
+		case '"':
+			s.push('"')
+			if base {
+				s.quoted = true
+			}
+		case '`':
+			if top == '`' {
+				s.pop()
+			} else {
+				s.push('`')
+			}
+			if base {
+				s.quoted = true
+			}
+		case '$':
+			switch {
+			case i+1 < len(l) && l[i+1] == '(':
+				s.push('$')
+				i++
+			case i+1 < len(l) && l[i+1] == '{':
+				s.push('{')
+				i++
+			}
+			if base {
+				s.word = append(s.word, '$')
+			}
+		case '}':
+			if top == '{' {
+				s.pop()
+			} else if base {
+				s.word = append(s.word, c)
+			}
+		case '(':
+			s.push('(')
+		case ')':
+			if top == '(' || top == '$' {
+				s.pop()
+				if len(s.stack) == 0 {
+					s.endWord()
+					s.cmdPos = true // after f() or a subshell or a case pattern
+				}
+			} else if base {
+				s.endWord()
+				s.cmdPos = true // a case pattern ends
+			}
+		case '#':
+			if base && len(s.word) == 0 && !s.quoted {
+				i = len(l) // a comment
+			} else if base {
+				s.word = append(s.word, c)
+			}
+		case '<':
+			if base && strings.HasPrefix(l[i:], "<<") && !strings.HasPrefix(l[i:], "<<<") {
+				rest := l[i+2:]
+				tabs := strings.HasPrefix(rest, "-")
+				rest = strings.TrimPrefix(rest, "-")
+				rest = strings.TrimLeft(rest, " \t")
+				end := 0
+				for end < len(rest) && !strings.ContainsRune(" \t;&|()<>", rune(rest[end])) {
+					end++
+				}
+				delim := strings.NewReplacer("'", "", `"`, "", `\`, "").Replace(rest[:end])
+				if delim != "" {
+					s.heredocs = append(s.heredocs, heredoc{delim, tabs})
+				}
+				i = len(l) - len(rest) + end - 1
+				s.endWord()
+				continue
+			}
+			if base {
+				s.endWord()
+			}
+		case ' ', '\t':
+			if base {
+				s.endWord()
+			}
+		case ';', '&', '|':
+			if !base {
+				continue
+			}
+			s.endWord()
+			s.cmdPos = true
+			if c != ';' && i+1 < len(l) && l[i+1] == c {
+				i++ // && ||
+				c = '&'
+				if l[i] == '|' {
+					c = '|'
+				}
+				lastOp = string(l[i]) + string(l[i])
+			} else if c == ';' {
+				lastOp = ""
+			} else {
+				lastOp = string(c)
+			}
+			if rest := strings.TrimSpace(l[i+1:]); rest != "" && !strings.HasPrefix(rest, "#") {
+				lastOp = ""
+			}
+		default:
+			if base {
+				s.word = append(s.word, c)
+			}
+		}
+	}
+	if len(s.stack) == 0 {
+		s.endWord()
+		trimmed := strings.TrimSpace(l)
+		if strings.HasSuffix(trimmed, "&&") || strings.HasSuffix(trimmed, "||") || (strings.HasSuffix(trimmed, "|") && lastOp != "") {
+			s.cont = true
+		}
+	}
+}
+
+var (
+	funcRE   = regexp.MustCompile(`^(?:function\s+)?[A-Za-z_][\w.:-]*\s*\(\s*\)|^function\s+[A-Za-z_][\w.:-]*\s*(?:\{|$)`)
+	assignRE = regexp.MustCompile(`^[A-Za-z_]\w*\+?=`)
+	// stateWords are the commands that set state for the ones after them.
+	stateWords = []string{"set", "shopt", "umask", "export", "unset", "cd", "source", ".", "readonly", "alias", "ulimit", "declare", "typeset", "local", "pushd", "popd"}
+	// pureCommands are commands that can run again in every step without
+	// harm: they only read.
+	pureCommands = []string{"date", "hostname", "whoami", "basename", "dirname", "pwd", "uname", "id", "realpath", "readlink", "cd", "echo", "printf", "true", "false", "tr", "cut", "head", "tail", "sed", "awk", "grep", "sort", "uniq", "wc", "cat", "test", "["}
+)
+
+// substitutions are the command words inside the $( ) and backticks of text,
+// not counting $(( )).
+func substitutions(text string) []string {
+	var out []string
+	add := func(inner string) {
+		for _, seg := range regexp.MustCompile(`&&|\|\||[;|&\n]`).Split(inner, -1) {
+			f := strings.Fields(seg)
+			for len(f) > 0 && assignRE.MatchString(f[0]) {
+				f = f[1:]
+			}
+			if len(f) > 0 {
+				out = append(out, f[0])
+			}
+		}
+	}
+	for i := 0; i < len(text); i++ {
+		switch {
+		case strings.HasPrefix(text[i:], "$(("):
+			// arithmetic: skip to the closing ))
+			if j := strings.Index(text[i:], "))"); j >= 0 {
+				i += j + 1
+			}
+		case strings.HasPrefix(text[i:], "$("):
+			depth := 0
+			j := i + 1
+			for ; j < len(text); j++ {
+				if text[j] == '(' {
+					depth++
+				} else if text[j] == ')' {
+					depth--
+					if depth == 0 {
+						break
+					}
+				}
+			}
+			if j > len(text) {
+				j = len(text)
+			}
+			add(text[i+2 : min(j, len(text))])
+			i = j
+		case text[i] == '`':
+			j := strings.IndexByte(text[i+1:], '`')
+			if j < 0 {
+				return out
+			}
+			add(text[i+1 : i+1+j])
+			i += j + 1
+		}
+	}
+	return out
+}
+
+// classify says what a complete command is: state for the commands after it
+// (prelude), or a step. It refuses what can't be carried.
+func classify(text string, words []string, line int) (prelude bool, err error) {
+	t := strings.TrimSpace(text)
+	first := strings.Fields(t)
+	if len(first) == 0 {
+		return false, nil
+	}
+	w := first[0]
+	switch w {
+	case "trap":
+		return false, fmt.Errorf("line %d: trap: a trap would fire at the end of every step, not the script. Do the cleanup in a step of its own, or leave the trap out", line)
+	case "exec":
+		return false, fmt.Errorf("line %d: exec replaces the shell the script runs in, which each step has to itself. Remove it, or make the command a step without exec", line)
+	case "read":
+		return false, fmt.Errorf("line %d: read waits for input from a person, and the steps run with nobody there. Use a parameter for the value", line)
+	case "exit":
+		if t == "exit" || t == "exit 0" {
+			return false, nil // the end of the script: dropped if it is the last command
+		}
+		return false, fmt.Errorf("line %d: exit ends the script from the middle: use the commands' own exit statuses, or an if block around the rest", line)
+	}
+	isState := slices.Contains(stateWords, w) || funcRE.MatchString(t) || assignOnly(words)
+	if !isState {
+		return false, nil
+	}
+	if funcRE.MatchString(t) {
+		return true, nil
+	}
+	// A command in the value would run again in every step.
+	for _, c := range substitutions(t) {
+		if !slices.Contains(pureCommands, filepathBase(c)) {
+			return false, fmt.Errorf("line %d: a value made by %s can't be shared between steps, since each step is its own shell and the command would run again in every one. Put it and the commands that use it in one { ... } block, or make it a step that writes the value to a file", line, c)
+		}
+	}
+	if w == "cd" || w == "source" || w == "." || w == "pushd" || w == "popd" {
+		// cd dir || exit 1 is state; cd dir && make deploy is a command.
+		if strings.Contains(t, "&&") || strings.Contains(t, ";") || strings.Contains(t, "|") && !strings.Contains(t, "||") {
+			return false, nil
+		}
+		if _, tail, ok := strings.Cut(t, "||"); ok {
+			tail = strings.TrimSpace(tail)
+			if !strings.HasPrefix(tail, "exit") && !strings.HasPrefix(tail, "return") && !strings.HasPrefix(tail, "{") {
+				return false, nil
+			}
+		}
+	}
+	return true, nil
+}
+
+func filepathBase(s string) string { return filepath.Base(s) }
+
+// assignOnly says every word of the command is an assignment, as in A=1 B=2.
+func assignOnly(words []string) bool {
+	if len(words) == 0 {
+		return false
+	}
+	for _, w := range words {
+		if !assignRE.MatchString(w) {
+			return false
+		}
+	}
+	return true
+}
+
+var (
+	// credentialName is a variable name that looks like a credential: it is
+	// never made a parameter, whose value goes into the audit log and the plan.
+	credentialName = regexp.MustCompile(`(?i)(pass(word|wd|phrase)?|secret|token|credential|api_?key|access_?key|private_?key|auth|cert(ificate)?_?key|(^|_)key($|_))`)
+	varRE          = regexp.MustCompile(`\$(?:([A-Za-z_]\w*)|\{[#!]?([A-Za-z_]\w*)([^}]*)\}|(\d)|\{(\d+)\})`)
+	assignedRE     = regexp.MustCompile(`(?:^|[\s;&|({])(?:(?:export|local|declare|typeset|readonly)\s+(?:-\w+\s+)*)?([A-Za-z_]\w*)\+?=`)
+	loopVarRE      = regexp.MustCompile(`\b(?:for|select)\s+([A-Za-z_]\w*)\b|\bread\s+(?:-\w+\s+)*([A-Za-z_]\w*)|\bgetopts\s+\S+\s+([A-Za-z_]\w*)`)
+	// shellVars are variables the shell or the environment normally has.
+	shellVars = map[string]bool{
+		"HOME": true, "PATH": true, "USER": true, "LOGNAME": true, "PWD": true, "OLDPWD": true, "SHELL": true, "TERM": true,
+		"LANG": true, "LC_ALL": true, "TMPDIR": true, "HOSTNAME": true, "RANDOM": true, "IFS": true, "UID": true, "EUID": true,
+		"PPID": true, "SECONDS": true, "LINENO": true, "BASH_SOURCE": true, "BASH_VERSION": true, "FUNCNAME": true, "OPTIND": true,
+		"OPTARG": true, "REPLY": true, "PIPESTATUS": true, "HOSTTYPE": true, "OSTYPE": true, "MACHTYPE": true, "EDITOR": true,
+		"DISPLAY": true, "TZ": true, "PS1": true, "CI": true, "SSH_AUTH_SOCK": true, "BASH_REMATCH": true, "BASH": true,
+	}
+)
+
+// blankSingles replaces what is inside single quotes with spaces, so that a
+// $ there is not read as a variable.
+func blankSingles(text string) string {
+	var b strings.Builder
+	dq, sq := false, false
+	for i := 0; i < len(text); i++ {
+		c := text[i]
+		switch {
+		case sq:
+			if c == '\'' {
+				sq = false
+				b.WriteByte(c)
+			} else if c == '\n' {
+				b.WriteByte(c)
+			} else {
+				b.WriteByte(' ')
+			}
+		case c == '\\' && i+1 < len(text):
+			b.WriteByte(c)
+			i++
+			b.WriteByte(text[i])
+		case c == '"':
+			dq = !dq
+			b.WriteByte(c)
+		case c == '\'' && !dq:
+			sq = true
+			b.WriteByte(c)
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
+}
+
+// findParams reads the variables the script reads and never sets: its
+// arguments, and the names it expects the caller to provide. A name that looks
+// like a credential is not one.
+func (d *scriptDraft) findParams(texts []string) {
+	all := blankSingles(strings.Join(texts, "\n"))
+	assigned := map[string]bool{}
+	for _, m := range assignedRE.FindAllStringSubmatch(all, -1) {
+		assigned[m[1]] = true
+	}
+	for _, m := range loopVarRE.FindAllStringSubmatch(all, -1) {
+		for _, n := range m[1:] {
+			if n != "" {
+				assigned[n] = true
+			}
+		}
+	}
+	for _, m := range regexp.MustCompile(`\$\{([A-Za-z_]\w*):?=`).FindAllStringSubmatch(all, -1) {
+		assigned[m[1]] = true
+	}
+	setU := false
+	for _, p := range d.Prelude {
+		if regexp.MustCompile(`^set\s+(?:-\w*u|.*-o\s+nounset)`).MatchString(p.Text) {
+			setU = true
+		}
+	}
+	seen := map[string]bool{}
+	maxPos := 0
+	for _, m := range varRE.FindAllStringSubmatch(all, -1) {
+		switch {
+		case m[4] != "" || m[5] != "":
+			n, _ := strconv.Atoi(m[4] + m[5])
+			if n >= 1 {
+				maxPos = max(maxPos, n)
+			}
+		default:
+			name, rest := m[1], ""
+			if name == "" {
+				name, rest = m[2], m[3]
+			}
+			if assigned[name] || shellVars[name] || seen[name] {
+				continue
+			}
+			seen[name] = true
+			if credentialName.MatchString(name) {
+				d.Secrets = append(d.Secrets, name)
+				continue
+			}
+			required := strings.HasPrefix(rest, ":?") || strings.HasPrefix(rest, "?")
+			if setU && !strings.HasPrefix(rest, ":-") && !strings.HasPrefix(rest, "-") && !strings.HasPrefix(rest, ":=") && !strings.HasPrefix(rest, ":+") {
+				required = true
+			}
+			d.Params = append(d.Params, scriptParam{Var: name, Flag: flagName(name), Required: required})
+		}
+	}
+	for n := 1; n <= maxPos; n++ {
+		d.Params = append(d.Params, scriptParam{Var: strconv.Itoa(n), Flag: "arg" + strconv.Itoa(n), Positional: n})
+	}
+}
+
+// flagName is a parameter name from a variable: HOST_NAME is host-name.
+func flagName(v string) string {
+	return strings.ToLower(strings.ReplaceAll(v, "_", "-"))
+}
+
+// Literal secrets in a script: each is a kind and the pattern that finds it.
+// Nothing here is a proof that a value is safe: it is a guard against copying
+// one without saying.
+var secretPatterns = []struct {
+	kind string
+	re   *regexp.Regexp
+}{
+	{"private key", regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----`)},
+	{"cloud access key", regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`)},
+	{"token", regexp.MustCompile(`\b(?:gh[pousr]_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|glpat-[A-Za-z0-9_-]{15,})`)},
+	{"password in a URL", regexp.MustCompile(`://[^/\s:@'"]+:[^/\s@'"$]+@`)},
+	{"password or token as a flag", regexp.MustCompile(`(?i)\s--?(?:password|passwd|token|secret|api-?key|access-?key)(?:\s+|=)['"]?[^\s'"$-][^\s'"]*`)},
+	{"password or token set to a literal", regexp.MustCompile(`(?i)\b[A-Za-z_]*(?:pass(?:word|wd)?|secret|token|api_?key|access_?key)\w*=['"]?[^\s'"$)(][^\s'"]{2,}`)},
+}
+
+// findSecrets warns, by line and kind and never by the value, of what looks
+// like a literal credential. It returns the lines it found.
+func (d *scriptDraft) findSecrets(lines []string) map[int][]string {
+	hits := map[int][]string{}
+	for i, l := range lines {
+		for _, p := range secretPatterns {
+			if p.re.MatchString(l) {
+				hits[i+1] = append(hits[i+1], p.kind)
+				d.Warnings = append(d.Warnings, fmt.Sprintf("line %d may hold a %s: the script's text is copied as it is, so check it, and move the value to a secret (docs/guides/secrets.md) before committing", i+1, p.kind))
+				break
+			}
+		}
+	}
+	return hits
+}
+
+// parseScript turns a shell script into a draft. Nothing in it is run: it is
+// only split into lines and cut into pieces.
+func parseScript(source string, data []byte) (*scriptDraft, error) {
+	if len(data) > maxScriptBytes {
+		return nil, fmt.Errorf("the script is larger than %d KiB; split it into one per process", maxScriptBytes>>10)
+	}
+	if bytes.IndexByte(data, 0) >= 0 {
+		return nil, errors.New("the script has a NUL byte, so it is not text")
+	}
+	if !utf8.Valid(data) {
+		return nil, errors.New("the script is not valid UTF-8")
+	}
+	text := strings.TrimPrefix(string(data), "\ufeff")
+	text = strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(text)
+	lines := strings.Split(text, "\n")
+
+	d := &scriptDraft{Source: source, Interp: "sh"}
+	start := 0
+	if shebang, ok := strings.CutPrefix(lines[0], "#!"); ok {
+		interp := shebangShell(shebang)
+		if interp == "" {
+			return nil, fmt.Errorf("line 1: #!%s is not a shell", shebang)
+		}
+		d.Interp = interp
+		start = 1
+		// Flags on the #! line, such as -e, are state like a set line.
+		if f := strings.Fields(shebang); len(f) > 1 {
+			if flag := f[len(f)-1]; strings.HasPrefix(flag, "-") && strings.Trim(flag[1:], "euxo") == "" {
+				d.Prelude = append(d.Prelude, preludeLine{"set " + flag, 1})
+			}
+		}
+	} else if regexp.MustCompile(`\[\[ |\(\( |<\(|pipefail|\blocal\b|\bdeclare -[aA]|\bfunction\b`).MatchString(text) {
+		d.Interp = "bash" // it uses what sh doesn't have
+	}
+
+	// A comment block at the top, before a blank line, is the script's title.
+	i := start
+	var pending []string // comment lines directly above the next command
+	header := true
+	for i < len(lines) {
+		l := lines[i]
+		trimmed := strings.TrimSpace(l)
+		switch {
+		case trimmed == "":
+			if header && len(pending) > 0 && d.Title == "" {
+				d.Title = pending[0]
+				pending = nil
+			}
+			header = false
+			pending = nil
+			i++
+			continue
+		case strings.HasPrefix(trimmed, "#"):
+			pending = append(pending, strings.TrimSpace(strings.TrimPrefix(trimmed, "#")))
+			i++
+			continue
+		}
+		header = false
+
+		// A command, to its end.
+		var sc scanner
+		sc.cmdPos = true
+		first := i
+		for ; i < len(lines); i++ {
+			sc.line(lines[i])
+			if len(sc.heredocs) > 0 {
+				// The here-document's body goes with the command, unread.
+				for len(sc.heredocs) > 0 {
+					h := sc.heredocs[0]
+					found := false
+					for i++; i < len(lines); i++ {
+						body := lines[i]
+						if h.tabs {
+							body = strings.TrimLeft(body, "\t")
+						}
+						if body == h.delim {
+							found = true
+							break
+						}
+					}
+					if !found {
+						return nil, fmt.Errorf("line %d: the here-document %q is never closed", first+1, h.delim)
+					}
+					sc.heredocs = sc.heredocs[1:]
+				}
+			}
+			if sc.compound < 0 || sc.brace < 0 {
+				return nil, fmt.Errorf("line %d: a closing fi, done, esac or } with nothing open", i+1)
+			}
+			if sc.complete() {
+				i++
+				break
+			}
+		}
+		if !sc.complete() {
+			what := "an open quote or bracket"
+			switch {
+			case sc.compound > 0:
+				what = "an if, for, while or case that is never closed"
+			case sc.brace > 0:
+				what = "a { that is never closed"
+			case sc.cont:
+				what = "a command that ends in a continuation"
+			}
+			return nil, fmt.Errorf("line %d: %s: this tool can't tell where the command ends. Check the script, or split the command", first+1, what)
+		}
+		cmd := strings.Join(lines[first:i], "\n")
+		trimmed = strings.TrimRight(cmd, " \t\n")
+
+		prelude, err := classify(trimmed, sc.list, first+1)
+		if err != nil {
+			return nil, err
+		}
+		if prelude {
+			d.Prelude = append(d.Prelude, preludeLine{trimmed, first + 1})
+			pending = nil
+			continue
+		}
+		step := scriptStep{Text: trimmed, Line: first + 1, Comment: pending, Prelude: len(d.Prelude)}
+		step.Block = sc.compound == 0 && (openers[sc.firstWord] || sc.firstWord == "{" || strings.HasPrefix(trimmed, "("))
+		if openers[sc.firstWord] || sc.firstWord == "{" || strings.HasPrefix(trimmed, "(") || sc.firstWord == "function" {
+			step.Block = true
+		}
+		pending = nil
+		d.Steps = append(d.Steps, step)
+	}
+
+	for n, st := range d.Steps[:max(len(d.Steps)-1, 0)] {
+		if st.Text == "exit" || st.Text == "exit 0" {
+			return nil, fmt.Errorf("line %d: exit ends the script from the middle: use the commands' own exit statuses, or an if block around the rest", d.Steps[n].Line)
+		}
+	}
+	// A last bare exit is the end of the script, not a step.
+	if n := len(d.Steps); n > 0 {
+		if last := d.Steps[n-1]; last.Text == "exit" || last.Text == "exit 0" {
+			d.Steps = d.Steps[:n-1]
+		}
+	}
+	if len(d.Steps) == 0 {
+		return nil, errors.New("no commands found: the script is empty, or only comments and settings")
+	}
+	if len(d.Steps) > maxScriptSteps {
+		return nil, fmt.Errorf("the script has %d commands; at most %d are imported, so split it into one script per process", len(d.Steps), maxScriptSteps)
+	}
+
+	texts := make([]string, 0, len(d.Steps)+len(d.Prelude))
+	for _, p := range d.Prelude {
+		texts = append(texts, p.Text)
+	}
+	for _, s := range d.Steps {
+		texts = append(texts, s.Text)
+	}
+	d.findParams(texts)
+	flags := map[string]bool{}
+	for _, p := range d.Params {
+		if flags[p.Flag] {
+			return nil, fmt.Errorf("the variables %s and another map to the same parameter name --%s; rename one in the script", p.Var, p.Flag)
+		}
+		flags[p.Flag] = true
+	}
+
+	hits := d.findSecrets(lines)
+	seen := map[string]bool{}
+	for n := range d.Steps {
+		s := &d.Steps[n]
+		s.Name = uniqueName(commandName(s.Text, n+1), seen)
+		end := s.Line + strings.Count(s.Text, "\n")
+		for line := s.Line; line <= end; line++ {
+			for _, kind := range hits[line] {
+				s.Notes = append(s.Notes, fmt.Sprintf("line %d may hold a %s: check it before committing", line, kind))
+			}
+		}
+		if hasBackground(s.Text) {
+			s.Notes = append(s.Notes, "a background job (&): the step ends when the command is started, not when the job is, and --resume can't tell it is still running")
+			d.Warnings = append(d.Warnings, fmt.Sprintf("line %d starts a background job (&): its step ends when the job is started, not when it finishes", s.Line))
+		}
+	}
+	return d, nil
+}
+
+// hasBackground says a command line ends a command with a lone &.
+func hasBackground(text string) bool {
+	for l := range strings.SplitSeq(text, "\n") {
+		t := strings.TrimSpace(l)
+		if strings.HasSuffix(t, "&") && !strings.HasSuffix(t, "&&") && !strings.HasPrefix(t, "#") {
+			return true
+		}
+	}
+	return false
+}
+
+var commandSkip = map[string]bool{"sudo": true, "time": true, "nohup": true, "exec": true, "command": true, "env": true, "nice": true}
+
+// commandName is a short name for a step from its command: the first words,
+// without flags, variables or paths. A block is named after what it starts.
+func commandName(text string, n int) string {
+	first, _, _ := strings.Cut(text, "\n")
+	var words []string
+	for _, f := range strings.Fields(first) {
+		if len(words) == 0 && (assignRE.MatchString(f) || commandSkip[f]) {
+			continue
+		}
+		if strings.ContainsAny(f, ":=@") || credentialName.MatchString(f) {
+			continue // it may carry a credential, which a name must not
+		}
+		end := strings.HasSuffix(f, ";")
+		f = strings.TrimSuffix(f, ";")
+		if strings.ContainsAny(f, "|&;<>(){}") && len(words) > 0 {
+			break
+		}
+		if strings.HasPrefix(f, "-") || f == "then" || f == "do" || f == "{" {
+			continue
+		}
+		f = strings.Trim(f, "\"'`$(){};")
+		if len(words) == 0 || strings.Contains(f, "/") {
+			f = filepath.Base(f)
+		}
+		for _, w := range wordsRE.FindAllString(strings.ToLower(f), -1) {
+			words = append(words, w)
+		}
+		if len(words) >= 4 || end {
+			break
+		}
+	}
+	name := strings.Join(words[:min(len(words), 4)], "-")
+	if r := []rune(name); len(r) > 32 {
+		name = string(r[:32])
+	}
+	name = strings.TrimRight(name, "-")
+	if name == "" {
+		return "step-" + strconv.Itoa(n)
+	}
+	return name
+}
+
+// bashArg is the shell text that gives a parameter's value to the script from
+// the arguments it was started with: named variables first, then the script's
+// own arguments. Nothing is pasted into the text. A value that is empty leaves
+// the environment's own.
+func (d *scriptDraft) paramPrelude() string {
+	var named []scriptParam
+	for _, p := range d.Params {
+		if p.Positional == 0 {
+			named = append(named, p)
+		}
+	}
+	if len(named) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	for _, p := range named {
+		fmt.Fprintf(&b, `if [ -n "$1" ]; then export %s="$1"; fi; shift`+"\n", p.Var)
+	}
+	return strings.TrimSuffix(b.String(), "\n")
+}
+
+// valuesList is the Go list of the values passed to every step: the named
+// variables, then the arguments up to the highest one the script uses.
+func (d *scriptDraft) valuesList() string {
+	var parts []string
+	for _, p := range d.Params {
+		parts = append(parts, `v[`+strconv.Quote(p.Flag)+`]`)
+	}
+	return strings.Join(parts, ", ")
+}
+
+func (d *scriptDraft) hasNamed() bool {
+	for _, p := range d.Params {
+		if p.Positional == 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// scriptFile is the Go source of the action made from the script.
+func (a action) scriptFile() string {
+	d := a.Script
+	fn := a.Func()
+	var b strings.Builder
+	w := func(format string, args ...any) { fmt.Fprintf(&b, format, args...) }
+
+	w("package main\n\nimport (\n\t\"strings\"\n\n\t\"%s/cli\"\n\t\"%s/engine\"\n\t\"%s/shell\"\n)\n\n", modulePath, modulePath, modulePath)
+	w("%s%s %s %s\n\n", marker, a.System, a.Resource, a.Name)
+	w("// %s is the %s %s %s action, imported from the script %s: one step for each\n", fn, a.System, a.Resource, a.Name, comment(d.Source))
+	w("// command of it, each running that command in %s. The steps have no checks yet,\n", d.Interp)
+	w("// so a run does every step again that an earlier run didn't finish, and a dry run\n")
+	w("// can't say what would change: lint lists them. Write a check for a step by\n")
+	w("// giving it a CheckArgv, a command that exits 0 when the step's work is done.\n")
+	w("func %s() cli.Action {\n\treturn cli.Action{\n\t\tName: %s,\n", fn, strconv.Quote(a.Name))
+	if d.Title != "" {
+		w("\t\tShort: %s,\n", strconv.Quote(d.Title))
+	} else {
+		w("\t\tShort: \"TODO: say what this action does\",\n")
+	}
+	steps := func(indent string) {
+		for _, s := range d.Steps {
+			for _, c := range s.Comment {
+				w("%s// %s\n", indent, comment(c))
+			}
+			w("%s// %s, line %d\n", indent, comment(d.Source), s.Line)
+			for _, n := range s.Notes {
+				w("%s// check: %s\n", indent, comment(n))
+			}
+			w("%s// TODO: write a check for this step.\n", indent)
+			args := ""
+			if v := d.valuesList(); v != "" {
+				args = ", " + v
+			}
+			step := fmt.Sprintf("&shell.Step{StepName: %s, ApplyArgv: %sSh(%d, %s%s)}", strconv.Quote(s.Name), fn, s.Prelude, goString(s.Text), args)
+			if len(s.Comment) > 0 && s.Comment[0] != "" {
+				step = fmt.Sprintf("engine.Purpose(%s, %s)", step, strconv.Quote(comment(s.Comment[0])))
+			}
+			w("%s%s,\n", indent, step)
+		}
+	}
+	if len(d.Params) > 0 {
+		w("\t\tParams: []cli.Param{\n")
+		for _, p := range d.Params {
+			usage := "the script's $" + p.Var
+			if p.Positional > 0 {
+				usage = "the script's argument $" + p.Var
+			}
+			req := ""
+			if p.Required {
+				req = ", Required: true"
+			}
+			w("\t\t\t{Name: %s, Usage: %s%s},\n", strconv.Quote(p.Flag), strconv.Quote(usage), req)
+		}
+		w("\t\t},\n\t\tBuild: func(v cli.Values) ([]engine.Step, error) {\n\t\t\treturn []engine.Step{\n")
+		steps("\t\t\t\t")
+		w("\t\t\t}, nil\n\t\t},\n")
+	} else {
+		w("\t\tSteps: []engine.Step{\n")
+		steps("\t\t\t")
+		w("\t\t},\n")
+	}
+	w("\t}\n}\n\n")
+
+	if len(d.Prelude) > 0 {
+		w("// %sPrelude is the script's lines that set state for the commands after\n// them. A step gets only the lines above it in the script.\nvar %sPrelude = []string{\n", fn, fn)
+		for _, p := range d.Prelude {
+			w("\t// line %d\n\t%s,\n", p.Line, goString(p.Text))
+		}
+		w("}\n\n")
+	}
+	if pp := d.paramPrelude(); pp != "" {
+		w("// %sParams gives the shell the named parameters: the first arguments, each\n// exported when it isn't empty. What is left of the arguments is the script's own.\nconst %sParams = %s\n\n", fn, fn, goString(pp))
+	}
+	w("// %sSh is the command that runs cmd after the first n lines of the prelude, in\n// %s. The parameters' values are arguments to the shell, never part of its text.\n", fn, d.Interp)
+	w("func %sSh(n int, cmd string, values ...string) []string {\n", fn)
+	var parts []string
+	if d.paramPrelude() != "" {
+		parts = append(parts, fn+"Params")
+	}
+	switch {
+	case len(parts) > 0 && len(d.Prelude) > 0:
+		w("\tscript := strings.Join(append([]string{%sParams}, append(%sPrelude[:n:n], cmd)...), \"\\n\")\n", fn, fn)
+	case len(parts) > 0:
+		w("\tscript := strings.Join([]string{%sParams, cmd}, \"\\n\")\n\t_ = n\n", fn)
+	case len(d.Prelude) > 0:
+		w("\tscript := strings.Join(append(%sPrelude[:n:n], cmd), \"\\n\")\n", fn)
+	default:
+		w("\tscript := cmd\n\t_, _ = n, strings.TrimSpace\n")
+	}
+	w("\treturn append([]string{%s, \"-c\", script, %s}, values...)\n}\n", strconv.Quote(d.Interp), strconv.Quote(d.Source))
+	return b.String()
+}
+
+// printScriptNotes says what the new action is and isn't, and what to check,
+// after zoidberg new --from a script.
+func printScriptNotes(w io.Writer, d *scriptDraft) {
+	fmt.Fprintf(w, "each step runs its command in %s, with no check yet: lint lists the %s without one, and until they have one a run does every step again that an earlier run didn't finish, and a dry run can't say what would change\n", d.Interp, plural(len(d.Steps), "step"))
+	fmt.Fprintln(w, "a step that fails stops the run, as with set -e, whether or not the script had it: a command whose failure the script ignored now stops the action there")
+	if len(d.Prelude) > 0 {
+		fmt.Fprintf(w, "%s that set state (set, cd, export, assignments, functions) are not steps: each step gets the ones above it in the script\n", plural(len(d.Prelude), "line"))
+	}
+	if len(d.Params) > 0 {
+		var flags []string
+		for _, p := range d.Params {
+			flags = append(flags, "--"+p.Flag)
+		}
+		fmt.Fprintf(w, "the variables the script reads and never sets are parameters: %s\n", strings.Join(flags, ", "))
+	}
+	if len(d.Secrets) > 0 {
+		fmt.Fprintf(w, "%s look like credentials and are not parameters: they stay in the environment of the run, or give a step Secrets from a target's secret reference (docs/guides/secrets.md)\n", strings.Join(d.Secrets, ", "))
+	}
+	for _, warn := range d.Warnings {
+		fmt.Fprintf(w, "warning: %s\n", warn)
+	}
+	fmt.Fprintln(w, "next: check the draft for anything that must not be committed, then update the docs: go run . docs > DOCS.md")
+}

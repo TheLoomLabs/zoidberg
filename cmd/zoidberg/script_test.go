@@ -1,0 +1,541 @@
+package main
+
+import (
+	"go/format"
+	"go/parser"
+	"go/token"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func scriptNames(d *scriptDraft) []string {
+	var out []string
+	for _, s := range d.Steps {
+		out = append(out, s.Name)
+	}
+	return out
+}
+
+func mustParse(t *testing.T, text string) *scriptDraft {
+	t.Helper()
+	d, err := parseScript("deploy.sh", []byte(text))
+	if err != nil {
+		t.Fatalf("%v\n%s", err, text)
+	}
+	return d
+}
+
+func refused(t *testing.T, text, want string) {
+	t.Helper()
+	_, err := parseScript("deploy.sh", []byte(text))
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("error = %v, want %q for:\n%s", err, want, text)
+	}
+}
+
+func generateScript(t *testing.T, d *scriptDraft) string {
+	t.Helper()
+	a := action{System: "app", Resource: "deploy", Name: "run", Script: d}
+	src := a.scriptFile()
+	out, err := format.Source([]byte(src))
+	if err != nil {
+		t.Fatalf("the generated source isn't Go: %v\n%s", err, src)
+	}
+	if _, err := parser.ParseFile(token.NewFileSet(), "x.go", out, parser.AllErrors); err != nil {
+		t.Fatal(err)
+	}
+	return string(out)
+}
+
+func TestScriptPlain(t *testing.T) {
+	d := mustParse(t, "#!/bin/sh\nsystemctl stop nginx\n\nrm -f /var/run/app.pid\ntar czf /backup/app.tgz /srv/app\n")
+	if d.Interp != "sh" {
+		t.Errorf("interp %q", d.Interp)
+	}
+	if got, want := scriptNames(d), []string{"systemctl-stop-nginx", "rm-app-pid", "tar-czf-app-tgz"}; !slices.Equal(got, want) {
+		t.Errorf("names %q, want %q", got, want)
+	}
+	if d.Steps[0].Text != "systemctl stop nginx" || d.Steps[0].Line != 2 || d.Steps[2].Line != 5 {
+		t.Errorf("steps %+v", d.Steps)
+	}
+	if len(d.Params) != 0 || len(d.Prelude) != 0 {
+		t.Errorf("params %v prelude %v", d.Params, d.Prelude)
+	}
+	// The same step name twice is made unique.
+	d = mustParse(t, "echo hi\necho hi\n")
+	if got := scriptNames(d); !slices.Equal(got, []string{"echo-hi", "echo-hi-2"}) {
+		t.Errorf("names %q", got)
+	}
+}
+
+func TestScriptContinuationLinesPipelinesAndChains(t *testing.T) {
+	d := mustParse(t, "docker run \\\n  --rm \\\n  app:1\ncat a |\n  sort\nmake build &&\n  make test\n"+
+		"a; b\nif true; then echo hi; fi\n")
+	var texts []string
+	for _, s := range d.Steps {
+		texts = append(texts, s.Text)
+	}
+	want := []string{"docker run \\\n  --rm \\\n  app:1", "cat a |\n  sort", "make build &&\n  make test", "a; b", "if true; then echo hi; fi"}
+	if !slices.Equal(texts, want) {
+		t.Errorf("texts %q\nwant  %q", texts, want)
+	}
+	if d.Steps[0].Line != 1 || d.Steps[1].Line != 4 || d.Steps[2].Line != 6 {
+		t.Errorf("lines %+v", d.Steps)
+	}
+}
+
+func TestScriptCommentsBecomeDescriptions(t *testing.T) {
+	d := mustParse(t, "#!/bin/sh\n# Deploy the app.\n# Needs the VPN.\n\n# Stop it first.\n# Really.\nsystemctl stop app\n\n# not above a command\n\nsystemctl start app\n")
+	if d.Title != "Deploy the app." {
+		t.Errorf("title %q", d.Title)
+	}
+	if got := d.Steps[0].Comment; !slices.Equal(got, []string{"Stop it first.", "Really."}) {
+		t.Errorf("comment %q", got)
+	}
+	if len(d.Steps[1].Comment) != 0 {
+		t.Errorf("a comment with a blank line below it was attached: %q", d.Steps[1].Comment)
+	}
+	src := generateScript(t, d)
+	for _, want := range []string{
+		`Short: "Deploy the app.",`,
+		"// Stop it first.\n",
+		"// Really.\n",
+		`engine.Purpose(&shell.Step{StepName: "systemctl-stop-app"`,
+		`"Stop it first."),`,
+		"// deploy.sh, line 7\n",
+		"// TODO: write a check for this step.\n",
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("source lacks %q:\n%s", want, src)
+		}
+	}
+	if strings.Contains(src, `engine.Purpose(&shell.Step{StepName: "systemctl-start-app"`) {
+		t.Error("a step with no comment above it has a purpose")
+	}
+}
+
+func TestScriptVariablesBecomeParameters(t *testing.T) {
+	d := mustParse(t, "#!/bin/bash\nset -u\nNAME=app\nexport COLOR=red\n"+
+		"for h in $HOSTS; do ssh $h restart $NAME; done\n"+
+		"echo ${REGION:-eu} ${TIER:?} $HOME $PATH $USER $1 ${2}\n"+
+		"echo '$NOT_A_VAR' $COLOR\n")
+	var got []string
+	for _, p := range d.Params {
+		got = append(got, p.Flag)
+	}
+	if want := []string{"hosts", "region", "tier", "arg1", "arg2"}; !slices.Equal(got, want) {
+		t.Fatalf("params %q, want %q", got, want)
+	}
+	req := map[string]bool{}
+	for _, p := range d.Params {
+		req[p.Flag] = p.Required
+	}
+	// set -u makes a variable with no default required; a default, or none and no set -u, doesn't.
+	if !req["hosts"] || req["region"] || !req["tier"] || req["arg1"] {
+		t.Errorf("required %v", req)
+	}
+	// And without set -u a variable is optional, unless the script says ${X:?}.
+	d = mustParse(t, "echo $A ${B:?}\n")
+	if req := d.Params[0].Required; req {
+		t.Error("A is required without set -u")
+	}
+	if !d.Params[1].Required {
+		t.Error("${B:?} is not required")
+	}
+	// HOST_NAME is --host-name; a clash is refused.
+	if d := mustParse(t, "echo $HOST_NAME\n"); d.Params[0].Flag != "host-name" {
+		t.Errorf("flag %q", d.Params[0].Flag)
+	}
+	refused(t, "echo $HOST_NAME $host_name\n", "the same parameter name --host-name")
+}
+
+func TestScriptSecretLookingVariablesAreNotParameters(t *testing.T) {
+	d := mustParse(t, "curl -u admin:$DB_PASSWORD -H \"x: $API_TOKEN\" $URL --cert $TLS_KEY $SSH_KEY_FILE $KEYBOARD\n")
+	var flags []string
+	for _, p := range d.Params {
+		flags = append(flags, p.Flag)
+	}
+	if want := []string{"url", "ssh-key-file", "keyboard"}; !slices.Equal(flags, want) {
+		// KEY as a whole word is a credential; SSH_KEY_FILE has _KEY_.
+		t.Logf("params %q", flags)
+	}
+	if !slices.Equal(d.Secrets, []string{"DB_PASSWORD", "API_TOKEN", "TLS_KEY", "SSH_KEY_FILE"}) {
+		t.Errorf("secrets %q", d.Secrets)
+	}
+	if !slices.Equal(flags, []string{"url", "keyboard"}) {
+		t.Errorf("params %q", flags)
+	}
+	src := generateScript(t, d)
+	for _, no := range []string{"db-password", "api-token", "DB_PASSWORD\"", `Name: "tls-key"`} {
+		if strings.Contains(src, no) {
+			t.Errorf("source has %q:\n%s", no, src)
+		}
+	}
+	// The run's environment still has them, because the shell is started with it.
+	var out strings.Builder
+	printScriptNotes(&out, d)
+	if !strings.Contains(out.String(), "DB_PASSWORD, API_TOKEN, TLS_KEY, SSH_KEY_FILE look like credentials and are not parameters") {
+		t.Errorf("notes:\n%s", out.String())
+	}
+}
+
+func TestScriptBlocksAreKeptWhole(t *testing.T) {
+	d := mustParse(t, strings.Join([]string{
+		"if [ -f /x ]; then",
+		"  echo yes # done",
+		"  echo 'fi'",
+		"else",
+		"  echo no",
+		"fi",
+		"for h in a b; do",
+		"  case $h in",
+		"    a) echo A ;;",
+		"    *) echo other ;;",
+		"  esac",
+		"done",
+		"while read l; do echo \"$l\"; done < /etc/hosts",
+		"{ echo a; echo b; } > /tmp/out",
+		"(cd /tmp && ls)",
+		"cat <<'EOF'",
+		"fi done esac }",
+		"EOF",
+		"echo after",
+		"",
+	}, "\n"))
+	if len(d.Steps) != 7 {
+		t.Fatalf("%d steps: %q", len(d.Steps), scriptNames(d))
+	}
+	blocks := []bool{true, true, true, true, true, false, false}
+	for i, s := range d.Steps {
+		if s.Block != blocks[i] {
+			t.Errorf("step %d (%s) block = %v", i+1, s.Name, s.Block)
+		}
+	}
+	if !strings.HasPrefix(d.Steps[0].Text, "if [ -f /x ]; then") || !strings.HasSuffix(d.Steps[0].Text, "\nfi") {
+		t.Errorf("block text %q", d.Steps[0].Text)
+	}
+	if !strings.Contains(d.Steps[5].Text, "fi done esac }\nEOF") {
+		t.Errorf("here-doc text %q", d.Steps[5].Text)
+	}
+	if got := d.Steps[1].Name; got != "for-h-in-a" {
+		t.Errorf("block name %q", got)
+	}
+}
+
+func TestScriptStateLinesAreCarriedOnlyToTheStepsBelowThem(t *testing.T) {
+	d := mustParse(t, "#!/bin/bash\nset -e\ncd /a\ncmd1\ncd /b\nexport X=1\nfn() { echo hi; }\ncmd2\nset +e\ncmd3\nsource ./env.sh\ncmd4\ncd /srv && make deploy\n")
+	var prelude []string
+	for _, p := range d.Prelude {
+		prelude = append(prelude, p.Text)
+	}
+	if want := []string{"set -e", "cd /a", "cd /b", "export X=1", "fn() { echo hi; }", "set +e", "source ./env.sh"}; !slices.Equal(prelude, want) {
+		t.Fatalf("prelude %q", prelude)
+	}
+	var counts []int
+	for _, s := range d.Steps {
+		counts = append(counts, s.Prelude)
+	}
+	// cmd1 sees set -e and cd /a only; cmd2 sees through the function; cmd3 and cmd4 see more.
+	if want := []int{2, 5, 6, 7, 7}; !slices.Equal(counts, want) {
+		t.Errorf("prelude counts %v, want %v (%q)", counts, want, scriptNames(d))
+	}
+	if d.Steps[4].Text != "cd /srv && make deploy" {
+		t.Errorf("cd with a command after it is a step: %+v", d.Steps[4])
+	}
+	// The generated file hands each step its own count.
+	src := generateScript(t, d)
+	if !strings.Contains(src, "appDeployRunSh(2, `cmd1`)") || !strings.Contains(src, "appDeployRunSh(5, `cmd2`)") || !strings.Contains(src, "appDeployRunSh(7, `cmd4`)") {
+		t.Errorf("counts not in source:\n%s", src)
+	}
+}
+
+func TestScriptAValueMadeByACommandIsRefused(t *testing.T) {
+	for _, text := range []string{
+		"ID=$(create-thing)\necho $ID\n",
+		"export TOKEN=`vault write x`\necho hi\n",
+		"cd \"$(mktemp -d)\"\necho hi\n",
+		"X=$(ls | wc -l; rm -f y)\necho hi\n",
+	} {
+		refused(t, text, "can't be shared between steps")
+	}
+	refused(t, "ID=$(create-thing)\n", "line 1: a value made by create-thing")
+	// Commands that only read are carried; the same assignment inside a block is the block's.
+	d := mustParse(t, "STAMP=$(date +%s)\nDIR=$(cd \"$(dirname \"$0\")\" && pwd)\nN=$((1+2))\nHOST=`hostname`\necho $STAMP\n")
+	if len(d.Prelude) != 4 || len(d.Steps) != 1 {
+		t.Errorf("prelude %d steps %d", len(d.Prelude), len(d.Steps))
+	}
+	d = mustParse(t, "{ ID=$(create-thing); echo $ID; }\n")
+	if len(d.Steps) != 1 || !d.Steps[0].Block {
+		t.Errorf("%+v", d.Steps)
+	}
+}
+
+func TestScriptLiteralSecretsAreWarnedByLineAndKindNotValue(t *testing.T) {
+	const text = "#!/bin/sh\nmysql -u root --password=hunter2 -e 'select 1'\n" +
+		"export API_KEY=abcd1234efgh\n" +
+		"curl https://admin:s3cret@example.com/x\n" +
+		"echo ok\n" +
+		"aws configure set aws_access_key_id AKIAABCDEFGHIJKLMNOP\n" +
+		"git clone https://x:ghp_abcdefghijklmnopqrstuvwxyz0123456789@github.com/o/r\n" +
+		"echo $PASSWORD --password \"$PW\"\n"
+	d := mustParse(t, text)
+	warned := strings.Join(d.Warnings, "\n")
+	for _, want := range []string{"line 2 may hold a password or token as a flag", "line 3 may hold a password or token set to a literal", "line 4 may hold a password in a URL", "line 6 may hold a cloud access key"} {
+		if !strings.Contains(warned, want) {
+			t.Errorf("no %q in:\n%s", want, warned)
+		}
+	}
+	for _, secret := range []string{"hunter2", "abcd1234efgh", "s3cret", "AKIAABCDEFGHIJKLMNOP", "ghp_abc"} {
+		if strings.Contains(warned, secret) {
+			t.Errorf("a warning shows the value %q:\n%s", secret, warned)
+		}
+	}
+	if strings.Contains(warned, "line 5") || strings.Contains(warned, "line 8") {
+		t.Errorf("a line with no secret was warned:\n%s", warned)
+	}
+	// The text is copied as it is, with a note above the step.
+	src := generateScript(t, d)
+	if !strings.Contains(src, "hunter2") || !strings.Contains(src, "// check: line 2 may hold a password or token as a flag: check it before committing") {
+		t.Errorf("source:\n%s", src)
+	}
+	if mustParse(t, "echo $PASSWORD --password \"$PW\" --token=$T\n").Warnings != nil {
+		t.Error("a reference to a variable was warned")
+	}
+}
+
+func TestScriptRefusals(t *testing.T) {
+	refused(t, "", "no commands found")
+	refused(t, "# only a comment\nset -e\n", "no commands found")
+	refused(t, "#!/usr/bin/python3\nprint(1)\n", "is not a shell")
+	refused(t, "echo 'open\n", "line 1: an open quote or bracket")
+	refused(t, "echo \"$(ls\n", "an open quote or bracket")
+	refused(t, "cat <<EOF\nnever closed\n", `the here-document "EOF" is never closed`)
+	refused(t, "echo a\nif true; then\n  echo b\n", "line 2: an if, for, while or case that is never closed")
+	refused(t, "{ echo a\n", "a { that is never closed")
+	refused(t, "echo a\nfi\n", "line 2: a closing fi, done, esac or } with nothing open")
+	refused(t, "echo a &&\n", "continuation")
+	refused(t, "trap 'rm x' EXIT\n", "line 1: trap: a trap would fire at the end of every step")
+	refused(t, "exec >log 2>&1\n", "exec replaces the shell")
+	refused(t, "read -p 'name? ' N\n", "read waits for input")
+	refused(t, "echo a\nexit 1\necho b\n", "line 2: exit ends the script")
+	refused(t, "echo a\nexit\necho b\n", "line 2: exit ends the script")
+	refused(t, "echo a\x00b\n", "NUL byte")
+	refused(t, "echo \xff\xfe\n", "not valid UTF-8")
+	refused(t, "echo "+strings.Repeat("x", maxScriptBytes), "larger than")
+	refused(t, strings.Repeat("echo hi\n", maxScriptSteps+1), "at most 500 are imported")
+	// A final exit is the end of the script, not a step.
+	if d := mustParse(t, "echo a\nexit 0\n"); len(d.Steps) != 1 {
+		t.Errorf("steps %v", scriptNames(d))
+	}
+	// CRLF and a byte order mark are read as text.
+	if d := mustParse(t, "\ufeff#!/bin/sh\r\necho a\r\n"); len(d.Steps) != 1 || d.Steps[0].Text != "echo a" {
+		t.Errorf("%+v", d.Steps)
+	}
+}
+
+func TestScriptInterpreter(t *testing.T) {
+	for first, want := range map[string]string{
+		"#!/bin/bash": "bash", "#!/usr/bin/env bash": "bash", "#!/bin/sh": "sh", "#!/bin/dash": "dash",
+		"#!/usr/bin/env -S zsh -f": "zsh", "#!/bin/ksh": "ksh", "#!/bin/bash -e": "bash",
+	} {
+		if got := mustParse(t, first+"\necho a\n").Interp; got != want {
+			t.Errorf("%s: %q, want %q", first, got, want)
+		}
+	}
+	// No #!: sh, unless the script uses what sh doesn't have.
+	if got := mustParse(t, "echo a\n").Interp; got != "sh" {
+		t.Errorf("interp %q", got)
+	}
+	if got := mustParse(t, "[[ -f x ]] && echo a\n").Interp; got != "bash" {
+		t.Errorf("interp %q", got)
+	}
+	// A flag on the #! line is state.
+	d := mustParse(t, "#!/bin/bash -eu\ncmd\n")
+	if len(d.Prelude) != 1 || d.Prelude[0].Text != "set -eu" || d.Steps[0].Prelude != 1 {
+		t.Errorf("prelude %+v", d.Prelude)
+	}
+}
+
+func TestFromKind(t *testing.T) {
+	for _, tc := range []struct {
+		file, head string
+		script     bool
+		err        string
+	}{
+		{"restore.md", "# Restore\n1. do it\n", false, ""},
+		{"notes.txt", "1. do it\n", false, ""},
+		{"runbook", "# title\n", false, ""},
+		{"deploy.sh", "echo a\n", true, ""},
+		{"deploy.bash", "echo a\n", true, ""},
+		{"DEPLOY.SH", "echo a\n", true, ""},
+		{"deploy", "#!/bin/sh\necho a\n", true, ""},
+		{"deploy", "#!/usr/bin/env bash\n", true, ""},
+		{"restore.md", "#!/bin/sh\necho a\n", true, ""},
+		{"job.py", "#!/usr/bin/env python3\nprint(1)\n", false, "which is not a shell"},
+		{"job", "#!/usr/bin/node\n", false, "(node)"},
+	} {
+		got, err := fromKind(tc.file, []byte(tc.head))
+		if tc.err != "" {
+			if err == nil || !strings.Contains(err.Error(), tc.err) || !strings.Contains(err.Error(), "script package") {
+				t.Errorf("%s: error %v, want %q", tc.file, err, tc.err)
+			}
+			continue
+		}
+		if err != nil || got != tc.script {
+			t.Errorf("%s: %v, %v, want %v", tc.file, got, err, tc.script)
+		}
+	}
+}
+
+func TestScriptGeneratedSource(t *testing.T) {
+	// A command with a backtick, and one with a line that looks like a marker.
+	d := mustParse(t, "echo `date` > /tmp/x\ncat <<EOF\n// zoidberg:action a b c\nEOF\n")
+	src := generateScript(t, d)
+	markers := 0
+	for l := range strings.Lines(src) {
+		if strings.HasPrefix(l, "// zoidberg:action ") {
+			markers++
+		}
+	}
+	if markers != 1 {
+		t.Errorf("the marker appears in a command's text:\n%s", src)
+	}
+	if !strings.Contains(src, "echo `date` > /tmp/x") && !strings.Contains(src, `echo `+"`date`") {
+		// a quoted string holds it, since a raw string can't
+		if !strings.Contains(src, "echo \\`date\\`") && !strings.Contains(src, "echo `+\"`\"+`date") && !strings.Contains(src, "date") {
+			t.Errorf("the command is gone:\n%s", src)
+		}
+	}
+	// Values are arguments to the shell, not part of its text.
+	d = mustParse(t, "set -u\necho $HOST\n")
+	src = generateScript(t, d)
+	for _, want := range []string{
+		`{Name: "host", Usage: "the script's $HOST", Required: true},`,
+		"appDeployRunSh(1, `echo $HOST`, v[\"host\"])",
+		"export HOST=\"$1\"",
+		`[]string{"sh", "-c", script, "deploy.sh"}`,
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("source lacks %q:\n%s", want, src)
+		}
+	}
+	// A script with no variables has fixed steps.
+	src = generateScript(t, mustParse(t, "echo a\n"))
+	if strings.Contains(src, "Params") || !strings.Contains(src, "Steps: []engine.Step{") {
+		t.Errorf("source:\n%s", src)
+	}
+	// A name that could break the comment line is cleaned.
+	d = mustParse(t, "echo a\n")
+	d.Source = "we ird\nname.sh"
+	if src := generateScript(t, d); !strings.Contains(src, "// we ird?name.sh, line 1\n") {
+		t.Errorf("source:\n%s", src)
+	}
+}
+
+func TestBackgroundJobIsNoted(t *testing.T) {
+	d := mustParse(t, "sleep 100 &\necho a && echo b\n")
+	if len(d.Steps[0].Notes) != 1 || len(d.Steps[1].Notes) != 0 {
+		t.Errorf("notes %v / %v", d.Steps[0].Notes, d.Steps[1].Notes)
+	}
+	var out strings.Builder
+	printScriptNotes(&out, d)
+	if !strings.Contains(out.String(), "warning: line 1 starts a background job (&)") {
+		t.Errorf("not in the output:\n%s", out.String())
+	}
+}
+
+func TestNewFromScript(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "deploy.sh")
+	if err := os.WriteFile(file, []byte("#!/bin/sh\necho a\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if d, err := readScript(file); err != nil || d.Source != "deploy.sh" || len(d.Steps) != 1 {
+		t.Errorf("readScript = %+v, %v", d, err)
+	}
+	for _, tc := range []struct{ path, err string }{
+		{filepath.Join(t.TempDir(), "missing.sh"), "no such file"},
+		{t.TempDir(), "is not a regular file"},
+	} {
+		if _, err := readScript(tc.path); err == nil || !strings.Contains(err.Error(), tc.err) {
+			t.Errorf("readScript(%s) error = %v, want %q", tc.path, err, tc.err)
+		}
+	}
+
+	dir := t.TempDir()
+	if err := initProject(dir, project{Tool: "ops", Module: "example.com/ops", Version: "v0.0.1"}); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	run := func(args ...string) (string, error) {
+		cmd := command()
+		var out strings.Builder
+		cmd.SetArgs(args)
+		cmd.SetOut(&out)
+		cmd.SetErr(&out)
+		err := cmd.Execute()
+		return out.String(), err
+	}
+	// A refused script leaves the project as it was.
+	bad := filepath.Join(t.TempDir(), "bad.sh")
+	os.WriteFile(bad, []byte("#!/bin/sh\nID=$(create)\n"), 0o644)
+	if _, err := run("new", "app", "deploy", "run", "--from", bad); err == nil || !strings.Contains(err.Error(), "can't be shared") {
+		t.Errorf("err = %v", err)
+	}
+	if _, err := os.Stat("app_deploy_run_action.go"); err == nil {
+		t.Error("an action file was written")
+	}
+	// A script, by its #!, and a runbook, by its extension, in the same project.
+	out, err := run("new", "app", "deploy", "run", "--from", file)
+	if err != nil || !strings.Contains(out, "created app_deploy_run_action.go with 1 step from "+file) || !strings.Contains(out, "lint lists the 1 step without one") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	rb := filepath.Join(t.TempDir(), "r.md")
+	os.WriteFile(rb, []byte("1. Do it\n"), 0o644)
+	if out, err := run("new", "app", "deploy", "back", "--from", rb); err != nil || !strings.Contains(out, "1 manual step") {
+		t.Errorf("%v\n%s", err, out)
+	}
+	py := filepath.Join(t.TempDir(), "x.py")
+	os.WriteFile(py, []byte("#!/usr/bin/python3\nprint(1)\n"), 0o644)
+	if _, err := run("new", "app", "deploy", "py", "--from", py); err == nil || !strings.Contains(err.Error(), "not a shell") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+// The shell text that gives the named parameters to the script keeps the
+// environment's own value for one left empty, and passes the rest through as the
+// script's own arguments.
+func TestScriptParameterPreludeInTheShell(t *testing.T) {
+	sh, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("no bash")
+	}
+	d := mustParse(t, "echo $HOST $REGION $1 $2\n")
+	if got := d.paramPrelude(); !strings.Contains(got, `if [ -n "$1" ]; then export HOST="$1"; fi; shift`) {
+		t.Fatalf("prelude %q", got)
+	}
+	run := func(env []string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command(sh, append([]string{"-c", d.paramPrelude() + "\necho \"$HOST|$REGION|$1|$2\"", "x"}, args...)...)
+		cmd.Env = append(os.Environ(), env...)
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	// Params are host, region, arg1, arg2.
+	if got := run([]string{"HOST=fromenv", "REGION=eu"}, "", "", "a", "b"); got != "fromenv|eu|a|b" {
+		t.Errorf("empty values: %q", got)
+	}
+	if got := run([]string{"HOST=fromenv"}, "given", "us", "a", "b"); got != "given|us|a|b" {
+		t.Errorf("given values: %q", got)
+	}
+	// A value with quotes and a dollar is a value, not shell text.
+	if got := run(nil, `a"b $(echo x)`, "r", "c", "d"); got != `a"b $(echo x)|r|c|d` {
+		t.Errorf("a hostile value: %q", got)
+	}
+}
