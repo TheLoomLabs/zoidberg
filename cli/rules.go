@@ -481,8 +481,10 @@ func (c confirmRule) satisfiedBy(name string, groups []string) bool {
 }
 
 // refuses is why the user may not answer a step the rule hands off, or "".
-// runner is the person running the process.
-func (c confirmRule) refuses(t *target, user, runner string) string {
+// runner is the person running the process. claimed are the groups the
+// user's own line says they are in, where they wrote it: on a machine that
+// doesn't know them, those count with the groups this machine finds.
+func (c confirmRule) refuses(t *target, user, runner string, claimed []string) string {
 	if c.Other && user == runner {
 		return "that is the person running it, and rules.confirm of target " + t.name + " wants another"
 	}
@@ -493,10 +495,16 @@ func (c confirmRule) refuses(t *target, user, runner string) string {
 	if err != nil {
 		groups = nil
 	}
+	groups = append(slices.Clone(groups), claimed...)
 	if (who{c.Users, c.Groups}).has(user, groups) {
 		return ""
 	}
-	return fmt.Sprintf("rules.confirm of target %s allows %s", t.name, who{c.Users, c.Groups})
+	why := fmt.Sprintf("rules.confirm of target %s allows %s", t.name, who{c.Users, c.Groups})
+	if err != nil && len(c.Groups) > 0 {
+		// The person may be in the group where they are; this machine doesn't know.
+		why += fmt.Sprintf(" (the groups of %s couldn't be read on this machine: %v; a group is checked on the machine that runs the process too, so name users, or have the person known here)", user, err)
+	}
+	return why
 }
 
 // confirmRuleFor is the first rule of the target that names the step of an

@@ -53,7 +53,7 @@ func handoffsFor(tool string, t *target, action string, steps []engine.Step, me 
 		out[s.Name()] = engine.Handoff{
 			Who:    who,
 			Note:   note,
-			Accept: func(user string) string { return confirm.refuses(t, user, runner) },
+			Accept: func(user string, groups []string) string { return confirm.refuses(t, user, runner, groups) },
 			Command: func(runID, step string) string {
 				return tool + " runs confirm " + runID + " " + shellQuote(step)
 			},

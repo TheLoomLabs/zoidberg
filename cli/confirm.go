@@ -73,7 +73,7 @@ checks as for confirm apply.`
 // for (nobody, when it is nil: the lines that people wrote with confirm don't
 // count, since the rule isn't known yet, and a line by someone it doesn't allow
 // is no answer, as the run itself ignores it).
-func awaitingStep(lines []auditLine, step string, accepted func(user string) bool) *auditLine {
+func awaitingStep(lines []auditLine, step string, accepted func(l auditLine) bool) *auditLine {
 	var aw *auditLine
 	for i := range lines {
 		l := lines[i]
@@ -84,7 +84,7 @@ func awaitingStep(lines []auditLine, step string, accepted func(user string) boo
 		case "awaiting":
 			aw = &lines[i]
 		case "confirmed", "refused":
-			if l.Via != "confirm" || (accepted != nil && accepted(l.User)) {
+			if l.Via != "confirm" || (accepted != nil && accepted(l)) {
 				aw = nil
 			}
 		}
@@ -189,7 +189,7 @@ func answerRun(cmd *cobra.Command, g *globals, runArg, step string, decline, yes
 		return withCode(ExitUsage, err)
 	}
 	dir := st.Dir(r.log)
-	if why := rule.refuses(tgt, me.name, aw.User); why != "" {
+	if why := rule.refuses(tgt, me.name, aw.User, nil); why != "" {
 		recordRefusal(ctx, dir, auditLine{
 			User: me.name, Target: tgt.name, Params: r.Params,
 			Error: fmt.Sprintf("%s tried to %s step %s of run %s: %s", me.name, verb, step, short(r.ID), why),
@@ -197,7 +197,7 @@ func answerRun(cmd *cobra.Command, g *globals, runArg, step string, decline, yes
 		return withCode(ExitNotAllowed, errors.New(why+me.unread(len(rule.Groups))+refusalNotes(tgt, "confirm")))
 	}
 
-	if awaitingStep(r.Lines, step, func(user string) bool { return rule.refuses(tgt, user, aw.User) == "" }) == nil {
+	if awaitingStep(r.Lines, step, func(l auditLine) bool { return rule.refuses(tgt, l.User, aw.User, l.Groups) == "" }) == nil {
 		return withCode(ExitUsage, fmt.Errorf("step %s of run %s was answered already: the run goes on with it, or --resume does", printable.Line(step), short(r.ID)))
 	}
 
@@ -247,6 +247,13 @@ func answerRun(cmd *cobra.Command, g *globals, runArg, step string, decline, yes
 	line := auditLine{
 		Time: now(), RunID: r.ID, Step: step, Result: "confirmed", User: me.name, Via: "confirm",
 		Kind: aw.Kind, Params: r.Params, Target: tgt.name, Process: aw.Process, Reason: reason,
+	}
+	// The groups of the rule that this machine finds the person in, so a run on
+	// a machine that doesn't know them can see it.
+	for _, g := range rule.Groups {
+		if slices.Contains(me.groups, g) {
+			line.Groups = append(line.Groups, g)
+		}
 	}
 	if decline {
 		line.Result, line.Error, line.Reason = "refused", reason, ""
