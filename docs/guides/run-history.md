@@ -162,6 +162,38 @@ db orders restore  page-the-on-call             9     15m0s    1m40s    2m20s   
 - It reads the audit logs as `runs` does, from the end of each log, and stops at the first run
   from before the window, so a long history costs only the window.
 
+## Which processes may have rotted
+
+A process nobody has run for months has probably drifted from the systems it touches. `<tool> rot` reads the
+history and lists the processes you would hesitate to run tonight, with the reason for each:
+
+```console
+$ ops rot
+ACTION               LAST OK                WHY
+db replica rebuild   never                  never run
+site release deploy  2026-09-02 on staging  last succeeded 90 days ago, more than 30 days; only ever succeeded on staging, never on a production target
+site cert renew      2026-11-28 on prod-1   the last run failed on prod-2 (run 1a2b3c4d, 2 days ago)
+3 of 40 processes may have rotted
+```
+
+- **Why a process is listed**, as `reasons` in JSON: `never-run`; `never-succeeded`; `stale`, when its last successful
+  run ended longer ago than `--older-than` (30 days when left out); `last-failed`, when the newest run on some target
+  failed, or was stopped and never resumed or reverted (a run that is still going isn't); `staging-only`; and `changed`,
+  when its steps or Version differ from those of its last successful run, so that run no longer proves the process.
+- **`staging-only`** needs a target marked `"production": true` in [the targets file](../reference/targets-file.md).
+  Nothing is guessed from names. With no target marked, the reason is never given and the report says so. A run on a
+  target the file doesn't know, or with no target at all, isn't shown to be on staging, so it blocks the reason.
+- **A process another process uses** counts through the runs of the one that uses it, and the report says `via`. The run
+  counts as ok when the outer run ended ok, and as failed or stopped only when that is where the outer run stopped.
+  A run that fails elsewhere says nothing about it. Reverting the outer run undoes its uses too.
+- **A fleet** counts as a run on each target. A revert, a refused run and a dry run aren't runs of the process.
+- `--exit-code` exits with 11 when any process is listed, so cron or CI can tell "rotted" from 2, "couldn't report".
+  `--action` narrows the report, `--all` lists the healthy processes too, and `--output json` writes one object per
+  process (`action`, `reasons`, `runs`, `last_ok` with the newest successful run on each target) and a last `summary` line.
+- It reads the whole history once, through the same reading as `runs`, so a long history costs time: `runs clean` keeps
+  it short. A log it can't read is warned about on stderr and the summary says the report may be incomplete.
+  The history of an action the tool no longer has is left out.
+
 ## Removing old runs
 
 Audit logs and state grow with every run. `runs clean` removes old runs, their audit lines and
