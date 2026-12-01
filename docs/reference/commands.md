@@ -23,6 +23,8 @@ the name of one of the tool's systems.
 | `rot` | Say which processes may have rotted, from their history: [Which processes may have rotted](../guides/run-history.md#which-processes-may-have-rotted). Exits 2 when the report can't be made: a bad flag, a store that can't be opened, a targets file that is wrong. |
 | `runs` | List recent runs, newest first. |
 | `runs clean` | Remove old runs from the history. |
+| `runs confirm` | Confirm a manual step or gate that the target's rules hand to another person than the one running it: [A step another person confirms](../guides/second-person.md). The arguments are the run's ID or the start of it, and the step. |
+| `runs decline` | Decline such a step with a reason, which stops the run as failed. Arguments as for `runs confirm`. |
 | `runs report` | Rank the manual steps by the time people spent on them. |
 | `runs show` | Show one run's steps; the argument is its ID or the start of it. |
 | `<system> config` | Inspect the system's configuration. |
@@ -47,6 +49,7 @@ Every action takes these, besides its own parameters. A parameter can't have one
 | `--concurrency` | With `--targets`: how many targets run at once. 1 when left out: one after another, and a person can be asked. |
 | `--dry-run` | Run each step's check only and print the plan; change nothing. |
 | `--exit-code` | With `--dry-run`: exit with code 5 when a step would change something, 0 when none would. |
+| `--confirm-wait` | How long to wait for a manual step or gate that the target's rules hand to another person ([`rules.confirm`](targets-file.md#a-confirm-rule)): they confirm it with [`runs confirm`](../guides/second-person.md). When nobody does in time the run stops with exit code 3, and `--resume` goes on; `0` stops at once. 15 minutes when left out. |
 | `--explain` | The same as `--dry-run`. |
 | `--fleet` | With `--targets` and `--resume`: the fleet run to continue, by ID or the start of one. |
 | `--max-failures` | With `--targets`: stop starting targets once more than this many failed. A number, or a percentage of the targets such as `10%`, which is rounded down. 0 means the first failure stops it. |
@@ -66,6 +69,7 @@ Every action takes these, besides its own parameters. A parameter can't have one
 
 | Command and flag | Meaning |
 |---|---|
+| `apply --confirm-wait` | As for an action. The plan's approver is not the person who confirms a step handed to another person. |
 | `apply --non-interactive` | As for an action. |
 | `apply --output` | As for an action. |
 | `apply --outside-window` | As for an action; needs `--reason`. |
@@ -99,6 +103,9 @@ Every action takes these, besides its own parameters. A parameter can't have one
 | `runs clean --older-than` | Remove the runs that ended longer ago than this, a [length of time](#lengths-of-time) such as `90d`, `2w` or `12h`. |
 | `runs clean --target` | Only runs against this target. |
 | `runs report --action` | Only steps of this action, or of the actions under a system or resource. |
+| `runs confirm --reason` | A note for the history, such as a ticket: one line. |
+| `runs confirm --yes` | Don't ask for the yes. The checks still apply: who you are, that the run waits for the step, and that this tool's action is the one that waits. |
+| `runs decline --reason` | Why the step is declined, one line, shown to the person running it. Required. |
 | `runs report --limit` | Show at most this many steps. 20 when left out; 0 shows all. |
 | `runs report --output` | `text`, or `json` for one JSON object per step. |
 | `runs report --since` | From this time: a date, an RFC 3339 time, how long before `--until` (`30d`, `2w`, `36h`), or `all`. 30 days (`30d`) when left out. |

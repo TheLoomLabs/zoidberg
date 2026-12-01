@@ -43,6 +43,12 @@ type auditLine struct {
 	// outside its target's maintenance window, with --outside-window.
 	OutsideWindow bool   `json:"outside_window,omitzero"`
 	User          string `json:"user,omitempty"`
+	// Who is on the awaiting line of a step another person confirms: who may.
+	// Via is "confirm" on the line a person writes to answer it, and
+	// ConfirmedBy is on the run's own line of a step they confirmed: who.
+	Who         string `json:"who,omitempty"`
+	Via         string `json:"via,omitempty"`
+	ConfirmedBy string `json:"confirmed_by,omitempty"`
 	// Plan is on the start line of an invocation that carried out an
 	// approved plan.
 	Plan *engine.PlanRef `json:"plan,omitempty"`
@@ -282,8 +288,10 @@ func readAudit(ctx context.Context, st store.Store, l auditLog, q runQuery, curr
 		found    []*runInfo
 		byID     = map[string]*runInfo{}
 		finished = map[*runInfo]bool{}
-		cur      *runInfo // the run whose lines are being read
-		old      bool     // a line from before q.since has been read
+		kept     = map[*runInfo]bool{} // the runs in found
+		merged   = map[*runInfo]bool{} // the kept runs that lines further up the log were added to
+		cur      *runInfo              // the run whose lines are being read
+		old      bool                  // a line from before q.since has been read
 	)
 	// done finishes cur, whose first line has been read, and reports
 	// whether more runs are wanted.
@@ -295,14 +303,11 @@ func readAudit(ctx context.Context, st store.Store, l auditLog, q runQuery, curr
 		cur, finished[r] = nil, true
 		slices.Reverse(r.Lines) // read last first
 		r.finish()
-		if !q.lines {
-			r.Lines = nil
-		}
 		if q.keep != nil && !q.keep(r) {
 			r.Lines = nil
 			return true
 		}
-		found = append(found, r)
+		found, kept[r] = append(found, r), true
 		return q.limit <= 0 || len(found) < q.limit
 	}
 	err := st.Dir(l.key).Audit().ReadBackward(ctx, func(sl store.Line) bool {
@@ -324,8 +329,13 @@ func readAudit(ctx context.Context, st store.Store, l auditLog, q runQuery, curr
 				return false // the run that started before since is done
 			}
 			if finished[run] {
-				// A run seen again further up the file, which a log
-				// written as runs say isn't: it stays as first found.
+				// A run seen again further up the log: another person's line
+				// came between its lines (a confirmation by someone else, a
+				// refusal of someone who tried), so the lines of the run
+				// aren't together. They belong to it: older than what was read.
+				if kept[run] {
+					run.Lines, merged[run] = slices.Insert(run.Lines, 0, line), true
+				}
 				return true
 			}
 			cur = run
@@ -334,11 +344,19 @@ func readAudit(ctx context.Context, st store.Store, l auditLog, q runQuery, curr
 		run.Lines = append(run.Lines, line)
 		return true
 	})
-	if err != nil {
-		return found, err
+	if err == nil {
+		done()
 	}
-	done()
-	return found, nil
+	for _, r := range found {
+		if merged[r] {
+			*r = runInfo{ID: r.ID, Action: r.Action, path: r.path, log: r.log, Resumable: r.ID == current, Lines: r.Lines}
+			r.finish()
+		}
+		if !q.lines {
+			r.Lines = nil
+		}
+	}
+	return found, err
 }
 
 // finish works out the run's summary from its lines.
@@ -488,7 +506,7 @@ func runsCmd(g *globals) *cobra.Command {
 	f.StringVar(&fleet, "fleet", "", "only the runs of this fleet run (--targets), by ID or the start of one; reads every log unless --action, --target or --limit narrow it")
 	f.IntVar(&limit, "limit", 20, "show at most this many runs; 0 shows all")
 	f.StringVar(&output, "output", "text", "text, or json for one JSON object per run")
-	cmd.AddCommand(runShowCmd(g), runsReportCmd(g), runsCleanCmd(g))
+	cmd.AddCommand(runShowCmd(g), runsReportCmd(g), runsCleanCmd(g), runsConfirmCmd(g), runsDeclineCmd(g))
 	return cmd
 }
 
@@ -620,8 +638,16 @@ func runShowCmd(g *globals) *cobra.Command {
 					switch {
 					case l.Yes:
 						line += " (--yes, " + l.User + ")"
+					case l.Via != "":
+						line += " (" + l.User + ", from their own terminal)"
 					case l.User != "":
 						line += " (" + l.User + ")"
+					}
+					if l.Who != "" {
+						line += ": waiting for " + l.Who
+					}
+					if l.ConfirmedBy != "" {
+						line += ", confirmed by " + l.ConfirmedBy
 					}
 					if l.Error != "" {
 						line += ": " + l.Error
