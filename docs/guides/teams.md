@@ -82,6 +82,44 @@ name is the operating system's word, and the check a guard rail. Real access con
 roles, the cloud's policies, and a [Vault](secrets.md#secrets-in-vault) policy per path, which decide what
 a person can actually reach.
 
+## Asking before you try
+
+`<tool> rules explain` says what the rules and settings of a target say, without running anything:
+
+```text
+$ tool --target prod rules explain postgres role create
+postgres role create on target prod, for carol (groups ops)
+who may run it: user alice and group dba; group ops
+  ok       run              rules.run of target prod lets carol run postgres role create: it allows user alice and group dba; group ops
+  needs    window           target prod is outside its maintenance window (mon-fri 22:00-05:00 Europe/Berlin); the next one opens Mon 2026-03-02 22:00 CET; to run now anyway, give --outside-window and --reason
+  ok       override_window  anyone may run outside the window, giving --outside-window and --reason
+  needs    reason           target prod needs --reason, saying why this run is made, such as --reason "CHG-1234 rotate the keys"
+verdict: may run it now, giving --outside-window and --reason
+```
+
+The words are the refusals' own. A run and its explanation are made by the same code, which lists what keeps a run from
+starting in the order a run meets it: the explanation lists every stop, where a run tells you the first. Each line says
+`ok`, `needs` (something you can add: `--reason`, or `--outside-window` and `--reason` where you may), `stops` (you may
+not, or it needs another person: a plan) or `note` (something to know that doesn't decide, such as who may approve a plan and the
+steps that `rules.confirm` hands to someone else, and to whom). The verdict is the rules': a run may still stop for a missing
+value, a lock another run holds, the state of a plan or a store that doesn't answer; a resume and a revert are held to the same
+rules, and an `apply` to the `approve` line instead of `require_plan`.
+
+- **The action** is a command path, or a system or resource for all the actions under it; with none, every action, a line each,
+  so a change to a targets file can be read as a table in a pull request.
+- **The target** is `--target`, or the file's default. `--targets 'prod-*,staging'` takes the names and patterns a fleet run
+  does (`'*'` is all of them), including the targets an inventory lists; targets whose answers are the same are one line, so an
+  inventory of hundreds isn't hundreds of lines (`--output json` names them all).
+- **Another person:** `--user bob` asks as bob, with the groups this machine finds for them. A user the machine doesn't know is
+  said plainly: a rule that names the user is decided, one that names only groups is **can't tell**, never a guess, and
+  `--groups dba,ops` says what groups they are in (only with `--user`).
+- **A script** can ask: the exit code is 0 whenever it answers. With `--exit-code`, for one action on one target it is the code a
+  run would give at its first stop: 9 not allowed, 8 a plan is needed, 7 the window is closed, 2 a reason is needed; for more
+  than one, 9 when any is stopped by who is asking, then 6 when any can't be told, else 0.
+- `--output json` is one JSON object per answer, with the checks, the verdict and the exit code.
+
+`rules` is a command of its own, so a system can't be called `rules`.
+
 ## Sharing state between machines
 
 By default each machine keeps its own state, locks and history (`--state-dir`). A team that runs

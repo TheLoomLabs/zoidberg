@@ -49,6 +49,12 @@ ignore what it doesn't know, and `rot` already does. `--output json` has a `cred
 The token that runs the tool needs `update` on `sys/leases/revoke/<path>/*` as well as access to the credentials; the tool says so before
 a step uses a credential it can't revoke.
 
+**New:** `<tool> rules explain [system [resource [action]]]` says what a target's rules and settings say about running an action, before anyone
+tries: who may run it, whether you (or `--user`) may, the window, a plan or a reason needed, who approves a plan, and the steps `rules.confirm` hands to
+someone else, in the words of the refusals ([Asking before you try](guides/teams.md#asking-before-you-try)). It changes nothing; the exit code is 0
+unless `--exit-code` is given. `rules` is now a reserved command name, so a tool with a system called `rules` panics at registration: rename the system.
+A run's refusals are unchanged: what keeps a run from starting is now decided by one function, which the explanation shares.
+
 ## v0.14.0
 
 From v0.13.0.
