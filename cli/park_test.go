@@ -362,7 +362,7 @@ func TestTheAdviceOfTheRefusalWorks(t *testing.T) {
 		t.Fatalf("fresh: %v", err)
 	}
 	out, errOut, err := run("alice", "s", "r", "soak", "--revert", short(id), "--reason", "CHG-5 undo the soak")
-	if err != nil || undone.applies != 1 || !strings.Contains(out+errOut, "this revert ends the park") {
+	if err != nil || undone.applies != 1 || !strings.Contains(out+errOut, "this revert has ended the park") {
 		t.Fatalf("revert: %v (undo ran %d times)\n%s%s", err, undone.applies, out, errOut)
 	}
 	show, _, err := run("alice", "runs", "show", id)
@@ -494,5 +494,65 @@ func TestAFleetOfParkedTargetsSaysParked(t *testing.T) {
 	out, _, err = execute(t.Context(), t.TempDir(), tool.systems(), strings.NewReader(""), "--config", cfg, "s", "r", "soak", "--targets", "web-*", "--output", "json")
 	if ExitCode(err) != ExitParked || !strings.Contains(out, `"parked":3`) || !strings.Contains(out, `"failed":0`) {
 		t.Errorf("the fleet event: %v\n%s", err, out)
+	}
+}
+
+// A revert that the target's gate declines leaves the run parked and resumable:
+// the park ends only when the revert goes on past the gate.
+func TestARevertDeclinedAtTheGateLeavesTheRunParked(t *testing.T) {
+	people(t, teamPeople)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	state, cfg := t.TempDir(), writeConfig(t, `{"targets": {"prod": {"confirm": true}}}`)
+	undone, tool := &fakeStep{name: "un-lower"}, newParkTool()
+	sys := []System{{Name: "s", Resources: []Resource{{Name: "r", Actions: []Action{{
+		Name: "soak",
+		Build: func(Values) ([]engine.Step, error) {
+			return []engine.Step{engine.Undo(tool.before, undone), engine.WaitFor("soak", 24*time.Hour), tool.after}, nil
+		},
+	}}}}}}
+	run := func(stdin string, args ...string) (string, string, error) {
+		t.Helper()
+		as(t, "alice")
+		return execute(t.Context(), state, sys, strings.NewReader(stdin), append([]string{"--config", cfg, "--target", "prod"}, args...)...)
+	}
+	setClock(t, utcTime("2026-03-02 09:00"), "UTC")
+	if _, _, err := run("", "s", "r", "soak", "--yes"); ExitCode(err) != ExitParked {
+		t.Fatal(err)
+	}
+	out, _, _ := run("", "runs", "--output", "json")
+	id := runIDFromRuns(t, out)
+	// Declined at the gate: nothing is undone, and the run is still parked.
+	_, errOut, err := run("no\n", "s", "r", "soak", "--revert", id, "--reason", "CHG-5")
+	if err == nil || undone.applies != 0 || strings.Contains(errOut, "has ended the park") {
+		t.Fatalf("declined: %v (undo ran %d)\n%s", err, undone.applies, errOut)
+	}
+	setClock(t, utcTime("2026-03-03 09:00"), "UTC")
+	if _, _, err := run("", "s", "r", "soak", "--resume", "--yes"); err != nil || tool.after.applies != 1 {
+		t.Fatalf("the run is still resumable: %v (cut-over ran %d)", err, tool.after.applies)
+	}
+	// Confirmed, the revert goes on, ends the park on its lines, and undoes.
+	state = t.TempDir()
+	tool.before.done, tool.after.done = false, false // a world where it hasn't been done
+	setClock(t, utcTime("2026-03-02 09:00"), "UTC")
+	if _, _, err := run("", "s", "r", "soak", "--yes"); ExitCode(err) != ExitParked {
+		t.Fatal(err)
+	}
+	out, _, _ = run("", "runs", "--output", "json")
+	id = runIDFromRuns(t, out)
+	// A dry run of the revert changes nothing: the run is still parked.
+	if out, _, err := run("", "s", "r", "soak", "--revert", id, "--dry-run"); err != nil || undone.applies != 0 || strings.Contains(out, "ended the park") {
+		t.Fatalf("dry run: %v (undo ran %d)\n%s", err, undone.applies, out)
+	}
+	if _, _, err := run("", "s", "r", "soak", "--resume", "--yes"); ExitCode(err) != ExitParked {
+		t.Fatalf("a dry-run revert ended the park: %v", err)
+	}
+	_, errOut, err = run("yes\n", "s", "r", "soak", "--revert", id, "--reason", "CHG-5")
+	if err != nil || undone.applies != 1 || !strings.Contains(errOut, "has ended the park") {
+		out, _, _ := run("", "runs", "show", id)
+		t.Fatalf("confirmed: %v (undo ran %d)\n%s\n%s", err, undone.applies, errOut, out)
+	}
+	show, _, err := run("", "runs", "show", id)
+	if err != nil || !strings.Contains(show, "abandoned by alice (by --revert): CHG-5") {
+		t.Errorf("runs show: %v\n%s", err, show)
 	}
 }

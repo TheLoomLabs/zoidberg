@@ -670,20 +670,15 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 			}
 			return withCode(ExitUsage, fmt.Errorf("%s: %w", name, err))
 		}
-		if reverting.unfinished && !dryRun && parkedRunID(cmd.Context(), dir) == reverting.id {
-			// The advice of a refused new run: this revert ends the park, on the
-			// parked run's own lines, and undoes what it changed.
-			if _, err := endPark(cmd.Context(), dir, tgt, values, reason, "--revert"); err != nil {
-				return withCode(ExitFailed, err)
-			}
-			fmt.Fprintf(env.Prompt, "note: run %s was parked, and this revert ends the park\n", short(reverting.id))
-		}
 		if len(reverting.steps) == 0 {
 			fmt.Fprintf(env.Out, "run %s changed nothing, so there is nothing to undo\n", reverting.id)
+			if parkedRunID(cmd.Context(), dir) == reverting.id {
+				fmt.Fprintf(env.Out, "it is parked, and stays parked: --abandon ends it\n")
+			}
 			return nil
 		}
 		fmt.Fprintf(env.Out, "undoing run %s\n", reverting.id)
-		if reverting.unfinished && !dryRun && stateRunID(cmd.Context(), dir) == reverting.id {
+		if reverting.unfinished && !dryRun && stateRunID(cmd.Context(), dir) == reverting.id && parkedRunID(cmd.Context(), dir) != reverting.id {
 			fmt.Fprintf(env.Prompt, "note: run %s didn't finish, and this revert replaces its state, so it can't be resumed afterwards\n", short(reverting.id))
 		}
 		steps = reverting.steps
@@ -760,7 +755,15 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 		handoffs = handoffsFor(g.tool, tgt, strings.Join(path, " "), steps, whoAmI(), note)
 	}
 	r := &engine.Runner{Steps: steps, Options: engine.Options{
-		Note:             runNote,
+		Note: runNote,
+		ParkEnded: func(done engine.Abandoned) {
+			// The revert of a parked run has begun to replace it: the run's own
+			// lines say who ended the park, and that it was by the revert.
+			if err := recordParkEnd(cmd.Context(), dir, tgt, values, reason, "--revert", done); err != nil {
+				fmt.Fprintf(env.Prompt, "warning: %v\n", err)
+			}
+			fmt.Fprintf(env.Prompt, "note: run %s was parked, and this revert has ended the park\n", short(done.RunID))
+		},
 		RevokeCredential: revokeCredential,
 		Handoffs:         handoffs,
 		Clock:            now,

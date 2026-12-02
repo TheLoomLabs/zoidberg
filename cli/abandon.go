@@ -45,6 +45,11 @@ func endPark(ctx context.Context, dir store.Dir, tgt *target, values Values, rea
 	if err != nil {
 		return nil, err
 	}
+	return done, recordParkEnd(ctx, dir, tgt, values, reason, by, *done)
+}
+
+// recordParkEnd writes the end of a parked run on its own lines.
+func recordParkEnd(ctx context.Context, dir store.Dir, tgt *target, values Values, reason, by string, done engine.Abandoned) error {
 	what := "abandoned the run"
 	if by != "" {
 		what = "ended the park of the run by " + by
@@ -57,9 +62,9 @@ func endPark(ctx context.Context, dir store.Dir, tgt *target, values Values, rea
 		line.Target = tgt.name
 	}
 	if err := writeAbandon(ctx, dir, line); err != nil {
-		return done, fmt.Errorf("the parked run was ended, but that couldn't be recorded in the history: %w", err)
+		return fmt.Errorf("the parked run was ended, but that couldn't be recorded in the history: %w", err)
 	}
-	return done, nil
+	return nil
 }
 
 // writeAbandon records the end of a parked run on the run's own lines: the

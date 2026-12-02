@@ -295,6 +295,10 @@ type Options struct {
 	// Clock tells the time: a parked run is due by it. Nil is time.Now. A
 	// program sets it to test what happens on a later day.
 	Clock func() time.Time
+	// ParkEnded, if set, is called once when a revert of a parked run (Reverts is
+	// the parked run's ID) replaces the parked run's state, which it does after
+	// its first step: the parked run can no longer be resumed.
+	ParkEnded func(Abandoned)
 	// Awaiting, if set, is called once when a run starts to await a
 	// handed-off step: for a message to the person who must answer.
 	Awaiting func(step, who, command string)
@@ -645,14 +649,20 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 		return nil
 	}
 
+	var endedPark *Abandoned // the parked run that this run, a revert of it, replaces
 	if keepsState && !env.DryRun {
 		if !r.Resume {
 			// A fresh run replaces the earlier state, and what it says of
 			// credentials that were not revoked comes with it, until they are.
 			switch prior, err := loadState(ctx, dir); {
+			case err == nil && prior.Parked != nil && r.Reverts != "" && r.Reverts == prior.RunID:
+				// The revert of the parked run undoes it. Its state stays as it is
+				// until the revert has got past its first step, so a revert that is
+				// declined at the target's gate leaves the run parked and resumable.
+				endedPark = &Abandoned{RunID: prior.RunID, Step: prior.Parked.Step, Due: prior.Parked.Due}
+				st.Credentials = prior.Credentials
 			case err == nil && prior.Parked != nil:
-				// A parked run is not finished: starting would replace it. A revert
-				// of it ends the park first (the cli does), and then it may start.
+				// A parked run is not finished: starting would replace it.
 				return &ParkedError{Step: prior.Parked.Step, Due: prior.Parked.Due, RunID: prior.RunID, Fresh: true}
 			case err == nil:
 				st.Credentials = prior.Credentials
@@ -662,7 +672,13 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 			}
 		}
 		// A fresh run replaces any earlier state; a resumed run rewrites what it loaded.
-		if err := saveState(ctx, lease, st); err != nil {
+		if endedPark != nil {
+			lease = &parkEndLease{Lease: lease, fire: func() {
+				if r.ParkEnded != nil {
+					r.ParkEnded(*endedPark)
+				}
+			}}
+		} else if err := saveState(ctx, lease, st); err != nil {
 			return err
 		}
 	}
