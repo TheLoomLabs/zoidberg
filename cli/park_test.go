@@ -1,0 +1,132 @@
+package cli
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/TheLoomLabs/zoidberg/engine"
+	whoami "github.com/TheLoomLabs/zoidberg/internal/who"
+)
+
+// parkTool is `s r soak`: before, a wait of a day, after.
+type parkTool struct{ before, after *fakeStep }
+
+func newParkTool() *parkTool {
+	return &parkTool{before: &fakeStep{name: "lower"}, after: &fakeStep{name: "cut-over"}}
+}
+
+func (p *parkTool) systems() []System {
+	return []System{{Name: "s", Resources: []Resource{{Name: "r", Actions: []Action{{
+		Name: "soak",
+		Build: func(Values) ([]engine.Step, error) {
+			return []engine.Step{p.before, engine.WaitFor("soak", 24*time.Hour), p.after}, nil
+		},
+	}}}}}}
+}
+
+const parkConfig = `{"targets": {
+  "prod": {},
+  "night": {"windows": [{"days": "mon-fri", "from": "22:00", "to": "05:00", "zone": "UTC"}]}
+}}`
+
+// A run parks, a resume before it is due says so, one after goes on: the
+// exit codes and the words are for a cron line to read.
+func TestParkAndResume(t *testing.T) {
+	people(t, teamPeople)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	state, cfg, tool := t.TempDir(), writeConfig(t, parkConfig), newParkTool()
+	run := func(who string, args ...string) (string, string, error) {
+		t.Helper()
+		as(t, who)
+		asUser(t, who)
+		return execute(t.Context(), state, tool.systems(), strings.NewReader(""), append([]string{"--config", cfg, "--target", "prod"}, args...)...)
+	}
+	setClock(t, utcTime("2026-03-02 09:00"), "UTC")
+	out, _, err := run("alice", "s", "r", "soak")
+	if ExitCode(err) != ExitParked || !strings.Contains(err.Error(), `parked at step "soak" until Tue 2026-03-03 09:00 UTC`) || tool.after.applies != 0 {
+		t.Fatalf("park: %v (exit %d)\n%s", err, ExitCode(err), out)
+	}
+	// Someone else resumes it too early: the same code, nothing runs.
+	setClock(t, utcTime("2026-03-03 08:59"), "UTC")
+	_, _, err = run("bob", "s", "r", "soak", "--resume")
+	if ExitCode(err) != ExitParked || !strings.Contains(err.Error(), "nothing to do yet") || tool.after.applies != 0 {
+		t.Fatalf("early: %v (exit %d)", err, ExitCode(err))
+	}
+	// A new run over it is refused, with the ways out.
+	_, _, err = run("alice", "s", "r", "soak")
+	if ExitCode(err) != ExitLocked || !strings.Contains(err.Error(), "--resume") || !strings.Contains(err.Error(), "--abandon") || !strings.Contains(err.Error(), "--revert ") {
+		t.Fatalf("fresh: %v (exit %d)", err, ExitCode(err))
+	}
+	// Due: bob resumes it, and it goes on.
+	setClock(t, utcTime("2026-03-03 09:00"), "UTC")
+	if _, _, err = run("bob", "s", "r", "soak", "--resume"); err != nil {
+		t.Fatal(err)
+	}
+	if tool.before.applies != 1 || tool.after.applies != 1 {
+		t.Errorf("before ran %d times, after %d", tool.before.applies, tool.after.applies)
+	}
+	// The history says who parked it and who resumed it.
+	out, _, err = run("alice", "runs", "--output", "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := runIDFromRuns(t, out)
+	out, _, err = run("alice", "runs", "show", id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"by alice", "by bob", "parked      soak until 2026-03-03 09:00:00 UTC", "resumed"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("runs show lacks %q:\n%s", want, out)
+		}
+	}
+}
+
+func runIDFromRuns(t *testing.T, out string) string {
+	t.Helper()
+	_, rest, ok := strings.Cut(out, `"run_id":"`)
+	id, _, ok2 := strings.Cut(rest, `"`)
+	if !ok || !ok2 {
+		t.Fatalf("no run in %s", out)
+	}
+	return id
+}
+
+// A resume is a start: a closed window refuses it (7), and the run stays parked.
+func TestAResumeIsHeldToTheWindowAndStaysParked(t *testing.T) {
+	people(t, teamPeople)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	state, cfg, tool := t.TempDir(), writeConfig(t, parkConfig), newParkTool()
+	run := func(args ...string) error {
+		t.Helper()
+		as(t, "alice")
+		_, _, err := execute(t.Context(), state, tool.systems(), strings.NewReader(""), append([]string{"--config", cfg, "--target", "night"}, args...)...)
+		return err
+	}
+	setClock(t, utcTime("2026-03-02 23:00"), "UTC")
+	if err := run("s", "r", "soak"); ExitCode(err) != ExitParked {
+		t.Fatal(err)
+	}
+	// A day on at 11:00 the window is closed: refused as any resume is.
+	setClock(t, utcTime("2026-03-03 11:00"), "UTC")
+	if err := run("s", "r", "soak", "--resume"); ExitCode(err) != ExitOutsideWindow {
+		t.Fatalf("outside the window: %v (exit %d)", err, ExitCode(err))
+	}
+	if tool.after.applies != 0 {
+		t.Error("the step after the park ran")
+	}
+	// Still parked: in the window it goes on.
+	setClock(t, utcTime("2026-03-03 23:30"), "UTC")
+	if err := run("s", "r", "soak", "--resume"); err != nil {
+		t.Fatalf("in the window: %v", err)
+	}
+}
+
+// asUser makes the audit log's user the named one, as the engine reads it.
+func asUser(t *testing.T, name string) {
+	t.Helper()
+	old := whoami.As
+	whoami.As = func() string { return name }
+	t.Cleanup(func() { whoami.As = old })
+}

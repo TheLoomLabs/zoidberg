@@ -287,6 +287,9 @@ type Options struct {
 	// revoke, by the ID in the state. Nil means such a credential is left to
 	// end by itself, and the run says so.
 	RevokeCredential func(ctx context.Context, id string) error
+	// Clock tells the time: a parked run is due by it. Nil is time.Now. A
+	// program sets it to test what happens on a later day.
+	Clock func() time.Time
 	// Awaiting, if set, is called once when a run starts to await a
 	// handed-off step: for a message to the person who must answer.
 	Awaiting func(step, who, command string)
@@ -632,7 +635,7 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 			switch prior, err := loadState(ctx, dir); {
 			case err == nil && prior.Parked != nil:
 				// A parked run is not finished: starting would replace it.
-				return &ParkedError{Step: prior.Parked.Step, Due: prior.Parked.Due, Fresh: true}
+				return &ParkedError{Step: prior.Parked.Step, Due: prior.Parked.Due, RunID: prior.RunID, Fresh: true}
 			case err == nil:
 				st.Credentials = prior.Credentials
 			case !errors.Is(err, ErrNoPreviousRun):
@@ -676,7 +679,7 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 	var parked *parkRecord
 	if r.Resume && st.Parked != nil && !env.DryRun {
 		if r.clock().Before(st.Parked.Due) {
-			return &ParkedError{Step: st.Parked.Step, Due: st.Parked.Due, Still: true}
+			return &ParkedError{Step: st.Parked.Step, Due: st.Parked.Due, RunID: st.RunID, Still: true}
 		}
 		parked, st.Parked = st.Parked, nil
 		if keepsState {
@@ -959,7 +962,7 @@ func (r *Runner) park(ctx context.Context, lease store.Lease, st *state, step st
 	if err := appendAudit(auditRecord{Step: step, Result: Parked, Due: due, Checks: checks}); err != nil {
 		return err
 	}
-	return &ParkedError{Step: step, Due: due}
+	return &ParkedError{Step: step, Due: due, RunID: st.RunID}
 }
 
 // LockState takes the lock that a run with Options.StatePath statePath
@@ -1018,6 +1021,9 @@ func (r *Runner) validate() error {
 func (r *Runner) clock() time.Time {
 	if r.now != nil {
 		return r.now()
+	}
+	if r.Clock != nil {
+		return r.Clock()
 	}
 	return time.Now()
 }

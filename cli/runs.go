@@ -80,6 +80,8 @@ type auditLine struct {
 	// waited.
 	Checks int    `json:"checks,omitzero"`
 	Waited string `json:"waited,omitempty"`
+	// Due is on the line of a step that parked the run: when it is due.
+	Due time.Time `json:"due,omitzero"`
 	// Process is the fingerprint of the steps that ran. Logs from before it
 	// was recorded lack it.
 	Process string `json:"process,omitempty"`
@@ -118,10 +120,14 @@ type runInfo struct {
 	Error      string `json:"error,omitempty"`
 	// Resumable is set when the run is the one its state file holds and it
 	// didn't finish, so --resume continues it.
-	Resumable bool        `json:"resumable,omitzero"`
-	Lines     []auditLine `json:"lines,omitempty"`
-	path      []string
-	log       string // the key of the audit log that holds the run
+	Resumable bool `json:"resumable,omitzero"`
+	// ParkedUntil is when a parked run is due (its result is "parked"), and
+	// ParkedAt the step that waits.
+	ParkedUntil time.Time   `json:"parked_until,omitzero"`
+	ParkedAt    string      `json:"parked_at,omitempty"`
+	Lines       []auditLine `json:"lines,omitempty"`
+	path        []string
+	log         string // the key of the audit log that holds the run
 	// fleetTargets are the targets the run's fleet selected, when its lines say.
 	fleetTargets []string
 	hasStart     bool
@@ -399,6 +405,11 @@ func (r *runInfo) finish() {
 			r.hasStart, ended = true, false
 		case l.Run == "end":
 			ended, r.Result = true, l.Result
+			if l.Result != string(engine.Parked) {
+				r.ParkedUntil, r.ParkedAt = time.Time{}, ""
+			}
+		case l.Result == string(engine.Parked):
+			r.ParkedAt, r.ParkedUntil = l.Step, l.Due
 		case l.Run == "refused":
 			// Stopped by the target's rules before a run began.
 			ended, failed = true, false
@@ -448,6 +459,9 @@ func (r *runInfo) revertText() string {
 }
 
 func (r *runInfo) resultText() string {
+	if r.Result == string(engine.Parked) && !r.ParkedUntil.IsZero() {
+		return fmt.Sprintf("parked at %s until %s", r.ParkedAt, utc(r.ParkedUntil))
+	}
 	if r.FailedStep != "" {
 		return dash(r.Result) + " at " + r.FailedStep
 	}
@@ -512,7 +526,7 @@ func runsCmd(g *globals) *cobra.Command {
 	f := cmd.Flags()
 	f.StringVar(&action, "action", "", `only runs of this action, such as "site release deploy", or of all actions under "site release"`)
 	f.StringVar(&target, "target", "", "only runs against this target")
-	f.StringVar(&result, "result", "", "only runs with this result: ok, failed or unfinished")
+	f.StringVar(&result, "result", "", "only runs with this result: ok, failed, parked or unfinished")
 	f.StringVar(&fleet, "fleet", "", "only the runs of this fleet run (--targets), by ID or the start of one; reads every log unless --action, --target or --limit narrow it")
 	f.IntVar(&limit, "limit", 20, "show at most this many runs; 0 shows all")
 	f.StringVar(&output, "output", "text", "text, or json for one JSON object per run")
@@ -658,6 +672,9 @@ func runShowCmd(g *globals) *cobra.Command {
 						line += fmt.Sprintf(" (after %s, %d checks)", printable.Line(l.Waited), l.Checks)
 					case l.Checks > 0:
 						line += fmt.Sprintf(" (%d checks)", l.Checks)
+					}
+					if l.Result == string(engine.Parked) {
+						line += " until " + utc(l.Due)
 					}
 					switch {
 					case l.Yes:

@@ -20,6 +20,8 @@ var ErrParked = errors.New("parked")
 type ParkedError struct {
 	Step string
 	Due  time.Time
+	// RunID is the run that is parked.
+	RunID string
 	// Still is set when a resume came before Due.
 	Still bool
 	// Fresh is set when a run that isn't a resume found the state parked.

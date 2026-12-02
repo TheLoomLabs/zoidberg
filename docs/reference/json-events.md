@@ -64,6 +64,7 @@ targets interleave, and every one carries `target`.
 | `within` | How long a step that [waits for a job](../guides/timeouts-and-retries.md#waiting-for-a-job-to-finish) waits at most, on `waiting` and `would-wait`. |
 | `checks` | How many times a step that waits was checked, on `waited` and on its `failed` result. |
 | `waited` | How long it waited, on `waited`. |
+| `due` | When a parked step is due (UTC), on `parked` and `would-park`. |
 | `scope` | On the events of a step of a process that another process [uses](../guides/composing-processes.md): the name the outer process gave the use, such as `standby` (`outer/inner` when uses nest). The step's name starts with it. |
 | `scope_path` | With `scope`: the command path of the process the step is of, such as `db replica rebuild`. |
 
@@ -82,7 +83,7 @@ The `plan` of a `start` event names the approved plan the run carries out.
 ## Step results
 
 The `result` of a `step` event, and of the same line in the [audit log](audit-log.md), except that a dry run
-(`would-apply`, `would-skip`, `would-ask`, `would-wait`, `unknown`) writes no audit log, and `waiting` is an event only.
+(`would-apply`, `would-skip`, `would-ask`, `would-wait`, `would-park`, `unknown`) writes no audit log, and `waiting` is an event only.
 
 | Result | Meaning |
 |---|---|
@@ -96,6 +97,8 @@ The `result` of a `step` event, and of the same line in the [audit log](audit-lo
 | `waiting` | A step that waits for a job: the check said not done, and the runner checks again. An event, not a line of the audit log. |
 | `waited` | A step that waits for a job: the check said done after it said not done. |
 | `would-wait` | A dry run of a step that waits for a job: the check said not done. |
+| `parked` | A step that waits for a time with the process ended: the run is parked until `due`, and `--resume` goes on from there. The run's end is `parked`, not a failure. |
+| `would-park` | A dry run of a step that would park the run. |
 | `would-skip` | A dry run: the check said done. |
 | `unknown` | A dry run of a step whose check needs an output that only an earlier step's apply would set. |
 | `confirmed` | The operator answered yes, or `--yes` passed a gate. |
