@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -455,5 +456,82 @@ func TestARevertOfAnotherRunIsRefusedOverAParkedOne(t *testing.T) {
 	err := r.Run(t.Context(), &Env{})
 	if refused, ok := errors.AsType[*ParkedError](err); !ok || !refused.Fresh {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// A revert of a parked run that is declined at the target's gate leaves the run
+// parked and resumable, though a Check after the gate made a credential (and
+// saved a note of it) before the answer; the park ends only once the revert goes
+// on past the gate.
+func TestARevertDeclinedAtTheGateLeavesTheParkWhateverIsSavedBefore(t *testing.T) {
+	v := &vault{}
+	p := newParkRig(t, WaitFor("soak", time.Hour))
+	if err := p.run(false, nil); !errors.Is(err, ErrParked) {
+		t.Fatal(err)
+	}
+	st, err := loadState(t.Context(), store.Files(p.state, ""))
+	if err != nil || st.Parked == nil {
+		t.Fatal(err)
+	}
+	ended := false
+	revert := func(answer string) error {
+		// The gate shows the plan of the steps after it, which checks the one that
+		// makes a credential.
+		r := &Runner{
+			Steps:   []Step{&Gate{StepName: "target prod"}, &credStep{name: "undo", v: v, path: "database/creds/app", inCheck: true}},
+			Options: Options{StatePath: p.state, AuditPath: p.audit, Reverts: st.RunID, RevokeCredential: v.revoke, ParkEnded: func(Abandoned) { ended = true }},
+			now:     func() time.Time { return p.clock },
+		}
+		out := out0()
+		return r.Run(t.Context(), &Env{Out: out, Prompt: out, In: strings.NewReader(answer)})
+	}
+	if err := revert("no\n"); err == nil || ended || v.made == 0 {
+		t.Fatalf("declined: %v (park ended %v, %d credentials made)", err, ended, v.made)
+	}
+	// Still parked, and resumable once it is due.
+	left, err := loadState(t.Context(), store.Files(p.state, ""))
+	if err != nil || left.Parked == nil || left.RunID != st.RunID {
+		t.Fatalf("the parked state was replaced: %+v, %v", left.Parked, err)
+	}
+	// A credential that the declined revert made and couldn't revoke is noted in
+	// the parked state: the next run revokes it.
+	v.revokeErr = errors.New("vault is down")
+	if err := revert("no\n"); err == nil || ended {
+		t.Fatalf("declined again: %v (park ended %v)", err, ended)
+	}
+	left, err = loadState(t.Context(), store.Files(p.state, ""))
+	if err != nil || left.Parked == nil || len(left.Credentials) != 1 {
+		t.Fatalf("the note of the credential that wasn't revoked: parked %v, %d notes, %v", left.Parked != nil, len(left.Credentials), err)
+	}
+	v.revokeErr = nil
+	p.clock = p.clock.Add(2 * time.Hour)
+	if err := p.run(true, nil); err != nil {
+		t.Fatalf("resume: %v", err)
+	}
+}
+
+// A note of a credential that could not be revoked, in the parked run's state,
+// is kept when a revert is declined at the gate.
+func TestAParkedRunsCredentialNoteIsKeptWhenARevertIsDeclined(t *testing.T) {
+	v := &vault{revokeErr: errors.New("vault is down")}
+	p := newParkRig(t, &credStep{name: "connect", v: v, path: "database/creds/app"}, WaitFor("soak", time.Hour))
+	run := func(steps []Step, reverts string, resume bool, in string) error {
+		r := &Runner{Steps: steps, Options: Options{StatePath: p.state, AuditPath: p.audit, Resume: resume, Reverts: reverts, RevokeCredential: v.revoke}, now: func() time.Time { return p.clock }}
+		out := out0()
+		return r.Run(t.Context(), &Env{Out: out, Prompt: out, In: strings.NewReader(in)})
+	}
+	if err := run(p.steps, "", false, ""); !errors.Is(err, ErrParked) {
+		t.Fatal(err)
+	}
+	st, _ := loadState(t.Context(), store.Files(p.state, ""))
+	if len(st.Credentials) != 1 || st.Parked == nil {
+		t.Fatalf("the park should hold a note of the credential it couldn't revoke: %+v", st)
+	}
+	if err := run([]Step{&Gate{StepName: "target prod"}, &mark{name: "undo"}}, st.RunID, false, "no\n"); err == nil {
+		t.Fatal("declined, and it went on")
+	}
+	left, err := loadState(t.Context(), store.Files(p.state, ""))
+	if err != nil || left.Parked == nil || len(left.Credentials) != 1 {
+		t.Errorf("after a declined revert: parked %v, %d notes, %v", left.Parked != nil, len(left.Credentials), err)
 	}
 }

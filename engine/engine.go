@@ -650,6 +650,8 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 	}
 
 	var endedPark *Abandoned // the parked run that this run, a revert of it, replaces
+	var priorParked state
+	var pe *parkEndLease // until it ends the park, the state kept is the parked run's
 	if keepsState && !env.DryRun {
 		if !r.Resume {
 			// A fresh run replaces the earlier state, and what it says of
@@ -659,7 +661,7 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 				// The revert of the parked run undoes it. Its state stays as it is
 				// until the revert has got past its first step, so a revert that is
 				// declined at the target's gate leaves the run parked and resumable.
-				endedPark = &Abandoned{RunID: prior.RunID, Step: prior.Parked.Step, Due: prior.Parked.Due}
+				endedPark, priorParked = &Abandoned{RunID: prior.RunID, Step: prior.Parked.Step, Due: prior.Parked.Due}, prior
 				st.Credentials = prior.Credentials
 			case err == nil && prior.Parked != nil:
 				// A parked run is not finished: starting would replace it.
@@ -673,11 +675,8 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 		}
 		// A fresh run replaces any earlier state; a resumed run rewrites what it loaded.
 		if endedPark != nil {
-			lease = &parkEndLease{Lease: lease, fire: func() {
-				if r.ParkEnded != nil {
-					r.ParkEnded(*endedPark)
-				}
-			}}
+			pe = &parkEndLease{Lease: lease, prior: priorParked}
+			lease = pe
 		} else if err := saveState(ctx, lease, st); err != nil {
 			return err
 		}
@@ -736,6 +735,14 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 				return cause
 			}
 			return err
+		}
+		// A revert of a parked run ends the park once it goes on: at the first step
+		// that doesn't ask (the target's gate comes first, and a no there leaves the
+		// run parked).
+		if _, asks := s.(question); pe != nil && !pe.ended && !asks {
+			if err := r.endPark(ctx, pe, st, endedPark); err != nil {
+				return err
+			}
 		}
 		name := s.Name()
 		if completed[name] {
@@ -965,12 +972,29 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 		}
 	}
 	if keepsState && !env.DryRun {
+		if pe != nil && !pe.ended {
+			if err := r.endPark(ctx, pe, st, endedPark); err != nil {
+				return err
+			}
+		}
 		// Only a resume needs the outputs, and a finished run has nothing to
 		// resume: don't leave them on disk.
 		st.Outputs = nil
 		if err := saveState(ctx, lease, st); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// endPark replaces the parked run's state with the revert's, which says the park
+// is over, and tells ParkEnded.
+func (r *Runner) endPark(ctx context.Context, pe *parkEndLease, st state, ended *Abandoned) error {
+	if err := pe.end(ctx, st); err != nil {
+		return err
+	}
+	if r.ParkEnded != nil {
+		r.ParkEnded(*ended)
 	}
 	return nil
 }
