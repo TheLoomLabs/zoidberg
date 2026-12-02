@@ -657,3 +657,118 @@ func TestACredentialTheStateCantRecordIsRevokedAndNotUsed(t *testing.T) {
 		t.Errorf("the step got %v; made %d, revoked %v", step.got, v.made, v.revoked)
 	}
 }
+
+// laterStep is a step after a gate whose check fails, or that would change
+// something, with a message that quotes the credential the run made before it.
+type laterStep struct {
+	checkErr string
+	describe string
+}
+
+func (*laterStep) Name() string { return "migrate" }
+func (s *laterStep) Check(context.Context, *Env) (bool, error) {
+	if s.checkErr != "" {
+		return false, errors.New(s.checkErr)
+	}
+	return false, nil
+}
+func (*laterStep) Apply(context.Context, *Env) error { return nil }
+func (s *laterStep) Describe(context.Context, *Env) (string, error) {
+	return s.describe, nil
+}
+
+// The plan a gate prints, the events and the history are outlets of their own:
+// none of them may show what a later step's check or description says with the
+// credential in it.
+func TestEveryOutletOfTheRunKeepsTheCredentialOut(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		step *laterStep
+		want string // what the screen should still say
+	}{
+		{"a check that fails", &laterStep{checkErr: "dial postgres://u:s3cr3t-pw@db/app: refused"}, "check failed: dial postgres://u:[redacted]@db/app: refused"},
+		{"a description of the change", &laterStep{describe: "set password to s3cr3t-pw"}, "set password to [redacted]"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := &vault{}
+			connect := &credStep{name: "connect", v: v, path: "database/creds/app"}
+			r := runner(t, connect, &Gate{StepName: "go"}, tc.step)
+			r.RevokeCredential = v.revoke
+			out := &bytes.Buffer{}
+			var events []Event
+			err := r.Run(t.Context(), &Env{Out: out, Prompt: out, In: strings.NewReader("no\n"), Events: func(e Event) { events = append(events, e) }})
+			if err == nil {
+				t.Fatal("the gate was declined and the run went on")
+			}
+			raw, _ := os.ReadFile(r.AuditPath)
+			state, _ := os.ReadFile(r.StatePath)
+			all := err.Error() + string(raw) + string(state) + out.String()
+			asked := false
+			for _, e := range events {
+				all += e.Text + e.Error + e.Changes
+				asked = asked || (e.Event == "ask" && strings.Contains(e.Text, "[redacted]"))
+			}
+			if strings.Contains(all, "s3cr3t-pw") {
+				t.Errorf("the password is in the error, the history, the state, an event or the screen:\\n%s", all)
+			}
+			if !strings.Contains(out.String(), tc.want) {
+				t.Errorf("the screen should still say what is wrong, without the password (%q):\\n%s", tc.want, out.String())
+			}
+			if !asked {
+				t.Errorf("the ask event should carry the plan, scrubbed: %+v", events)
+			}
+		})
+	}
+}
+
+// A dry run's would-apply changes come from the same description.
+func TestADryRunsChangesNeverHoldTheCredential(t *testing.T) {
+	v := &vault{}
+	step := &credStep{name: "connect", v: v, path: "database/creds/app", inCheck: true}
+	r := runner(t, step, &laterStep{describe: "set password to s3cr3t-pw"})
+	r.RevokeCredential = v.revoke
+	out := &bytes.Buffer{}
+	var events []Event
+	if err := r.Run(t.Context(), &Env{Out: out, Prompt: out, DryRun: true, Events: func(e Event) { events = append(events, e) }}); err != nil {
+		t.Fatal(err)
+	}
+	all := out.String()
+	changes := false
+	for _, e := range events {
+		all += e.Changes + e.Text + e.Error
+		changes = changes || strings.Contains(e.Changes, "set password to [redacted]")
+	}
+	if strings.Contains(all, "s3cr3t-pw") || !changes {
+		t.Errorf("changes scrubbed: %v\\n%s", changes, all)
+	}
+}
+
+// twoSecrets makes two credentials, each with a password of its own, and fails
+// quoting the first one after the second was made.
+type twoSecrets struct{}
+
+func (twoSecrets) Name() string                              { return "two-secrets" }
+func (twoSecrets) Check(context.Context, *Env) (bool, error) { return false, nil }
+func (twoSecrets) Apply(ctx context.Context, _ *Env) error {
+	for _, k := range []string{"a", "b"} {
+		path := "database/creds/" + k
+		_, err := cred.From(ctx).Get(ctx, path, func(context.Context) (*cred.Cred, error) {
+			return &cred.Cred{ID: path + "/1", Path: path, Expires: time.Now().Add(time.Hour), Data: []byte(`{"password":"pw-` + k + `-1111"}`), Revoke: func(context.Context) error { return nil }}, nil
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return errors.New("failed with pw-a-1111 and pw-b-1111")
+}
+
+func TestEveryCredentialOfTheRunIsScrubbedNotOnlyTheLatest(t *testing.T) {
+	r := runner(t, twoSecrets{})
+	out := &bytes.Buffer{}
+	err := r.Run(t.Context(), &Env{Out: out, Prompt: out})
+	raw, _ := os.ReadFile(r.AuditPath)
+	all := fmt.Sprint(err) + string(raw) + out.String()
+	if err == nil || strings.Contains(all, "pw-a-1111") || strings.Contains(all, "pw-b-1111") || !strings.Contains(all, "failed with [redacted] and [redacted]") {
+		t.Errorf("err = %v\n%s", err, all)
+	}
+}
