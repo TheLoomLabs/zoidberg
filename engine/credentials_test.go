@@ -490,3 +490,25 @@ func (s *warnStep) Apply(ctx context.Context, _ *Env) error {
 	s.do()
 	return nil
 }
+
+func TestAFreshRunThatCantReadTheEarlierStateSaysSoBecauseItCantRevokeWhatItLeft(t *testing.T) {
+	v := &vault{}
+	r, _, out := credRun(t, v, nil)
+	if err := os.WriteFile(r.StatePath, []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Run(t.Context(), &Env{Out: out, Prompt: out}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "warning: the state of an earlier run couldn't be read") || !strings.Contains(out.String(), "can't revoke a credential it may have left") {
+		t.Errorf("output:\n%s", out.String())
+	}
+	// No earlier state at all is not a problem to say.
+	r, _, out = credRun(t, &vault{}, nil)
+	if err := r.Run(t.Context(), &Env{Out: out, Prompt: out}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out.String(), "couldn't be read") {
+		t.Errorf("a first run warned:\n%s", out.String())
+	}
+}

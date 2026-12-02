@@ -607,8 +607,12 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 		if !r.Resume {
 			// A fresh run replaces the earlier state, and what it says of
 			// credentials that were not revoked comes with it, until they are.
-			if prior, err := loadState(ctx, dir); err == nil {
+			switch prior, err := loadState(ctx, dir); {
+			case err == nil:
 				st.Credentials = prior.Credentials
+			case !errors.Is(err, ErrNoPreviousRun):
+				// Credentials that an earlier run left would be lost with this state.
+				fmt.Fprintf(prompt, "warning: the state of an earlier run couldn't be read (%v), so this run can't revoke a credential it may have left; it ends by itself at its TTL\n", printable.Line(err.Error()))
 			}
 		}
 		// A fresh run replaces any earlier state; a resumed run rewrites what it loaded.

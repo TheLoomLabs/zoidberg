@@ -105,6 +105,11 @@ func rotReport(ctx context.Context, st store.Store, cfg *config, items []checkIt
 		case "refused", "unlocked", "dry-run", "":
 			return false // not a run of the process (a dry run that made a credential has a history, and changed nothing)
 		}
+		// A dry run that made a credential and was killed has no end line, so its
+		// result isn't dry-run: its start line says what it was.
+		if slices.ContainsFunc(r.Lines, func(l auditLine) bool { return l.DryRun }) {
+			return false
+		}
 		if r.Reverts != "" {
 			if r.Result == "ok" {
 				reverted[r.Reverts] = true
