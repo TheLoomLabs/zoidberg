@@ -48,6 +48,13 @@ type auditLine struct {
 	// ConfirmedBy is on the run's own line of a step they confirmed: who.
 	Who string `json:"who,omitempty"`
 	Via string `json:"via,omitempty"`
+	// Lease, Path and Expires are on the lines of a credential made for the
+	// run (see engine.CredentialMade): its ID, where it was made, when it ends.
+	Lease   string    `json:"lease,omitempty"`
+	Path    string    `json:"path,omitempty"`
+	Expires time.Time `json:"expires,omitzero"`
+	// DryRun is on the start line of a dry run that made a credential.
+	DryRun bool `json:"dry_run,omitzero"`
 	// Groups are the groups of a rules.confirm rule that the person who wrote a
 	// confirmation was in, where they wrote it.
 	Groups      []string `json:"groups,omitempty"`
@@ -612,10 +619,24 @@ func runShowCmd(g *globals) *cobra.Command {
 			for _, l := range r.Lines {
 				at := l.Time.Local().Format(time.TimeOnly)
 				switch {
+				case l.Lease != "":
+					line := fmt.Sprintf("  %s  %s %s (lease %s", at, l.Result, l.Path, l.Lease)
+					// When it ends by itself matters while it may still be live.
+					if !l.Expires.IsZero() && l.Result != string(engine.CredentialRevoked) {
+						line += ", ends " + l.Expires.Local().Format(time.TimeOnly)
+					}
+					line += ")"
+					if l.Error != "" {
+						line += ": " + l.Error
+					}
+					fmt.Fprintln(out, printable.Line(line))
 				case l.Run == "start":
 					verb := "started"
 					if l.Resume {
 						verb = "resumed"
+					}
+					if l.DryRun {
+						verb = "dry run"
 					}
 					line := fmt.Sprintf("  %s  %-11s by %s", at, verb, dash(l.User))
 					if l.OutsideWindow {

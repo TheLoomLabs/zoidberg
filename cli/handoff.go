@@ -1,12 +1,14 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/TheLoomLabs/zoidberg/engine"
+	"github.com/TheLoomLabs/zoidberg/secret"
 )
 
 // localStateNote is said while a step waits for a person and the state is a
@@ -167,4 +169,10 @@ func ruleOfStep(t *target, action string, s engine.Step) *confirmRule {
 		}
 	}
 	return t.confirmRuleFor(action, name)
+}
+
+// revokeCredential ends a credential that an earlier run made and could not
+// revoke, from the ID its state noted: a Vault lease.
+var revokeCredential = func(ctx context.Context, id string) error {
+	return (&secret.Local{}).RevokeLease(ctx, id)
 }
