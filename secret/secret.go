@@ -7,6 +7,9 @@
 //	op://Ops/pg-admin/password    a 1Password secret reference, read with the op CLI
 //	vault:secret/pgops/admin#password
 //	                              a field of a HashiCorp Vault KV secret, read with the vault CLI
+//	vault-lease:database/creds/app#password
+//	                              a field of a credential Vault makes for the run and revokes when it
+//	                              ends (see lease.go)
 //
 // Resolve a reference in a step's Check or Apply, not when the action is
 // registered or built, so `docs`, `--help` and `config show` never prompt for
@@ -40,10 +43,10 @@ type Resolver interface {
 // schemes are the starts of the references Local resolves. The reference page
 // docs/reference/secret-references.md has a row for each, and a test holds it
 // to this list.
-var schemes = []string{"env:", "keychain:", "op://", "vault:"}
+var schemes = []string{"env:", "keychain:", "op://", "vault:", "vault-lease:"}
 
 // IsRef reports whether s starts with a scheme Local resolves: env:,
-// keychain:, op:// or vault:.
+// keychain:, op://, vault: or vault-lease:.
 func IsRef(s string) bool {
 	for _, scheme := range schemes {
 		if strings.HasPrefix(s, scheme) {
@@ -88,10 +91,12 @@ func (l *Local) Resolve(ctx context.Context, ref string) (string, error) {
 		value, err = l.onePassword(ctx, ref)
 	case strings.HasPrefix(ref, "vault:"):
 		value, err = l.vault(ctx, strings.TrimPrefix(ref, "vault:"))
+	case strings.HasPrefix(ref, "vault-lease:"):
+		value, err = l.vaultLease(ctx, strings.TrimPrefix(ref, "vault-lease:"))
 	default:
 		// Don't quote it: a secret passed by mistake must not end up in
 		// the error.
-		return "", errors.New("not a secret reference: use env:NAME, keychain:service/account, op://vault/item/field or vault:mount/path#field")
+		return "", errors.New("not a secret reference: use env:NAME, keychain:service/account, op://vault/item/field, vault:mount/path#field or vault-lease:mount/path#field")
 	}
 	switch {
 	case err != nil:
@@ -257,6 +262,11 @@ func vaultField(out []byte, field string) (string, error) {
 			}
 		}
 	}
+	return pickField(fields, field)
+}
+
+// pickField is the value of one field of a secret: a string or a number.
+func pickField(fields map[string]json.RawMessage, field string) (string, error) {
 	raw, ok := fields[field]
 	if !ok {
 		return "", errors.New("the secret has no field " + strconv.Quote(field))
