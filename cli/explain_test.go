@@ -414,3 +414,81 @@ func TestRulesExplainTheStepsAreHandedOff(t *testing.T) {
 		t.Errorf("dave: %q", line)
 	}
 }
+
+// The checks are in the order a run meets them, and the allowed ones are said too.
+func TestRulesExplainChecksAreInTheOrderARunMeetsThem(t *testing.T) {
+	people(t, teamPeople)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	setClock(t, utcTime("2026-03-02 11:00"), "Europe/Berlin")
+	rt := newRuleTool()
+	cfg := writeConfig(t, `{"targets": {"prod": {"require_reason": true, "require_plan": true, "windows": `+berlinNights+`, "rules": {"run": [{"users": ["alice"]}], "approve": {"groups": ["leads"]}, "override_window": {"users": ["alice"]}}}}}`)
+	rules := func(who string) []string {
+		t.Helper()
+		out, errOut, err := explainRun(t, rt, cfg, who, "s", "r", "ship", "--output", "json")
+		if err != nil {
+			t.Fatalf("%v\n%s", err, errOut)
+		}
+		var got []string
+		for _, c := range explainAnswers(t, out)[0].Checks {
+			got = append(got, c.Rule+":"+c.Status)
+		}
+		return got
+	}
+	if got, want := fmt.Sprint(rules("bob")), "[run:stops plan:stops window:stops override_window:stops reason:needs approve:note]"; got != want {
+		t.Errorf("bob\n got %s\nwant %s", got, want)
+	}
+	if got, want := fmt.Sprint(rules("alice")), "[run:ok plan:stops window:needs override_window:ok reason:needs approve:note]"; got != want {
+		t.Errorf("alice\n got %s\nwant %s", got, want)
+	}
+}
+
+// What is allowed is said in words: who may run it.
+func TestRulesExplainSaysWhatIsAllowed(t *testing.T) {
+	people(t, teamPeople)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	rt := newRuleTool()
+	say := func(cfg, who string) string {
+		t.Helper()
+		out, errOut, err := explainRun(t, rt, writeConfig(t, cfg), who, "s", "r", "ship", "--output", "json")
+		if err != nil {
+			t.Fatalf("%v\n%s", err, errOut)
+		}
+		a := explainAnswers(t, out)[0]
+		return a.WhoMayRun + " | " + a.Checks[0].Text
+	}
+	if got, want := say(runRules, "alice"), "user alice | rules.run of target prod lets alice run s r ship: it allows user alice"; got != want {
+		t.Errorf("a grant: %q", got)
+	}
+	if got, want := say(`{"targets": {"prod": {}}}`, "alice"), "anyone | rules.run of target prod doesn't limit who runs actions: anyone may run s r ship"; got != want {
+		t.Errorf("no rules: %q", got)
+	}
+	if got := say(`{"targets": {"prod": {"rules": {"approve": {"users": ["erin"]}}}}}`, "alice"); !strings.HasPrefix(got, "anyone | rules.run of target prod doesn't limit") {
+		t.Errorf("rules without run: %q", got)
+	}
+}
+
+// Targets with one answer are one answer, and the full explanation says so.
+func TestRulesExplainSaysWhenSeveralTargetsAreOneAnswer(t *testing.T) {
+	people(t, teamPeople)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	cfg := writeConfig(t, `{"targets": {"web-1": {}, "web-2": {}, "web-3": {}}}`)
+	out, errOut, err := explainRun(t, newRuleTool(), cfg, "alice", "s", "r", "ship", "--targets", "web-*")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, errOut)
+	}
+	for _, want := range []string{"s r ship on targets web-1, web-2, web-3 (3 of 3), for alice", "(the same for each of these targets; the words below name web-1)"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+}
+
+// rules is a command of the tool's own: a system can't take the name.
+func TestRulesIsAReservedName(t *testing.T) {
+	defer func() {
+		if r := recover(); r == nil || !strings.Contains(fmt.Sprint(r), `reserved command name "rules"`) {
+			t.Errorf("recovered %v", r)
+		}
+	}()
+	New("tool", System{Name: "rules", Resources: []Resource{{Name: "r", Actions: []Action{{Name: "a", Steps: nil}}}}})
+}
