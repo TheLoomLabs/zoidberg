@@ -716,7 +716,7 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 	if reverting != nil {
 		revertID = reverting.id
 	}
-	opts := engine.Options{Params: values, Target: targetName, Version: act.Version, Reverts: revertID}
+	opts := engine.Options{Params: values, Target: targetName, Version: act.Version, Reverts: revertID, Dir: dir}
 	if o.apply != nil {
 		// Before anything is changed: the steps are the plan's, and what it
 		// found done still is.
@@ -763,20 +763,21 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 		handoffs = handoffsFor(g.tool, tgt, strings.Join(path, " "), steps, whoAmI(), note)
 	}
 	r := &engine.Runner{Steps: steps, Options: engine.Options{
-		Handoffs:      handoffs,
-		ConfirmWait:   o.confirmWait,
-		ConfirmPoll:   confirmPoll,
-		Dir:           dir,
-		Resume:        resume,
-		Params:        values,
-		Target:        targetName,
-		Version:       act.Version,
-		AllowChanged:  allowChanged,
-		Reason:        reason,
-		OutsideWindow: outside,
-		Reverts:       revertID,
-		Fleet:         o.fleet,
-		FleetTargets:  o.fleetTargets,
+		RevokeCredential: revokeCredential,
+		Handoffs:         handoffs,
+		ConfirmWait:      o.confirmWait,
+		ConfirmPoll:      confirmPoll,
+		Dir:              dir,
+		Resume:           resume,
+		Params:           values,
+		Target:           targetName,
+		Version:          act.Version,
+		AllowChanged:     allowChanged,
+		Reason:           reason,
+		OutsideWindow:    outside,
+		Reverts:          revertID,
+		Fleet:            o.fleet,
+		FleetTargets:     o.fleetTargets,
 	}}
 	if o.apply != nil {
 		a := o.apply

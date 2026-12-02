@@ -317,7 +317,9 @@ func checkOne(ctx context.Context, g *globals, st store.Store, tgt *target, it c
 			res.Steps = append(res.Steps, checkStep{Step: e.Step, Result: e.Result, Changes: e.Changes, Text: e.Text, Error: e.Error})
 		}
 	}
-	r := &engine.Runner{Steps: steps, Options: engine.Options{Params: values, Target: targetName, Version: it.act.Version}}
+	// The Dir is for the history of a credential the check makes (a step that
+	// connects to see whether it is done): a check writes nothing else.
+	r := &engine.Runner{Steps: steps, Options: engine.Options{Params: values, Target: targetName, Version: it.act.Version, Dir: st.Dir(actionKey(it.path, tgt, run))}}
 	if err := r.Run(ctx, env); err != nil {
 		res.Status, res.Error = checkCouldNot, err.Error()
 		return res

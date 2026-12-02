@@ -102,8 +102,8 @@ func rotReport(ctx context.Context, st store.Store, cfg *config, items []checkIt
 	reverted := map[string]bool{}      // IDs of runs that a revert undid
 	collect := func(r *runInfo) bool {
 		switch r.Result {
-		case "refused", "unlocked", "":
-			return false // not a run of the process
+		case "refused", "unlocked", "dry-run", "":
+			return false // not a run of the process (a dry run that made a credential has a history, and changed nothing)
 		}
 		if r.Reverts != "" {
 			if r.Result == "ok" {

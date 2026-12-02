@@ -90,7 +90,7 @@ func writeRecord(w io.Writer, r *runInfo, resume string) {
 		}
 		parts[len(parts)-1] = append(parts[len(parts)-1], l)
 	}
-	var errs []auditLine
+	var errs, credentials []auditLine
 	for i, part := range parts {
 		switch {
 		case len(parts) == 1:
@@ -131,6 +131,11 @@ func writeRecord(w io.Writer, r *runInfo, resume string) {
 			case "gate":
 				step += " (gate)"
 			}
+			if l.Lease != "" {
+				// A credential made for the run, or ended: its own table, below.
+				credentials = append(credentials, l)
+				continue
+			}
 			result := stepResult(l)
 			took := ""
 			if !prev.IsZero() {
@@ -155,10 +160,28 @@ func writeRecord(w io.Writer, r *runInfo, resume string) {
 		p("\n")
 	}
 
+	if len(credentials) > 0 {
+		p("## Credentials\n\nCredentials made for the run, and revoked when it ended. The credentials' values are not recorded; the lease lets whoever may revoke it do that.\n\n| Time | Credential | Result | Lease | Ends |\n|---|---|---|---|---|\n")
+		for _, l := range credentials {
+			ends := ""
+			if !l.Expires.IsZero() {
+				ends = clock(l.Expires)
+			}
+			p("| %s | %s | %s | %s | %s |\n", clock(l.Time), mdCode(l.Path), mdText(strings.TrimPrefix(l.Result, "credential-")), mdCode(l.Lease), ends)
+			if l.Error != "" {
+				errs = append(errs, l)
+			}
+		}
+		p("\n")
+	}
 	if len(errs) > 0 {
 		p("## Errors\n\n")
 		for _, l := range errs {
-			p("- %s, %s%s: %s\n", clock(l.Time), mdCode(l.Step), attemptText(l), codeFree(l.Error))
+			what := l.Step
+			if what == "" {
+				what = l.Path // a credential that was not revoked
+			}
+			p("- %s, %s%s: %s\n", clock(l.Time), mdCode(what), attemptText(l), codeFree(l.Error))
 		}
 		p("\n")
 	}
