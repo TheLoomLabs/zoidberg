@@ -93,3 +93,19 @@ func TestValuesAreWhatMakesTheCredentialWorkNotWhoItIsForOrWhatKindItIs(t *testi
 		t.Error("values from a document that isn't JSON")
 	}
 }
+
+func TestAFieldNamedLikeASecretCountsWhateverItsLength(t *testing.T) {
+	c := &Cred{Data: []byte(`{"password":"abc123","secret_key":"x1","security_token":"t","token":"tk","private_key":"pk","key":"kk","passphrase":"p","client_secret":"cs","private_data":"pd","secret_id":"sid",` +
+		`"private_key_type":"rsa","key_type":"otp","key_id":"id","key_bits":2048,"public_key":"pub","note":"short","length":42}`)}
+	got := c.Values()
+	slices.Sort(got)
+	if want := []string{"abc123", "cs", "kk", "p", "pd", "pk", "sid", "t", "tk", "x1"}; !slices.Equal(got, want) {
+		t.Errorf("Values() = %v, want %v", got, want)
+	}
+	for name, want := range map[string]bool{"password": true, "Password": true, "db_passwd": true, "secret_key": true, "aws_secret_access_key": true, "security_token": true,
+		"private_key": true, "key": true, "api_key": true, "private_key_type": false, "key_type": false, "key_id": false, "secret_id": true, "private_data": true, "public_key": false, "username": false, "note": false, "port": false} {
+		if secretName(name) != want {
+			t.Errorf("secretName(%q) = %v", name, !want)
+		}
+	}
+}

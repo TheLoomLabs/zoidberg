@@ -310,6 +310,22 @@ func TestShortLivedCredentialsAgainstTheDatabaseEngine(t *testing.T) {
 		}
 	})
 
+	t.Run("a password of six characters is kept out as well as a long one", func(t *testing.T) {
+		step := &useStep{lb: lb, name: "connect", ref: "database/creds/short"}
+		step.do = func(context.Context, *sqlexec.DB) error {
+			return errors.New("the migration failed on " + pgtest.DSN(lb.Port, step.user, step.pass))
+		}
+		o := lb.run(t, t.TempDir(), engine.Env{}, step)
+		if len(step.pass) != 6 {
+			t.Fatalf("the password policy should make a password of 6 characters: %q", step.pass)
+		}
+		if o.err == nil || !strings.Contains(o.err.Error(), "the migration failed on postgres://") {
+			t.Fatalf("err = %v", o.err)
+		}
+		noValue(t, o, step)
+		noRoles(t)
+	})
+
 	t.Run("a revoke that really fails says so in plain words, keeps the note, and the next run finishes it", func(t *testing.T) {
 		dir := t.TempDir()
 		// A table the role owns: Vault can't drop the role until it's gone.

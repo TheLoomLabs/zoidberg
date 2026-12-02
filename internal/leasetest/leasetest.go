@@ -26,7 +26,8 @@ const Path = "database/creds/app"
 //     it back, so its credentials are revoked cleanly even when the role owns
 //     an object;
 //   - bare (database/creds/bare) has no grants and Vault's own revocation,
-//     which fails when the role owns something.
+//     which fails when the role owns something;
+//   - short (database/creds/short) has a password of 6 characters.
 type Lab struct {
 	Srv   *vaulttest.Server
 	Port  int
@@ -59,6 +60,14 @@ func New(t *testing.T) *Lab {
 		"DROP ROLE IF EXISTS \"{{name}}\""]}`, pgtest.Admin), "write", "database/roles/app", "-")
 	srv.Run(t, root, `{"db_name":"pg","default_ttl":"1h","max_ttl":"24h","creation_statements":[
 		"CREATE ROLE \"{{name}}\" WITH LOGIN PASSWORD '{{password}}' VALID UNTIL '{{expiration}}'"]}`, "write", "database/roles/bare", "-")
+	// short has Vault make passwords of 6 characters, which its password policy
+	// allows: a secret as short as that must still be kept out of what is shown.
+	srv.Run(t, root, "length = 6\nrule \"charset\" {\n  charset = \"abcdefghij\"\n}\n", "write", "sys/policies/password/short", "policy=-")
+	srv.Run(t, root, fmt.Sprintf(`{"plugin_name":"postgresql-database-plugin","allowed_roles":"*","username":%q,"password":%q,"password_policy":"short",
+		"connection_url":"postgresql://{{username}}:{{password}}@127.0.0.1:%d/%s?sslmode=disable"}`, pgtest.Admin, pgtest.Admin, port, pgtest.Admin),
+		"write", "database/config/pg-short", "-")
+	srv.Run(t, root, `{"db_name":"pg-short","default_ttl":"1h","max_ttl":"24h","creation_statements":[
+		"CREATE ROLE \"{{name}}\" WITH LOGIN PASSWORD '{{password}}' VALID UNTIL '{{expiration}}'"]}`, "write", "database/roles/short", "-")
 	lb := &Lab{Srv: srv, Port: port, Admin: admin}
 	lb.Login(t, root)
 	return lb
