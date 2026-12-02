@@ -379,3 +379,67 @@ func TestTheLastParkIsDueAtTheLimit(t *testing.T) {
 		t.Fatalf("err = %v, want due at %s", err, first.Add(6*time.Hour))
 	}
 }
+
+// A wait inside an action that another uses parks the run too: the name the use
+// gives it, and the limits or undo around it, don't hide it.
+func TestAWaitInsideAUsedActionParks(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		wait Step
+	}{
+		{"scoped", WaitFor("cool", time.Hour)},
+		{"scoped, with limits", Limit(WaitFor("cool", time.Hour), Limits{Timeout: time.Minute})},
+		{"scoped, with an undo", Undo(WaitFor("cool", time.Hour), &mark{name: "un"})},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			post := &mark{name: "post"}
+			steps := append(Scope("x", "w r inner", "1", nil, []Step{tt.wait, &mark{name: "innerpost"}}), post)
+			p := newParkRig(t, steps...)
+			err := p.run(false, nil)
+			if parked, ok := errors.AsType[*ParkedError](err); !ok || parked.Step != "x/cool" || post.ran != 0 {
+				t.Fatalf("err = %v (post ran %d)", err, post.ran)
+			}
+			if err := p.run(true, nil); !errors.Is(err, ErrParked) {
+				t.Fatalf("early: %v", err)
+			}
+			p.clock = p.clock.Add(time.Hour)
+			if err := p.run(true, nil); err != nil || post.ran != 1 {
+				t.Fatalf("due: %v (post ran %d)", err, post.ran)
+			}
+			// A dry run says it would park.
+			var got []Result
+			p2 := newParkRig(t, steps...)
+			if err := p2.run(false, &Env{DryRun: true, Events: func(e Event) {
+				if e.Event == "step" {
+					got = append(got, e.Result)
+				}
+			}}); err != nil || got[0] != WouldPark {
+				t.Errorf("dry run: %v, %v", err, got)
+			}
+		})
+	}
+}
+
+// A wait that a runner can't see is not skipped: its Apply fails.
+func TestAHiddenWaitFailsInsteadOfBeingSkipped(t *testing.T) {
+	if err := WaitFor("w", time.Hour).Apply(t.Context(), &Env{}); err == nil {
+		t.Error("a wait applied without parking")
+	}
+}
+
+// The checks of a step that parks are counted across the resumes.
+func TestParkedChecksAreCountedAcrossResumes(t *testing.T) {
+	f := &flaky{name: "backfill", checks: []checkAnswer{{}}, applies: []error{nil}}
+	p := newParkRig(t, Limit(f, Limits{Poll: time.Hour, Within: 3 * time.Hour, Park: true}))
+	for range 3 {
+		if err := p.run(p.clock.After(time.Date(2026, 3, 2, 9, 0, 0, 0, time.UTC)), nil); !errors.Is(err, ErrParked) {
+			t.Fatal(err)
+		}
+		p.clock = p.clock.Add(time.Hour)
+	}
+	err := p.run(true, nil)
+	notDone, ok := errors.AsType[*NotDoneError](err)
+	if !ok || notDone.Checks != 4 {
+		t.Fatalf("err = %v, want 4 checks", err)
+	}
+}

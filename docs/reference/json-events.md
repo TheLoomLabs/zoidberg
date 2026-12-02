@@ -134,6 +134,7 @@ A fleet run writes one `fleet` event when its targets are done. See
 | `results` | One [result](#a-fleet-result) for each target of the fleet. |
 | `ok` | How many targets succeeded. |
 | `failed` | How many failed. |
+| `parked` | How many are parked: waiting for a time, not failed. |
 | `refused` | How many were refused (a window, a plan or the rules). |
 | `usage` | How many had a wrong command line. |
 | `interrupted` | How many a signal stopped. |
