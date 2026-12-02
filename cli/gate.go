@@ -101,7 +101,7 @@ func runStops(in gateIn) (stops []stop, outside bool, err error) {
 			if in.outsideWindow {
 				outside = true
 			} else {
-				stops = append(stops, stop{ExitOutsideWindow, "window", windowRefusal(t, in.at, in.zone), false})
+				stops = append(stops, stop{ExitOutsideWindow, "window", windowRefusal(t, in.at, in.zone, in.me), false})
 			}
 		}
 	}
@@ -132,8 +132,13 @@ func outsideWindowReasonMessage() string {
 	return "--outside-window needs --reason, saying why this run can't wait for the window, such as --reason \"CHG-1234 fix the outage\""
 }
 
-// windowRefusal is why a closed window refuses a run, with how to go on.
-func windowRefusal(t *target, at time.Time, zone *time.Location) string {
+// windowRefusal is why a closed window refuses a run, with how to go on: by
+// --outside-window and a reason when the person may run outside the window,
+// and when they may not, who may.
+func windowRefusal(t *target, at time.Time, zone *time.Location, me access) string {
+	if me.override(t) != "" {
+		return fmt.Sprintf("%s; to run now anyway, someone whom rules.override_window of target %s allows (%s) gives --outside-window and --reason", t.closedMessage(at, zone), t.name, t.Rules.OverrideWindow)
+	}
 	return t.closedMessage(at, zone) + "; to run now anyway, give --outside-window and --reason"
 }
 

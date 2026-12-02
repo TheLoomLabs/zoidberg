@@ -53,7 +53,7 @@ a step uses a credential it can't revoke.
 tries: who may run it, whether you (or `--user`) may, the window, a plan or a reason needed, who approves a plan, and the steps `rules.confirm` hands to
 someone else, in the words of the refusals ([Asking before you try](guides/teams.md#asking-before-you-try)). It changes nothing; the exit code is 0
 unless `--exit-code` is given. `rules` is now a reserved command name, so a tool with a system called `rules` panics at registration: rename the system.
-A run's refusals are unchanged: what keeps a run from starting is now decided by one function, which the explanation shares.
+A run's refusals are unchanged except one: when the maintenance window is closed and `rules.override_window` doesn't allow you, the refusal names who may run outside it instead of suggesting `--outside-window` to you. What keeps a run from starting is now decided by one function, which the explanation shares.
 
 ## v0.14.0
 
