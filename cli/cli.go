@@ -478,7 +478,7 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 	default:
 		return withCode(ExitUsage, fmt.Errorf("--output must be text or json, not %q", output))
 	}
-	var startedRefusal string
+	var startedRefusal, runNote string
 	var planEvents []engine.Event
 	forwardID := "" // the run this invocation started, which a failure may undo
 	if o.apply != nil {
@@ -615,6 +615,10 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 			// Refused once the history is known: a started run that was undone
 			// can't be continued.
 			startedRefusal = fmt.Sprintf("plan %s was %s; continue that run with: %s apply %s --resume", o.apply.id(), text, g.tool, shellQuote(o.planPath))
+		case word == "expired" && resume && o.apply.Started != nil && parkedRunID(cmd.Context(), dir) == o.apply.Started.RunID && o.apply.Started.RunID != "":
+			// The plan guards starting one that has gone stale. This run started
+			// in time, its plan showed the park, and the run says so.
+			runNote = "resumed past the plan's expiry (" + utc(o.apply.Expires) + "): the run started in time"
 		case word == "expired" && o.apply.Started != nil:
 			return refused("plan %s %s: the remaining steps need a new plan and a new approval", o.apply.id(), text)
 		case word == "waiting":
@@ -748,6 +752,7 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 		handoffs = handoffsFor(g.tool, tgt, strings.Join(path, " "), steps, whoAmI(), note)
 	}
 	r := &engine.Runner{Steps: steps, Options: engine.Options{
+		Note:             runNote,
 		RevokeCredential: revokeCredential,
 		Handoffs:         handoffs,
 		Clock:            now,
