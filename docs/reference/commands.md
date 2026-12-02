@@ -21,6 +21,8 @@ the name of one of the tool's systems.
 | `plan show` | Show a plan: what was planned, by whom, and what the steps would do. |
 | `rehearse` | Run the actions that set `Rehearse` on a target that isn't production, unattended, and say which broke: [Rehearsing on staging](../guides/ci-cron-and-bots.md#rehearsing-on-staging). Exits 2 when it isn't allowed to start: a production target, a target the file doesn't name, or no target marked production. |
 | `rot` | Say which processes may have rotted, from their history: [Which processes may have rotted](../guides/run-history.md#which-processes-may-have-rotted). Exits 2 when the report can't be made: a bad flag, a store that can't be opened, a targets file that is wrong. |
+| `rules` | Ask what the targets' rules allow. |
+| `rules explain` | Say who may run an action on a target, and which rule stops whom, before anyone tries: [Asking before you try](../guides/teams.md#asking-before-you-try). |
 | `runs` | List recent runs, newest first. |
 | `runs clean` | Remove old runs from the history. |
 | `runs confirm` | Confirm a manual step or gate that the target's rules hand to another person than the one running it: [A step another person confirms](../guides/second-person.md). The arguments are the run's ID or the start of it, and the step. |
@@ -90,6 +92,11 @@ Every action takes these, besides its own parameters. A parameter can't have one
 | `rot --exit-code` | Exit with code 11 when any process is listed, 0 when none is. |
 | `rot --older-than` | A process whose last successful run ended longer ago than this is listed: a [length of time](#lengths-of-time) such as `30d`, `2w` or `12h`. `30d` when left out. |
 | `rot --output` | `text`, or `json` for one JSON object per process and a summary. |
+| `rules explain --exit-code` | For one action on one target, exit with the code a run would give at its first stop (9, 8, 7 or 2); for more, 9 when any is stopped, then 6 when any can't be told. 0 when it answers, without this flag. |
+| `rules explain --groups` | With `--user`: the groups that user is in, as `a,b`, for a user the machine doesn't know. |
+| `rules explain --output` | `text`, or `json` for one JSON object per answer. |
+| `rules explain --targets` | Explain for these targets: names and patterns separated by commas, such as `'prod-*,staging'`, or `'*'` for all. |
+| `rules explain --user` | Ask about this user instead of yourself, with the groups the machine finds for them. |
 | `runs --action` | Only runs of this action, or of the actions under a system or resource. |
 | `runs --fleet` | Only the runs of this fleet run, by ID or the start of one. |
 | `runs --limit` | Show at most this many runs. 20 when left out; 0 shows all. |
