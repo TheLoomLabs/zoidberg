@@ -4,8 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sync"
 	"time"
+
+	"encoding/json/v2"
 
 	"github.com/TheLoomLabs/zoidberg/store"
 )
@@ -137,20 +138,39 @@ var (
 	ErrAbandoned = errors.New("the run was abandoned")
 )
 
-// parkEndLease tells that the state it saves replaces a parked run's: after the
-// first save that worked.
+// parkEndLease is the lease of a revert of a parked run, until the revert goes on:
+// what it saves is the parked run's own state, with the credential notes the
+// revert adds or drops, so a revert that is declined at the target's gate
+// leaves the run parked, resumable, and with no note lost. end replaces the
+// parked state with the revert's, at the one point the run goes on.
 type parkEndLease struct {
 	store.Lease
-	once sync.Once
-	fire func()
+	prior state
+	ended bool
 }
 
 func (l *parkEndLease) SaveState(ctx context.Context, data []byte) error {
-	err := l.Lease.SaveState(ctx, data)
-	if err == nil {
-		l.once.Do(l.fire)
+	if l.ended {
+		return l.Lease.SaveState(ctx, data)
 	}
-	return err
+	var now struct {
+		Credentials []credNote `json:"credentials"`
+	}
+	if err := json.Unmarshal(data, &now); err != nil {
+		return err
+	}
+	kept := l.prior
+	kept.Credentials = now.Credentials
+	return saveState(ctx, l.Lease, kept)
+}
+
+// end saves st, the revert's own state, over the parked run's.
+func (l *parkEndLease) end(ctx context.Context, st state) error {
+	if err := saveState(ctx, l.Lease, st); err != nil {
+		return err
+	}
+	l.ended = true
+	return nil
 }
 
 // Abandoned is the parked run that Abandon ended.
