@@ -289,3 +289,77 @@ func TestAbandon(t *testing.T) {
 		t.Errorf("a new run parks: %v", err)
 	}
 }
+
+// A parked run's process ends, and so do its credentials: they are revoked when
+// it parks (before the end line), and a resume makes new ones.
+func TestAParkRevokesTheCredentialsAndAResumeMakesNewOnes(t *testing.T) {
+	v := &vault{}
+	step := &credStep{name: "connect", v: v, path: "database/creds/app"}
+	after := &credStep{name: "connect-again", v: v, path: "database/creds/app"}
+	p := newParkRig(t, step, WaitFor("soak", time.Hour), after)
+	run := func(resume bool) error {
+		r := &Runner{Steps: p.steps, Options: Options{StatePath: p.state, AuditPath: p.audit, Resume: resume, RevokeCredential: v.revoke}, now: func() time.Time { return p.clock }}
+		out := out0()
+		return r.Run(t.Context(), &Env{Out: out, Prompt: out})
+	}
+	if err := run(false); !errors.Is(err, ErrParked) {
+		t.Fatal(err)
+	}
+	if v.made != 1 || len(v.revoked) != 1 {
+		t.Fatalf("at the park: made %d, revoked %v", v.made, v.revoked)
+	}
+	// In the history, the revoke comes before the run's end line.
+	kinds := lineKinds(readAuditAll(t, p.audit))
+	if i, j := slices.Index(kinds, string(CredentialRevoked)), slices.Index(kinds, "run:end"); i < 0 || j < i {
+		t.Errorf("audit = %q", kinds)
+	}
+	// Too early: nothing is made.
+	p.clock = p.clock.Add(30 * time.Minute)
+	if err := run(true); !errors.Is(err, ErrParked) || v.made != 1 {
+		t.Fatalf("early: %v, made %d", err, v.made)
+	}
+	p.clock = p.clock.Add(time.Hour)
+	if err := run(true); err != nil {
+		t.Fatal(err)
+	}
+	if v.made != 2 || len(v.revoked) != 2 || v.revoked[0] == v.revoked[1] {
+		t.Errorf("after the resume: made %d, revoked %v", v.made, v.revoked)
+	}
+}
+
+// A signal that stops the run before the park leaves nothing parked: a resume
+// reaches the wait and parks there.
+func TestASignalBeforeThePark(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	stop := &mark{name: "stop"}
+	stopper := &funcStep{name: "stop", apply: func() { cancel(); stop.ran++ }}
+	p := newParkRig(t, stopper, WaitFor("soak", time.Hour))
+	r := &Runner{Steps: p.steps, Options: Options{StatePath: p.state, AuditPath: p.audit}, now: func() time.Time { return p.clock }}
+	if err := r.Run(ctx, &Env{}); err == nil || errors.Is(err, ErrParked) {
+		t.Fatalf("a stopped run: %v", err)
+	}
+	st, err := loadState(t.Context(), store.Files(p.state, ""))
+	if err != nil || st.Parked != nil {
+		t.Fatalf("state: %+v, %v", st.Parked, err)
+	}
+	stopper.apply = nil
+	if err := p.run(true, nil); !errors.Is(err, ErrParked) {
+		t.Fatalf("the resume: %v", err)
+	}
+}
+
+type funcStep struct {
+	name  string
+	apply func()
+	done  bool
+}
+
+func (f *funcStep) Name() string                              { return f.name }
+func (f *funcStep) Check(context.Context, *Env) (bool, error) { return f.done, nil }
+func (f *funcStep) Apply(context.Context, *Env) error {
+	if f.apply != nil {
+		f.apply()
+	}
+	f.done = true
+	return nil
+}

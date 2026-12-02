@@ -211,8 +211,10 @@ $ echo $?
   due is listed as `parked-overdue` ("parked on prod at step soak, due Tue 09:00 UTC, not resumed"), which is the cron line that
   never ran. `rehearse` stops at the park, leaves the run parked, and reports the action as skipped, neither passed nor
   broken. A target's webhook hears `parked at STEP until TIME` as the end of the run.
-- **A run that is not there** (it finished, or was abandoned) gives "no previous run to resume"
-  (exit 2), so a cron line that fires after the last resume sees an error, not 12.
+- **A cron line that fires after the run finished** does no harm: a `--resume` of a finished run
+  reports each step as `resumed`, runs nothing again, and exits 0. After `--abandon` it exits 2 ("the
+  run was abandoned"), and with no run at all, 2 ("no previous run to resume"). Remove the cron line when the
+  action is done; listing and resuming every parked run that is due from one line is not part of this.
 - `--dry-run` shows `would-park (until ...)` and changes nothing; Ctrl-C or SIGTERM while the
   run is being parked stops it as it stops any run, and a resume checks the step again.
 
