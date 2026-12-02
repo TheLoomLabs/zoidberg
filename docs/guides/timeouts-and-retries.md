@@ -149,3 +149,71 @@ func exportSteps(name string, exec httpexec.Executor) ([]engine.Step, error) {
   `engine.NoRetry` ends the wait at once instead of trying again.
 - Ctrl-C or SIGTERM while waiting stops the run at once. `--dry-run` checks once and shows
   `would-wait`, without waiting; it doesn't count as a change.
+
+## Parking a run for hours or days
+
+`Poll` and `Within` keep the process alive while the run waits, and nobody leaves a terminal
+open for 24 hours. A step that **parks** the run ends the process instead: the run records
+what it waits for and when it is due, and exits with code 12. Anyone (another operator, a cron
+line, CI) runs the same command with `--resume` later. Nothing runs by itself: the tool has no
+scheduler, and only says what is due.
+
+Three steps park a run:
+
+- `engine.WaitFor("soak", 24*time.Hour)` is done a day after the run first reached it. A
+  resume doesn't start the day again.
+- `engine.WaitUntil("freeze-ends", t)` is done at the time `t`, such as one a parameter gave.
+- `engine.Limit(step, engine.Limits{Poll: time.Hour, Within: 6 * time.Hour, Park: true})` is a
+  step that waits for a job (see above) and parks instead of staying: when its check says not
+  done, the run is parked until the next check is due, `Poll` later. A resume that comes before
+  then does nothing; one that comes after checks again, and parks again, until the check says
+  done or `Within` (counted from the first time the step waited) has passed. A resume that
+  comes after `Within` checks once more first: a job that finished in the meantime goes on, and
+  one that didn't fails with `not done after ...`, as a wait in the process does.
+
+Parking is only for a step that asks for it: a `Poll` without `Park` waits in the process as
+before.
+
+```text
+$ mytool db replica cutover --target prod-eu
+applied     lower-ttl
+parked      soak (until Tue 2026-03-03 09:00 UTC)
+Error: db replica cutover is parked at step "soak" until Tue 2026-03-03 09:00 UTC: run the same command with --resume once it is due
+$ echo $?
+12
+```
+
+- **Exit 12 is not a failure.** The same code, with the same words, comes from a `--resume`
+  before the run is due ("nothing to do yet"), so a cron line can treat 12 as fine and anything
+  else as a problem. The JSON events have a `parked` step result with `due`, and the `end` event's
+  result is `parked`.
+- **A resume is a start**, held to what any start is held to, so a cron line sees those codes
+  and not only 12: the target's maintenance window (7: a resume outside it stays parked, and
+  `--outside-window` with `--reason` is for whoever may use it), `require_reason` (2: the cron line
+  needs `--reason`), the target's `rules` (9), and the check that the tool's steps didn't change
+  since the run began (2: a release between the park and the resume needs `--allow-changed`, or
+  a new run).
+- **A run that carries out an approved plan** (`apply`) that parked may resume after the plan's
+  expiry (`plan_expires_after`, 24 hours by default): the plan was approved and the run
+  started in time, and the plan's dry run showed the park (`would-park`). The audit log and
+  `runs show` say the resume came past the plan's expiry. Any other unfinished apply keeps the expiry.
+- **A new run over a parked one is refused** (exit 4) and says when the parked one is due.
+  It replaces nothing. Three ways out: `--resume` continues it, `--abandon` ends it (the
+  history names who did, with `--reason` as usual, and nothing else changes), and `--revert RUN`
+  undoes what it changed.
+- **Credentials end with the process.** A parked run holds none: [credentials made for the
+  run](secrets.md#credentials-made-for-a-run) are revoked when it parks, and a resume makes new ones.
+- **Clocks.** The due time is recorded in UTC, and a resume compares it with its own clock,
+  also when the state is in a shared store. A machine whose clock is ahead resumes a little
+  early, one that is behind finds it "still parked" a little late. Neither loses the run.
+- **A run that is not there** (it finished, or was abandoned) gives "no previous run to resume"
+  (exit 2), so a cron line that fires after the last resume sees an error, not 12.
+- `--dry-run` shows `would-park (until ...)` and changes nothing; Ctrl-C or SIGTERM while the
+  run is being parked stops it as it stops any run, and a resume checks the step again.
+
+A cron line that goes on with a parked run when it is due:
+
+```sh
+# every 15 minutes: go on with the cut-over if it is due, say nothing while it is parked
+*/15 * * * *  mytool db replica cutover --target prod-eu --resume --reason "CHG-1234 scheduled cut-over"; [ $? -eq 12 ] && exit 0
+```

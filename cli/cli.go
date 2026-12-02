@@ -737,6 +737,7 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 	r := &engine.Runner{Steps: steps, Options: engine.Options{
 		RevokeCredential: revokeCredential,
 		Handoffs:         handoffs,
+		Clock:            now,
 		ConfirmWait:      o.confirmWait,
 		ConfirmPoll:      confirmPoll,
 		Dir:              dir,
@@ -853,6 +854,9 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 			name, changed.Started, changed.Now)
 	case errors.Is(err, engine.ErrLocked):
 		err = fmt.Errorf("another run of %s is in progress; try again when it finishes", name)
+	case errors.Is(err, engine.ErrParked):
+		parked, _ := errors.AsType[*engine.ParkedError](err)
+		err = errors.New(parkedMessage(name, parked))
 	}
 	return withCode(code, err)
 }

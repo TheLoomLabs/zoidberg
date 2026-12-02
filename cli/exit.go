@@ -5,6 +5,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"io"
 	"syscall"
 
@@ -28,6 +29,7 @@ const (
 	ExitNotAllowed    = 9   // the target's rules don't let this user do it
 	ExitFleet         = 10  // a fleet run: the targets that didn't succeed ended in different ways
 	ExitRotted        = 11  // rot --exit-code: some process may have rotted
+	ExitParked        = 12  // the run is parked: a step waits for a time, and --resume goes on once it is due
 	ExitHangup        = 129 // SIGHUP stopped the run, as when an ssh session drops (128 + 1)
 	ExitInterrupted   = 130 // SIGINT stopped the run (128 + 2, as shells report it)
 	ExitTerminated    = 143 // SIGTERM stopped the run (128 + 15)
@@ -100,6 +102,10 @@ func runCode(ctx context.Context, err error) int {
 		return ExitHangup
 	case ctx.Err() != nil:
 		return ExitInterrupted
+	case isFreshOverParked(err):
+		return ExitLocked
+	case errors.Is(err, engine.ErrParked):
+		return ExitParked
 	case errors.Is(err, engine.ErrLocked), errors.Is(err, engine.ErrLockLost):
 		return ExitLocked
 	case errors.Is(err, engine.ErrNeedsPerson):
@@ -126,6 +132,7 @@ var endResults = map[int]string{
 	ExitNotAllowed:    "not-allowed",
 	ExitFleet:         "mixed",
 	ExitRotted:        "rotted",
+	ExitParked:        "parked",
 	ExitHangup:        "hangup",
 	ExitInterrupted:   "interrupted",
 	ExitTerminated:    "terminated",
@@ -172,4 +179,24 @@ var errWouldChange = errors.New("steps would change something")
 func isRevertMismatch(err error) bool {
 	_, ok := errors.AsType[*engine.RevertMismatchError](err)
 	return ok
+}
+
+// isFreshOverParked is a run that wasn't a resume, refused because the state
+// holds a parked one.
+func isFreshOverParked(err error) bool {
+	p, ok := errors.AsType[*engine.ParkedError](err)
+	return ok && p.Fresh
+}
+
+// parkedMessage says what a parked run is, and what to do about it, for the
+// person or the cron line that meets it.
+func parkedMessage(name string, p *engine.ParkedError) string {
+	due := p.Due.UTC().Format("Mon 2006-01-02 15:04 UTC")
+	switch {
+	case p.Fresh:
+		return fmt.Sprintf("a run of %s is parked at step %q until %s: continue it with --resume, drop it with --abandon, or undo what it changed with --revert %s", name, p.Step, due, short(p.RunID))
+	case p.Still:
+		return fmt.Sprintf("%s is parked at step %q until %s: nothing to do yet", name, p.Step, due)
+	}
+	return fmt.Sprintf("%s is parked at step %q until %s: run the same command with --resume once it is due", name, p.Step, due)
 }
