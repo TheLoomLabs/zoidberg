@@ -183,6 +183,8 @@ $ echo $?
 12
 ```
 
+- **A resume that comes too early writes nothing** to the history: it says so and exits 12, so a cron line that looks
+  every five minutes leaves no trail. The history has who parked the run and the resume that found it due.
 - **Exit 12 is not a failure.** The same code, with the same words, comes from a `--resume`
   before the run is due ("nothing to do yet"), so a cron line can treat 12 as fine and anything
   else as a problem. The JSON events have a `parked` step result with `due`, and the `end` event's
@@ -200,7 +202,7 @@ $ echo $?
 - **A new run over a parked one is refused** (exit 4) and says when the parked one is due.
   It replaces nothing. Three ways out: `--resume` continues it, `--abandon` ends it (the
   history names who did, with `--reason` as usual, and nothing else changes), and `--revert RUN`
-  undoes what it changed.
+  ends the park (the parked run's lines say it was by the revert) and undoes what it changed.
 - **Credentials end with the process.** A parked run holds none: [credentials made for the
   run](secrets.md#credentials-made-for-a-run) are revoked when it parks, and a resume makes new ones.
 - **Clocks.** The due time is recorded in UTC, and a resume compares it with its own clock,

@@ -2,6 +2,9 @@ package cli
 
 import (
 	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -313,4 +316,86 @@ func TestTheWebhookHearsThePark(t *testing.T) {
 	if len(msgs) != 2 || msgs[1].Event != "end" || msgs[1].Result != "parked" || !strings.Contains(msgs[1].Text, "parked at soak until Tue 2026-03-03 09:00 UTC") {
 		t.Errorf("webhook: %+v", msgs)
 	}
+}
+
+// A new run over a parked one is refused, and the refusal's own advice works:
+// --revert of the parked run ends the park (on its lines) and undoes what it
+// changed; the too-early resumes leave no trail.
+func TestTheAdviceOfTheRefusalWorks(t *testing.T) {
+	people(t, teamPeople)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	state, cfg := t.TempDir(), writeConfig(t, parkConfig)
+	undone := &fakeStep{name: "un-lower", done: false}
+	tool := newParkTool()
+	sys := []System{{Name: "s", Resources: []Resource{{Name: "r", Actions: []Action{{
+		Name: "soak",
+		Build: func(Values) ([]engine.Step, error) {
+			return []engine.Step{engine.Undo(tool.before, undone), engine.WaitFor("soak", 24*time.Hour), tool.after}, nil
+		},
+	}}}}}}
+	run := func(who string, args ...string) (string, string, error) {
+		t.Helper()
+		as(t, who)
+		asUser(t, who)
+		return execute(t.Context(), state, sys, strings.NewReader(""), append([]string{"--config", cfg, "--target", "prod"}, args...)...)
+	}
+	setClock(t, utcTime("2026-03-02 09:00"), "UTC")
+	if _, _, err := run("alice", "s", "r", "soak"); ExitCode(err) != ExitParked {
+		t.Fatal(err)
+	}
+	out, _, _ := run("alice", "runs", "--output", "json")
+	id := runIDFromRuns(t, out)
+	// Too early, three times: nothing is written.
+	linesBefore := countLines(t, state)
+	setClock(t, utcTime("2026-03-02 10:00"), "UTC")
+	for range 3 {
+		if _, _, err := run("bob", "s", "r", "soak", "--resume"); ExitCode(err) != ExitParked {
+			t.Fatal(err)
+		}
+	}
+	if got := countLines(t, state); got != linesBefore {
+		t.Errorf("too-early resumes wrote %d lines", got-linesBefore)
+	}
+	// The refusal names a command; that command works.
+	_, _, err := run("alice", "s", "r", "soak")
+	if ExitCode(err) != ExitLocked || !strings.Contains(err.Error(), "--revert "+short(id)) {
+		t.Fatalf("fresh: %v", err)
+	}
+	out, errOut, err := run("alice", "s", "r", "soak", "--revert", short(id), "--reason", "CHG-5 undo the soak")
+	if err != nil || undone.applies != 1 || !strings.Contains(out+errOut, "this revert ends the park") {
+		t.Fatalf("revert: %v (undo ran %d times)\n%s%s", err, undone.applies, out, errOut)
+	}
+	show, _, err := run("alice", "runs", "show", id)
+	if err != nil || !strings.Contains(show, "abandoned by alice (by --revert): CHG-5 undo the soak") {
+		t.Errorf("runs show: %v\n%s", err, show)
+	}
+	// And a resume of what was parked is refused: it was ended.
+	setClock(t, utcTime("2026-03-03 09:00"), "UTC")
+	if _, _, err := run("alice", "s", "r", "soak", "--resume"); ExitCode(err) == 0 {
+		t.Errorf("resume after the revert: %v", err)
+	}
+	// runs show of the parked run has one resume at most, and none of the too-early ones.
+	if strings.Contains(show, "by bob") {
+		t.Errorf("a too-early resume is in the history:\n%s", show)
+	}
+}
+
+// countLines is how many lines the audit logs under dir hold.
+func countLines(t *testing.T, dir string) int {
+	t.Helper()
+	n := 0
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && strings.HasSuffix(path, "audit.jsonl") {
+			b, rerr := os.ReadFile(path)
+			if rerr != nil {
+				return rerr
+			}
+			n += strings.Count(string(b), "\n")
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
 }

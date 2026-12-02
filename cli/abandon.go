@@ -24,7 +24,7 @@ func abandonAction(cmd *cobra.Command, dir store.Dir, path []string, tgt *target
 	if tgt != nil {
 		name += " on " + tgt.name
 	}
-	done, err := engine.Abandon(ctx, dir)
+	done, err := endPark(ctx, dir, tgt, values, reason, "")
 	switch {
 	case errors.Is(err, engine.ErrLocked):
 		return withCode(ExitLocked, fmt.Errorf("a process holds the lock of %s: it is not parked, and --abandon waits for it to end", name))
@@ -33,18 +33,33 @@ func abandonAction(cmd *cobra.Command, dir store.Dir, path []string, tgt *target
 	case err != nil:
 		return withCode(ExitFailed, fmt.Errorf("abandon %s: %w", name, err))
 	}
+	fmt.Fprintf(cmd.OutOrStdout(), "abandoned the run of %s, parked at step %s until %s\n", printable.Line(name), printable.Line(done.Step), utc(done.Due))
+	return nil
+}
+
+// endPark ends the parked run of dir and records it on the run's own lines:
+// who, why, and how (by is "" for --abandon, "--revert" for the revert that
+// undoes the run).
+func endPark(ctx context.Context, dir store.Dir, tgt *target, values Values, reason, by string) (*engine.Abandoned, error) {
+	done, err := engine.Abandon(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	what := "abandoned the run"
+	if by != "" {
+		what = "ended the park of the run by " + by
+	}
 	line := auditLine{
-		User: operator(), Params: values, Reason: reason, RunID: done.RunID,
-		Error: fmt.Sprintf("%s abandoned the run, parked at step %q until %s", operator(), done.Step, utc(done.Due)),
+		User: operator(), Params: values, Reason: reason, RunID: done.RunID, Note: by,
+		Error: fmt.Sprintf("%s %s, parked at step %q until %s", operator(), what, done.Step, utc(done.Due)),
 	}
 	if tgt != nil {
 		line.Target = tgt.name
 	}
 	if err := writeAbandon(ctx, dir, line); err != nil {
-		return withCode(ExitFailed, fmt.Errorf("the parked run of %s was abandoned, but that couldn't be recorded in the history: %w", name, err))
+		return done, fmt.Errorf("the parked run was ended, but that couldn't be recorded in the history: %w", err)
 	}
-	fmt.Fprintf(cmd.OutOrStdout(), "abandoned the run of %s, parked at step %s until %s\n", printable.Line(name), printable.Line(done.Step), utc(done.Due))
-	return nil
+	return done, nil
 }
 
 // writeAbandon records the end of a parked run on the run's own lines: the
