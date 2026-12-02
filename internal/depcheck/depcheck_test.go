@@ -34,6 +34,7 @@ func listDeps(t *testing.T, test bool, tags, pkg string) []string {
 // database it uses.
 var pgxUsers = map[string]bool{
 	"sqlexec":                         true,
+	"internal/leasetest":              true, // PostgreSQL behind Vault's database engine, for the tests of credentials made for a run
 	"examples/guide":                  true,
 	"examples/postgres":               true,
 	"examples/gallery/pgfailover":     true,
