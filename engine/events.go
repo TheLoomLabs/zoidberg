@@ -97,6 +97,9 @@ type Event struct {
 	Wait string `json:"wait,omitempty"`
 	// Within is how long a waiting or would-wait step waits at most.
 	Within string `json:"within,omitempty"`
+	// Due is when a parked step is due, on its parked or would-park result: the
+	// run ended there, and --resume goes on once it has come.
+	Due time.Time `json:"due,omitzero"`
 	// Checks is how many times a step with Limits.Poll was checked, and
 	// Waited how long it waited, on its waited result, and Checks on its
 	// failed one.
@@ -132,6 +135,10 @@ func writeText(out io.Writer, e Event) {
 		fmt.Fprintf(out, "%-11s %s (not done; checking every %s for up to %s)\n", e.Result, step, e.Wait, e.Within)
 	case WouldWait:
 		fmt.Fprintf(out, "%-11s %s (not done; would check every %s for up to %s)\n", e.Result, step, e.Wait, e.Within)
+	case Parked:
+		fmt.Fprintf(out, "%-11s %s (until %s)\n", e.Result, step, e.Due.UTC().Format("Mon 2006-01-02 15:04 UTC"))
+	case WouldPark:
+		fmt.Fprintf(out, "%-11s %s (would park until %s)\n", e.Result, step, e.Due.UTC().Format("Mon 2006-01-02 15:04 UTC"))
 	case NotUndone:
 		fmt.Fprintf(out, "%-11s %s (it has no undo)\n", e.Result, step)
 	case Waited:

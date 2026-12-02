@@ -182,6 +182,11 @@ const (
 	// WouldWait is a dry run's result for a step with Limits.Poll whose
 	// Check said not done.
 	WouldWait Result = "would-wait"
+	// Parked is a step that waits for a time with the process ended: the run
+	// is recorded as parked until it is due (see ErrParked). WouldPark is a dry
+	// run's result for it.
+	Parked    Result = "parked"
+	WouldPark Result = "would-park"
 	WouldSkip Result = "would-skip" // Dry run: Check said done.
 	// Unknown is a dry run's result for a step whose Check needs an output
 	// that only an earlier step's Apply would set.
@@ -332,6 +337,8 @@ type state struct {
 	// IDs: what the next run needs to end one that this run couldn't, such as
 	// after a crash. Never what a credential holds.
 	Credentials []credNote `json:"credentials,omitempty"`
+	// Parked is set while the run waits for a time with its process ended.
+	Parked *parkRecord `json:"parked,omitempty"`
 }
 
 // auditRecord is one line of the audit log.
@@ -399,6 +406,8 @@ type auditRecord struct {
 	// Waited how long it waited, such as "2m10s".
 	Checks int    `json:"checks,omitzero"`
 	Waited string `json:"waited,omitempty"`
+	// Due is on the line of a step that parked the run: when it is due.
+	Due time.Time `json:"due,omitzero"`
 	// Scope is on the line of a step of a process that another uses: the name
 	// the outer process gave the use, such as "standby", which the step's name
 	// starts with.
@@ -607,6 +616,9 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 		}
 		env.ran[step] = true
 		st.Completed = append(st.Completed, step)
+		if st.Parked != nil && st.Parked.Step == step {
+			st.Parked = nil
+		}
 		if err := saveState(ctx, lease, st); err != nil {
 			return fmt.Errorf("step %q: %w", step, err)
 		}
@@ -618,6 +630,9 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 			// A fresh run replaces the earlier state, and what it says of
 			// credentials that were not revoked comes with it, until they are.
 			switch prior, err := loadState(ctx, dir); {
+			case err == nil && prior.Parked != nil:
+				// A parked run is not finished: starting would replace it.
+				return &ParkedError{Step: prior.Parked.Step, Due: prior.Parked.Due, Fresh: true}
 			case err == nil:
 				st.Credentials = prior.Credentials
 			case !errors.Is(err, ErrNoPreviousRun):
@@ -643,13 +658,32 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 		}
 		defer func() {
 			end := auditRecord{Run: "end", Result: "ok"}
-			if runErr != nil {
+			switch {
+			case errors.Is(runErr, ErrParked):
+				end.Result, end.Error = Parked, runErr.Error()
+			case runErr != nil:
 				end.Result, end.Error = Failed, runErr.Error()
 			}
 			if err := appendAudit(end); err != nil && runErr == nil {
 				runErr = err
 			}
 		}()
+	}
+
+	// A parked run that is resumed before it is due has nothing to do: it says
+	// so, and leaves the state as it is. Once it is due, the park is over (the
+	// step it waited at checks again, and parks again if it must).
+	var parked *parkRecord
+	if r.Resume && st.Parked != nil && !env.DryRun {
+		if r.clock().Before(st.Parked.Due) {
+			return &ParkedError{Step: st.Parked.Step, Due: st.Parked.Due, Still: true}
+		}
+		parked, st.Parked = st.Parked, nil
+		if keepsState {
+			if err := saveState(ctx, lease, st); err != nil {
+				return err
+			}
+		}
 	}
 
 	// The credentials made for the run are revoked when it ends, whatever the
@@ -716,6 +750,14 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 			waited  bool // its Check said not done, so it waits
 			started = r.clock()
 		)
+		// A step that parked the run counts its limit from the first time it
+		// waited, and a step that waits for a time is done when that time has
+		// come, by this run's clock.
+		if parked != nil && parked.Step == name {
+			started = parked.Started
+		}
+		waits := waiterOf(s)
+		parks := waits != nil || limits.Park
 		// pause waits d, or fails the step when the run is stopped first.
 		pause := func(d time.Duration, next string) error {
 			select {
@@ -734,13 +776,33 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 				attempt = try
 			}
 			phase, result = "check", ""
-			done, err = s.Check(ctx, env)
+			if waits != nil {
+				done, err = !r.clock().Before(waits.dueAt(started)), nil
+			} else {
+				done, err = s.Check(ctx, env)
+			}
 			if limits.Poll > 0 {
 				checks++
 			}
 			if err == nil && !done && !env.DryRun && slices.Contains(r.NoChange, name) {
 				err = ErrNotApproved
 				break
+			}
+			if err == nil && !done && !env.DryRun && !asks && parks {
+				// A step that waits for a time with the process ended: unless
+				// its limit has passed, the run is parked until it is due.
+				due := time.Time{}
+				if waits != nil {
+					due = waits.dueAt(started)
+				} else {
+					left := started.Add(limits.Within).Sub(r.clock())
+					if left <= 0 {
+						phase, err = "wait", &NotDoneError{After: limits.Within, Checks: checks}
+						break
+					}
+					due = r.clock().Add(min(limits.Poll, left))
+				}
+				return r.park(ctx, lease, &st, name, started, due, checks, keepsState, emit, appendAudit)
 			}
 			if err == nil && !done && !env.DryRun && !asks && limits.Poll > 0 {
 				// A waiting step: check again until done, or until
@@ -803,6 +865,13 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 		switch {
 		case env.DryRun && done:
 			err = record(name, WouldSkip, nil)
+		case env.DryRun && parks:
+			// It would park the run, which changes nothing.
+			due := r.clock().Add(limits.Poll)
+			if waits != nil {
+				due = waits.dueAt(started)
+			}
+			emit(Event{Event: "step", Step: name, Result: WouldPark, Due: due.UTC()})
 		case env.DryRun && limits.Poll > 0:
 			// It would wait, which changes nothing.
 			emit(Event{Event: "step", Step: name, Result: WouldWait, Wait: short(limits.Poll), Within: short(limits.Within)})
@@ -822,7 +891,7 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 			switch {
 			case applied:
 				res = Applied
-			case waited:
+			case waited || parked != nil && parked.Step == name:
 				res, rec.Checks, rec.Waited = Waited, checks, short(r.clock().Sub(started).Round(time.Second))
 			}
 			rec.Result = res
@@ -871,6 +940,26 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 		}
 	}
 	return nil
+}
+
+// park records that the run waits at step until due, and ends it with a
+// *ParkedError: the state says what is due, the lock and the credentials of
+// the run are let go as the process ends, and --resume goes on once it is
+// due.
+func (r *Runner) park(ctx context.Context, lease store.Lease, st *state, step string, started, due time.Time, checks int, keepsState bool, emit func(Event), appendAudit func(auditRecord) error) error {
+	if !keepsState {
+		return fmt.Errorf("step %q parks the run, which needs a state to resume from (a Dir or a StatePath)", step)
+	}
+	due, started = due.UTC(), started.UTC()
+	st.Parked = &parkRecord{Step: step, Started: started, Due: due}
+	if err := saveState(ctx, lease, *st); err != nil {
+		return err
+	}
+	emit(Event{Event: "step", Step: step, Result: Parked, Due: due, Checks: checks})
+	if err := appendAudit(auditRecord{Step: step, Result: Parked, Due: due, Checks: checks}); err != nil {
+		return err
+	}
+	return &ParkedError{Step: step, Due: due}
 }
 
 // LockState takes the lock that a run with Options.StatePath statePath

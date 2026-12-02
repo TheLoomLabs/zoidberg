@@ -42,6 +42,14 @@ type Limits struct {
 	// isn't tried again, and --resume waits again. A dry run checks once
 	// and doesn't wait.
 	Poll, Within time.Duration
+	// Park, with Poll and Within, makes the wait one the process doesn't stay
+	// for: when the check says not done, the run records that it is parked,
+	// due Poll later (and no later than Within, counted from the first time
+	// the step waited), and ends with ErrParked. Anyone's --resume checks again
+	// when it is due: done goes on, not done parks again, until Within has
+	// passed, when the step fails as one that waited in the process does. A
+	// resume that comes after Within checks once more before failing.
+	Park bool
 }
 
 // maxWait caps the doubling pauses between attempts.
@@ -55,7 +63,9 @@ func (l Limits) String() string {
 	if l.Timeout > 0 {
 		parts = append(parts, "times out after "+short(l.Timeout))
 	}
-	if l.Poll > 0 {
+	if l.Poll > 0 && l.Park {
+		parts = append(parts, "parks the run for up to "+short(l.Within)+" until its check says done, checking every "+short(l.Poll))
+	} else if l.Poll > 0 {
 		parts = append(parts, "waits up to "+short(l.Within)+" for its check to say done, checking every "+short(l.Poll))
 	}
 	if l.Attempts > 1 {
@@ -82,6 +92,9 @@ func Limit(s Step, l Limits) Step {
 	w := wrap(s, "a timeout or retries")
 	if l.Timeout < 0 || l.Attempts < 0 || l.Wait < 0 || l.Poll < 0 || l.Within < 0 {
 		panic(fmt.Sprintf("engine: step %q: negative limits %+v", s.Name(), l))
+	}
+	if l.Park && l.Poll <= 0 {
+		panic(fmt.Sprintf("engine: step %q: Park needs Poll and Within: %+v", s.Name(), l))
 	}
 	if (l.Poll > 0) != (l.Within > 0) {
 		panic(fmt.Sprintf("engine: step %q: Poll and Within go together: %+v", s.Name(), l))
