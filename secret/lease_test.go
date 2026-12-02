@@ -43,14 +43,15 @@ func TestParseLease(t *testing.T) {
 
 // leaseVault answers the vault CLI of a Local as a Vault would, by the verb.
 type leaseVault struct {
-	readErr  *shell.ExitError // what a read answers
-	writeErr *shell.ExitError
-	doc      string
-	caps     string
-	capsErr  error
-	mount    string // the type of the mount that holds the path, "" when Vault won't say
-	revoke   *shell.ExitError
-	calls    [][]string
+	readErr   *shell.ExitError // what a read answers
+	writeErr  *shell.ExitError
+	doc       string
+	caps      string
+	capsErr   error
+	mountPath string // the mount's path, with its slash; the first part of the path when ""
+	mount     string // the type of the mount that holds the path, "" when Vault won't say
+	revoke    *shell.ExitError
+	calls     [][]string
 }
 
 func (v *leaseVault) fake() *shell.Fake {
@@ -63,7 +64,11 @@ func (v *leaseVault) fake() *shell.Fake {
 					e := &shell.ExitError{Code: 2, Stderr: []byte("permission denied")}
 					return nil, e.Stderr, e
 				}
-				return []byte(`{"data":{"type":"` + v.mount + `"}}`), nil, nil
+				mp := v.mountPath
+				if mp == "" {
+					mp = strings.SplitAfter(argv[3], "/")[len(strings.Split("sys/internal/ui/mounts", "/"))] // the first part of the path, with its slash
+				}
+				return []byte(`{"data":{"type":"` + v.mount + `","path":"` + mp + `"}}`), nil, nil
 			}
 			if v.readErr != nil {
 				return nil, v.readErr.Stderr, v.readErr
@@ -151,7 +156,7 @@ func TestAWriteOnlyPathIsWrittenToAfterTheReadAnswers405(t *testing.T) {
 
 func TestATokenThatMayWriteAPathAndNotReadItStillMakesTheCredential(t *testing.T) {
 	denied := &shell.ExitError{Code: 2, Stderr: []byte("Code: 403. Errors:\n* 1 error occurred:\n\t* permission denied")}
-	v := &leaseVault{mount: "pki", readErr: denied, doc: `{"lease_id":"ssh/creds/otp/x1","lease_duration":120,"data":{"key":"otp-key"}}`, caps: "update"}
+	v := &leaseVault{mount: "ssh", readErr: denied, doc: `{"lease_id":"ssh/creds/otp/x1","lease_duration":120,"data":{"key":"otp-key"}}`, caps: "update"}
 	ctx, _ := inRun(t)
 	got, err := (&Local{Exec: v.fake()}).Resolve(ctx, "vault-lease:ssh/creds/otp?ip=127.0.0.1#key")
 	if err != nil || got != "otp-key" {
@@ -197,6 +202,59 @@ func TestAPathThatIsNotAWriteStyleEngineIsNeverWrittenTo(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// On an SSH or PKI mount only the credentials endpoint is written to: the rest
+// of the mount (pki/root/generate/internal, pki/tidy, ssh/sign/...) changes the engine.
+func TestOnlyTheCredentialsEndpointOfAnSSHOrPKIMountIsWrittenTo(t *testing.T) {
+	notAllowed := &shell.ExitError{Code: 2, Stderr: []byte("Code: 405. Errors:\n* unsupported operation")}
+	doc := `{"lease_id":"x/1","lease_duration":60,"data":{"key":"k"}}`
+	for _, tt := range []struct {
+		mount, path string
+		writes      bool
+	}{
+		{"pki", "pki/issue/web", true},
+		{"ssh", "ssh/creds/otp", true},
+		{"pki", "pki/root/generate/internal", false},
+		{"pki", "pki/tidy", false},
+		{"pki", "pki/root/rotate/exported", false},
+		{"pki", "pki/intermediate/generate/internal", false},
+		{"pki", "pki/revoke", false},
+		{"pki", "pki/sign/web", false},
+		{"pki", "pki/issue/web/extra", false},
+		{"ssh", "ssh/sign/role", false},
+		{"ssh", "ssh/creds/otp/extra", false},
+		{"ssh", "ssh/issue/otp", false},
+		{"pki", "pki/creds/web", false},
+	} {
+		t.Run(tt.path, func(t *testing.T) {
+			v := &leaseVault{mount: tt.mount, readErr: notAllowed, doc: doc, caps: "update"}
+			ctx, _ := inRun(t)
+			_, err := (&Local{Exec: v.fake()}).Resolve(ctx, "vault-lease:"+tt.path+"#key")
+			wrote := false
+			for _, c := range v.calls {
+				wrote = wrote || c[1] == "write"
+			}
+			if wrote != tt.writes {
+				t.Fatalf("wrote = %v, want %v (%v)", wrote, tt.writes, err)
+			}
+			if tt.writes != (err == nil) {
+				t.Errorf("err = %v", err)
+			}
+			if !tt.writes && !matches(err, "isn't a credentials path") {
+				t.Errorf("the refusal should say why: %v", err)
+			}
+		})
+	}
+}
+
+func TestAPathOutsideTheMountVaultNamedIsNotWrittenTo(t *testing.T) {
+	v := &leaseVault{mount: "ssh", mountPath: "other/", readErr: &shell.ExitError{Code: 2, Stderr: []byte("Code: 405. Errors:\n* unsupported operation")}, doc: `{"lease_id":"x/1","data":{"key":"k"}}`}
+	ctx, _ := inRun(t)
+	_, err := (&Local{Exec: v.fake()}).Resolve(ctx, "vault-lease:creds/otp#key")
+	if !matches(err, "isn't a credentials path") {
+		t.Errorf("err = %v", err)
 	}
 }
 
