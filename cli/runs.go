@@ -288,10 +288,11 @@ func stateRunID(ctx context.Context, dir store.Dir) string {
 		return ""
 	}
 	var st struct {
-		RunID string `json:"run_id"`
+		RunID     string `json:"run_id"`
+		Abandoned bool   `json:"abandoned"`
 	}
-	if json.Unmarshal(data, &st) != nil {
-		return ""
+	if json.Unmarshal(data, &st) != nil || st.Abandoned {
+		return "" // an abandoned run can't be resumed
 	}
 	return st.RunID
 }
@@ -407,6 +408,9 @@ func (r *runInfo) finish() {
 			ended, r.Result = true, l.Result
 			if l.Result != string(engine.Parked) {
 				r.ParkedUntil, r.ParkedAt = time.Time{}, ""
+			}
+			if l.Result == "abandoned" {
+				r.Error = l.Error
 			}
 		case l.Result == string(engine.Parked):
 			r.ParkedAt, r.ParkedUntil = l.Step, l.Due
@@ -661,6 +665,10 @@ func runShowCmd(g *globals) *cobra.Command {
 					}
 					fmt.Fprintln(out, printable.Line(line))
 				case l.Run == "end":
+					if l.Result == "abandoned" {
+						fmt.Fprintf(out, "  %s  %-11s abandoned by %s: %s\n", at, "ended", printable.Line(dash(l.User)), printable.Line(l.Reason))
+						continue
+					}
 					fmt.Fprintf(out, "  %s  %-11s %s\n", at, "ended", printable.Line(l.Result))
 				default:
 					line := fmt.Sprintf("  %s  %-11s %s", at, l.Result, l.Step)

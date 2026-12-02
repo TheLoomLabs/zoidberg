@@ -405,6 +405,8 @@ func runVerb(o *runOpts, resume bool) string {
 	switch {
 	case o.unlock:
 		return "unlock"
+	case o.abandon:
+		return "abandon"
 	case o.apply != nil && resume:
 		return "resume the apply of plan " + o.apply.id() + " of"
 	case o.apply != nil:

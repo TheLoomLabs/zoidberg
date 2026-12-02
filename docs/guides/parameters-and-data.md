@@ -58,6 +58,7 @@ Examples:
   guide site release deploy --version 1.4.0 --dry-run --exit-code
 
 Flags:
+      --abandon                 end the parked run of this action and target: it can't be resumed, and a new run may start; starts no run, needs --reason, and the history records who ended it
       --allow-changed           with --resume: continue even though the action's steps changed since the run started
       --canary string           with --targets: run these targets first, and the rest only if all of them succeeded: a number (the first N in name order) or names and patterns from the selection, such as web-1,web-2
       --concurrency int         with --targets: how many targets run at once (1: one after another, and a person can be asked) (default 1)

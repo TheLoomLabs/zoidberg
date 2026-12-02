@@ -64,6 +64,7 @@ Every action takes these, besides its own parameters. A parameter can't have one
 | `--revert` | Undo what this run changed, in reverse order. The argument is an ID from `runs`, or the start of one; give the target and the values the run had. With `--dry-run` it shows what would be undone. |
 | `--targets` | Run the action on each of these targets, one run apiece: names and patterns separated by commas, such as `web-1,web-2` or `'web-*'`. A summary says how each ended. |
 | `--undo-on-failure` | When a step fails, undo the steps this run changed, in reverse order, as `--revert` does. Off by default, since a half-done change is often better fixed forward with `--resume`. |
+| `--abandon` | End the parked run of this action and target: it can't be resumed, and a new run may start. Starts no run, needs `--reason`, refuses while a process holds the lock, and the history records who ended it, and why. |
 | `--unlock` | Break the lock held on this action and target, for a run that crashed or a machine that is gone, in a store that is shared. Starts no run, needs `--reason`, and the history records who broke whose lock. |
 | `--yes` | Pass confirmation gates without asking. Manual steps still need a person. |
 

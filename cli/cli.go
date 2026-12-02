@@ -426,6 +426,8 @@ type runOpts struct {
 	confirmWait time.Duration
 	// unlock breaks the lock held on the action and target, and starts no run.
 	unlock bool
+	// abandon ends the parked run of the action and target, and starts no run.
+	abandon bool
 	// fleet is the id of the fleet run this run is one target of (see
 	// runFleet), recorded on its start line; runID, when set, is given the
 	// run's id as it starts.
@@ -526,6 +528,14 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 			return withCode(ExitUsage, errors.New("--unlock needs --reason, saying why the lock is broken, such as --reason \"CHG-1234 the machine that ran it is gone\""))
 		}
 	}
+	if o.abandon {
+		if dryRun || resume || allowChanged || outsideWindow || o.revert != "" || o.undoOnFailure || o.apply != nil || o.unlock {
+			return withCode(ExitUsage, errors.New("--abandon stands alone: it ends the parked run of this action and target and starts no run, so give it only the target, the action's values and --reason"))
+		}
+		if strings.TrimSpace(reason) == "" {
+			return withCode(ExitUsage, errors.New("--abandon needs --reason, saying why the parked run is ended, such as --reason \"CHG-1234 the cut-over was called off\""))
+		}
+	}
 	reason = strings.TrimSpace(reason)
 	given := reason // what the person said, for --outside-window
 	if reason == "" && o.apply != nil {
@@ -589,6 +599,9 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 	}
 	if o.unlock {
 		return unlockAction(cmd, dir, path, tgt, values, reason)
+	}
+	if o.abandon {
+		return abandonAction(cmd, dir, path, tgt, values, reason)
 	}
 	// The state of an applied plan, and whether its values still hold: said
 	// only to someone the rules let run it.
@@ -864,7 +877,7 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 func actionCmd(g *globals, path []string, act Action) *cobra.Command {
 	var dryRun, resume, yes, allowChanged, nonInteractive, exitCode, outsideWindow bool
 	var output, reason, planFile, revertRun string
-	var undoOnFailure, unlock bool
+	var undoOnFailure, unlock, abandon bool
 	var confirmWait time.Duration
 	var fleet fleetOpts
 	flagValues := make(map[string]*paramValue, len(act.Params))
@@ -879,7 +892,7 @@ func actionCmd(g *globals, path []string, act Action) *cobra.Command {
 			}
 			o := &runOpts{
 				dryRun: dryRun, resume: resume, yes: yes, allowChanged: allowChanged, nonInteractive: nonInteractive,
-				exitCode: exitCode, outsideWindow: outsideWindow, output: output, reason: reason, flagValues: flagValues, plan: planFile, revert: revertRun, undoOnFailure: undoOnFailure, unlock: unlock,
+				exitCode: exitCode, outsideWindow: outsideWindow, output: output, reason: reason, flagValues: flagValues, plan: planFile, revert: revertRun, undoOnFailure: undoOnFailure, unlock: unlock, abandon: abandon,
 				confirmWait: confirmWait,
 			}
 			fleet.concurrencyGiven = cmd.Flags().Changed("concurrency")
@@ -918,6 +931,7 @@ func actionCmd(g *globals, path []string, act Action) *cobra.Command {
 		"; with --resume it continues that revert; with --plan it saves the revert as a plan")
 	f.BoolVar(&undoOnFailure, "undo-on-failure", false, "when a step fails, undo the steps this run changed, in reverse order, with the undo each step declares, as --revert does; off by default, since a half-done change is often better fixed forward with --resume")
 	f.BoolVar(&unlock, "unlock", false, "break the lock held on this action and target, for a run that crashed or a machine that is gone, in a store that is shared; starts no run, needs --reason, and the history records who broke whose lock")
+	f.BoolVar(&abandon, "abandon", false, "end the parked run of this action and target: it can't be resumed, and a new run may start; starts no run, needs --reason, and the history records who ended it")
 	f.StringVar(&fleet.targets, "targets", "", "run the action on each of these targets, one run apiece: names and patterns separated by commas, such as web-1,web-2 or 'web-*'; a summary says how each ended")
 	f.StringVar(&fleet.canary, "canary", "", "with --targets: run these targets first, and the rest only if all of them succeeded: a number (the first N in name order) or names and patterns from the selection, such as web-1,web-2")
 	f.StringVar(&fleet.maxFailures, "max-failures", "", "with --targets: stop starting targets once more than this many failed (0: the first failure stops it): a number, or a percentage of the targets, such as 10% (rounded down); running targets finish")
@@ -987,7 +1001,7 @@ func examples(command string, exs []Example, indent string) string {
 
 // sharedFlags are the flags every action takes, which a parameter can't be
 // named.
-var sharedFlags = []string{"dry-run", "explain", "resume", "yes", "allow-changed", "non-interactive", "output", "exit-code", "reason", "outside-window", "confirm-wait", "plan", "revert", "undo-on-failure", "unlock", "targets", "concurrency", "canary", "max-failures", "fleet", "state-dir", "config", "target", "help"}
+var sharedFlags = []string{"dry-run", "explain", "resume", "yes", "allow-changed", "non-interactive", "output", "exit-code", "reason", "outside-window", "confirm-wait", "plan", "revert", "undo-on-failure", "unlock", "abandon", "targets", "concurrency", "canary", "max-failures", "fleet", "state-dir", "config", "target", "help"}
 
 // maxReason bounds --reason: a line, such as a ticket and a few words.
 const maxReason = 500

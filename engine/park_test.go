@@ -255,3 +255,37 @@ func TestParkedStateHoldsNoCredential(t *testing.T) {
 		t.Errorf("%+v, %v", st, err)
 	}
 }
+
+// Abandon takes the lock: it refuses while a process holds it, and only ends a
+// run that is parked.
+func TestAbandon(t *testing.T) {
+	p := newParkRig(t, WaitFor("soak", time.Hour))
+	dir := store.Files(p.state, p.audit)
+	if _, err := Abandon(t.Context(), dir); !errors.Is(err, ErrNoPreviousRun) {
+		t.Fatalf("no run: %v", err)
+	}
+	if err := p.run(false, nil); !errors.Is(err, ErrParked) {
+		t.Fatal(err)
+	}
+	l, err := dir.Lock(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Abandon(t.Context(), dir); !errors.Is(err, ErrLocked) {
+		t.Errorf("while a process holds the lock: %v", err)
+	}
+	l.Close()
+	done, err := Abandon(t.Context(), dir)
+	if err != nil || done.Step != "soak" || done.RunID == "" {
+		t.Fatalf("abandon: %+v, %v", done, err)
+	}
+	if _, err := Abandon(t.Context(), dir); !errors.Is(err, ErrNotParked) {
+		t.Errorf("twice: %v", err)
+	}
+	if err := p.run(true, nil); !errors.Is(err, ErrAbandoned) {
+		t.Errorf("resume: %v", err)
+	}
+	if err := p.run(false, nil); !errors.Is(err, ErrParked) {
+		t.Errorf("a new run parks: %v", err)
+	}
+}

@@ -130,3 +130,61 @@ func asUser(t *testing.T, name string) {
 	whoami.As = func() string { return name }
 	t.Cleanup(func() { whoami.As = old })
 }
+
+// --abandon ends a parked run: the history says who and why, it can't be
+// resumed, and a new run starts clean.
+func TestAbandonAParkedRun(t *testing.T) {
+	people(t, teamPeople)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	state, cfg, tool := t.TempDir(), writeConfig(t, parkConfig), newParkTool()
+	run := func(who string, args ...string) (string, string, error) {
+		t.Helper()
+		as(t, who)
+		asUser(t, who)
+		return execute(t.Context(), state, tool.systems(), strings.NewReader(""), append([]string{"--config", cfg, "--target", "prod"}, args...)...)
+	}
+	setClock(t, utcTime("2026-03-02 09:00"), "UTC")
+	if _, _, err := run("alice", "s", "r", "soak"); ExitCode(err) != ExitParked {
+		t.Fatal(err)
+	}
+	// It stands alone and needs a reason.
+	if _, _, err := run("bob", "s", "r", "soak", "--abandon"); ExitCode(err) != ExitUsage || !strings.Contains(err.Error(), "needs --reason") {
+		t.Errorf("no reason: %v", err)
+	}
+	if _, _, err := run("bob", "s", "r", "soak", "--abandon", "--resume", "--reason", "x"); ExitCode(err) != ExitUsage || !strings.Contains(err.Error(), "stands alone") {
+		t.Errorf("with --resume: %v", err)
+	}
+	out, _, err := run("bob", "s", "r", "soak", "--abandon", "--reason", "CHG-9 called off")
+	if err != nil || !strings.Contains(out, "abandoned the run of s r soak on prod, parked at step soak until 2026-03-03 09:00:00 UTC") {
+		t.Fatalf("abandon: %v\n%s", err, out)
+	}
+	// Who and why are on the run's own lines; it is not resumable.
+	out, _, err = run("alice", "runs", "--output", "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := runIDFromRuns(t, out)
+	if !strings.Contains(out, `"result":"abandoned"`) || strings.Contains(out, `"resumable"`) {
+		t.Errorf("runs:\n%s", out)
+	}
+	out, _, err = run("alice", "runs", "show", id)
+	if err != nil || !strings.Contains(out, "abandoned by bob: CHG-9 called off") {
+		t.Errorf("runs show: %v\n%s", err, out)
+	}
+	setClock(t, utcTime("2026-03-03 09:00"), "UTC")
+	if _, _, err := run("alice", "s", "r", "soak", "--resume"); ExitCode(err) != ExitUsage || !strings.Contains(err.Error(), "abandoned") {
+		t.Errorf("resume of an abandoned run: %v (exit %d)", err, ExitCode(err))
+	}
+	// A new run starts clean, and parks again.
+	if _, _, err := run("alice", "s", "r", "soak"); ExitCode(err) != ExitParked {
+		t.Errorf("a new run: %v", err)
+	}
+	// Nothing parked, nothing to abandon.
+	setClock(t, utcTime("2026-03-04 09:00"), "UTC")
+	if _, _, err := run("alice", "s", "r", "soak", "--resume"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := run("bob", "s", "r", "soak", "--abandon", "--reason", "again"); ExitCode(err) != ExitUsage || !strings.Contains(err.Error(), "no parked run") {
+		t.Errorf("nothing parked: %v", err)
+	}
+}
