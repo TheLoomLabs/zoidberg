@@ -39,7 +39,7 @@ Every action's `--help` lists `--confirm-wait`, so the flag column of the output
 
 **New:** a `vault-lease:` reference, such as `vault-lease:database/creds/app#password`, asks Vault for a credential made for the run (the
 database engine, or any engine that returns a lease), and the run revokes it when it ends, whatever the outcome; a tool that dies first
-leaves it to its TTL and the next run of the action revokes it ([Credentials made for a run](guides/secrets.md#credentials-made-for-a-run)).
+leaves it to its TTL and the next run of the action with the same values revokes it ([Credentials made for a run](guides/secrets.md#credentials-made-for-a-run)).
 Nothing changes for a tool that doesn't use one. For one that does: the audit log has the results `credential-made`, `credential-revoked`,
 `credential-not-revoked` and `credential-expired` and the fields `lease`, `path` and `expires` (never a value), and `dry_run` on the `start`
 line of a dry run, `check` or `plan` that made a credential, whose `end` line has the result `dry-run`; a program that reads the log should

@@ -103,7 +103,7 @@ The `result` of a `step` event, and of the same line in the [audit log](audit-lo
 | `would-ask` | A dry run: the step would ask the operator. |
 | `credential-made` | A credential was made for the run. A line of the audit log; the event is `credential`. |
 | `credential-revoked` | A credential was revoked: at the end of the run that made it, or by a later run for one that was left behind. |
-| `credential-not-revoked` | Revoking a credential failed: it ends by itself at its `expires`, and the next run of the action on the target tries again. |
+| `credential-not-revoked` | Revoking a credential failed: it ends by itself at its `expires`, and the next run of the action on the target with the same values tries again. |
 | `credential-expired` | A credential an earlier run left had ended by itself, so the next run only dropped its note. |
 | `awaiting` | A step handed to another person: the run waits for them. A line of the audit log; the event is `ask`. |
 
