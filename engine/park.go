@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/TheLoomLabs/zoidberg/store"
@@ -135,6 +136,22 @@ var (
 	// Abandon.
 	ErrAbandoned = errors.New("the run was abandoned")
 )
+
+// parkEndLease tells that the state it saves replaces a parked run's: after the
+// first save that worked.
+type parkEndLease struct {
+	store.Lease
+	once sync.Once
+	fire func()
+}
+
+func (l *parkEndLease) SaveState(ctx context.Context, data []byte) error {
+	err := l.Lease.SaveState(ctx, data)
+	if err == nil {
+		l.once.Do(l.fire)
+	}
+	return err
+}
 
 // Abandoned is the parked run that Abandon ended.
 type Abandoned struct {

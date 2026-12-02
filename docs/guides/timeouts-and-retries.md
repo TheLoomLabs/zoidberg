@@ -202,7 +202,9 @@ $ echo $?
 - **A new run over a parked one is refused** (exit 4) and says when the parked one is due.
   It replaces nothing. Three ways out: `--resume` continues it, `--abandon` ends it (the
   history names who did, with `--reason` as usual, and nothing else changes), and `--revert RUN`
-  ends the park (the parked run's lines say it was by the revert) and undoes what it changed.
+  ends the park (the parked run's lines say it was by the revert) and undoes what it changed. The park ends
+  when the revert goes on, after the target's confirmation gate if it has one: a revert that is declined leaves the
+  run parked and resumable.
 - **Credentials end with the process.** A parked run holds none: [credentials made for the
   run](secrets.md#credentials-made-for-a-run) are revoked when it parks, and a resume makes new ones.
 - **Clocks.** The due time is recorded in UTC, and a resume compares it with its own clock,

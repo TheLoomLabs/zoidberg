@@ -443,3 +443,17 @@ func TestParkedChecksAreCountedAcrossResumes(t *testing.T) {
 		t.Fatalf("err = %v, want 4 checks", err)
 	}
 }
+
+// Only the revert of the parked run itself may start over it: a revert of another
+// run is a fresh run, and is refused like one.
+func TestARevertOfAnotherRunIsRefusedOverAParkedOne(t *testing.T) {
+	p := newParkRig(t, WaitFor("soak", time.Hour))
+	if err := p.run(false, nil); !errors.Is(err, ErrParked) {
+		t.Fatal(err)
+	}
+	r := &Runner{Steps: p.steps, Options: Options{StatePath: p.state, AuditPath: p.audit, Reverts: "some-other-run"}, now: func() time.Time { return p.clock }}
+	err := r.Run(t.Context(), &Env{})
+	if refused, ok := errors.AsType[*ParkedError](err); !ok || !refused.Fresh {
+		t.Fatalf("err = %v", err)
+	}
+}
