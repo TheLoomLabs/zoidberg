@@ -259,7 +259,10 @@ func TestShortLivedCredentialsAgainstTheDatabaseEngine(t *testing.T) {
 			stop  bool
 		}{
 			{"a step fails", func(u *useStep) []engine.Step {
-				u.do = func(context.Context, *sqlexec.DB) error { return errors.New("the migration failed") }
+				// The step's own message quotes the connection string, password and all.
+				u.do = func(context.Context, *sqlexec.DB) error {
+					return errors.New("the migration failed on " + pgtest.DSN(lb.Port, u.user, u.pass))
+				}
 				return []engine.Step{u}
 			}, engine.Env{}, false},
 			{"a gate is declined", func(u *useStep) []engine.Step {
@@ -300,6 +303,9 @@ func TestShortLivedCredentialsAgainstTheDatabaseEngine(t *testing.T) {
 					}
 				}
 				noValue(t, o, step)
+				if tc.name == "a step fails" && !strings.Contains(o.err.Error(), "the migration failed on postgres://") {
+					t.Errorf("the error should still say what failed: %v", o.err)
+				}
 			})
 		}
 	})
@@ -323,7 +329,7 @@ func TestShortLivedCredentialsAgainstTheDatabaseEngine(t *testing.T) {
 		if len(ids) != 1 {
 			t.Fatalf("leases %v", ids)
 		}
-		for _, want := range []string{"warning: the credential database/creds/bare (lease " + ids[0] + ") was not revoked", "stays valid until", "the next run of this action on this target tries again"} {
+		for _, want := range []string{"warning: the credential database/creds/bare (lease " + ids[0] + ") was not revoked", "stays valid until", "the next run of this action on this target with the same values tries again"} {
 			if !strings.Contains(o.out, want) {
 				t.Errorf("the output lacks %q:\n%s", want, o.out)
 			}

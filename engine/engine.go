@@ -725,6 +725,7 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 			}
 			phase, result = "check", ""
 			done, err = s.Check(ctx, env)
+			err = scrubErr(ctx, err)
 			if limits.Poll > 0 {
 				checks++
 			}
@@ -754,7 +755,7 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 			}
 			if err == nil && !done && !env.DryRun && !asks {
 				phase = "apply"
-				if err = s.Apply(ctx, env); err == nil {
+				if err = scrubErr(ctx, s.Apply(ctx, env)); err == nil {
 					result = Applied
 				}
 			}
