@@ -178,7 +178,9 @@ site cert renew      2026-11-28 on prod-1   the last run failed on prod-2 (run 1
 
 - **Why a process is listed**, as `reasons` in JSON: `never-run`; `never-succeeded`; `stale`, when its last successful
   run ended longer ago than `--older-than` (30 days when left out); `last-failed`, when the newest run on some target
-  failed, or was stopped and never resumed or reverted (a run that is still going isn't); `staging-only`; and `changed`,
+  failed, or was stopped and never resumed or reverted (a run that is still going isn't); `parked-overdue`, when the newest
+  run on some target is [parked](timeouts-and-retries.md#parking-a-run-for-hours-or-days) and was due more than a moment ago
+  (a park that isn't due yet is waiting, not rot); `staging-only`; and `changed`,
   when its steps or Version differ from those of its last successful run, so that run no longer proves the process.
 - **`staging-only`** needs a target marked `"production": true` in [the targets file](../reference/targets-file.md).
   Nothing is guessed from names. With no target marked, the reason is never given and the report says so. A run on a

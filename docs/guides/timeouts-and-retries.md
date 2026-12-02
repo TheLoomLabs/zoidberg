@@ -206,6 +206,11 @@ $ echo $?
 - **Clocks.** The due time is recorded in UTC, and a resume compares it with its own clock,
   also when the state is in a shared store. A machine whose clock is ahead resumes a little
   early, one that is behind finds it "still parked" a little late. Neither loses the run.
+- **`runs` and `runs show`** say a run is `parked at STEP until TIME`, who parked it and who resumed it, and `runs
+  --result parked` lists them. `rot` doesn't count a parked run as rotted until it is overdue: one nobody resumed after it was
+  due is listed as `parked-overdue` ("parked on prod at step soak, due Tue 09:00 UTC, not resumed"), which is the cron line that
+  never ran. `rehearse` stops at the park, leaves the run parked, and reports the action as skipped, neither passed nor
+  broken. A target's webhook hears `parked at STEP until TIME` as the end of the run.
 - **A run that is not there** (it finished, or was abandoned) gives "no previous run to resume"
   (exit 2), so a cron line that fires after the last resume sees an error, not 12.
 - `--dry-run` shows `would-park (until ...)` and changes nothing; Ctrl-C or SIGTERM while the

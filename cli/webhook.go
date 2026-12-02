@@ -134,6 +134,9 @@ func (w *webhook) end(ctx context.Context, err error) {
 	defer cancel()
 	w.msg.Result = endResults[ExitCode(err)]
 	text := w.msg.Result
+	if p, ok := errors.AsType[*engine.ParkedError](err); ok && !p.Fresh {
+		text += " at " + p.Step + " until " + p.Due.UTC().Format("Mon 2006-01-02 15:04 UTC")
+	}
 	if stepErr, ok := errors.AsType[*engine.StepError](err); ok {
 		w.msg.FailedStep = stepErr.Step
 		text += " at " + stepErr.Step

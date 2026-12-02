@@ -648,3 +648,27 @@ func TestRotShortSpans(t *testing.T) {
 		}
 	}
 }
+
+// A park that isn't due yet is waiting, not rot; one nobody resumed after it was
+// due is, in its own words.
+func TestRotAParkNobodyResumedIsListed(t *testing.T) {
+	parkedRun := func(due float64) rotHistory {
+		h := rotHistory{}
+		h.run("s r alpha", "prod", 5, "a-ok", "ok", "")
+		dir := "s/r/alpha/target-prod"
+		dueAt := rotNow.Add(-time.Duration(due * 24 * float64(time.Hour))).Format(time.RFC3339)
+		h[dir] = append(h[dir],
+			fmt.Sprintf(`{"time":%q,"run_id":"a-parked","run":"start","user":"ann","target":"prod"}`, rat(2, 0)),
+			fmt.Sprintf(`{"time":%q,"run_id":"a-parked","step":"x","result":"parked","due":%q,"target":"prod"}`, rat(2, 1), dueAt),
+			fmt.Sprintf(`{"time":%q,"run_id":"a-parked","run":"end","result":"parked","target":"prod"}`, rat(2, 2)))
+		return h
+	}
+	// Due in a day: waiting.
+	wantCodes(t, rot(t, parkedRun(-1).write(t), rotConfig), "s r alpha")
+	// Due a day ago: nobody resumed it.
+	o := rot(t, parkedRun(1).write(t), rotConfig)
+	wantCodes(t, o, "s r alpha", "parked-overdue")
+	if got := o.rows["s r alpha"].Reasons[0].Text; !strings.Contains(got, "parked on prod at step x, due ") || !strings.Contains(got, "not resumed (run a-parked)") {
+		t.Errorf("text %q", got)
+	}
+}
