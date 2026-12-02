@@ -253,3 +253,42 @@ func TestAParkedApplyResumesPastThePlansExpiry(t *testing.T) {
 		t.Errorf("an apply that is not parked: %v (exit %d)", err, ExitCode(err))
 	}
 }
+
+// The JSON events say a step parked the run, and when it is due; the end event's
+// result is parked, with exit code 12. A dry run says it would park.
+func TestParkInJSONEventsAndADryRun(t *testing.T) {
+	people(t, teamPeople)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	state, cfg, tool := t.TempDir(), writeConfig(t, parkConfig), newParkTool()
+	run := func(args ...string) (string, string, error) {
+		t.Helper()
+		as(t, "alice")
+		return execute(t.Context(), state, tool.systems(), strings.NewReader(""), append([]string{"--config", cfg, "--target", "prod"}, args...)...)
+	}
+	setClock(t, utcTime("2026-03-02 09:00"), "UTC")
+	out, _, err := run("s", "r", "soak", "--dry-run")
+	if err != nil || !strings.Contains(out, "would-park") || !strings.Contains(out, "would park until Tue 2026-03-03 09:00 UTC") || tool.before.applies != 0 {
+		t.Fatalf("dry run: %v\n%s", err, out)
+	}
+	out, _, err = run("s", "r", "soak", "--output", "json")
+	if ExitCode(err) != ExitParked {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"event":"step","step":"soak","result":"parked","due":"2026-03-03T09:00:00Z"`, `"event":"end","result":"parked","exit_code":12`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("events lack %s:\n%s", want, out)
+		}
+	}
+	// The change record of a parked run says so.
+	out, _, err = run("runs", "--output", "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, `"result":"parked"`) || !strings.Contains(out, `"parked_until":"2026-03-03T09:00:00Z"`) || !strings.Contains(out, `"parked_at":"soak"`) {
+		t.Errorf("runs:\n%s", out)
+	}
+	md, _, err := run("runs", "show", runIDFromRuns(t, out), "--output", "markdown")
+	if err != nil || !strings.Contains(md, "parked") {
+		t.Errorf("change record: %v\n%s", err, md)
+	}
+}

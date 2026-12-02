@@ -83,6 +83,7 @@ func newTool() *tool {
 func (tl *tool) systems(secretStep engine.Step) []cli.System {
 	return []cli.System{{Name: "s", Resources: []cli.Resource{{Name: "r", Actions: []cli.Action{
 		{Name: "ship", Steps: []engine.Step{engine.Undo(tl.a, &step{name: "un-a", always: true}), engine.Undo(tl.b, &step{name: "un-b", always: true}), tl.c}},
+		{Name: "soak", Steps: []engine.Step{tl.a, engine.WaitFor("soak", 1200*time.Millisecond), tl.c}},
 		{Name: "promote", Steps: []engine.Step{&engine.Manual{StepName: "promote", Instruction: "Promote the replica in the console."}, tl.post}},
 		{Name: "leak", Params: []cli.Param{{Name: "dsn"}}, Build: func(v cli.Values) ([]engine.Step, error) {
 			return []engine.Step{&step{name: "leak", failMsg: "connect to " + v["dsn"] + " failed"}}, nil
@@ -687,4 +688,35 @@ func TestFleetEndsWhenTheStoreStopsAnswering(t *testing.T) {
 		t.Errorf("the fleet took %v: the targets after the store froze each waited", took)
 	}
 	t.Logf("a fleet of 5 over a store that froze ended after %v", took)
+}
+
+// A run that parks in the shared store is resumed by another machine, which
+// compares the due time with its own clock: too early is still parked (12), and
+// a fresh run over it is refused.
+func TestAParkedRunIsResumedByAnotherMachine(t *testing.T) {
+	sh := newShared(t, `{"prod": {}}`)
+	alice, bob := sh.machine("alice"), sh.machine("bob")
+	_, _, err := alice.run("--target", "prod", "s", "r", "soak")
+	if exitCode(err) != cli.ExitParked {
+		t.Fatalf("alice's run: %v", err)
+	}
+	if _, _, err := bob.run("--target", "prod", "s", "r", "soak", "--resume"); exitCode(err) != cli.ExitParked || !strings.Contains(err.Error(), "nothing to do yet") {
+		t.Fatalf("bob, too early: %v", err)
+	}
+	if _, _, err := bob.run("--target", "prod", "s", "r", "soak"); exitCode(err) != cli.ExitLocked || !strings.Contains(err.Error(), "--abandon") {
+		t.Fatalf("a fresh run: %v", err)
+	}
+	if list := bob.mustRun("runs"); !strings.Contains(list, "parked at soak until") {
+		t.Errorf("bob's runs:\n%s", list)
+	}
+	time.Sleep(1300 * time.Millisecond)
+	out := bob.mustRun("--target", "prod", "s", "r", "soak", "--resume")
+	if !strings.Contains(out, "resumed") || sh.tool.c.count() != 1 {
+		t.Errorf("the resume:\n%s (c applied %d times)", out, sh.tool.c.count())
+	}
+	if show := alice.mustRun("runs", "show", firstRunID(t, alice)); strings.Count(show, "alice") == 0 || strings.Count(show, "bob") == 0 {
+		t.Errorf("the run is by both of them:\n%s", show)
+	}
+	alice.noLocalState()
+	bob.noLocalState()
 }
