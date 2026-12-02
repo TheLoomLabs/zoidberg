@@ -633,9 +633,6 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 		}
 		env.ran[step] = true
 		st.Completed = append(st.Completed, step)
-		if st.Parked != nil && st.Parked.Step == step {
-			st.Parked = nil
-		}
 		if err := saveState(ctx, lease, st); err != nil {
 			return fmt.Errorf("step %q: %w", step, err)
 		}

@@ -200,3 +200,13 @@ func parkedMessage(name string, p *engine.ParkedError) string {
 	}
 	return fmt.Sprintf("%s is parked at step %q until %s: run the same command with --resume once it is due", name, p.Step, due)
 }
+
+// parkedError is the words the person reads for a parked run, which still
+// is the engine's *ParkedError to whoever asks (the webhook does).
+type parkedError struct {
+	msg string
+	p   *engine.ParkedError
+}
+
+func (e *parkedError) Error() string { return e.msg }
+func (e *parkedError) Unwrap() error { return e.p }
