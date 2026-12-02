@@ -67,6 +67,8 @@ func TestWhatARunRefusesWithIsWhatRulesExplainSays(t *testing.T) {
 		{"a run grant of a group", runRules, "dave", []string{"s", "r", "ship"}, nil, "run", ExitNotAllowed, nil},
 		{"no grant covers it", runRules, "alice", []string{"s", "rx", "go"}, nil, "run", ExitNotAllowed, nil},
 		{"the window is closed", windowRules, "alice", []string{"s", "r", "ship"}, nil, "window", ExitOutsideWindow, nil},
+		{"the window is closed, and the user may override it", overrideRules, "alice", []string{"s", "r", "ship"}, nil, "window", ExitOutsideWindow, nil},
+		{"the window is closed, and the user may not", overrideRules, "bob", []string{"s", "r", "ship"}, nil, "window", ExitOutsideWindow, nil},
 		{"a plan is needed", planRules, "alice", []string{"s", "r", "ship"}, nil, "plan", ExitPlanRefused, nil},
 		{"a reason is needed", reasonRules, "alice", []string{"s", "r", "ship"}, nil, "reason", ExitUsage, nil},
 		{"outside the window, not allowed to", overrideRules, "bob", []string{"s", "r", "ship"}, []string{"--outside-window", "--reason", "CHG-1"}, "override_window", ExitNotAllowed, nil},
@@ -491,4 +493,29 @@ func TestRulesIsAReservedName(t *testing.T) {
 		}
 	}()
 	New("tool", System{Name: "rules", Resources: []Resource{{Name: "r", Actions: []Action{{Name: "a", Steps: nil}}}}})
+}
+
+// A closed window suggests --outside-window only to someone who may use it, and
+// names who may to someone who may not: the run says so, and so does the explanation.
+func TestTheClosedWindowSuggestsOnlyWhatThePersonMayDo(t *testing.T) {
+	people(t, teamPeople)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	setClock(t, utcTime("2026-03-02 11:00"), "Europe/Berlin")
+	cfg := writeConfig(t, overrideRules)
+	for _, tt := range []struct {
+		who, want, notWant string
+	}{
+		{"alice", "; to run now anyway, give --outside-window and --reason", "someone whom"},
+		{"bob", "; to run now anyway, someone whom rules.override_window of target prod allows (user alice) gives --outside-window and --reason", "give --outside-window and --reason\n"},
+	} {
+		_, _, runErr := rulesRun(t, newRuleTool(), t.TempDir(), cfg, tt.who, "s", "r", "ship")
+		if ExitCode(runErr) != ExitOutsideWindow || !strings.HasSuffix(runErr.Error(), tt.want) || strings.Contains(runErr.Error(), tt.notWant) {
+			t.Errorf("%s: the run says %v", tt.who, runErr)
+		}
+	}
+	// Without an override rule anyone may: the usual words.
+	_, _, runErr := rulesRun(t, newRuleTool(), t.TempDir(), writeConfig(t, windowRules), "bob", "s", "r", "ship")
+	if !strings.HasSuffix(runErr.Error(), "; to run now anyway, give --outside-window and --reason") {
+		t.Errorf("no override rule: %v", runErr)
+	}
 }
