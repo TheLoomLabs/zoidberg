@@ -456,6 +456,44 @@ func TestRulesExplainTheStepsAreHandedOff(t *testing.T) {
 	}
 }
 
+// A user this machine doesn't know, and a confirm rule that names a group: whether
+// they answer the step themselves can't be told, and with the groups said it is.
+func TestRulesExplainTheStepsOfAnUnknownUser(t *testing.T) {
+	people(t, teamPeople)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	rt := newRevTool()
+	rt.askBeforeC = true
+	cfg := writeConfig(t, `{"targets": {"prod": {"rules": {"confirm": [{"steps": ["tell"], "groups": ["leads"]}]}}}}`)
+	line := func(args ...string) string {
+		t.Helper()
+		as(t, "alice")
+		out, errOut, err := execute(t.Context(), t.TempDir(), rt.systems(), strings.NewReader(""), append([]string{"--config", cfg, "--target", "prod", "rules", "explain", "s", "r", "ship", "--output", "json"}, args...)...)
+		if err != nil {
+			t.Fatalf("%v\n%s", err, errOut)
+		}
+		for _, c := range explainAnswers(t, out)[0].Checks {
+			if c.Rule == "confirm" {
+				return c.Text
+			}
+		}
+		return ""
+	}
+	if got := line("--user", "ghost"); !strings.Contains(got, "can't tell whether ghost answers it themselves") || strings.Contains(got, "handed to group leads, not") {
+		t.Errorf("unknown: %q", got)
+	}
+	if got := line("--user", "ghost", "--groups", "leads"); got != "step tell: rules.confirm allows ghost to answer it themselves" {
+		t.Errorf("in leads: %q", got)
+	}
+	if got := line("--user", "ghost", "--groups", "ops"); !strings.Contains(got, "handed to group leads") {
+		t.Errorf("in ops: %q", got)
+	}
+	// A rule that names the user is decided without their groups.
+	cfg = writeConfig(t, `{"targets": {"prod": {"rules": {"confirm": [{"steps": ["tell"], "users": ["ghost"], "groups": ["leads"]}]}}}}`)
+	if got := line("--user", "ghost"); got != "step tell: rules.confirm allows ghost to answer it themselves" {
+		t.Errorf("named: %q", got)
+	}
+}
+
 // The checks are in the order a run meets them, and the allowed ones are said too.
 func TestRulesExplainChecksAreInTheOrderARunMeetsThem(t *testing.T) {
 	people(t, teamPeople)
