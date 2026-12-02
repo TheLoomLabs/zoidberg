@@ -37,6 +37,18 @@ its lines; before, such a run showed only its newest lines. The line of `runs co
 A `rules.confirm` rule that names a step that none of the actions it names has refuses the run of such an action (exit 2), and `check` reports it, since such a rule would hand nothing off.
 Every action's `--help` lists `--confirm-wait`, so the flag column of the output is a little wider, and a tool's `DOCS.md` has a row for it: regenerate it with `go run . docs > DOCS.md`.
 
+**New:** a `vault-lease:` reference, such as `vault-lease:database/creds/app#password`, asks Vault for a credential made for the run (the
+database engine, or any engine that returns a lease), and the run revokes it when it ends, whatever the outcome; a tool that dies first
+leaves it to its TTL and the next run of the action revokes it ([Credentials made for a run](guides/secrets.md#credentials-made-for-a-run)).
+Nothing changes for a tool that doesn't use one. For one that does: the audit log has the results `credential-made`, `credential-revoked`,
+`credential-not-revoked` and `credential-expired` and the fields `lease`, `path` and `expires` (never a value), and `dry_run` on the `start`
+line of a dry run, `check` or `plan` that made a credential, whose `end` line has the result `dry-run`; a program that reads the log should
+ignore what it doesn't know, and `rot` already does. `--output json` has a `credential` event with `lease`, `path` and `expires`.
+`runs show` and the change record list the credentials, and `state.json` has `credentials`, the live credentials of the action by ID. In Go,
+`engine.Options` has `RevokeCredential`, which `cli` sets, and a new package `internal/cred` holds the credentials of a run.
+The token that runs the tool needs `update` on `sys/leases/revoke/<path>/*` as well as access to the credentials; the tool says so before
+a step uses a credential it can't revoke.
+
 ## v0.14.0
 
 From v0.13.0.
