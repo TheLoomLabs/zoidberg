@@ -95,7 +95,7 @@ What happens:
   pressed Ctrl-C or sent SIGTERM. The tool runs `vault lease revoke -sync` and waits for Vault, so when the run is over
   the login is gone from the database too. The revoke is not cut short by the signal that stopped the run, and has 30 seconds.
 - **Ended by its TTL when the tool dies first.** SIGKILL, a power cut or a closed laptop can't be caught. The lease ends
-  at the TTL, and the next run of the same action on the same target finds a note of it and revokes it (below).
+  at the TTL, and the next run of the same action on the same target **with the same values** finds a note of it and revokes it (below). A run with other values keeps its state in another place and doesn't see the note, so the credential then lives until its TTL: set the TTL with that in mind. Ctrl-\\ (SIGQUIT) is not handled either, and ends the run the same way.
 - **A failed revoke is a warning, not a failure.** The run keeps its result and its exit code. The warning names the
   credential, its lease, when it ends by itself, and what Vault said; `runs show` shows `credential-not-revoked`, and the next
   run of the action tries again. A revoke that fails because the credential already ended counts as revoked.
@@ -142,7 +142,7 @@ decide whether the revoke works:
   ```
 
   Without it, a run whose role granted anything ends with `credential-not-revoked`, and the credential lives until its TTL.
-- The TTL is the role's `default_ttl` (or `?ttl=` where the engine takes one). Set it a little above the longest run
+- The TTL is the role's `default_ttl`: the database engine takes no `?ttl=` and Vault ignores one, even a malformed one, so set it on the role (`?ttl=` is for engines that take one, such as AWS). Set it a little above the longest run
   you expect. A step that waits for another person (`--confirm-wait`, 15 minutes by default) counts toward it.
 
 ### What it doesn't do
@@ -151,6 +151,7 @@ decide whether the revoke works:
   TTL is the remedy.
 - **Only `creds/<role>` of SSH and `issue/<role>` of PKI are written to.** Another engine whose credentials come from a write isn't covered.
 - **A fresh run that can't read the earlier state** (a store error, a corrupt file) says so, because it can't then revoke a credential an earlier run left; that one ends at its TTL.
+- **What a step says of its own failure or prints doesn't carry the credential's values.** The run takes every value of the credentials made for it out of a step's error (before the history, the events, the webhook and the screen) and out of what the step writes to the run's output, as `[redacted]`; a value split across two writes isn't found. A step that sends the password somewhere else, such as a file or a log of its own, is the step's to keep clean.
 - **A resumed run makes a new credential.** The old one was revoked when its run ended, or is revoked by the next run
   as a leftover.
 - **A dry run, `check` and `plan` can make a credential,** when a step's check resolves the reference, as they do for any
