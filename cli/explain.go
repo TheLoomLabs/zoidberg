@@ -144,7 +144,10 @@ func explainOne(g *globals, tgt *target, it checkItem, me access, at time.Time, 
 		opt.me.groups, opt.me.groupsErr = ruleGroups(tgt), nil
 		optStops, _, _ := runStops(opt)
 		unknown = func(s stop) bool {
-			return s.ByRules && !slices.ContainsFunc(optStops, func(o stop) bool { return o.Rule == s.Rule && o.Text == s.Text })
+			// The stop with the note of the unreadable groups taken off, which is
+			// what it says when the groups are known.
+			text := strings.ReplaceAll(s.Text, me.unread(1), "")
+			return s.ByRules && !slices.ContainsFunc(optStops, func(o stop) bool { return o.Rule == s.Rule && o.Text == text })
 		}
 	}
 	cant := fmt.Sprintf(" (can't tell: the groups of %s aren't known on this machine (%v); say them with --groups)", me.name, me.groupsErr)
