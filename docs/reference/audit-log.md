@@ -19,7 +19,7 @@ of the same shape: see [JSON events](json-events.md).
 | `time` | When the line was written, in UTC. |
 | `run_id` | The run's ID. |
 | `step` | The step's name, on a step line. The `start` and `end` lines have none. |
-| `result` | A step's [result](json-events.md#step-results); on the `end` line, `ok` or `failed`. |
+| `result` | A step's [result](json-events.md#step-results); on the `end` line, `ok` or `failed`, or `dry-run` for a dry run that made a credential. |
 | `error` | Why the step failed, with secrets redacted. |
 | `params` | The action's parameter values, on a `start` line. A target's secrets show as their references. |
 | `target` | The target the run was against. |
@@ -38,6 +38,10 @@ of the same shape: see [JSON events](json-events.md).
 | `via` | `confirm` on the line a person writes with `runs confirm` or `runs decline` to answer a handed-off step. |
 | `groups` | On the line of `runs confirm` or `runs decline`: the groups of the rule the person was in, as their machine finds them, so a run on a machine that doesn't know them accepts the line. |
 | `confirmed_by` | On the `confirmed` line the run writes for a handed-off step another person confirmed: who. `user` on that line is the person running it. |
+| `lease` | On the line of a [credential made for the run](../guides/secrets.md#credentials-made-for-a-run), and of its revoking: the credential's ID. It lets whoever may revoke it do that, and nothing more; the credential's values are never written. |
+| `path` | With `lease`: where the credential was made, such as `database/creds/app-prod`. |
+| `expires` | With `lease`: when the credential ends by itself. |
+| `dry_run` | `true` on the `start` line of a dry run that made a credential: the only lines a dry run writes. Its `end` line has the result `dry-run`. |
 | `process` | The fingerprint of the process that ran the step. |
 | `attempt` | The number of the attempt, from 1, of a step that its retries let be tried more than once. |
 | `checks` | How many times a step that waits for a job was checked. |

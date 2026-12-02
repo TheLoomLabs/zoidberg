@@ -3,6 +3,7 @@ package engine
 import (
 	"fmt"
 	"io"
+	"time"
 
 	"github.com/TheLoomLabs/zoidberg/internal/printable"
 )
@@ -18,6 +19,10 @@ const EventVersion = 1
 //
 //	start       the run began: RunID, Process, DryRun, Resume, Params, Target,
 //	            Reason, OutsideWindow, Plan
+//	credential  a credential was made for the run, or ended: Result is
+//	            credential-made, credential-revoked, credential-not-revoked
+//	            (with Error) or credential-expired, with Lease, Path and
+//	            Expires. Never what the credential holds
 //	step-start  a step is about to be checked: Step
 //	ask         a manual step or gate needs the operator's answer: Step,
 //	            Kind, Text. It comes before the question, and also when the
@@ -72,6 +77,14 @@ type Event struct {
 	HandedOff bool   `json:"handed_off,omitzero"`
 	Who       string `json:"who,omitempty"`
 	Command   string `json:"command,omitempty"`
+	// Lease, Path and Expires are on a credential event: the credential's ID,
+	// where it was made and when it ends by itself. The result says what
+	// happened to it: credential-made, credential-revoked,
+	// credential-not-revoked (with Error) or credential-expired. Never what it
+	// holds.
+	Lease   string    `json:"lease,omitempty"`
+	Path    string    `json:"path,omitempty"`
+	Expires time.Time `json:"expires,omitzero"`
 	// Changes says what a dry run's would-apply step would change, one
 	// change a line, from its Describe.
 	Changes string `json:"changes,omitempty"`

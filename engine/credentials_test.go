@@ -1,0 +1,492 @@
+package engine
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/TheLoomLabs/zoidberg/internal/cred"
+)
+
+// vault is a service that makes credentials and revokes them, as the steps
+// of a test see it through the run's credential set.
+type vault struct {
+	mu        sync.Mutex
+	made      int
+	revoked   []string
+	revokeErr error
+	revokeCtx []error // the context error each revoke saw
+}
+
+func (v *vault) make(path string) func(context.Context) (*cred.Cred, error) {
+	return func(context.Context) (*cred.Cred, error) {
+		v.mu.Lock()
+		v.made++
+		id := path + "/lease-" + string(rune('a'+v.made-1))
+		v.mu.Unlock()
+		return &cred.Cred{ID: id, Path: path, Expires: time.Now().Add(time.Hour), Data: []byte(`{"username":"u","password":"s3cr3t-pw"}`),
+			Revoke: func(ctx context.Context) error { return v.revoke(ctx, id) }}, nil
+	}
+}
+
+func (v *vault) revoke(ctx context.Context, id string) error {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.revokeCtx = append(v.revokeCtx, ctx.Err())
+	if v.revokeErr != nil {
+		return v.revokeErr
+	}
+	v.revoked = append(v.revoked, id)
+	return nil
+}
+
+// credStep uses the credential of path twice, as two fields of one are, and
+// then does what do says.
+type credStep struct {
+	name string
+	v    *vault
+	path string
+	do   func(ctx context.Context) error
+	got  []string
+	// inCheck uses the credential in Check, as a step that connects to see
+	// whether it is done does, which a dry run runs.
+	inCheck bool
+}
+
+func (s *credStep) Name() string { return s.name }
+func (s *credStep) Check(ctx context.Context, _ *Env) (bool, error) {
+	if s.inCheck {
+		return false, s.use(ctx)
+	}
+	return false, nil
+}
+
+func (s *credStep) Apply(ctx context.Context, _ *Env) error {
+	if err := s.use(ctx); err != nil {
+		return err
+	}
+	if s.do != nil {
+		return s.do(ctx)
+	}
+	return nil
+}
+
+func (s *credStep) use(ctx context.Context) error {
+	for range 2 {
+		c, err := cred.From(ctx).Get(ctx, s.path, s.v.make(s.path))
+		if err != nil {
+			return err
+		}
+		s.got = append(s.got, c.ID)
+	}
+	return nil
+}
+
+func credRun(t *testing.T, v *vault, do func(ctx context.Context) error) (*Runner, *credStep, *bytes.Buffer) {
+	t.Helper()
+	step := &credStep{name: "connect", v: v, path: "database/creds/app", do: do}
+	r := runner(t, step, &fakeStep{name: "after"})
+	r.RevokeCredential = v.revoke
+	return r, step, &bytes.Buffer{}
+}
+
+func lineKinds(recs []auditRecord) []string {
+	var out []string
+	for _, r := range recs {
+		switch {
+		case r.Run != "":
+			out = append(out, "run:"+r.Run)
+		default:
+			out = append(out, string(r.Result))
+		}
+	}
+	return out
+}
+
+func equalStrings(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func TestACredentialIsMadeOnceForTheRunAndRevokedBeforeTheEndLine(t *testing.T) {
+	v := &vault{}
+	r, step, out := credRun(t, v, nil)
+	if err := r.Run(t.Context(), &Env{Out: out, Prompt: out}); err != nil {
+		t.Fatal(err)
+	}
+	if v.made != 1 || len(step.got) != 2 || step.got[0] != step.got[1] {
+		t.Fatalf("made %d, uses %v", v.made, step.got)
+	}
+	if len(v.revoked) != 1 || v.revoked[0] != step.got[0] {
+		t.Errorf("revoked %v", v.revoked)
+	}
+	want := []string{"run:start", "credential-made", "applied", "applied", "credential-revoked", "run:end"}
+	if got := lineKinds(readAuditAll(t, r.AuditPath)); !equalStrings(got, want) {
+		t.Errorf("audit\n got %v\nwant %v", got, want)
+	}
+	for _, l := range readAuditAll(t, r.AuditPath) {
+		if l.Result == CredentialMade && (l.Lease != step.got[0] || l.Path != "database/creds/app" || l.Expires.IsZero()) {
+			t.Errorf("the line of the credential: %+v", l)
+		}
+	}
+	raw, _ := os.ReadFile(r.AuditPath)
+	state, _ := os.ReadFile(r.StatePath)
+	if strings.Contains(string(raw)+string(state)+out.String(), "s3cr3t-pw") {
+		t.Error("the credential's value reached the history, the state or the output")
+	}
+	if strings.Contains(string(state), "credentials") {
+		t.Errorf("the state still notes a credential after it was revoked: %s", state)
+	}
+	if !strings.Contains(out.String(), "made        credential database/creds/app") || !strings.Contains(out.String(), "revoked     credential database/creds/app") {
+		t.Errorf("output:\n%s", out.String())
+	}
+}
+
+func TestACredentialIsNotedInTheStateBeforeAStepGetsItsValue(t *testing.T) {
+	v := &vault{}
+	var noted string
+	r, _, out := credRun(t, v, func(context.Context) error {
+		data, _ := os.ReadFile(r0(t).StatePath)
+		noted = string(data)
+		return nil
+	})
+	cur := r
+	holder = cur
+	if err := r.Run(t.Context(), &Env{Out: out, Prompt: out}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(noted, `"credentials":[{"id":"database/creds/app/lease-a","path":"database/creds/app"`) {
+		t.Errorf("state while the step ran:\n%s", noted)
+	}
+}
+
+var holder *Runner
+
+func r0(*testing.T) *Runner { return holder }
+
+func TestACredentialIsRevokedWhateverTheOutcome(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		do   func(ctx context.Context, cancel context.CancelFunc) error
+		want bool // the run fails
+	}{
+		{"a step fails", func(context.Context, context.CancelFunc) error { return errors.New("boom") }, true},
+		{"the run is stopped by a signal", func(ctx context.Context, cancel context.CancelFunc) error { cancel(); return ctx.Err() }, true},
+		{"a step panics", func(context.Context, context.CancelFunc) error { panic("boom") }, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := &vault{}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			r, _, out := credRun(t, v, func(c context.Context) error { return tc.do(c, cancel) })
+			func() {
+				defer func() { _ = recover() }()
+				_ = r.Run(ctx, &Env{Out: out, Prompt: out})
+			}()
+			if len(v.revoked) != 1 {
+				t.Fatalf("revoked %v", v.revoked)
+			}
+			if v.revokeCtx[0] != nil {
+				t.Errorf("the revoke was given a stopped context: %v", v.revokeCtx[0])
+			}
+			if tc.name != "a step panics" {
+				if got := lineKinds(readAuditAll(t, r.AuditPath)); got[len(got)-2] != "credential-revoked" || got[len(got)-1] != "run:end" {
+					t.Errorf("audit %v", got)
+				}
+			}
+		})
+	}
+}
+
+func TestARevokeThatFailsIsSaidAndNotedAndTheRunKeepsItsResult(t *testing.T) {
+	v := &vault{revokeErr: errors.New("Vault denied the revoke: the token's policy needs path \"sys/leases/revoke/database/creds/app/*\" { capabilities = [\"update\"] }")}
+	r, step, out := credRun(t, v, nil)
+	if err := r.Run(t.Context(), &Env{Out: out, Prompt: out}); err != nil {
+		t.Fatalf("a failed revoke changed the result: %v", err)
+	}
+	want := []string{"run:start", "credential-made", "applied", "applied", "credential-not-revoked", "run:end"}
+	recs := readAuditAll(t, r.AuditPath)
+	if got := lineKinds(recs); !equalStrings(got, want) {
+		t.Errorf("audit %v", got)
+	}
+	if last := recs[len(recs)-2]; !strings.Contains(last.Error, "needs path") || last.Lease != step.got[0] {
+		t.Errorf("the not-revoked line: %+v", last)
+	}
+	for _, want := range []string{"warning: the credential database/creds/app (lease " + step.got[0] + ") was not revoked", "needs path", "stays valid until", "the next run"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("the output lacks %q:\n%s", want, out.String())
+		}
+	}
+	state, _ := os.ReadFile(r.StatePath)
+	if !strings.Contains(string(state), step.got[0]) {
+		t.Errorf("the state lost the note of the credential that is still live:\n%s", state)
+	}
+}
+
+func TestTheNextRunRevokesWhatAnEarlierOneLeftAndCarriesWhatItCouldNot(t *testing.T) {
+	v := &vault{revokeErr: errors.New("Vault is down")}
+	r, step, out := credRun(t, v, nil)
+	if err := r.Run(t.Context(), &Env{Out: out, Prompt: out}); err != nil {
+		t.Fatal(err)
+	}
+	left := step.got[0]
+	// A fresh run (not --resume) replaces the state, and the note comes with it: Vault is
+	// still down, the note is kept again.
+	r2 := &Runner{Steps: []Step{&fakeStep{name: "x"}}, Options: Options{StatePath: r.StatePath, AuditPath: r.AuditPath, RevokeCredential: v.revoke}}
+	out.Reset()
+	if err := r2.Run(t.Context(), &Env{Out: out, Prompt: out}); err != nil {
+		t.Fatal(err)
+	}
+	state, _ := os.ReadFile(r.StatePath)
+	if !strings.Contains(string(state), left) || !strings.Contains(out.String(), "was not revoked") {
+		t.Fatalf("the note was lost with the old state: %s\n%s", state, out.String())
+	}
+	// Vault is back: the third run revokes it, says so, and the note goes.
+	v.revokeErr = nil
+	out.Reset()
+	if err := r2.Run(t.Context(), &Env{Out: out, Prompt: out}); err != nil {
+		t.Fatal(err)
+	}
+	if len(v.revoked) != 1 || v.revoked[0] != left {
+		t.Fatalf("revoked %v", v.revoked)
+	}
+	state, _ = os.ReadFile(r.StatePath)
+	if strings.Contains(string(state), left) || !strings.Contains(out.String(), "revoked     credential database/creds/app (lease "+left+"), left by an earlier run") {
+		t.Errorf("state %s\noutput:\n%s", state, out.String())
+	}
+	kinds := lineKinds(readAuditAll(t, r.AuditPath))
+	if !strings.Contains(strings.Join(kinds, " "), "credential-revoked") || strings.Count(strings.Join(kinds, " "), "credential-not-revoked") != 2 {
+		t.Errorf("audit %v", kinds)
+	}
+}
+
+func TestACredentialPastItsTimeIsNotRevokedAgainAndAToolThatCantRevokeSaysSo(t *testing.T) {
+	v := &vault{revokeErr: errors.New("down")}
+	r, step, out := credRun(t, v, nil)
+	if err := r.Run(t.Context(), &Env{Out: out, Prompt: out}); err != nil {
+		t.Fatal(err)
+	}
+	// A tool with no way to revoke: it says the credential was left behind, and keeps the note.
+	r2 := &Runner{Steps: []Step{&fakeStep{name: "x"}}, Options: Options{StatePath: r.StatePath, AuditPath: r.AuditPath}}
+	out.Reset()
+	if err := r2.Run(t.Context(), &Env{Out: out, Prompt: out}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "was left behind, and this tool can't revoke it") {
+		t.Errorf("output:\n%s", out.String())
+	}
+	// When its time has passed it ended by itself: the note goes without a call.
+	r2.now = func() time.Time { return time.Now().Add(2 * time.Hour) }
+	v.revokeErr = nil
+	before := len(v.revokeCtx)
+	r2.RevokeCredential = v.revoke
+	out.Reset()
+	if err := r2.Run(t.Context(), &Env{Out: out, Prompt: out}); err != nil {
+		t.Fatal(err)
+	}
+	state, _ := os.ReadFile(r.StatePath)
+	if len(v.revokeCtx) != before || strings.Contains(string(state), step.got[0]) {
+		t.Errorf("an expired credential was revoked again, or its note stayed: %s", state)
+	}
+	if !strings.Contains(strings.Join(lineKinds(readAuditAll(t, r.AuditPath)), " "), "credential-expired") {
+		t.Error("no credential-expired line")
+	}
+}
+
+func TestADryRunThatMakesACredentialWritesItsLinesAndNothingElse(t *testing.T) {
+	v := &vault{}
+	r, step, out := credRun(t, v, nil)
+	step.inCheck = true
+	if err := r.Run(t.Context(), &Env{Out: out, Prompt: out, DryRun: true}); err != nil {
+		t.Fatal(err)
+	}
+	if len(v.revoked) != 1 {
+		t.Errorf("revoked %v", v.revoked)
+	}
+	recs := readAuditAll(t, r.AuditPath)
+	want := []string{"run:start", "credential-made", "credential-revoked", "run:end"}
+	if got := lineKinds(recs); !equalStrings(got, want) {
+		t.Fatalf("audit %v, want %v", got, want)
+	}
+	if !recs[0].DryRun || recs[3].Result != "dry-run" {
+		t.Errorf("start %+v, end %+v", recs[0], recs[3])
+	}
+	if _, err := os.Stat(r.StatePath); err == nil {
+		t.Error("a dry run wrote a state file")
+	}
+	// One that makes none writes nothing.
+	r2 := runner(t, &fakeStep{name: "a"})
+	if err := r2.Run(t.Context(), &Env{Out: out, Prompt: out, DryRun: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(r2.AuditPath); err == nil {
+		t.Error("a dry run that made no credential wrote an audit log")
+	}
+}
+
+func TestAResumedRunMakesANewCredential(t *testing.T) {
+	v := &vault{}
+	n := 0
+	r, _, out := credRun(t, v, func(context.Context) error {
+		n++
+		if n == 1 {
+			return errors.New("boom")
+		}
+		return nil
+	})
+	if err := r.Run(t.Context(), &Env{Out: out, Prompt: out}); err == nil {
+		t.Fatal("no failure")
+	}
+	r.Resume = true
+	if err := r.Run(t.Context(), &Env{Out: out, Prompt: out}); err != nil {
+		t.Fatal(err)
+	}
+	if v.made != 2 || len(v.revoked) != 2 || v.revoked[0] == v.revoked[1] {
+		t.Errorf("made %d, revoked %v", v.made, v.revoked)
+	}
+}
+
+func TestACredentialEventSaysWhatHappenedToIt(t *testing.T) {
+	v := &vault{}
+	r, _, out := credRun(t, v, nil)
+	var events []Event
+	if err := r.Run(t.Context(), &Env{Out: out, Prompt: out, Events: func(e Event) { events = append(events, e) }}); err != nil {
+		t.Fatal(err)
+	}
+	var got []Result
+	for _, e := range events {
+		if e.Event == "credential" {
+			got = append(got, e.Result)
+			if e.Lease == "" || e.Path != "database/creds/app" {
+				t.Errorf("event %+v", e)
+			}
+		}
+	}
+	if len(got) != 2 || got[0] != CredentialMade || got[1] != CredentialRevoked {
+		t.Errorf("credential events %v", got)
+	}
+}
+
+func TestWhatTheServiceSaysOfARevokeNeverHoldsTheCredential(t *testing.T) {
+	v := &vault{revokeErr: errors.New(`ERROR: role "u" can't be dropped (connection postgres://u:s3cr3t-pw@db.internal:5432/app)`)}
+	r, _, out := credRun(t, v, nil)
+	var events []Event
+	if err := r.Run(t.Context(), &Env{Out: out, Prompt: out, Events: func(e Event) { events = append(events, e) }}); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := os.ReadFile(r.AuditPath)
+	state, _ := os.ReadFile(r.StatePath)
+	all := string(raw) + string(state) + out.String()
+	for _, e := range events {
+		all += e.Error
+	}
+	if strings.Contains(all, "s3cr3t-pw") {
+		t.Errorf("the credential reached the history, the state, the events or the output:\n%s", all)
+	}
+	if !strings.Contains(out.String(), "[redacted]") || !strings.Contains(out.String(), "can't be dropped") {
+		t.Errorf("the warning should still say what happened:\n%s", out.String())
+	}
+}
+
+func TestARunInsideARunSharesItsCredentialsAndTheOuterOneRevokes(t *testing.T) {
+	v := &vault{}
+	inner := runner(t, &credStep{name: "inner", v: v, path: "database/creds/app"})
+	inner.RevokeCredential = v.revoke
+	var revokedByInner int
+	r, step, out := credRun(t, v, func(ctx context.Context) error {
+		if err := inner.Run(ctx, &Env{Out: out0(), Prompt: out0()}); err != nil {
+			return err
+		}
+		revokedByInner = len(v.revoked)
+		return nil
+	})
+	if err := r.Run(t.Context(), &Env{Out: out, Prompt: out}); err != nil {
+		t.Fatal(err)
+	}
+	if v.made != 1 || revokedByInner != 0 || len(v.revoked) != 1 || v.revoked[0] != step.got[0] {
+		t.Errorf("made %d, revoked by the inner run %d, revoked at the end %v", v.made, revokedByInner, v.revoked)
+	}
+}
+
+func out0() *bytes.Buffer { return &bytes.Buffer{} }
+
+func TestCredentialsAreRevokedInTheReverseOfTheOrderTheyWereMade(t *testing.T) {
+	v := &vault{}
+	step := &twoCreds{v: v}
+	r := runner(t, step)
+	r.RevokeCredential = v.revoke
+	out := &bytes.Buffer{}
+	if err := r.Run(t.Context(), &Env{Out: out, Prompt: out}); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"database/creds/b/lease-b", "database/creds/a/lease-a"}
+	if !equalStrings(v.revoked, want) {
+		t.Errorf("revoked %v, want %v", v.revoked, want)
+	}
+}
+
+// twoCreds makes a credential at database/creds/a and then one at database/creds/b.
+type twoCreds struct{ v *vault }
+
+func (*twoCreds) Name() string                              { return "two" }
+func (*twoCreds) Check(context.Context, *Env) (bool, error) { return false, nil }
+func (s *twoCreds) Apply(ctx context.Context, _ *Env) error {
+	for _, k := range []string{"a", "b"} {
+		path := "database/creds/" + k
+		_, err := cred.From(ctx).Get(ctx, path, func(context.Context) (*cred.Cred, error) {
+			id := path + "/lease-" + k
+			return &cred.Cred{ID: id, Path: path, Expires: time.Now().Add(time.Hour), Data: []byte(`{}`), Revoke: func(ctx context.Context) error { return s.v.revoke(ctx, id) }}, nil
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func TestAWarningAboutACredentialIsShownBeforeAStepUsesIt(t *testing.T) {
+	v := &vault{}
+	make := v.make("database/creds/app")
+	warned := func(ctx context.Context) (*cred.Cred, error) {
+		c, err := make(ctx)
+		c.Warning = "this token can't revoke the credential database/creds/app"
+		return c, err
+	}
+	out := &bytes.Buffer{}
+	var at string
+	r := runner(t, &warnStep{make: warned, do: func() { at = out.String() }})
+	r.RevokeCredential = v.revoke
+	if err := r.Run(t.Context(), &Env{Out: out, Prompt: out}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(at, "warning: this token can't revoke the credential database/creds/app") {
+		t.Errorf("what had been shown when the step ran:\n%s", at)
+	}
+}
+
+type warnStep struct {
+	make func(context.Context) (*cred.Cred, error)
+	do   func()
+}
+
+func (*warnStep) Name() string                              { return "warn" }
+func (*warnStep) Check(context.Context, *Env) (bool, error) { return false, nil }
+func (s *warnStep) Apply(ctx context.Context, _ *Env) error {
+	if _, err := cred.From(ctx).Get(ctx, "k", s.make); err != nil {
+		return err
+	}
+	s.do()
+	return nil
+}

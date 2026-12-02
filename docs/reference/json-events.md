@@ -22,6 +22,7 @@ redacted the same way.
 | `start` | The run began. Fields: `run_id`, `process` (the steps' fingerprint), `dry_run`, `resume`, `params`, `target`, `reason`, `outside_window`, `plan`, `reverts`, `fleet`. |
 | `step-start` | A step is about to be checked. Steps a resumed run skips have none. Field: `step`. |
 | `ask` | A step needs the operator's answer: before the question, or when the run can't ask and the step fails. Fields: `step`, `kind` (`manual` or `gate`), `text`. |
+| `credential` | A [credential made for the run](../guides/secrets.md#credentials-made-for-a-run) was made or ended. Fields: `result` (`credential-made`, `credential-revoked`, `credential-not-revoked` with `error`, or `credential-expired`), `lease`, `path`, `expires`. Never what the credential holds. |
 | `step` | A step's result, with the same words the text output uses. Fields: `step`, `result`, and the others in [the fields](#the-fields-of-a-run-event). |
 | `fleet` | A fleet run's summary, after the targets' own events and before `end`. See [the fleet event](#the-fleet-event). |
 | `end` | The last line of a run of an action and of `apply`, unless the command line couldn't be parsed. `check`, `runs`, `runs show`, `runs report` and `plan show` write none. See [the end event](#the-end-event). |
@@ -49,6 +50,9 @@ targets interleave, and every one carries `target`.
 | `step` | The step's name, on `step-start`, `ask` and `step`. |
 | `result` | The step's [result](#step-results), on `step`. |
 | `kind` | `manual` or `gate`, on `ask`. |
+| `lease` | The credential's ID, on `credential`. |
+| `path` | Where the credential was made, such as `database/creds/app-prod`, on `credential`. |
+| `expires` | When the credential ends by itself, on `credential`. |
 | `handed_off` | `true` on an `ask` event, and on a dry run's `would-ask`, of a step [handed to another person](../guides/second-person.md). |
 | `who` | With `handed_off`: who may confirm it. |
 | `command` | With `handed_off`, on `ask`: what that person types to answer. |
@@ -97,6 +101,10 @@ The `result` of a `step` event, and of the same line in the [audit log](audit-lo
 | `confirmed` | The operator answered yes, or `--yes` passed a gate. |
 | `refused` | The operator answered something else, and the run stopped. |
 | `would-ask` | A dry run: the step would ask the operator. |
+| `credential-made` | A credential was made for the run. A line of the audit log; the event is `credential`. |
+| `credential-revoked` | A credential was revoked: at the end of the run that made it, or by a later run for one that was left behind. |
+| `credential-not-revoked` | Revoking a credential failed: it ends by itself at its `expires`, and the next run of the action on the target tries again. |
+| `credential-expired` | A credential an earlier run left had ended by itself, so the next run only dropped its note. |
 | `awaiting` | A step handed to another person: the run waits for them. A line of the audit log; the event is `ask`. |
 
 ## The end event

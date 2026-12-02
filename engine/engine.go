@@ -194,6 +194,14 @@ const (
 	// Awaiting is a manual step or gate handed to another person (see Handoff):
 	// the run waits for them to confirm it, or stops.
 	Awaiting Result = "awaiting"
+
+	// Credentials made for the run, such as a database login Vault makes for it
+	// (a vault-lease: reference): the audit log and the events say so, never
+	// what the credential holds.
+	CredentialMade       Result = "credential-made"
+	CredentialRevoked    Result = "credential-revoked"
+	CredentialNotRevoked Result = "credential-not-revoked" // ending it failed; it ends by itself when its time is up
+	CredentialExpired    Result = "credential-expired"     // one an earlier run left had ended by itself
 )
 
 // Options configures a Runner.
@@ -270,6 +278,10 @@ type Options struct {
 	ConfirmWait time.Duration
 	// ConfirmPoll is how often it looks, 3 seconds when zero.
 	ConfirmPoll time.Duration
+	// RevokeCredential ends a credential that an earlier run made and couldn't
+	// revoke, by the ID in the state. Nil means such a credential is left to
+	// end by itself, and the run says so.
+	RevokeCredential func(ctx context.Context, id string) error
 	// Awaiting, if set, is called once when a run starts to await a
 	// handed-off step: for a message to the person who must answer.
 	Awaiting func(step, who, command string)
@@ -314,6 +326,10 @@ type state struct {
 	// stores them as Saved, which can hold any string.
 	Outputs map[string]map[string]string `json:"-"`
 	Saved   []savedOutput                `json:"outputs,omitempty"`
+	// Credentials are those made for the run and not yet revoked, by their
+	// IDs: what the next run needs to end one that this run couldn't, such as
+	// after a crash. Never what a credential holds.
+	Credentials []credNote `json:"credentials,omitempty"`
 }
 
 // auditRecord is one line of the audit log.
@@ -365,6 +381,15 @@ type auditRecord struct {
 	ConfirmedBy string `json:"confirmed_by,omitempty"`
 	// Process is the fingerprint of the process that ran the step.
 	Process string `json:"process,omitempty"`
+	// Lease, Path and Expires are on the lines of a credential made for the
+	// run: its ID (which lets whoever may revoke it do that, and nothing more),
+	// where it was made, and when it ends by itself.
+	Lease   string    `json:"lease,omitempty"`
+	Path    string    `json:"path,omitempty"`
+	Expires time.Time `json:"expires,omitzero"`
+	// DryRun is on the start line of a dry run that made a credential, which is
+	// the only reason a dry run writes any line.
+	DryRun bool `json:"dry_run,omitzero"`
 	// Attempt numbers the attempts of a step that Limits let be tried more
 	// than once, from 1.
 	Attempt int `json:"attempt,omitzero"`
@@ -416,11 +441,12 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 			var cancel context.CancelCauseFunc
 			ctx, cancel = context.WithCancelCause(ctx)
 			defer cancel(nil)
+			watched := ctx // not ctx itself, which the run goes on to replace
 			go func() {
 				select {
 				case <-lost:
 					cancel(ErrLockLost)
-				case <-ctx.Done():
+				case <-watched.Done():
 				}
 			}()
 		}
@@ -516,8 +542,8 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 		audit = a
 	}
 	// appendAudit adds rec to the audit log, with the run's fields.
-	appendAudit := func(rec auditRecord) error {
-		if audit == nil {
+	appendTo := func(app store.Appender, rec auditRecord) error {
+		if app == nil {
 			return nil
 		}
 		rec.Time, rec.RunID, rec.Params, rec.Target, rec.Process = r.clock(), st.RunID, r.Params, r.Target, process
@@ -535,7 +561,7 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 		if err != nil {
 			return err
 		}
-		if err := audit.Append(line); err != nil {
+		if err := app.Append(line); err != nil {
 			// Said as it happens: a store that has stopped answering can make
 			// the lines after this one fail too, and the person should know
 			// which of them the history lacks.
@@ -548,6 +574,7 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 		}
 		return nil
 	}
+	appendAudit := func(rec auditRecord) error { return appendTo(audit, rec) }
 	// write reports a step's result and appends it to the audit log; rec
 	// brings the step, the result and who answered, if anyone did.
 	write := func(rec auditRecord, stepErr error) error {
@@ -577,6 +604,13 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 	}
 
 	if keepsState && !env.DryRun {
+		if !r.Resume {
+			// A fresh run replaces the earlier state, and what it says of
+			// credentials that were not revoked comes with it, until they are.
+			if prior, err := loadState(ctx, dir); err == nil {
+				st.Credentials = prior.Credentials
+			}
+		}
 		// A fresh run replaces any earlier state; a resumed run rewrites what it loaded.
 		if err := saveState(ctx, lease, st); err != nil {
 			return err
@@ -603,6 +637,11 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 			}
 		}()
 	}
+
+	// The credentials made for the run are revoked when it ends, whatever the
+	// outcome (this runs before the end line above is written).
+	ctx, endCredentials := r.trackCredentials(ctx, env, prompt, emit, &st, lease, appendTo, &audit, dir, keepsAudit)
+	defer endCredentials()
 
 	var in *answers // reads only while a step asks, which dry-run never does
 	if env.In != nil {
