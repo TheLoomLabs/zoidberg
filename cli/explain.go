@@ -139,17 +139,24 @@ func explainOne(g *globals, tgt *target, it checkItem, me access, at time.Time, 
 	// A user this machine doesn't know: a stop that would go if they were in the
 	// groups the rules name can't be told.
 	unknown := func(stop) bool { return false }
+	unknownVia := unknown // the same, for what a run outside the window would meet
 	if me.groupsErr != nil {
-		opt := gate
-		opt.me.groups, opt.me.groupsErr = ruleGroups(tgt), nil
-		optStops, _, _ := runStops(opt)
-		unknown = func(s stop) bool {
-			// The stop with the note of the unreadable groups taken off, which is
-			// what it says when the groups are known.
-			text := strings.ReplaceAll(s.Text, me.unread(1), "")
-			return s.ByRules && !slices.ContainsFunc(optStops, func(o stop) bool { return o.Rule == s.Rule && o.Text == text })
+		// unknownIn: the stop with the note of the unreadable groups taken off,
+		// which is what it says when the groups are known, is not among the
+		// stops of a person in every group the rules name.
+		unknownIn := func(in gateIn) func(stop) bool {
+			in.me.groups, in.me.groupsErr = ruleGroups(tgt), nil
+			opt, _, _ := runStops(in)
+			return func(s stop) bool {
+				text := strings.ReplaceAll(s.Text, me.unread(1), "")
+				return s.ByRules && !slices.ContainsFunc(opt, func(o stop) bool { return o.Rule == s.Rule && o.Text == text })
+			}
 		}
+		unknown, unknownVia = unknownIn(gate), unknownIn(via)
 	}
+	// Whether the person may override the window is unknown when the stop that
+	// says they may not depends on groups that aren't known.
+	overrideUnknown := slices.ContainsFunc(viaStops, func(s stop) bool { return s.Rule == "override_window" && unknownVia(s) })
 	cant := fmt.Sprintf(" (can't tell: the groups of %s aren't known on this machine (%v); say them with --groups)", me.name, me.groupsErr)
 
 	add := func(rule, status, text string, code int) {
@@ -168,6 +175,9 @@ func explainOne(g *globals, tgt *target, it checkItem, me access, at time.Time, 
 		case s.Rule == "window":
 			if mayOverride {
 				status = "needs"
+			} else if overrideUnknown {
+				status, text = "unknown", text+cant
+				anyUnknown = true
 			} else {
 				blockers = append(blockers, text)
 				known = true
@@ -200,7 +210,11 @@ func explainOne(g *globals, tgt *target, it checkItem, me access, at time.Time, 
 				add("override_window", "ok", fmt.Sprintf("%s may run outside the window, giving --outside-window and --reason: rules.override_window of target %s allows %s", me.name, tgt.name, tgt.Rules.OverrideWindow), 0)
 			default:
 				for _, s := range viaStops {
-					if s.Rule == "override_window" {
+					switch {
+					case s.Rule != "override_window":
+					case unknownVia(s):
+						add("override_window", "unknown", s.message(tgt)+cant, s.Code)
+					default:
 						add("override_window", "stops", s.message(tgt), s.Code)
 					}
 				}
@@ -252,7 +266,8 @@ func explainOne(g *globals, tgt *target, it checkItem, me access, at time.Time, 
 	if slices.ContainsFunc(a.Checks, func(c explainCheck) bool { return c.Rule == "window" && c.Status == "needs" }) {
 		flags = append(flags, "--outside-window")
 	}
-	if has("reason") {
+	// --outside-window is refused without a reason.
+	if has("reason") || len(flags) > 0 {
 		flags = append(flags, "--reason")
 	}
 	switch {
