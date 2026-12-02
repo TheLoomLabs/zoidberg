@@ -112,7 +112,7 @@ func runCode(ctx context.Context, err error) int {
 		return ExitNeedsPerson
 	case errors.Is(err, engine.ErrNotApproved):
 		return ExitPlanRefused
-	case errors.Is(err, engine.ErrNoPreviousRun), errors.Is(err, engine.ErrChanged), isRevertMismatch(err):
+	case errors.Is(err, engine.ErrNoPreviousRun), errors.Is(err, engine.ErrAbandoned), errors.Is(err, engine.ErrChanged), isRevertMismatch(err):
 		return ExitUsage
 	}
 	return ExitFailed

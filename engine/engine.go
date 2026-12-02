@@ -342,6 +342,9 @@ type state struct {
 	Credentials []credNote `json:"credentials,omitempty"`
 	// Parked is set while the run waits for a time with its process ended.
 	Parked *parkRecord `json:"parked,omitempty"`
+	// Abandoned is set on the state of a parked run that someone ended with
+	// Abandon: it can't be resumed.
+	Abandoned bool `json:"abandoned,omitempty"`
 }
 
 // auditRecord is one line of the audit log.
@@ -510,6 +513,9 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 		loaded, err := loadState(ctx, dir)
 		if err != nil {
 			return err
+		}
+		if loaded.Abandoned {
+			return fmt.Errorf("%w: %s", ErrAbandoned, dir)
 		}
 		if loaded.Reverts != r.Reverts {
 			return &RevertMismatchError{Started: loaded.Reverts, Now: r.Reverts}

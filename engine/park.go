@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/TheLoomLabs/zoidberg/store"
 )
 
 // ErrParked means the run ended because a step is waiting for a time, and
@@ -107,4 +109,46 @@ func waiterOf(s Step) waiter {
 	}
 	w, _ := s.(waiter)
 	return w
+}
+
+var (
+	// ErrNotParked means Abandon was asked to end a run, and the state holds none
+	// that is parked.
+	ErrNotParked = errors.New("no parked run")
+	// ErrAbandoned means a resume was asked for a run that someone ended with
+	// Abandon.
+	ErrAbandoned = errors.New("the run was abandoned")
+)
+
+// Abandoned is the parked run that Abandon ended.
+type Abandoned struct {
+	RunID string
+	Step  string
+	Due   time.Time
+}
+
+// Abandon ends the parked run that dir's state holds: it can no longer be
+// resumed, and a new run may start. It takes the lock, so it fails with
+// ErrLocked while a process holds it, and with ErrNotParked when the state's run
+// isn't parked (ErrNoPreviousRun when there is none). It changes nothing else
+// and writes no history: the caller records who did it.
+func Abandon(ctx context.Context, dir store.Dir) (*Abandoned, error) {
+	l, err := dir.Lock(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer l.Close()
+	st, err := loadState(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	if st.Parked == nil {
+		return nil, ErrNotParked
+	}
+	done := &Abandoned{RunID: st.RunID, Step: st.Parked.Step, Due: st.Parked.Due}
+	st.Parked, st.Abandoned = nil, true
+	if err := saveState(ctx, l, st); err != nil {
+		return nil, err
+	}
+	return done, nil
 }
