@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"strings"
 	"sync"
@@ -11,6 +13,7 @@ import (
 	"time"
 
 	"github.com/TheLoomLabs/zoidberg/internal/cred"
+	"github.com/TheLoomLabs/zoidberg/store"
 )
 
 // vault is a service that makes credentials and revokes them, as the steps
@@ -510,5 +513,147 @@ func TestAFreshRunThatCantReadTheEarlierStateSaysSoBecauseItCantRevokeWhatItLeft
 	}
 	if strings.Contains(out.String(), "couldn't be read") {
 		t.Errorf("a first run warned:\n%s", out.String())
+	}
+}
+
+var errConnect = errors.New("connect failed")
+
+// leaky is a step that quotes the credential's password in its error and in what
+// it prints, as a step that echoes its connection string does.
+type leaky struct {
+	v          *vault
+	inCheck    bool // fail in Check, not in Apply
+	printsToo  bool
+	noCredUsed bool
+}
+
+func (*leaky) Name() string { return "leak" }
+func (s *leaky) use(ctx context.Context) error {
+	if s.noCredUsed {
+		return nil
+	}
+	_, err := cred.From(ctx).Get(ctx, "database/creds/app", s.v.make("database/creds/app"))
+	return err
+}
+func (s *leaky) Check(ctx context.Context, _ *Env) (bool, error) {
+	if err := s.use(ctx); err != nil {
+		return false, err
+	}
+	if s.inCheck {
+		return false, fmt.Errorf("%w: postgres://u:s3cr3t-pw@db/app", errConnect)
+	}
+	return false, nil
+}
+func (s *leaky) Apply(ctx context.Context, env *Env) error {
+	if s.printsToo {
+		fmt.Fprintln(env.Out, "connecting with s3cr3t-pw")
+		fmt.Fprintln(env.Prompt, "and s3cr3t-pw")
+	}
+	return fmt.Errorf("%w: postgres://u:s3cr3t-pw@db/app", errConnect)
+}
+
+func TestWhatAStepSaysOfItsOwnFailureOrPrintsNeverHoldsTheCredential(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		step *leaky
+	}{
+		{"an apply that fails", &leaky{printsToo: true}},
+		{"a check that fails", &leaky{inCheck: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := &vault{}
+			tc.step.v = v
+			r := runner(t, tc.step)
+			r.RevokeCredential = v.revoke
+			out := &bytes.Buffer{}
+			var events []Event
+			env := &Env{Out: out, Prompt: out, Events: func(e Event) { events = append(events, e) }}
+			err := r.Run(t.Context(), env)
+			if !errors.Is(err, errConnect) {
+				t.Fatalf("the error lost its identity: %v", err)
+			}
+			raw, _ := os.ReadFile(r.AuditPath)
+			state, _ := os.ReadFile(r.StatePath)
+			all := err.Error() + string(raw) + string(state) + out.String()
+			for _, e := range events {
+				all += e.Error
+			}
+			if strings.Contains(all, "s3cr3t-pw") {
+				t.Errorf("the password is in the error, the history, the state, an event or the output:\\n%s", all)
+			}
+			if !strings.Contains(err.Error(), "postgres://u:[redacted]@db/app") {
+				t.Errorf("the error should still say what failed, without the password: %v", err)
+			}
+			if env.Out != io.Writer(out) || env.Prompt != io.Writer(out) {
+				t.Error("the run left its own writers on the Env")
+			}
+		})
+	}
+	// A run that made no credential changes nothing about what a step says.
+	r := runner(t, &leaky{noCredUsed: true, printsToo: true})
+	out := &bytes.Buffer{}
+	err := r.Run(t.Context(), &Env{Out: out, Prompt: out})
+	if err == nil || !strings.Contains(err.Error(), "s3cr3t-pw") || !strings.Contains(out.String(), "s3cr3t-pw") {
+		t.Errorf("without a credential nothing is scrubbed: %v\\n%s", err, out.String())
+	}
+}
+
+// A credential the history can't record is not used: the step gets an error, and
+// what was made is revoked.
+func TestACredentialTheHistoryCantRecordIsRevokedAndNotUsed(t *testing.T) {
+	v := &vault{}
+	step := &credStep{name: "connect", v: v, path: "database/creds/app"}
+	d := &failingAfter{memDir: &memDir{}, after: 1} // the start line is written, the credential's isn't
+	r := &Runner{Steps: []Step{step}, Options: Options{Dir: d, RevokeCredential: v.revoke}}
+	out := &bytes.Buffer{}
+	err := r.Run(t.Context(), &Env{Out: out, Prompt: out})
+	if err == nil || !strings.Contains(err.Error(), "the history couldn't record it") {
+		t.Fatalf("err = %v", err)
+	}
+	if len(step.got) != 0 {
+		t.Errorf("the step got the credential: %v", step.got)
+	}
+	if v.made != 1 || len(v.revoked) != 1 {
+		t.Errorf("made %d, revoked %v", v.made, v.revoked)
+	}
+}
+
+// failingSave is a Dir whose lease saves the state ok times and then fails.
+type failingSave struct {
+	*memDir
+	ok *int
+}
+
+func (f failingSave) Lock(ctx context.Context) (store.Lease, error) {
+	l, err := f.memDir.Lock(ctx)
+	return &failSaveLease{Lease: l, ok: f.ok}, err
+}
+
+type failSaveLease struct {
+	store.Lease
+	ok *int
+}
+
+func (l *failSaveLease) SaveState(ctx context.Context, data []byte) error {
+	if *l.ok <= 0 {
+		return errors.New("the store isn't answering")
+	}
+	*l.ok--
+	return l.Lease.SaveState(ctx, data)
+}
+
+// The same when the state can't say the credential exists.
+func TestACredentialTheStateCantRecordIsRevokedAndNotUsed(t *testing.T) {
+	v := &vault{}
+	step := &credStep{name: "connect", v: v, path: "database/creds/app"}
+	ok := 1 // the run's own first save; the note of the credential is the second
+	r := &Runner{Steps: []Step{step}, Options: Options{Dir: failingSave{&memDir{}, &ok}, RevokeCredential: v.revoke}}
+	out := &bytes.Buffer{}
+	err := r.Run(t.Context(), &Env{Out: out, Prompt: out})
+	if err == nil || !strings.Contains(err.Error(), "the state couldn't record it") {
+		t.Fatalf("err = %v", err)
+	}
+	if len(step.got) != 0 || v.made != 1 || len(v.revoked) != 1 {
+		t.Errorf("the step got %v; made %d, revoked %v", step.got, v.made, v.revoked)
 	}
 }

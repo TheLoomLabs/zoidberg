@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	"github.com/TheLoomLabs/zoidberg/internal/cred"
@@ -95,7 +96,7 @@ func (r *Runner) trackCredentials(ctx context.Context, env *Env, prompt io.Write
 		st.Credentials = kept
 	}
 	failed := func(n credNote, err error) {
-		fmt.Fprintf(prompt, "warning: the credential %s (lease %s) was not revoked: %s; it stays valid until %s, and the next run of this action on this target tries again\n",
+		fmt.Fprintf(prompt, "warning: the credential %s (lease %s) was not revoked: %s; it stays valid until %s, and the next run of this action on this target with the same values tries again\n",
 			printable.Line(n.Path), printable.Line(n.ID), printable.Line(err.Error()), n.Expires.Local().Format("2006-01-02 15:04:05"))
 	}
 
@@ -179,5 +180,80 @@ func (r *Runner) trackCredentials(ctx context.Context, env *Env, prompt io.Write
 			dry.Close()
 		}
 	}
-	return cred.With(ctx, set), end
+	// What the steps print and what they fail with doesn't carry the values.
+	origOut, origPrompt := env.Out, env.Prompt
+	if env.Out != nil {
+		env.Out = scrubWriter{w: env.Out, set: set}
+	}
+	if env.Prompt != nil {
+		env.Prompt = scrubWriter{w: env.Prompt, set: set}
+	}
+	restore := func() { env.Out, env.Prompt = origOut, origPrompt }
+	return cred.With(ctx, set), func() { end(); restore() }
+}
+
+// credentialForms are the values of every credential made so far, as text may
+// echo them back.
+func credentialForms(set *cred.Set) []string {
+	var values []string
+	for _, c := range set.Made() {
+		values = append(values, c.Values()...)
+	}
+	return redact.Forms(values)
+}
+
+func replaceForms(s string, forms []string) string {
+	for _, f := range forms {
+		s = strings.ReplaceAll(s, f, "[redacted]")
+	}
+	return s
+}
+
+// scrubbed is an error whose message has the values of the run's credentials
+// taken out; the error it wraps is still what errors.Is and As look at.
+type scrubbed struct {
+	msg string
+	err error
+}
+
+func (e *scrubbed) Error() string { return e.msg }
+func (e *scrubbed) Unwrap() error { return e.err }
+
+// scrubErr is err with the values of the credentials made for the run (ctx's)
+// taken out of its message, so that what a step says of its own failure, which
+// may quote the password it connected with, reaches the history, the events,
+// the webhook and the screen without it. An error that holds none is returned
+// as it is.
+func scrubErr(ctx context.Context, err error) error {
+	set := cred.From(ctx)
+	if err == nil || set == nil {
+		return err
+	}
+	forms := credentialForms(set)
+	if len(forms) == 0 {
+		return err
+	}
+	if msg := err.Error(); replaceForms(msg, forms) != msg {
+		return &scrubbed{msg: replaceForms(msg, forms), err: err}
+	}
+	return err
+}
+
+// scrubWriter writes to w with the values of the credentials made for the run
+// taken out: what a step prints. A value split between two writes isn't found.
+type scrubWriter struct {
+	w   io.Writer
+	set *cred.Set
+}
+
+func (s scrubWriter) Write(p []byte) (int, error) {
+	forms := credentialForms(s.set)
+	if len(forms) == 0 {
+		return s.w.Write(p)
+	}
+	if out := replaceForms(string(p), forms); out != string(p) {
+		_, err := io.WriteString(s.w, out)
+		return len(p), err
+	}
+	return s.w.Write(p)
 }
