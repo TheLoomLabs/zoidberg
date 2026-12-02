@@ -250,6 +250,8 @@ func explainOne(g *globals, tgt *target, it checkItem, me access, at time.Time, 
 				}
 				switch rule := ruleOfStep(tgt, action, s); {
 				case rule == nil:
+				case me.groupsErr != nil && !rule.Other && len(rule.Groups) > 0 && !slices.Contains(rule.Users, me.name):
+					add("confirm", "note", fmt.Sprintf("step %s: can't tell whether %s answers it themselves or it is handed to %s: the groups of %s aren't known on this machine (%v); say them with --groups", s.Name(), me.name, rule.whoText(), me.name, me.groupsErr), 0)
 				case handed[s.Name()].Who != "":
 					add("confirm", "note", fmt.Sprintf("step %s is handed to %s: the run waits for them to confirm it", s.Name(), handed[s.Name()].Who), 0)
 				default:
@@ -262,13 +264,35 @@ func explainOne(g *globals, tgt *target, it checkItem, me access, at time.Time, 
 	// In the order a run meets them.
 	rank := map[string]int{"run": 0, "plan": 1, "window": 2, "override_window": 3, "outside_window_reason": 4, "reason": 5, "approve": 6, "confirm": 7}
 	slices.SortStableFunc(a.Checks, func(x, y explainCheck) int { return rank[x.Rule] - rank[y.Rule] })
+	// What a run needs to be given is read off the stops: a closed window wants
+	// --outside-window, which wants a reason, and so does require_reason. The
+	// flags are suggested only if running runStops again with them comes back
+	// clear: what else a run would meet is said as well, not guessed.
+	with := gate
+	for _, s := range stops {
+		switch s.Rule {
+		case "window":
+			with.outsideWindow = true
+		case "reason", "outside_window_reason":
+			with.given, with.reason = "x", "x"
+		}
+	}
+	if with.outsideWindow {
+		with.given, with.reason = "x", "x"
+	}
+	withStops, _, _ := runStops(with)
 	var flags []string
-	if slices.ContainsFunc(a.Checks, func(c explainCheck) bool { return c.Rule == "window" && c.Status == "needs" }) {
+	if with.outsideWindow {
 		flags = append(flags, "--outside-window")
 	}
-	// --outside-window is refused without a reason.
-	if has("reason") || len(flags) > 0 {
+	if with.given != "" {
 		flags = append(flags, "--reason")
+	}
+	if !known && !anyUnknown && len(withStops) > 0 {
+		for _, s := range withStops {
+			blockers = append(blockers, s.message(tgt))
+		}
+		known = true
 	}
 	switch {
 	case known:
