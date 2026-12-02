@@ -11,6 +11,7 @@ package cred
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"sync"
 	"time"
 )
@@ -42,15 +43,31 @@ var identifiers = map[string]bool{
 	"key_type": true, "serial_number": true, "certificate": true, "issuing_ca": true,
 }
 
-// MinSecret is the length below which a value is not taken for a secret: a
-// shorter one, such as a key type, would be taken out of every text that
-// happens to hold it.
+// MinSecret is the length below which the value of a field whose name doesn't
+// say it is a secret is not taken for one: a shorter one, such as a key size,
+// would be taken out of every text that happens to hold it.
 const MinSecret = 8
+
+// secretName reports whether a field's name says its value is a secret, which is
+// then taken out whatever its length: a short password is still a password.
+func secretName(name string) bool {
+	n := strings.ToLower(name)
+	if strings.HasSuffix(n, "_type") {
+		return false // "private_key_type" is "rsa", not a key
+	}
+	for _, part := range []string{"password", "passwd", "secret", "token", "passphrase", "private"} {
+		if strings.Contains(n, part) {
+			return true
+		}
+	}
+	return n == "key" || strings.HasSuffix(n, "_key") && !strings.HasPrefix(n, "public")
+}
 
 // Values returns the strings and numbers in Data that make the credential
 // work, to be kept out of anything shown, such as an error that quotes them.
-// The fields that only describe it or name the holder are not among them, nor
-// are values shorter than MinSecret.
+// The fields that only describe it or name the holder are not among them. A
+// field named like a secret (password, secret_key, security_token, private_key,
+// key) counts whatever its length; any other field only from MinSecret.
 func (c *Cred) Values() []string {
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(c.Data, &fields) != nil {
@@ -61,12 +78,16 @@ func (c *Cred) Values() []string {
 		if identifiers[name] {
 			continue
 		}
+		floor := MinSecret
+		if secretName(name) {
+			floor = 1
+		}
 		var s string
 		if json.Unmarshal(raw, &s) == nil {
-			if len(s) >= MinSecret {
+			if len(s) >= floor {
 				out = append(out, s)
 			}
-		} else if n := string(raw); len(n) >= MinSecret && (n[0] == '-' || n[0] >= '0' && n[0] <= '9') {
+		} else if n := string(raw); len(n) >= floor && (n[0] == '-' || n[0] >= '0' && n[0] <= '9') {
 			out = append(out, n)
 		}
 	}
