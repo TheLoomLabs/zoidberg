@@ -121,7 +121,7 @@ path "sys/leases/revoke/database/creds/app/*" {
 }
 ```
 
-A write-style engine (SSH, PKI) needs `update`, not `read`, on the first path; the tool tries the write when the read is refused or answers 405, but only after Vault says the mount is an SSH or PKI one (`vault read sys/internal/ui/mounts/<path>`, which any token may do). A write to any other path could replace what is stored there, such as a KV secret named by mistake, so for every other mount a refused read is just the error, in plain words. Without the second, Vault answers
+A write-style engine (SSH, PKI) needs `update`, not `read`, on the first path; the tool tries the write when the read is refused or answers 405, but only after Vault says the mount is an SSH or PKI one (`vault read sys/internal/ui/mounts/<path>`, which any token may do) and the path is the engine's credentials endpoint with one role: `creds/<role>` on SSH, `issue/<role>` on PKI. Any other path of those mounts, such as `pki/root/generate/internal` or `pki/tidy`, changes the engine, so the reference is refused in plain words. A write to any other path could replace what is stored there, such as a KV secret named by mistake, so for every other mount a refused read is just the error, in plain words. Without the second, Vault answers
 403 to the revoke and the credential lives until its TTL. The tool checks this when it makes the credential, with
 `vault token capabilities`, and says so before any step uses it, with the line to add. The same warning follows if
 the revoke is denied later.
@@ -149,7 +149,7 @@ decide whether the revoke works:
 
 - **No renewal.** A run that outlives its lease fails at its next use of the credential, with Vault's own error. A longer
   TTL is the remedy.
-- **Only the SSH and PKI engines are written to.** Another engine whose credentials come from a write isn't covered.
+- **Only `creds/<role>` of SSH and `issue/<role>` of PKI are written to.** Another engine whose credentials come from a write isn't covered.
 - **A fresh run that can't read the earlier state** (a store error, a corrupt file) says so, because it can't then revoke a credential an earlier run left; that one ends at its TTL.
 - **A resumed run makes a new credential.** The old one was revoked when its run ended, or is revoked by the next run
   as a leftover.

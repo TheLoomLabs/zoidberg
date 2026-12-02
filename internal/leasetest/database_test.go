@@ -638,6 +638,31 @@ func TestOtherEnginesThatMakeLeases(t *testing.T) {
 		})
 	}
 
+	// Only the credentials endpoint of an SSH or PKI mount is written to: a
+	// reference that names another path of the mount must not change the engine.
+	t.Run("an admin endpoint of a PKI mount named by mistake changes nothing", func(t *testing.T) {
+		srv.Run(t, root, "", "secrets", "enable", "-path=pki2", "pki") // no issuer
+		issuers := func() string {
+			cmd := exec.Command(srv.Bin, "list", "pki2/issuers")
+			cmd.Env = append([]string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir()}, srv.Env(root)...)
+			out, _ := cmd.CombinedOutput()
+			return string(out)
+		}
+		if !strings.Contains(issuers(), "No value found") {
+			t.Fatalf("the mount should start with no issuer: %s", issuers())
+		}
+		for _, ref := range []string{"pki2/root/generate/internal?common_name=oops.example", "pki2/tidy?tidy_cert_store=true"} {
+			step := &engineStep{l: lb.l, ref: ref, fields: []string{"certificate"}}
+			o := lb.run(t, t.TempDir(), engine.Env{}, step)
+			if o.err == nil || !strings.Contains(o.err.Error(), "isn't a credentials path") || !strings.Contains(o.err.Error(), "pki2/issue/<role>") {
+				t.Errorf("%s: err = %v", ref, o.err)
+			}
+		}
+		if !strings.Contains(issuers(), "No value found") {
+			t.Errorf("a root CA was made in Vault by a mistaken reference:\n%s", issuers())
+		}
+	})
+
 	// A vault-lease: reference that names a stored secret by mistake, with a
 	// token that may write the path and not read it, must not write to it.
 	t.Run("a KV secret named by mistake is left as it was", func(t *testing.T) {

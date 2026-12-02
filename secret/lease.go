@@ -101,7 +101,11 @@ func (l *Local) makeLease(ctx context.Context, path string, params []string) (*c
 			// A write to a path that isn't a credentials engine's can change or
 			// replace what is stored there (a KV secret), so it is made only where
 			// the mount is one that makes credentials by a write.
-			if writeStyle[l.mountType(ctx, path)] {
+			write, refusal := l.makesCredentialsByWrite(ctx, path)
+			if refusal != nil {
+				return nil, refusal
+			}
+			if write {
 				wout, _, werr := l.run(ctx, "vault", argv("write")...)
 				switch {
 				case werr == nil:
@@ -150,27 +154,42 @@ func (l *Local) makeLease(ctx context.Context, path string, params []string) (*c
 	return c, nil
 }
 
-// writeStyle are the types of the engines whose credentials come from a write,
-// and the only mounts that makeLease writes to.
-var writeStyle = map[string]bool{"ssh": true, "pki": true}
+// writeStyle are the credentials endpoints of the engines whose credentials
+// come from a write, by the type of the mount, as the part of the path after
+// the mount: the only paths makeLease writes to. The rest of such a mount, such
+// as pki/root/generate/internal or pki/tidy, changes the engine itself.
+var writeStyle = map[string]string{"ssh": "creds/", "pki": "issue/"}
 
-// mountType is the type of the mount that holds path, such as kv or ssh, or ""
-// when Vault won't say. Any token may ask: the vault command does, to find out
-// how to read a secret.
-func (l *Local) mountType(ctx context.Context, path string) string {
+// makesCredentialsByWrite reports whether path is the credentials endpoint of
+// an engine that makes them by a write: Vault says what mount holds the path
+// (vault read sys/internal/ui/mounts/<path>, which any token may do), and what
+// is left of the path after the mount must be the engine's endpoint and a role.
+// A path of such an engine's mount that is not one is refused in plain words,
+// since a write there changes the engine.
+func (l *Local) makesCredentialsByWrite(ctx context.Context, path string) (write bool, refusal error) {
 	out, _, err := l.run(ctx, "vault", "read", "-format=json", "sys/internal/ui/mounts/"+path)
 	if err != nil {
-		return ""
+		return false, nil
 	}
 	var doc struct {
 		Data struct {
 			Type string `json:"type"`
+			Path string `json:"path"`
 		} `json:"data"`
 	}
-	if json.Unmarshal(out, &doc) != nil {
-		return ""
+	if json.Unmarshal(out, &doc) != nil || doc.Data.Path == "" {
+		return false, nil
 	}
-	return doc.Data.Type
+	endpoint, ok := writeStyle[doc.Data.Type]
+	if !ok {
+		return false, nil
+	}
+	rest, under := strings.CutPrefix(path, doc.Data.Path)
+	role, isEndpoint := strings.CutPrefix(rest, endpoint)
+	if !under || !isEndpoint || role == "" || strings.Contains(role, "/") {
+		return false, fmt.Errorf("%s isn't a credentials path: on a %s mount that is %s<role> (such as %s%s<role>), and the rest of the mount changes the engine, so it isn't written to", path, doc.Data.Type, endpoint, doc.Data.Path, endpoint)
+	}
+	return true, nil
 }
 
 // canRevoke reads the output of vault token capabilities: a list such as
