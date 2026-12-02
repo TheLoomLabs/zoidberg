@@ -638,6 +638,38 @@ func TestOtherEnginesThatMakeLeases(t *testing.T) {
 		})
 	}
 
+	// A vault-lease: reference that names a stored secret by mistake, with a
+	// token that may write the path and not read it, must not write to it.
+	t.Run("a KV secret named by mistake is left as it was", func(t *testing.T) {
+		srv.Run(t, root, "", "secrets", "enable", "-path=legacy", "-version=1", "kv")
+		srv.Run(t, root, "", "kv", "put", "legacy/app/db", "password=the-real-one", "user=app")
+		srv.Run(t, root, "", "kv", "put", "secret/kvtwo", "password=keep-this-too")
+		srv.Run(t, root, `path "legacy/app/*" { capabilities = ["create","update"] }
+path "secret/data/kvtwo" { capabilities = ["create","update"] }
+path "secret/metadata/kvtwo" { capabilities = ["create","update"] }`, "policy", "write", "kv-writer", "-")
+		writer := strings.TrimSpace(srv.Run(t, root, "", "token", "create", "-policy=kv-writer", "-field=token"))
+		defer lb.Login(t, root)
+		for _, tc := range []struct{ ref, still string }{
+			{"legacy/app/db?ttl=10m", "legacy/app/db"},
+			{"secret/kvtwo?ttl=10m", "secret/kvtwo"},
+		} {
+			lb.Login(t, writer)
+			step := &engineStep{l: lb.l, ref: tc.ref, fields: []string{"password"}}
+			o := lb.run(t, t.TempDir(), engine.Env{}, step)
+			if o.err == nil || !strings.Contains(o.err.Error(), "Vault") {
+				t.Errorf("%s: the run should fail in plain words: %v\n%s", tc.ref, o.err, o.out)
+			}
+			lb.Login(t, root)
+			got := srv.Run(t, root, "", "kv", "get", "-format=json", tc.still)
+			if !strings.Contains(got, "the-real-one") && !strings.Contains(got, "keep-this-too") || strings.Contains(got, `"ttl"`) {
+				t.Errorf("%s was changed:\n%s", tc.still, got)
+			}
+			if strings.Contains(got, `"password"`) == false {
+				t.Errorf("%s lost its password:\n%s", tc.still, got)
+			}
+		}
+	})
+
 	// A write-style path needs update on it, and revoking needs update on the lease path.
 	t.Run("a token that can make the credential and not revoke it", func(t *testing.T) {
 		lb.Srv.Run(t, root, `path "ssh/creds/otp" { capabilities = ["update"] }`, "policy", "write", "otp-only", "-")

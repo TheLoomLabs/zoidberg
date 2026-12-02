@@ -77,6 +77,11 @@ func parseLease(ref string) (path string, params []string, field string, err err
 			if !ok || k == "" || v == "" || strings.HasPrefix(k, "-") || strings.ContainsAny(pair, " \t") {
 				return "", nil, "", bad
 			}
+			// The vault command reads a file for @name and standard input for -: a
+			// parameter of a reference is neither.
+			if strings.HasPrefix(v, "@") || v == "-" {
+				return "", nil, "", errors.New("a parameter's value can't start with @ or be -, which the vault command takes for a file or standard input: " + k)
+			}
 			params = append(params, pair)
 		}
 		slices.Sort(params) // the same parameters in another order are the same credential
@@ -91,14 +96,22 @@ func (l *Local) makeLease(ctx context.Context, path string, params []string) (*c
 	out, _, err := l.run(ctx, "vault", argv("read")...)
 	if exit, ok := errors.AsType[*shell.ExitError](err); ok {
 		msg := string(exit.Stderr)
-		switch {
-		case strings.Contains(msg, "Code: 405"), strings.Contains(msg, "unsupported operation"):
-			out, _, err = l.run(ctx, "vault", argv("write")...)
-		case strings.Contains(msg, "permission denied"):
-			// A token for a write-style engine may update the path and not read
-			// it, so the read is denied. If the write is too, the denial is the answer.
-			if wout, _, werr := l.run(ctx, "vault", argv("write")...); werr == nil {
-				out, err = wout, nil
+		denied := strings.Contains(msg, "permission denied")
+		if denied || strings.Contains(msg, "Code: 405") || strings.Contains(msg, "unsupported operation") {
+			// A write to a path that isn't a credentials engine's can change or
+			// replace what is stored there (a KV secret), so it is made only where
+			// the mount is one that makes credentials by a write.
+			if writeStyle[l.mountType(ctx, path)] {
+				wout, _, werr := l.run(ctx, "vault", argv("write")...)
+				switch {
+				case werr == nil:
+					out, err = wout, nil
+				case !denied:
+					// A token for a write-style engine may update the path and not
+					// read it, so a refused read is no answer; for the other
+					// refusal, the write's error is.
+					err = werr
+				}
 			}
 		}
 	}
@@ -135,6 +148,29 @@ func (l *Local) makeLease(ctx context.Context, path string, params []string) (*c
 		c.Warning = fmt.Sprintf("this token can't revoke the credential %s, so it stays valid until %s: add %s to its policy", path, c.Expires.Local().Format("2006-01-02 15:04:05"), RevokePolicy(id))
 	}
 	return c, nil
+}
+
+// writeStyle are the types of the engines whose credentials come from a write,
+// and the only mounts that makeLease writes to.
+var writeStyle = map[string]bool{"ssh": true, "pki": true}
+
+// mountType is the type of the mount that holds path, such as kv or ssh, or ""
+// when Vault won't say. Any token may ask: the vault command does, to find out
+// how to read a secret.
+func (l *Local) mountType(ctx context.Context, path string) string {
+	out, _, err := l.run(ctx, "vault", "read", "-format=json", "sys/internal/ui/mounts/"+path)
+	if err != nil {
+		return ""
+	}
+	var doc struct {
+		Data struct {
+			Type string `json:"type"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(out, &doc) != nil {
+		return ""
+	}
+	return doc.Data.Type
 }
 
 // canRevoke reads the output of vault token capabilities: a list such as
@@ -195,6 +231,8 @@ func leaseError(path string, err error) error {
 			return errors.New("Vault doesn't accept your login, which may have expired: run vault login")
 		case strings.Contains(msg, "permission denied"):
 			return errors.New("Vault denied access: you may not be logged in (run vault login), or your token's policy doesn't allow reading " + path)
+		case strings.Contains(msg, "Code: 405"), strings.Contains(msg, "unsupported operation"):
+			return errors.New("Vault doesn't make credentials at " + path + ": it isn't the credentials path of an engine (such as database/creds/<role>), so use vault: for a standing secret")
 		case strings.Contains(msg, "No value found"), strings.Contains(msg, "unknown role"), strings.Contains(msg, "no handler for route"):
 			return errors.New("Vault has no credentials at " + path + ": check the path and the name of the role")
 		}

@@ -80,7 +80,7 @@ vault-lease:aws/creds/deploy?ttl=15m#access_key
 ```
 
 The path is the one `vault read` takes, and what follows `?` are parameters for the request, as `key=value` pairs
-joined by `&` (`?ttl=15m` for an engine that takes a TTL, `?ip=127.0.0.1` for SSH, `?common_name=db.example.com` for PKI). `#`
+joined by `&`, with a value that doesn't start with `@` or is `-` (the `vault` command reads a file or standard input for those) (`?ttl=15m` for an engine that takes a TTL, `?ip=127.0.0.1` for SSH, `?common_name=db.example.com` for PKI). `#`
 names one field of the credential. It goes anywhere a `vault:` reference goes: a step's reference, or `secrets` in
 the targets file, so prod can name `database/creds/app-prod` and staging `database/creds/app-staging`, and a policy per
 role decides who can get which.
@@ -121,7 +121,7 @@ path "sys/leases/revoke/database/creds/app/*" {
 }
 ```
 
-A write-style engine (SSH, PKI) needs `update`, not `read`, on the first path; the tool tries the write when the read is refused. Without the second, Vault answers
+A write-style engine (SSH, PKI) needs `update`, not `read`, on the first path; the tool tries the write when the read is refused or answers 405, but only after Vault says the mount is an SSH or PKI one (`vault read sys/internal/ui/mounts/<path>`, which any token may do). A write to any other path could replace what is stored there, such as a KV secret named by mistake, so for every other mount a refused read is just the error, in plain words. Without the second, Vault answers
 403 to the revoke and the credential lives until its TTL. The tool checks this when it makes the credential, with
 `vault token capabilities`, and says so before any step uses it, with the line to add. The same warning follows if
 the revoke is denied later.
@@ -149,6 +149,8 @@ decide whether the revoke works:
 
 - **No renewal.** A run that outlives its lease fails at its next use of the credential, with Vault's own error. A longer
   TTL is the remedy.
+- **Only the SSH and PKI engines are written to.** Another engine whose credentials come from a write isn't covered.
+- **A fresh run that can't read the earlier state** (a store error, a corrupt file) says so, because it can't then revoke a credential an earlier run left; that one ends at its TTL.
 - **A resumed run makes a new credential.** The old one was revoked when its run ended, or is revoked by the next run
   as a leftover.
 - **A dry run, `check` and `plan` can make a credential,** when a step's check resolves the reference, as they do for any

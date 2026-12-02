@@ -48,6 +48,7 @@ type leaseVault struct {
 	doc      string
 	caps     string
 	capsErr  error
+	mount    string // the type of the mount that holds the path, "" when Vault won't say
 	revoke   *shell.ExitError
 	calls    [][]string
 }
@@ -57,6 +58,13 @@ func (v *leaseVault) fake() *shell.Fake {
 		v.calls = append(v.calls, argv)
 		switch argv[1] {
 		case "read":
+			if strings.HasPrefix(argv[3], "sys/internal/ui/mounts/") {
+				if v.mount == "" {
+					e := &shell.ExitError{Code: 2, Stderr: []byte("permission denied")}
+					return nil, e.Stderr, e
+				}
+				return []byte(`{"data":{"type":"` + v.mount + `"}}`), nil, nil
+			}
 			if v.readErr != nil {
 				return nil, v.readErr.Stderr, v.readErr
 			}
@@ -124,6 +132,7 @@ func TestALeaseIsMadeOnceAndEveryFieldComesFromIt(t *testing.T) {
 func TestAWriteOnlyPathIsWrittenToAfterTheReadAnswers405(t *testing.T) {
 	for _, stderr := range []string{"Error reading ssh/creds/otp: Error making API request.\nCode: 405. Errors:\n* 1 error occurred:\n\t* unsupported operation", "unsupported operation", "Error writing: Code: 405. Errors:\n* nope"} {
 		v := &leaseVault{
+			mount:   "ssh",
 			readErr: &shell.ExitError{Code: 2, Stderr: []byte(stderr)},
 			doc:     `{"lease_id":"ssh/creds/otp/x1","lease_duration":120,"data":{"username":"u","key":"otp-key"}}`,
 			caps:    "update",
@@ -134,26 +143,73 @@ func TestAWriteOnlyPathIsWrittenToAfterTheReadAnswers405(t *testing.T) {
 		if err != nil || got != "otp-key" {
 			t.Fatalf("got %q, %v", got, err)
 		}
-		if want := []string{"vault", "write", "-format=json", "ssh/creds/otp", "ip=127.0.0.1"}; !slices.Equal(v.calls[1], want) {
-			t.Errorf("second call %v, want %v", v.calls[1], want)
+		if want := []string{"vault", "write", "-format=json", "ssh/creds/otp", "ip=127.0.0.1"}; !slices.Equal(v.calls[2], want) {
+			t.Errorf("third call %v, want %v", v.calls[2], want)
 		}
 	}
 }
 
 func TestATokenThatMayWriteAPathAndNotReadItStillMakesTheCredential(t *testing.T) {
 	denied := &shell.ExitError{Code: 2, Stderr: []byte("Code: 403. Errors:\n* 1 error occurred:\n\t* permission denied")}
-	v := &leaseVault{readErr: denied, doc: `{"lease_id":"ssh/creds/otp/x1","lease_duration":120,"data":{"key":"otp-key"}}`, caps: "update"}
+	v := &leaseVault{mount: "pki", readErr: denied, doc: `{"lease_id":"ssh/creds/otp/x1","lease_duration":120,"data":{"key":"otp-key"}}`, caps: "update"}
 	ctx, _ := inRun(t)
 	got, err := (&Local{Exec: v.fake()}).Resolve(ctx, "vault-lease:ssh/creds/otp?ip=127.0.0.1#key")
 	if err != nil || got != "otp-key" {
 		t.Fatalf("got %q, %v", got, err)
 	}
 	// Denied for the write too: the answer is that the policy doesn't allow it.
-	v = &leaseVault{readErr: denied, writeErr: denied}
+	v = &leaseVault{mount: "ssh", readErr: denied, writeErr: denied}
 	ctx, set := inRun(t)
 	_, err = (&Local{Exec: v.fake()}).Resolve(ctx, "vault-lease:ssh/creds/otp#key")
 	if !matches(err, "Vault denied access") || len(set.Made()) != 0 {
 		t.Errorf("err = %v", err)
+	}
+}
+
+// A write to a path that isn't a credentials engine's can replace what is
+// stored there, so a refused read or a 405 is never followed by one.
+func TestAPathThatIsNotAWriteStyleEngineIsNeverWrittenTo(t *testing.T) {
+	denied := &shell.ExitError{Code: 2, Stderr: []byte("Code: 403. Errors:\n* permission denied")}
+	notAllowed := &shell.ExitError{Code: 2, Stderr: []byte("Code: 405. Errors:\n* unsupported operation")}
+	for _, tt := range []struct {
+		name, mount string
+		readErr     *shell.ExitError
+		want        string
+	}{
+		{"a KV secret, read denied", "kv", denied, "Vault denied access"},
+		{"a KV secret, 405", "kv", notAllowed, "Vault doesn't make credentials at secret/app/db"},
+		{"a generic mount, denied", "generic", denied, "Vault denied access"},
+		{"a cubbyhole, denied", "cubbyhole", denied, "Vault denied access"},
+		{"the database engine, denied", "database", denied, "Vault denied access"},
+		{"a mount Vault won't name, denied", "", denied, "Vault denied access"},
+		{"a mount Vault won't name, 405", "", notAllowed, "Vault doesn't make credentials at secret/app/db"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			v := &leaseVault{mount: tt.mount, readErr: tt.readErr, doc: `{"lease_id":"x/1","data":{"password":"p"}}`}
+			ctx, set := inRun(t)
+			_, err := (&Local{Exec: v.fake()}).Resolve(ctx, "vault-lease:secret/app/db?ttl=10m#password")
+			if !matches(err, tt.want) || len(set.Made()) != 0 {
+				t.Fatalf("err = %v", err)
+			}
+			for _, c := range v.calls {
+				if c[1] == "write" {
+					t.Errorf("wrote to the path: %v", c)
+				}
+			}
+		})
+	}
+}
+
+func TestAParameterThatTheCLIWouldReadAFileOrStdinFor(t *testing.T) {
+	for _, ref := range []string{"ssh/creds/otp?note=@/etc/passwd#key", "ssh/creds/otp?note=@x#key", "ssh/creds/otp?note=-#key", "ssh/creds/otp?ip=1.2.3.4&note=@x#key"} {
+		if _, _, _, err := parseLease(ref); !matches(err, "can't start with @ or be -") {
+			t.Errorf("%s: err = %v", ref, err)
+		}
+	}
+	for _, ref := range []string{"ssh/creds/otp?note=a@b#key", "ssh/creds/otp?ttl=-1#key", "ssh/creds/otp?note=a-#key"} {
+		if _, _, _, err := parseLease(ref); err != nil {
+			t.Errorf("%s: err = %v", ref, err)
+		}
 	}
 }
 
@@ -304,5 +360,18 @@ func TestRevokePolicy(t *testing.T) {
 		if got := RevokePath(id); got != want {
 			t.Errorf("RevokePath(%q) = %q, want %q", id, got, want)
 		}
+	}
+}
+
+func TestAWriteStylePathWhoseWriteFailsSaysWhyTheWriteFailed(t *testing.T) {
+	v := &leaseVault{
+		mount:    "ssh",
+		readErr:  &shell.ExitError{Code: 2, Stderr: []byte("Code: 405. Errors:\n* unsupported operation")},
+		writeErr: &shell.ExitError{Code: 2, Stderr: []byte("Code: 400. Errors:\n* unknown role: nope")},
+	}
+	ctx, _ := inRun(t)
+	_, err := (&Local{Exec: v.fake()}).Resolve(ctx, "vault-lease:ssh/creds/nope?ip=127.0.0.1#key")
+	if !matches(err, "Vault has no credentials at ssh/creds/nope: check the path and the name of the role") {
+		t.Errorf("err = %v", err)
 	}
 }
