@@ -572,33 +572,19 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 		return withCode(ExitUsage, err)
 	}
 	dir := st.Dir(actionKey(path, tgt, run))
-	if !dryRun && tgt != nil && tgt.Rules != nil {
-		// Before anything else that could start or change something: the
-		// target's rules on who may do this.
-		if why, rule := runRefusal(tgt, strings.Join(path, " "), o, resume, outsideWindow); why != "" {
-			tried := runVerb(o, resume)
-			recordRefusal(cmd.Context(), dir, auditLine{
-				User: operator(), Target: tgt.name, Params: values, Reason: reason, Resume: resume, Reverts: o.revert, Fleet: o.fleet, FleetTargets: o.fleetTargets,
-				Error: fmt.Sprintf("%s tried to %s %s: %s", operator(), tried, strings.Join(path, " "), why),
-			}, env.Prompt)
-			return withCode(ExitNotAllowed, errors.New(why+refusalNotes(tgt, rule)))
-		}
-		// An action made of others is run only by someone who may run each of
-		// them: the stricter of the rules is the one that applies.
-		used, err := usedActions(strings.Join(path, " "), act)
-		if err != nil {
-			return withCode(ExitUsage, err)
-		}
-		for _, u := range used {
-			if why := whoAmI().run(tgt, u.path); why != "" {
-				why += " (it is a part of " + strings.Join(path, " ") + ")"
-				recordRefusal(cmd.Context(), dir, auditLine{
-					User: operator(), Target: tgt.name, Params: values, Reason: reason, Resume: resume, Reverts: o.revert, Fleet: o.fleet, FleetTargets: o.fleetTargets,
-					Error: fmt.Sprintf("%s tried to %s %s: %s", operator(), runVerb(o, resume), strings.Join(path, " "), why),
-				}, env.Prompt)
-				return withCode(ExitNotAllowed, errors.New(why+refusalNotes(tgt, "run")))
-			}
-		}
+	// What the target's rules and settings say about starting: the rules' stops
+	// come first, before anything else that could start or change something.
+	stops, outside, err := runStops(gateIn{me: whoAmI(), tool: g.tool, tgt: tgt, path: path, act: act, apply: o.apply, dryRun: dryRun,
+		outsideWindow: outsideWindow, given: given, reason: reason, at: now(), zone: userZone()})
+	if err != nil {
+		return withCode(ExitUsage, err)
+	}
+	if s := firstStop(stops, true); s != nil {
+		recordRefusal(cmd.Context(), dir, auditLine{
+			User: operator(), Target: tgt.name, Params: values, Reason: reason, Resume: resume, Reverts: o.revert, Fleet: o.fleet, FleetTargets: o.fleetTargets,
+			Error: fmt.Sprintf("%s tried to %s %s: %s", operator(), runVerb(o, resume), strings.Join(path, " "), s.Text),
+		}, env.Prompt)
+		return withCode(s.Code, errors.New(s.message(tgt)))
 	}
 	if o.unlock {
 		return unlockAction(cmd, dir, path, tgt, values, reason)
@@ -626,25 +612,10 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 	if planErr != nil {
 		return planErr
 	}
-	if tgt != nil && tgt.RequirePlan && !dryRun && o.apply == nil {
-		return refused("target %s needs an approved plan: make one with the same values and --plan FILE, have someone else approve it with %s plan approve FILE, then run %s apply FILE", tgt.name, g.tool, g.tool)
-	}
-	if outsideWindow && given == "" && !dryRun {
-		return withCode(ExitUsage, errors.New("--outside-window needs --reason, saying why this run can't wait for the window, such as --reason \"CHG-1234 fix the outage\""))
-	}
-	outside := false // started by --outside-window, with the window closed
-	if !dryRun && tgt != nil {
-		// A run that starts in the window may go on past its end, so only
-		// the start counts: a resume is a start, and is held to it too.
-		if open, _, _ := tgt.windowOpen(now()); !open {
-			if !outsideWindow {
-				return withCode(ExitOutsideWindow, errors.New(tgt.closedMessage(now(), userZone())+"; to run now anyway, give --outside-window and --reason"))
-			}
-			outside = true
-		}
-	}
-	if tgt != nil && tgt.RequireReason && reason == "" && !dryRun {
-		return withCode(ExitUsage, fmt.Errorf("target %s needs --reason, saying why this run is made, such as --reason \"CHG-1234 rotate the keys\"", tgt.name))
+	// The stops that are not the rules': a plan is needed, --outside-window
+	// without a reason, the maintenance window, a reason is needed.
+	if s := firstStop(stops, false); s != nil {
+		return withCode(s.Code, errors.New(s.message(tgt)))
 	}
 	steps := act.Steps
 	if act.Build != nil {
