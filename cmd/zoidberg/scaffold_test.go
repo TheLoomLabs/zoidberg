@@ -33,6 +33,10 @@ func TestCheckAction(t *testing.T) {
 		{action{System: "check", Resource: "r", Name: "a"}, `system name "check" is reserved`},
 		{action{System: "plan", Resource: "r", Name: "a"}, `system name "plan" is reserved`},
 		{action{System: "apply", Resource: "r", Name: "a"}, `system name "apply" is reserved`},
+		{action{System: "lint", Resource: "r", Name: "a"}, `system name "lint" is reserved`},
+		{action{System: "rot", Resource: "r", Name: "a"}, `system name "rot" is reserved`},
+		{action{System: "rehearse", Resource: "r", Name: "a"}, `system name "rehearse" is reserved`},
+		{action{System: "rules", Resource: "r", Name: "a"}, `system name "rules" is reserved`},
 		{action{System: "s", Resource: "config", Name: "a"}, `resource name "config" is reserved`},
 	}
 	for _, tt := range tests {

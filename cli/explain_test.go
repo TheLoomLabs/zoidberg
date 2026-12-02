@@ -117,8 +117,8 @@ func TestRulesExplainVerdicts(t *testing.T) {
 		{"allowed", runRules, "alice", []string{"s", "r", "ship"}, verdictMayRun, "may run it now: the rules allow it", 0},
 		{"not allowed", runRules, "bob", []string{"s", "r", "ship"}, verdictMayNot, "may not run it now: rules.run of target prod doesn't let bob run s r ship", ExitNotAllowed},
 		{"a reason is the one thing needed", reasonRules, "alice", []string{"s", "r", "ship"}, verdictMayRunWith, "may run it now, giving --reason", ExitUsage},
-		{"closed, anyone may override", windowRules, "alice", []string{"s", "r", "ship"}, verdictMayRunWith, "giving --outside-window", ExitOutsideWindow},
-		{"closed, the user may override", overrideRules, "alice", []string{"s", "r", "ship"}, verdictMayRunWith, "giving --outside-window", ExitOutsideWindow},
+		{"closed, anyone may override", windowRules, "alice", []string{"s", "r", "ship"}, verdictMayRunWith, "giving --outside-window and --reason", ExitOutsideWindow},
+		{"closed, the user may override", overrideRules, "alice", []string{"s", "r", "ship"}, verdictMayRunWith, "giving --outside-window and --reason", ExitOutsideWindow},
 		{"closed, the user may not", overrideRules, "bob", []string{"s", "r", "ship"}, verdictMayNot, "may not run it now: target prod is outside its maintenance window", ExitOutsideWindow},
 		{"a plan is needed", planRules, "alice", []string{"s", "r", "ship"}, verdictMayNot, "needs an approved plan", ExitPlanRefused},
 	} {
@@ -215,6 +215,45 @@ func TestRulesExplainAnotherUser(t *testing.T) {
 	// --groups is for --user.
 	if _, _, err := explainRun(t, rt, cfg, "carol", "--groups", "dba", "s", "q", "other"); ExitCode(err) != ExitUsage {
 		t.Errorf("--groups without --user: %v", err)
+	}
+}
+
+// A person this machine doesn't know, and an override rule that names only
+// groups: whether they may run outside the window can't be told, and with the
+// groups said it is. The flags the verdict names are the ones that make a run work.
+func TestRulesExplainUnknownUserAndTheOverride(t *testing.T) {
+	people(t, teamPeople)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	setClock(t, utcTime("2026-03-02 11:00"), "Europe/Berlin")
+	rt := newRuleTool()
+	cfg := writeConfig(t, `{"targets": {"prod": {"windows": `+berlinNights+`, "rules": {"override_window": {"groups": ["dba"]}}}}}`)
+	ask := func(args ...string) explainAnswer {
+		t.Helper()
+		out, errOut, err := explainRun(t, rt, cfg, "carol", append(args, "--output", "json", "--exit-code")...)
+		if ExitCode(err) != ExitCouldntCheck && ExitCode(err) != ExitOutsideWindow && err != nil {
+			t.Fatalf("%v\n%s", err, errOut)
+		}
+		return explainAnswers(t, out)[0]
+	}
+	if a := ask("--user", "ghost", "s", "r", "ship"); a.Verdict != verdictCantTell || a.Exit != ExitCouldntCheck {
+		t.Errorf("ghost, groups not known: %+v", a)
+	}
+	ghost := ask("--user", "ghost", "s", "r", "ship")
+	for _, c := range ghost.Checks {
+		if (c.Rule == "window" || c.Rule == "override_window") && c.Status != "unknown" {
+			t.Errorf("ghost: %s is %q, want unknown", c.Rule, c.Status)
+		}
+	}
+	a := ask("--user", "ghost", "--groups", "dba", "s", "r", "ship")
+	if a.Verdict != verdictMayRunWith || !strings.Contains(a.Text, "--outside-window and --reason") {
+		t.Errorf("ghost in dba: %+v", a)
+	}
+	if a := ask("--user", "ghost", "--groups", "ops", "s", "r", "ship"); a.Verdict != verdictMayNot {
+		t.Errorf("ghost in ops: %+v", a)
+	}
+	// The run with exactly the flags the verdict names is not refused.
+	if _, _, err := rulesRun(t, rt, t.TempDir(), cfg, "alice", "s", "r", "ship", "--outside-window", "--reason", "fix"); ExitCode(err) == ExitUsage || ExitCode(err) == ExitOutsideWindow {
+		t.Errorf("the named flags were refused: %v", err)
 	}
 }
 
