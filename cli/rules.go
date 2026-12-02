@@ -388,30 +388,6 @@ func writeRefusal(ctx context.Context, dir store.Dir, line auditLine) error {
 	return errors.Join(a.Append(data), a.Close())
 }
 
-// runRefusal is why the target's rules stop the person running this from
-// doing what o asks, or "": run the action, and for a revert or an applied
-// plan the same, since each is a run of it; --outside-window too, when the
-// window is closed; and an apply needs its approver to still be one.
-// The second result is the rule that stopped them, "run", "approve" or
-// "override_window".
-func runRefusal(t *target, action string, o *runOpts, resume, outsideWindow bool) (why, rule string) {
-	me := whoAmI()
-	if why := me.run(t, action); why != "" {
-		return why, "run"
-	}
-	if outsideWindow {
-		if open, _, _ := t.windowOpen(now()); !open {
-			if why := me.override(t); why != "" {
-				return why, "override_window"
-			}
-		}
-	}
-	if o.apply != nil && o.apply.Approved != nil {
-		return me.approvedBy(t, o.apply.Approved.By), "approve"
-	}
-	return "", ""
-}
-
 // runVerb says what a run of o is, for the audit.
 func runVerb(o *runOpts, resume bool) string {
 	switch {
