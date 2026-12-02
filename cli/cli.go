@@ -670,6 +670,14 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 			}
 			return withCode(ExitUsage, fmt.Errorf("%s: %w", name, err))
 		}
+		if reverting.unfinished && !dryRun && parkedRunID(cmd.Context(), dir) == reverting.id {
+			// The advice of a refused new run: this revert ends the park, on the
+			// parked run's own lines, and undoes what it changed.
+			if _, err := endPark(cmd.Context(), dir, tgt, values, reason, "--revert"); err != nil {
+				return withCode(ExitFailed, err)
+			}
+			fmt.Fprintf(env.Prompt, "note: run %s was parked, and this revert ends the park\n", short(reverting.id))
+		}
 		if len(reverting.steps) == 0 {
 			fmt.Fprintf(env.Out, "run %s changed nothing, so there is nothing to undo\n", reverting.id)
 			return nil

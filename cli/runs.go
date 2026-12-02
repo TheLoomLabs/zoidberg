@@ -672,7 +672,11 @@ func runShowCmd(g *globals) *cobra.Command {
 					fmt.Fprintln(out, printable.Line(line))
 				case l.Run == "end":
 					if l.Result == "abandoned" {
-						fmt.Fprintf(out, "  %s  %-11s abandoned by %s: %s\n", at, "ended", printable.Line(dash(l.User)), printable.Line(l.Reason))
+						by := ""
+						if l.Note != "" {
+							by = " (by " + l.Note + ")"
+						}
+						fmt.Fprintf(out, "  %s  %-11s abandoned by %s%s: %s\n", at, "ended", printable.Line(dash(l.User)), by, printable.Line(l.Reason))
 						continue
 					}
 					fmt.Fprintf(out, "  %s  %-11s %s\n", at, "ended", printable.Line(l.Result))

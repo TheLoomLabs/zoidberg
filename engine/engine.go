@@ -528,6 +528,12 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 		if loaded.Reverts != r.Reverts {
 			return &RevertMismatchError{Started: loaded.Reverts, Now: r.Reverts}
 		}
+		// A parked run resumed before it is due has nothing to do: it says so and
+		// writes nothing, since a cron line that looks every few minutes would
+		// fill the history. The resume that finds it due is the one on record.
+		if loaded.Parked != nil && !env.DryRun && r.clock().Before(loaded.Parked.Due) {
+			return &ParkedError{Step: loaded.Parked.Step, Due: loaded.Parked.Due, RunID: loaded.RunID, Still: true}
+		}
 		switch {
 		case loaded.Process == "":
 			fmt.Fprintf(prompt, "warning: the run being resumed didn't record its process, so changes to its steps can't be detected\n")
@@ -645,7 +651,8 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 			// credentials that were not revoked comes with it, until they are.
 			switch prior, err := loadState(ctx, dir); {
 			case err == nil && prior.Parked != nil:
-				// A parked run is not finished: starting would replace it.
+				// A parked run is not finished: starting would replace it. A revert
+				// of it ends the park first (the cli does), and then it may start.
 				return &ParkedError{Step: prior.Parked.Step, Due: prior.Parked.Due, RunID: prior.RunID, Fresh: true}
 			case err == nil:
 				st.Credentials = prior.Credentials
@@ -684,14 +691,10 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 		}()
 	}
 
-	// A parked run that is resumed before it is due has nothing to do: it says
-	// so, and leaves the state as it is. Once it is due, the park is over (the
-	// step it waited at checks again, and parks again if it must).
+	// Once the park is due it is over: the step it waited at checks again, and
+	// parks again if it must.
 	var parked *parkRecord
 	if r.Resume && st.Parked != nil && !env.DryRun {
-		if r.clock().Before(st.Parked.Due) {
-			return &ParkedError{Step: st.Parked.Step, Due: st.Parked.Due, RunID: st.RunID, Still: true}
-		}
 		parked, st.Parked = st.Parked, nil
 		if keepsState {
 			if err := saveState(ctx, lease, st); err != nil {
