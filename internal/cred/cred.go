@@ -34,13 +34,23 @@ type Cred struct {
 	Warning string
 }
 
-// identifiers are the names of fields that say who a credential is for, which
-// a message may rightly show, as opposed to what proves it.
-var identifiers = map[string]bool{"username": true, "user": true, "access_key": true}
+// identifiers are the names of fields that describe a credential or say who it
+// is for, which a message may rightly show, as opposed to what proves it: a user
+// name, the host and port an SSH one-time password is for, a certificate.
+var identifiers = map[string]bool{
+	"username": true, "user": true, "access_key": true, "ip": true, "port": true,
+	"key_type": true, "serial_number": true, "certificate": true, "issuing_ca": true,
+}
+
+// MinSecret is the length below which a value is not taken for a secret: a
+// shorter one, such as a key type, would be taken out of every text that
+// happens to hold it.
+const MinSecret = 8
 
 // Values returns the strings and numbers in Data that make the credential
 // work, to be kept out of anything shown, such as an error that quotes them.
-// The fields that only name the holder (a user name) are not among them.
+// The fields that only describe it or name the holder are not among them, nor
+// are values shorter than MinSecret.
 func (c *Cred) Values() []string {
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(c.Data, &fields) != nil {
@@ -53,8 +63,10 @@ func (c *Cred) Values() []string {
 		}
 		var s string
 		if json.Unmarshal(raw, &s) == nil {
-			out = append(out, s)
-		} else if n := string(raw); len(n) > 0 && (n[0] == '-' || n[0] >= '0' && n[0] <= '9') {
+			if len(s) >= MinSecret {
+				out = append(out, s)
+			}
+		} else if n := string(raw); len(n) >= MinSecret && (n[0] == '-' || n[0] >= '0' && n[0] <= '9') {
 			out = append(out, n)
 		}
 	}

@@ -82,11 +82,11 @@ func TestAMadeHookThatFailsRevokesTheCredentialAndGivesNoUse(t *testing.T) {
 	}
 }
 
-func TestValuesAreWhatMakesTheCredentialWorkNotWhoItIsFor(t *testing.T) {
-	c := &Cred{Data: []byte(`{"username":"v-app-1","password":"hunter2","secret_key":"abc","port":5432,"flag":true,"nested":{"x":"y"}}`)}
+func TestValuesAreWhatMakesTheCredentialWorkNotWhoItIsForOrWhatKindItIs(t *testing.T) {
+	c := &Cred{Data: []byte(`{"username":"v-app-1-long-name","password":"hunter2-hunter2","secret_key":"abcdefghij","port":5432,"big":123456789,"count":12345,"key_type":"otp-long-type","ip":"127.0.0.1-ish","short":"abc","seven":"1234567","flag":true,"nested":{"x":"yyyyyyyyyy"}}`)}
 	got := c.Values()
 	slices.Sort(got)
-	if want := []string{"5432", "abc", "hunter2"}; !slices.Equal(got, want) {
+	if want := []string{"123456789", "abcdefghij", "hunter2-hunter2"}; !slices.Equal(got, want) {
 		t.Errorf("Values() = %v, want %v", got, want)
 	}
 	if (&Cred{Data: []byte(`not json`)}).Values() != nil {
