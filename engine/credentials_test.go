@@ -772,3 +772,20 @@ func TestEveryCredentialOfTheRunIsScrubbedNotOnlyTheLatest(t *testing.T) {
 		t.Errorf("err = %v\n%s", err, all)
 	}
 }
+
+// A program that embeds the engine reads the StepError of a failed run: what it
+// holds must not carry the credential either.
+func TestTheStepErrorOfAFailedRunDoesNotCarryTheCredential(t *testing.T) {
+	v := &vault{}
+	r := runner(t, &leaky{v: v, inCheck: true})
+	r.RevokeCredential = v.revoke
+	out := &bytes.Buffer{}
+	err := r.Run(t.Context(), &Env{Out: out, Prompt: out})
+	se, ok := errors.AsType[*StepError](err)
+	if !ok {
+		t.Fatalf("no StepError in %v", err)
+	}
+	if strings.Contains(se.Err.Error(), "s3cr3t-pw") || strings.Contains(se.Error(), "s3cr3t-pw") || !errors.Is(se, errConnect) {
+		t.Errorf("StepError.Err = %v", se.Err)
+	}
+}

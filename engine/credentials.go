@@ -202,7 +202,8 @@ func replaceForms(s string, forms []string) string {
 }
 
 // scrubbed is an error whose message has the values of the run's credentials
-// taken out; the error it wraps is still what errors.Is and As look at.
+// taken out; the error it wraps is still what errors.Is and As look at, which
+// also means errors.Unwrap reaches the original message.
 type scrubbed struct {
 	msg string
 	err error
