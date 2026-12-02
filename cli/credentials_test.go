@@ -4,9 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -313,4 +317,47 @@ func findFile(t *testing.T, dir, name string) string {
 		t.Fatalf("files called %s under the state directory: %v", name, found)
 	}
 	return found[0]
+}
+
+// A failing step that quotes the credential it was given must not get it to the
+// screen, the JSON events, the history or the target's webhook.
+func TestAStepsFailureQuotingTheCredentialReachesNoOutlet(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	svc := &credService{}
+	svc.install(t)
+	var mu sync.Mutex
+	var bodies []string
+	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		bodies = append(bodies, string(b))
+		mu.Unlock()
+	}))
+	defer hook.Close()
+	t.Setenv("TEST_RUN_WEBHOOK", hook.URL)
+	cfg := writeConfig(t, `{"targets": {"prod": {"webhook": "env:TEST_RUN_WEBHOOK"}}}`)
+	systems := []System{{Name: "s", Resources: []Resource{{Name: "r", Actions: []Action{{Name: "a", Steps: []engine.Step{
+		credUse{svc: svc},
+		&fakeStep{name: "migrate", applyErr: errors.New("dial postgres://v-app-1:s3cr3t-pw@db/app: refused")},
+	}}}}}}}
+	dir := t.TempDir()
+	out, errOut, err := execute(t.Context(), dir, systems, strings.NewReader(""), "--config", cfg, "--target", "prod", "s", "r", "a", "--output", "json")
+	if err == nil {
+		t.Fatal("the step should have failed")
+	}
+	shown, _, _ := execute(t.Context(), dir, systems, strings.NewReader(""), "runs", "show", lastRun(t, dir, svc))
+	b, _ := os.ReadFile(findFile(t, dir, "audit.jsonl"))
+	mu.Lock()
+	all := out + errOut + err.Error() + shown + string(b) + strings.Join(bodies, "\n")
+	n := len(bodies)
+	mu.Unlock()
+	if n == 0 {
+		t.Fatal("the webhook heard nothing")
+	}
+	if strings.Contains(all, "s3cr3t-pw") {
+		t.Errorf("the password reached an outlet:\n%s", all)
+	}
+	if !strings.Contains(out, "postgres://v-app-1:[redacted]@db/app") {
+		t.Errorf("the events should still say what failed:\n%s", out)
+	}
 }

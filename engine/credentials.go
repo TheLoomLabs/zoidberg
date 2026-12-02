@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/TheLoomLabs/zoidberg/internal/cred"
@@ -34,7 +35,7 @@ const credentialTimeout = 30 * time.Second
 // credentials it made: they were real, and who had access, and for how long,
 // has an answer. A Runner that runs inside another one's context shares its
 // set, and the outer run revokes.
-func (r *Runner) trackCredentials(ctx context.Context, env *Env, prompt io.Writer, emit func(Event), st *state, lease store.Lease, appendTo func(store.Appender, auditRecord) error, audit *store.Appender, dir store.Dir, keepsAudit bool) (context.Context, func()) {
+func (r *Runner) trackCredentials(ctx context.Context, env *Env, scrub *scrubber, prompt io.Writer, emit func(Event), st *state, lease store.Lease, appendTo func(store.Appender, auditRecord) error, audit *store.Appender, dir store.Dir, keepsAudit bool) (context.Context, func()) {
 	if cred.From(ctx) != nil {
 		return ctx, func() {}
 	}
@@ -131,6 +132,7 @@ func (r *Runner) trackCredentials(ctx context.Context, env *Env, prompt io.Write
 	}
 
 	set := cred.NewSet(cred.Hooks{Made: func(ctx context.Context, c *cred.Cred) error {
+		scrub.add(c.Values()) // before anything can show it
 		n := credNote{ID: c.ID, Path: c.Path, Expires: c.Expires}
 		// Before a step can use it: if the state or the history can't say it exists, it is not used.
 		if keepsState {
@@ -183,23 +185,13 @@ func (r *Runner) trackCredentials(ctx context.Context, env *Env, prompt io.Write
 	// What the steps print and what they fail with doesn't carry the values.
 	origOut, origPrompt := env.Out, env.Prompt
 	if env.Out != nil {
-		env.Out = scrubWriter{w: env.Out, set: set}
+		env.Out = scrub.writer(env.Out)
 	}
 	if env.Prompt != nil {
-		env.Prompt = scrubWriter{w: env.Prompt, set: set}
+		env.Prompt = scrub.writer(env.Prompt)
 	}
 	restore := func() { env.Out, env.Prompt = origOut, origPrompt }
 	return cred.With(ctx, set), func() { end(); restore() }
-}
-
-// credentialForms are the values of every credential made so far, as text may
-// echo them back.
-func credentialForms(set *cred.Set) []string {
-	var values []string
-	for _, c := range set.Made() {
-		values = append(values, c.Values()...)
-	}
-	return redact.Forms(values)
 }
 
 func replaceForms(s string, forms []string) string {
@@ -219,41 +211,82 @@ type scrubbed struct {
 func (e *scrubbed) Error() string { return e.msg }
 func (e *scrubbed) Unwrap() error { return e.err }
 
-// scrubErr is err with the values of the credentials made for the run (ctx's)
-// taken out of its message, so that what a step says of its own failure, which
-// may quote the password it connected with, reaches the history, the events,
-// the webhook and the screen without it. An error that holds none is returned
-// as it is.
-func scrubErr(ctx context.Context, err error) error {
-	set := cred.From(ctx)
-	if err == nil || set == nil {
-		return err
+// A scrubber takes the values of the credentials made for a run out of what the
+// run shows or keeps: every outlet of the run goes through one, so that no path
+// (a step's error, the plan a gate prints, an event, a history line, the error
+// the run ends with) has to remember to. Before the run has made a credential it
+// changes nothing.
+type scrubber struct {
+	mu     sync.Mutex
+	values []string
+	f      []string
+}
+
+// add makes the values of a credential that was made ones to take out. The
+// scrubber has its own list because it is asked from inside the code that makes
+// a credential, which holds the set.
+func (s *scrubber) add(values []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.values = append(s.values, values...)
+	s.f = redact.Forms(s.values)
+}
+
+func (s *scrubber) forms() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.f
+}
+
+func (s *scrubber) text(t string) string {
+	if t == "" {
+		return t
 	}
-	forms := credentialForms(set)
-	if len(forms) == 0 {
-		return err
+	if forms := s.forms(); len(forms) > 0 {
+		return replaceForms(t, forms)
 	}
-	if msg := err.Error(); replaceForms(msg, forms) != msg {
-		return &scrubbed{msg: replaceForms(msg, forms), err: err}
+	return t
+}
+
+// err is err with the values taken out of its message; an error that holds none
+// is returned as it is, so are errors.Is and As.
+func (s *scrubber) err(err error) error {
+	if err == nil {
+		return nil
+	}
+	if msg := err.Error(); s.text(msg) != msg {
+		return &scrubbed{msg: s.text(msg), err: err}
 	}
 	return err
 }
 
-// scrubWriter writes to w with the values of the credentials made for the run
-// taken out: what a step prints. A value split between two writes isn't found.
-type scrubWriter struct {
-	w   io.Writer
-	set *cred.Set
+func (s *scrubber) event(e Event) Event {
+	e.Text, e.Error, e.Changes = s.text(e.Text), s.text(e.Error), s.text(e.Changes)
+	return e
 }
 
-func (s scrubWriter) Write(p []byte) (int, error) {
-	forms := credentialForms(s.set)
+func (s *scrubber) audit(rec auditRecord) auditRecord {
+	rec.Error = s.text(rec.Error)
+	return rec
+}
+
+// writer is w with the values taken out of what is written. A value split
+// between two writes isn't found.
+func (s *scrubber) writer(w io.Writer) io.Writer { return scrubWriter{w: w, s: s} }
+
+type scrubWriter struct {
+	w io.Writer
+	s *scrubber
+}
+
+func (w scrubWriter) Write(p []byte) (int, error) {
+	forms := w.s.forms()
 	if len(forms) == 0 {
-		return s.w.Write(p)
+		return w.w.Write(p)
 	}
 	if out := replaceForms(string(p), forms); out != string(p) {
-		_, err := io.WriteString(s.w, out)
+		_, err := io.WriteString(w.w, out)
 		return len(p), err
 	}
-	return s.w.Write(p)
+	return w.w.Write(p)
 }

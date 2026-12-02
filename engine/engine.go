@@ -416,6 +416,10 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 	if env == nil {
 		env = &Env{}
 	}
+	// Whatever the run shows or keeps has the values of its credentials taken
+	// out; the final line of the run's own error too.
+	scrub := &scrubber{}
+	defer func() { runErr = scrub.err(runErr) }()
 	out := env.Out
 	if out == nil {
 		out = io.Discard
@@ -455,6 +459,8 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 	prompt := env.Prompt
 	if prompt == nil {
 		prompt = out
+	} else {
+		prompt = scrub.writer(prompt)
 	}
 	// The steps of processes this one uses, by step name: their events and
 	// audit lines say which use they are of.
@@ -466,6 +472,7 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 	}
 	introduced := map[string]bool{}
 	emit := func(e Event) {
+		e = scrub.event(e)
 		e.V = EventVersion
 		if sc := scopes[e.Step]; sc != nil && e.Step != "" {
 			e.Scope, e.ScopePath = sc.name(), sc.innermost().path
@@ -546,6 +553,7 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 		if app == nil {
 			return nil
 		}
+		rec = scrub.audit(rec)
 		rec.Time, rec.RunID, rec.Params, rec.Target, rec.Process = r.clock(), st.RunID, r.Params, r.Target, process
 		if sc := scopes[rec.Step]; sc != nil && rec.Step != "" {
 			rec.Scope, rec.ScopePath = sc.name(), sc.innermost().path
@@ -644,7 +652,7 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 
 	// The credentials made for the run are revoked when it ends, whatever the
 	// outcome (this runs before the end line above is written).
-	ctx, endCredentials := r.trackCredentials(ctx, env, prompt, emit, &st, lease, appendTo, &audit, dir, keepsAudit)
+	ctx, endCredentials := r.trackCredentials(ctx, env, scrub, prompt, emit, &st, lease, appendTo, &audit, dir, keepsAudit)
 	defer endCredentials()
 
 	var in *answers // reads only while a step asks, which dry-run never does
@@ -725,7 +733,6 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 			}
 			phase, result = "check", ""
 			done, err = s.Check(ctx, env)
-			err = scrubErr(ctx, err)
 			if limits.Poll > 0 {
 				checks++
 			}
@@ -755,7 +762,7 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 			}
 			if err == nil && !done && !env.DryRun && !asks {
 				phase = "apply"
-				if err = scrubErr(ctx, s.Apply(ctx, env)); err == nil {
+				if err = s.Apply(ctx, env); err == nil {
 					result = Applied
 				}
 			}
