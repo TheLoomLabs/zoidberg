@@ -523,7 +523,7 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 			return err
 		}
 		if loaded.Abandoned {
-			return fmt.Errorf("%w: %s", ErrAbandoned, dir)
+			return ErrAbandoned
 		}
 		if loaded.Reverts != r.Reverts {
 			return &RevertMismatchError{Started: loaded.Reverts, Now: r.Reverts}
@@ -771,7 +771,7 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 		// waited, and a step that waits for a time is done when that time has
 		// come, by this run's clock.
 		if parked != nil && parked.Step == name {
-			started = parked.Started
+			started, checks = parked.Started, parked.Checks
 		}
 		waits := waiterOf(s)
 		parks := waits != nil || limits.Park
@@ -968,7 +968,7 @@ func (r *Runner) park(ctx context.Context, lease store.Lease, st *state, step st
 		return fmt.Errorf("step %q parks the run, which needs a state to resume from (a Dir or a StatePath)", step)
 	}
 	due, started = due.UTC(), started.UTC()
-	st.Parked = &parkRecord{Step: step, Started: started, Due: due}
+	st.Parked = &parkRecord{Step: step, Started: started, Due: due, Checks: checks}
 	if err := saveState(ctx, lease, *st); err != nil {
 		return err
 	}

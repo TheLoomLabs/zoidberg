@@ -162,7 +162,7 @@ With `--output json`, stdout is JSON lines: every event of a target's run, with 
 target's name in `target`, then each target's own `end` event (with `target`), then one `fleet`
 event with the fleet's ID and a result for every target (`target`, `result`, `exit_code`, `run_id`,
 `error`, and a `note` for a target that wasn't started, saying why, or that was left alone by a resume; a target that
-never started has no `exit_code`), the counts `ok`, `failed`, `refused`, `usage`, `interrupted` and `not_started`, and
+never started has no `exit_code`), the counts `ok`, `failed`, `parked`, `refused`, `usage`, `interrupted` and `not_started`, and
 `stopped`, the reason when a stopping rule ended the fleet early (absent when it ran to the end), and last the command's `end` event,
 which has no `target`. A script that selects `end` events gets one per target and the command's:
 take the last one, or the ones without a `target`.

@@ -399,3 +399,100 @@ func countLines(t *testing.T, dir string) int {
 	}
 	return n
 }
+
+// A composed process parks and resumes through the inner wait: an action that
+// uses one with a wait keeps what it promises.
+func TestAComposedProcessParksThroughTheInnerWait(t *testing.T) {
+	people(t, teamPeople)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	state, cfg := t.TempDir(), writeConfig(t, parkConfig)
+	pre, innerPost, post := &fakeStep{name: "pre"}, &fakeStep{name: "inner-post"}, &fakeStep{name: "post"}
+	inner := Use{Path: "w r inner", Action: func() Action {
+		return Action{Name: "inner", Build: func(Values) ([]engine.Step, error) {
+			return []engine.Step{engine.WaitFor("cool", 24*time.Hour), innerPost}, nil
+		}}
+	}}
+	sys := []System{{Name: "w", Resources: []Resource{{Name: "r", Actions: []Action{
+		inner.Action(),
+		{Name: "outer", Uses: []Use{inner}, Build: func(v Values) ([]engine.Step, error) {
+			in, err := inner.Steps(v, "x", Values{})
+			if err != nil {
+				return nil, err
+			}
+			return append(append([]engine.Step{pre}, in...), post), nil
+		}},
+	}}}}}
+	run := func(args ...string) (string, string, error) {
+		t.Helper()
+		as(t, "alice")
+		return execute(t.Context(), state, sys, strings.NewReader(""), append([]string{"--config", cfg, "--target", "prod"}, args...)...)
+	}
+	setClock(t, utcTime("2026-03-02 09:00"), "UTC")
+	out, _, err := run("w", "r", "outer", "--dry-run")
+	if err != nil || !strings.Contains(out, "would-park") {
+		t.Errorf("dry run: %v\n%s", err, out)
+	}
+	if _, _, err := run("w", "r", "outer"); ExitCode(err) != ExitParked || !strings.Contains(err.Error(), `parked at step "x/cool"`) || innerPost.applies != 0 || post.applies != 0 {
+		t.Fatalf("outer: %v (exit %d), inner-post ran %d, post %d", err, ExitCode(err), innerPost.applies, post.applies)
+	}
+	setClock(t, utcTime("2026-03-02 12:00"), "UTC")
+	if _, _, err := run("w", "r", "outer", "--resume"); ExitCode(err) != ExitParked {
+		t.Fatalf("early: %v", err)
+	}
+	setClock(t, utcTime("2026-03-03 09:00"), "UTC")
+	if _, _, err := run("w", "r", "outer", "--resume"); err != nil || innerPost.applies != 1 || post.applies != 1 {
+		t.Fatalf("due: %v, inner-post ran %d, post %d", err, innerPost.applies, post.applies)
+	}
+}
+
+// Abandoned in the second the run parked, the history still reads in order and
+// the run is no longer parked; the words of a resume after it name no path.
+func TestAbandonInTheSameSecondAndWhatAResumeAfterSays(t *testing.T) {
+	people(t, teamPeople)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	state, cfg, tool := t.TempDir(), writeConfig(t, parkConfig), newParkTool()
+	run := func(args ...string) (string, string, error) {
+		t.Helper()
+		as(t, "alice")
+		return execute(t.Context(), state, tool.systems(), strings.NewReader(""), append([]string{"--config", cfg, "--target", "prod"}, args...)...)
+	}
+	// A clock with a fraction of a second: the park and the abandon are in one second.
+	setClock(t, utcTime("2026-03-02 09:00").Add(100*time.Millisecond), "UTC")
+	if _, _, err := run("s", "r", "soak"); ExitCode(err) != ExitParked {
+		t.Fatal(err)
+	}
+	setClock(t, utcTime("2026-03-02 09:00").Add(600*time.Millisecond), "UTC")
+	if _, _, err := run("s", "r", "soak", "--abandon", "--reason", "no"); err != nil {
+		t.Fatal(err)
+	}
+	out, _, err := run("runs", "--output", "json")
+	if err != nil || !strings.Contains(out, `"result":"abandoned"`) || strings.Contains(out, "parked_until") {
+		t.Errorf("runs: %v\n%s", err, out)
+	}
+	_, _, err = run("s", "r", "soak", "--resume")
+	if ExitCode(err) != ExitUsage || !strings.Contains(err.Error(), "was abandoned, so there is nothing to resume; run without --resume to start over") || strings.Contains(err.Error(), state) || strings.Contains(err.Error(), "/") {
+		t.Errorf("a resume after it: %v", err)
+	}
+}
+
+// A fleet whose targets all park is not a fleet that failed: it says parked, and
+// how to go on.
+func TestAFleetOfParkedTargetsSaysParked(t *testing.T) {
+	people(t, teamPeople)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	state, tool := t.TempDir(), newParkTool()
+	cfg := writeConfig(t, `{"targets": {"web-1": {}, "web-2": {}, "web-3": {}}}`)
+	setClock(t, utcTime("2026-03-02 09:00"), "UTC")
+	as(t, "alice")
+	out, _, err := execute(t.Context(), state, tool.systems(), strings.NewReader(""), "--config", cfg, "s", "r", "soak", "--targets", "web-*")
+	if ExitCode(err) != ExitParked || !strings.Contains(err.Error(), "3 of 3 targets are parked") || !strings.Contains(err.Error(), "--resume") {
+		t.Fatalf("%v (exit %d)", err, ExitCode(err))
+	}
+	if !strings.Contains(out, "0 of 3 targets succeeded (3 parked)") || strings.Contains(out, "failed") {
+		t.Errorf("the summary:\n%s", out)
+	}
+	out, _, err = execute(t.Context(), t.TempDir(), tool.systems(), strings.NewReader(""), "--config", cfg, "s", "r", "soak", "--targets", "web-*", "--output", "json")
+	if ExitCode(err) != ExitParked || !strings.Contains(out, `"parked":3`) || !strings.Contains(out, `"failed":0`) {
+		t.Errorf("the fleet event: %v\n%s", err, out)
+	}
+}

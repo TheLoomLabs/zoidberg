@@ -880,6 +880,8 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 			name, changed.Started, changed.Now)
 	case errors.Is(err, engine.ErrLocked):
 		err = fmt.Errorf("another run of %s is in progress; try again when it finishes", name)
+	case errors.Is(err, engine.ErrAbandoned):
+		err = fmt.Errorf("the parked run of %s was abandoned, so there is nothing to resume; run without --resume to start over", name)
 	case errors.Is(err, engine.ErrParked):
 		parked, _ := errors.AsType[*engine.ParkedError](err)
 		err = &parkedError{msg: parkedMessage(name, parked), p: parked}

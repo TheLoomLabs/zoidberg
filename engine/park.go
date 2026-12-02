@@ -49,6 +49,9 @@ type parkRecord struct {
 	Step    string    `json:"step"`
 	Started time.Time `json:"started"`
 	Due     time.Time `json:"due"`
+	// Checks is how many times a step that waits for a job was checked in all
+	// the invocations so far.
+	Checks int `json:"checks,omitempty"`
 }
 
 // A waiter is a step that waits for a time rather than for something to
@@ -93,7 +96,12 @@ func (w *waitStep) Check(_ context.Context, _ *Env) (bool, error) {
 	return !time.Now().Before(w.until), nil
 }
 
-func (w *waitStep) Apply(context.Context, *Env) error { return nil }
+// Apply is only called by a runner that doesn't know the step waits, such as one
+// seeing it through a wrapper it can't look into: a wait that was skipped
+// silently would cut over at once, so it fails instead.
+func (w *waitStep) Apply(context.Context, *Env) error {
+	return fmt.Errorf("step %q waits for a time, and something hid it from the runner, which can't park the run: it was not skipped", w.name)
+}
 
 func (w *waitStep) dueAt(started time.Time) time.Time {
 	if w.after > 0 {
@@ -102,13 +110,21 @@ func (w *waitStep) dueAt(started time.Time) time.Time {
 	return w.until
 }
 
-// waiterOf is the step as a waiter, through the wrapper that limits give it.
+// waiterOf is the step as a waiter, through what wraps it: the limits and undo
+// that Limit and Undo give it, and the name a process that another uses gives
+// it (a wait inside a used action parks the run too).
 func waiterOf(s Step) waiter {
-	if w, ok := s.(*wrapped); ok {
-		s = w.Step
+	for {
+		switch v := s.(type) {
+		case *wrapped:
+			s = v.Step
+		case named:
+			s = v.Step
+		default:
+			w, _ := s.(waiter)
+			return w
+		}
 	}
-	w, _ := s.(waiter)
-	return w
 }
 
 var (

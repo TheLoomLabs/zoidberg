@@ -65,7 +65,7 @@ func endPark(ctx context.Context, dir store.Dir, tgt *target, values Values, rea
 // writeAbandon records the end of a parked run on the run's own lines: the
 // result is "abandoned".
 func writeAbandon(ctx context.Context, dir store.Dir, line auditLine) error {
-	line.Time = now().UTC().Truncate(1e9)
+	line.Time = now().UTC()
 	line.Run, line.Result = "end", "abandoned"
 	data, err := json.Marshal(line)
 	if err != nil {
