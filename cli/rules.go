@@ -242,10 +242,30 @@ func (w who) String() string {
 // allows reports whether a grant lets name, a member of groups, run the
 // action, a command path.
 func (g grant) allows(name string, groups []string, action string) bool {
-	if len(g.Actions) > 0 && !slices.ContainsFunc(g.Actions, func(a string) bool { return action == a || strings.HasPrefix(action, a+" ") }) {
-		return false
+	return g.covers(action) && who{g.Users, g.Groups}.has(name, groups)
+}
+
+// covers reports whether the grant is for the action: it names none, so every
+// action, or one that the action is, or is under.
+func (g grant) covers(action string) bool {
+	return len(g.Actions) == 0 || slices.ContainsFunc(g.Actions, func(a string) bool { return action == a || strings.HasPrefix(action, a+" ") })
+}
+
+// whoMayRun is who the grants of rules.run that cover the action allow, one
+// entry for each grant, and how many groups they name. It is nil without
+// rules.run, where anyone may, and empty when no grant covers the action.
+func (t *target) whoMayRun(action string) (allowed []string, groups int) {
+	if t == nil || t.Rules == nil || t.Rules.Run == nil {
+		return nil, 0
 	}
-	return who{g.Users, g.Groups}.has(name, groups)
+	allowed = []string{}
+	for _, g := range t.Rules.Run {
+		if g.covers(action) {
+			allowed = append(allowed, who{g.Users, g.Groups}.String())
+			groups += len(g.Groups)
+		}
+	}
+	return allowed, groups
 }
 
 // access is who is asking: a user and their groups. Its methods give why a
@@ -284,15 +304,7 @@ func (a access) run(t *target, action string) string {
 			return ""
 		}
 	}
-	var allowed []string
-	needGroups := 0
-	for _, g := range t.Rules.Run {
-		if len(g.Actions) > 0 && !slices.ContainsFunc(g.Actions, func(p string) bool { return action == p || strings.HasPrefix(action, p+" ") }) {
-			continue
-		}
-		allowed = append(allowed, who{g.Users, g.Groups}.String())
-		needGroups += len(g.Groups)
-	}
+	allowed, needGroups := t.whoMayRun(action)
 	if len(allowed) == 0 {
 		return fmt.Sprintf("rules.run of target %s lets nobody run %s: no grant covers that action", t.name, action)
 	}
