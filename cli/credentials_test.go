@@ -213,6 +213,14 @@ func TestRotDoesNotTakeADryRunForARun(t *testing.T) {
 		fmt.Sprintf(`{"time":%q,"run_id":"a-dry","run":"end","result":"dry-run","target":"prod"}`, rat(1, 3)),
 	}
 	wantCodes(t, rot(t, h.write(t), rotConfig), "s r alpha", "never-run")
+
+	// Nor is one that was killed before its end line: its start line says what it was.
+	h = rotHistory{}
+	h["s/r/alpha/target-prod"] = []string{
+		fmt.Sprintf(`{"time":%q,"run_id":"a-dry","run":"start","user":"ann","dry_run":true,"target":"prod"}`, rat(1, 0)),
+		fmt.Sprintf(`{"time":%q,"run_id":"a-dry","result":"credential-made","lease":"database/creds/app/x","path":"database/creds/app","target":"prod"}`, rat(1, 1)),
+	}
+	wantCodes(t, rot(t, h.write(t), rotConfig), "s r alpha", "never-run")
 }
 
 // lastRun is the ID of the newest run in dir.
