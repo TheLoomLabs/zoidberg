@@ -295,7 +295,9 @@ type Runner struct {
 	now func() time.Time
 }
 
-// StepError reports which step stopped a run.
+// StepError reports which step stopped a run. Its Err has the values of the
+// run's credentials taken out of its message, so that a program that reads it
+// can't show them either; errors.Is and As still find what it wraps.
 type StepError struct {
 	Step  string
 	Phase string // "check" or "apply"
@@ -721,7 +723,7 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 				// Stopped while waiting, by Ctrl-C or SIGTERM: the step
 				// failed, and --resume tries it again.
 				err := fmt.Errorf("stopped before %s: %w", next, context.Cause(ctx))
-				stepErr := &StepError{Step: name, Phase: "wait", Err: err}
+				stepErr := &StepError{Step: name, Phase: "wait", Err: scrub.err(err)}
 				return errors.Join(stepErr, write(auditRecord{Step: name, Result: Failed, Attempt: attempt, Checks: checks}, err))
 			case <-time.After(d):
 				return nil
@@ -795,7 +797,7 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 		}
 		if err != nil {
 			err = lockLost(ctx, err)
-			stepErr := &StepError{Step: name, Phase: phase, Err: err}
+			stepErr := &StepError{Step: name, Phase: phase, Err: scrub.err(err)}
 			return errors.Join(stepErr, write(auditRecord{Step: name, Result: Failed, Attempt: attempt, Checks: checks}, err))
 		}
 		switch {
@@ -839,7 +841,7 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 			}
 			if askErr != nil {
 				askErr = lockLost(ctx, askErr)
-				stepErr := &StepError{Step: name, Phase: "ask", Err: askErr}
+				stepErr := &StepError{Step: name, Phase: "ask", Err: scrub.err(askErr)}
 				return errors.Join(stepErr, write(rec, askErr))
 			}
 			if _, gate := q.question(); gate {
