@@ -363,3 +363,19 @@ func (f *funcStep) Apply(context.Context, *Env) error {
 	f.done = true
 	return nil
 }
+
+// The last park is due at the limit, not a whole Poll after it.
+func TestTheLastParkIsDueAtTheLimit(t *testing.T) {
+	f := &flaky{name: "backfill", checks: []checkAnswer{{}}, applies: []error{nil}}
+	p := newParkRig(t, Limit(f, Limits{Poll: 4 * time.Hour, Within: 6 * time.Hour, Park: true}))
+	first := p.clock
+	if err := p.run(false, nil); !errors.Is(err, ErrParked) {
+		t.Fatal(err)
+	}
+	p.clock = p.clock.Add(4 * time.Hour)
+	err := p.run(true, nil)
+	parked, ok := errors.AsType[*ParkedError](err)
+	if !ok || !parked.Due.Equal(first.Add(6*time.Hour)) {
+		t.Fatalf("err = %v, want due at %s", err, first.Add(6*time.Hour))
+	}
+}

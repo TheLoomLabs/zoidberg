@@ -874,7 +874,7 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 		err = fmt.Errorf("another run of %s is in progress; try again when it finishes", name)
 	case errors.Is(err, engine.ErrParked):
 		parked, _ := errors.AsType[*engine.ParkedError](err)
-		err = errors.New(parkedMessage(name, parked))
+		err = &parkedError{msg: parkedMessage(name, parked), p: parked}
 	}
 	return withCode(code, err)
 }

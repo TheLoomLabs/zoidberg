@@ -72,6 +72,9 @@ func TestParkAndResume(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if strings.Contains(out, "parked_until") {
+		t.Errorf("a finished run is not parked:\n%s", out)
+	}
 	id := runIDFromRuns(t, out)
 	out, _, err = run("alice", "runs", "show", id)
 	if err != nil {
@@ -290,5 +293,24 @@ func TestParkInJSONEventsAndADryRun(t *testing.T) {
 	md, _, err := run("runs", "show", runIDFromRuns(t, out), "--output", "markdown")
 	if err != nil || !strings.Contains(md, "parked") {
 		t.Errorf("change record: %v\n%s", err, md)
+	}
+}
+
+// A target's webhook hears the park as the end of the run, and when it is due.
+func TestTheWebhookHearsThePark(t *testing.T) {
+	people(t, teamPeople)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	hook := newHookServer(t)
+	t.Setenv("TEST_RUN_WEBHOOK", hook.URL)
+	cfg := writeConfig(t, `{"targets": {"prod": {"webhook": "env:TEST_RUN_WEBHOOK"}}}`)
+	setClock(t, utcTime("2026-03-02 09:00"), "UTC")
+	as(t, "alice")
+	_, _, err := execute(t.Context(), t.TempDir(), newParkTool().systems(), strings.NewReader(""), "--config", cfg, "--target", "prod", "s", "r", "soak")
+	if ExitCode(err) != ExitParked {
+		t.Fatal(err)
+	}
+	msgs := hook.got()
+	if len(msgs) != 2 || msgs[1].Event != "end" || msgs[1].Result != "parked" || !strings.Contains(msgs[1].Text, "parked at soak until Tue 2026-03-03 09:00 UTC") {
+		t.Errorf("webhook: %+v", msgs)
 	}
 }
