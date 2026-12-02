@@ -16,6 +16,19 @@ Runs that a tool started before an upgrade can be continued with `--resume` afte
 release so far reads the state and audit files the earlier ones wrote. The exceptions are
 listed below.
 
+## Unreleased
+
+**New:** a run can wait hours or days without a terminal held open. `engine.WaitFor`, `engine.WaitUntil` and
+`engine.Limits{Park: true}` (with `Poll` and `Within`) end the run's process at the wait: the run records when it is due and
+exits with the new code 12, `parked`, and a later `--resume`, by anyone, goes on once it is due, or says so and exits 12 again
+([Parking a run](guides/timeouts-and-retries.md#parking-a-run-for-hours-or-days)). `--abandon` ends a parked run. `runs`
+shows parked runs with when they are due, and `rot` lists one nobody resumed (`parked-overdue`). A new run over a parked one
+is refused with exit 4, and a parked `apply` resumes after its plan's expiry. A tool that doesn't use these steps behaves as before.
+
+**New:** the `state` of a parked run has a `parked` record, and the audit log's `parked` result, `due` and `note` fields are
+added: a program that reads them should ignore what it doesn't know, as it does for other fields.
+`engine.Options.Clock` is new, for tests that move time.
+
 ## v0.15.0
 
 From v0.14.0.

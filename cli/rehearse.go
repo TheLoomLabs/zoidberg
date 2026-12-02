@@ -281,6 +281,11 @@ func rehearseOne(ctx context.Context, parent *cobra.Command, g *globals, st stor
 	if len(waiting) > 0 {
 		w := waiting[0]
 		res.RunID, res.Step = w.ID, w.FailedStep
+		if w.Result == string(engine.Parked) {
+			// Parked is waiting for a time, which is neither a pass nor a break.
+			res.Status, res.Error = rehearsedSkipped, fmt.Sprintf("parked at step %s until %s, run %s: resume it or abandon it first (runs show %s)", w.ParkedAt, w.ParkedUntil.UTC().Format("Mon 2006-01-02 15:04 UTC"), short(w.ID), short(w.ID))
+			return res
+		}
 		if w.Reason == rehearsalReason && stoppedAtManualStep(w) {
 			// It asked for a person, as on the first night: still waiting, not broken.
 			res.Status = rehearsedNeeds
@@ -402,6 +407,8 @@ func skipReason(code int, err error) string {
 		return "the target needs an approved plan, or a plan can't be used: " + err.Error()
 	case ExitNotAllowed:
 		return "the target's rules don't let this user run it: " + err.Error()
+	case ExitParked:
+		return "parked: a rehearsal doesn't wait for a time, so it stopped at the park and left the run parked, neither passed nor broken (" + err.Error() + ")"
 	}
 	return err.Error()
 }

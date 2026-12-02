@@ -24,6 +24,7 @@ const (
 	rotNeverSucceeded = "never-succeeded"
 	rotStale          = "stale"
 	rotLastFailed     = "last-failed"
+	rotParkedOverdue  = "parked-overdue"
 	rotStagingOnly    = "staging-only"
 	rotChanged        = "changed"
 )
@@ -82,14 +83,17 @@ type rotOptions struct {
 // rotRunInfo is a run of a process, from the history.
 type rotRunInfo struct {
 	RotRun
-	started  time.Time
-	result   string
-	revert   bool // it undid another run
-	reverts  string
-	process  string
-	params   map[string]string
-	log      string // the audit log's key, to ask whether a run still holds its lock
-	outerRun string // for a use, the run it was a part of
+	started time.Time
+	result  string
+	revert  bool // it undid another run
+	reverts string
+	process string
+	params  map[string]string
+	log     string // the audit log's key, to ask whether a run still holds its lock
+	// parkedUntil and parkedAt are when a parked run is due and the step it waits at.
+	parkedUntil time.Time
+	parkedAt    string
+	outerRun    string // for a use, the run it was a part of
 }
 
 // rotReport answers, for each of items, whether the history proves it still
@@ -119,6 +123,7 @@ func rotReport(ctx context.Context, st store.Store, cfg *config, items []checkIt
 		runs[r.Action] = append(runs[r.Action], &rotRunInfo{
 			RotRun:  RotRun{RunID: r.ID, Target: r.Target, Ended: r.Ended},
 			started: r.Started, result: r.Result, process: processOf(r), params: r.Params, log: r.log,
+			parkedUntil: r.ParkedUntil, parkedAt: r.ParkedAt,
 		})
 		// A run of an action that uses others is a run of each of them too. Its
 		// result follows the run's last invocation: ok when the run ended ok,
@@ -245,7 +250,7 @@ func rotRow(ctx context.Context, st store.Store, cfg *config, it checkItem, name
 			targets = append(targets, r.Target)
 		}
 	}
-	var bad, badIDs []string
+	var bad, badIDs, overdue, overdueIDs []string
 	for _, t := range targets {
 		r := newestOn[t]
 		id := r.RunID
@@ -254,6 +259,19 @@ func rotRow(ctx context.Context, st store.Store, cfg *config, it checkItem, name
 		}
 		switch r.result {
 		case "failed":
+		case "parked":
+			// Waiting is not rot; a park nobody resumed after it was due is: the
+			// cron line that should have gone on with it never ran.
+			if r.parkedUntil.IsZero() || r.parkedUntil.After(opts.now) {
+				continue
+			}
+			where := ""
+			if t != "" {
+				where = " on " + t
+			}
+			overdue = append(overdue, fmt.Sprintf("parked%s at step %s, due %s, not resumed (run %s)", where, r.parkedAt, r.parkedUntil.UTC().Format("Mon 2006-01-02 15:04 UTC"), short(id)))
+			overdueIDs = append(overdueIDs, id)
+			continue
 		case "unfinished":
 			if r.log != "" && errors.Is(st.Dir(r.log).Held(ctx), store.ErrLocked) {
 				continue // it holds its lock: it is running now
@@ -281,6 +299,10 @@ func rotRow(ctx context.Context, st store.Store, cfg *config, it checkItem, name
 			}
 		}
 		add(rotLastFailed, text, badIDs...)
+	}
+
+	if len(overdue) > 0 {
+		add(rotParkedOverdue, "the last run was "+strings.Join(overdue[:min(len(overdue), 3)], "; "), overdueIDs...)
 	}
 
 	// Never shown to work where it matters.

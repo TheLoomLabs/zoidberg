@@ -650,3 +650,20 @@ func TestRehearseTextNamesAStillBrokenRunOnce(t *testing.T) {
 		t.Errorf("the run is named again: %q", line)
 	}
 }
+
+// A rehearsal doesn't wait for a time: an action that parks stops at the park,
+// is skipped (neither passed nor broken), and a later rehearsal leaves the parked run alone.
+func TestRehearseAParkingAction(t *testing.T) {
+	c := newRehCtx(t)
+	setClock(t, utcTime("2026-03-02 09:00"), "UTC")
+	c.tool.extra = []Action{{Name: "soak", Rehearse: &Rehearsal{}, Steps: []engine.Step{&fakeStep{name: "lower"}, engine.WaitFor("soak", 24*time.Hour)}}}
+	o := c.rehearse("stg", "--action", "s r soak")
+	r := o.rows["s r soak"]
+	if r.Status != rehearsedSkipped || !strings.Contains(r.Error, "parked") || !strings.Contains(r.Error, "neither passed nor broken") || o.sum.Broke != 0 {
+		t.Fatalf("first: %+v %+v", r, o.sum)
+	}
+	o = c.rehearse("stg", "--action", "s r soak")
+	if r := o.rows["s r soak"]; r.Status != rehearsedSkipped || !strings.Contains(r.Error, "parked at step soak until Tue 2026-03-03 09:00 UTC") || !strings.Contains(r.Error, "resume it or abandon it first") {
+		t.Errorf("second: %+v", r)
+	}
+}
