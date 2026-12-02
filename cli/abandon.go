@@ -62,3 +62,22 @@ func writeAbandon(ctx context.Context, dir store.Dir, line auditLine) error {
 	}
 	return errors.Join(a.Append(data), a.Close())
 }
+
+// parkedRunID is the ID of the run the state of dir holds, when it is parked,
+// and "" when it isn't.
+func parkedRunID(ctx context.Context, dir store.Dir) string {
+	data, err := dir.LoadState(ctx)
+	if err != nil {
+		return ""
+	}
+	var st struct {
+		RunID  string `json:"run_id"`
+		Parked *struct {
+			Step string `json:"step"`
+		} `json:"parked"`
+	}
+	if json.Unmarshal(data, &st) != nil || st.Parked == nil {
+		return ""
+	}
+	return st.RunID
+}

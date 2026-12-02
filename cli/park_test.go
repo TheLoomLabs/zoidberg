@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -186,5 +187,69 @@ func TestAbandonAParkedRun(t *testing.T) {
 	}
 	if _, _, err := run("bob", "s", "r", "soak", "--abandon", "--reason", "again"); ExitCode(err) != ExitUsage || !strings.Contains(err.Error(), "no parked run") {
 		t.Errorf("nothing parked: %v", err)
+	}
+}
+
+// A plan guards starting one that went stale. An apply that parked started in
+// time, and its plan showed the park: it resumes after the plan's expiry, and
+// the history says so. An apply that is not parked keeps the expiry.
+func TestAParkedApplyResumesPastThePlansExpiry(t *testing.T) {
+	people(t, teamPeople)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	state, tool := t.TempDir(), newParkTool()
+	cfg := writeConfig(t, `{"targets": {"gated": {"require_plan": true}}}`)
+	plan := t.TempDir() + "/soak.plan"
+	run := func(who string, args ...string) (string, string, error) {
+		t.Helper()
+		as(t, who)
+		asUser(t, who)
+		return execute(t.Context(), state, tool.systems(), strings.NewReader(""), append([]string{"--config", cfg}, args...)...)
+	}
+	setClock(t, utcTime("2026-03-02 09:00"), "UTC")
+	if out, _, err := run("alice", "--target", "gated", "s", "r", "soak", "--plan", plan); err != nil || !strings.Contains(out, "would-park") {
+		t.Fatalf("plan: %v\n%s", err, out)
+	}
+	if _, _, err := run("bob", "plan", "approve", plan); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := run("alice", "apply", plan); ExitCode(err) != ExitParked {
+		t.Fatalf("apply: %v (exit %d)", err, ExitCode(err))
+	}
+	// 25 hours on, past the 24-hour expiry and past the park's due time.
+	setClock(t, utcTime("2026-03-03 10:00"), "UTC")
+	if _, _, err := run("alice", "apply", plan, "--resume"); err != nil {
+		t.Fatalf("resume past the expiry: %v", err)
+	}
+	out, _, err := run("alice", "runs", "--output", "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, _, err = run("alice", "runs", "show", runIDFromRuns(t, out))
+	if err != nil || !strings.Contains(out, "resumed past the plan's expiry") || !strings.Contains(out, "the run started in time") {
+		t.Errorf("runs show: %v\n%s", err, out)
+	}
+
+	// An apply that failed rather than parked keeps the expiry.
+	tool = newParkTool()
+	tool.after.applyErr = errors.New("boom")
+	state = t.TempDir()
+	setClock(t, utcTime("2026-03-02 09:00"), "UTC")
+	plan2 := t.TempDir() + "/soak2.plan"
+	if _, _, err := run("alice", "--target", "gated", "s", "r", "soak", "--plan", plan2); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := run("bob", "plan", "approve", plan2); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := run("alice", "apply", plan2); ExitCode(err) != ExitParked {
+		t.Fatal(err)
+	}
+	setClock(t, utcTime("2026-03-03 09:30"), "UTC") // due, inside the expiry: the step after fails
+	if _, _, err := run("alice", "apply", plan2, "--resume"); ExitCode(err) != ExitFailed {
+		t.Fatalf("fails: %v", err)
+	}
+	setClock(t, utcTime("2026-03-03 11:00"), "UTC")
+	if _, _, err := run("alice", "apply", plan2, "--resume"); ExitCode(err) != ExitPlanRefused || !strings.Contains(err.Error(), "expired") {
+		t.Errorf("an apply that is not parked: %v (exit %d)", err, ExitCode(err))
 	}
 }

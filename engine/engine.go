@@ -250,6 +250,11 @@ type Options struct {
 	// a change ticket. The start event and the audit log's start line for
 	// this invocation record it.
 	Reason string
+	// Note says something about how this invocation was allowed to start that
+	// isn't a reason, such as that it resumed a parked run past the expiry of
+	// the plan it carries out. The audit log's start line for this invocation
+	// records it.
+	Note string
 	// OutsideWindow says this run, or this resume of one, was started
 	// outside its target's maintenance window, by an override. The start
 	// event and the audit log's start line for this invocation record it.
@@ -364,6 +369,9 @@ type auditRecord struct {
 	Resume bool `json:"resume,omitzero"`
 	// Reason is on a start line: why this invocation was started.
 	Reason string `json:"reason,omitempty"`
+	// Note is on a start line: how this invocation was allowed to start, when
+	// that isn't a reason (see Options.Note).
+	Note string `json:"note,omitempty"`
 	// OutsideWindow is on a start line: this invocation was started outside
 	// its target's maintenance window, by an override.
 	OutsideWindow bool `json:"outside_window,omitzero"`
@@ -662,7 +670,7 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 	if audit != nil {
 		// The start and end lines let a reader of the log tell who ran
 		// it and how each invocation ended.
-		if err := appendAudit(auditRecord{Run: "start", User: Operator(), Resume: r.Resume, Reason: r.Reason, OutsideWindow: r.OutsideWindow, Plan: r.Plan, Reverts: r.Reverts, Fleet: r.Fleet, FleetTargets: r.FleetTargets}); err != nil {
+		if err := appendAudit(auditRecord{Run: "start", User: Operator(), Resume: r.Resume, Reason: r.Reason, Note: r.Note, OutsideWindow: r.OutsideWindow, Plan: r.Plan, Reverts: r.Reverts, Fleet: r.Fleet, FleetTargets: r.FleetTargets}); err != nil {
 			return err
 		}
 		defer func() {

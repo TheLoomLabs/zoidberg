@@ -46,6 +46,7 @@ of the same shape: see [JSON events](json-events.md).
 | `attempt` | The number of the attempt, from 1, of a step that its retries let be tried more than once. |
 | `checks` | How many times a step that waits for a job was checked. |
 | `waited` | How long it waited, such as `2m10s`. |
+| `note` | On a `start` line: how this invocation was allowed to start when that isn't a reason, such as that it resumed a parked run after the expiry of the plan it carries out (the run started in time). |
 | `due` | On the `parked` line of a step that parked the run: when it is due (UTC). A `--resume` before then does nothing. |
 | `scope` | On the line of a step of a process that another process [uses](../guides/composing-processes.md): the name the outer process gave the use, such as `standby` (`outer/inner` when uses nest). The step's name starts with it. |
 | `scope_path` | With `scope`: the command path of the process the step is of, such as `db replica rebuild`, so a use counts as a run of that process. |

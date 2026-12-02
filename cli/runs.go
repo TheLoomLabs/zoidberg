@@ -43,6 +43,9 @@ type auditLine struct {
 	// outside its target's maintenance window, with --outside-window.
 	OutsideWindow bool   `json:"outside_window,omitzero"`
 	User          string `json:"user,omitempty"`
+	// Note is on a start line: how the invocation was allowed to start, when
+	// that isn't a reason (see engine.Options.Note).
+	Note string `json:"note,omitempty"`
 	// Who is on the awaiting line of a step another person confirms: who may.
 	// Via is "confirm" on the line a person writes to answer it, and
 	// ConfirmedBy is on the run's own line of a step they confirmed: who.
@@ -662,6 +665,9 @@ func runShowCmd(g *globals) *cobra.Command {
 					}
 					if l.Reason != "" {
 						line += ": " + l.Reason
+					}
+					if l.Note != "" {
+						line += " (" + l.Note + ")"
 					}
 					fmt.Fprintln(out, printable.Line(line))
 				case l.Run == "end":
