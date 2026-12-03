@@ -100,7 +100,7 @@ func TestScriptEndToEnd(t *testing.T) {
 	run := []string{"app", "release", "put", "--work", work, "--greeting", "hello", "--arg1", "world"}
 
 	// lint says every step has no check, and the parameters are required by set -u.
-	if out, code := ops("lint"); code != 1 || strings.Count(out, "CheckArgv is empty") < 8 {
+	if out, code := ops("lint"); code != 1 || strings.Count(out, "no check yet: fill in the step's Check") < 8 {
 		t.Errorf("lint: exit %d\n%s", code, out)
 	}
 	if out, code := ops(append([]string{"app", "release", "put"}, "--greeting", "hi")...); code == 0 || !strings.Contains(out, "--work") {

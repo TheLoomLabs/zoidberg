@@ -165,6 +165,9 @@ func TestScriptVariablesBecomeParameters(t *testing.T) {
 		t.Errorf("flag %q", d.Params[0].Flag)
 	}
 	refused(t, "echo $HOST_NAME $host_name\n", "the same parameter name --host-name")
+	// The refusal names both variables, not "and another"; so does a clash with a renamed one.
+	refused(t, "echo $HOST_NAME $host_name\n", "the variables HOST_NAME and host_name map to")
+	refused(t, "echo $TARGET $TARGET_NAME\n", "the variables TARGET and TARGET_NAME map to the same parameter name --target-name")
 }
 
 func TestScriptSecretLookingVariablesAreNotParameters(t *testing.T) {

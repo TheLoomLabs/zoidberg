@@ -1051,12 +1051,12 @@ func parseScript(source string, data []byte) (*scriptDraft, error) {
 		code = append(code, blankQuoted(shellCode(s.Text, s.Bodies)))
 	}
 	d.findParams(reads, code)
-	flags := map[string]bool{}
+	flags := map[string]string{} // parameter name -> the variable that has it
 	for _, p := range d.Params {
-		if flags[p.Flag] {
-			return nil, fmt.Errorf("the variables %s and another map to the same parameter name --%s; rename one in the script", p.Var, p.Flag)
+		if first, ok := flags[p.Flag]; ok {
+			return nil, fmt.Errorf("the variables %s and %s map to the same parameter name --%s; rename one in the script", first, p.Var, p.Flag)
 		}
-		flags[p.Flag] = true
+		flags[p.Flag] = p.Var
 	}
 
 	hits := d.findSecrets(lines)
