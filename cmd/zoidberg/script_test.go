@@ -117,7 +117,7 @@ func TestScriptCommentsBecomeDescriptions(t *testing.T) {
 	for _, want := range []string{
 		`Name: "stop-it-first",`,
 		`Does: "Stop it first.",`,
-		"Check: ``, // TODO: bash that exits 0 when this step's work is already done",
+		"Check: ``, // TODO: shell that exits 0 when this step's work is already done",
 		`From: "deploy.sh line 7"`,
 	} {
 		if !strings.Contains(squash(src), want) {
@@ -780,6 +780,9 @@ func TestScriptAssignmentInTextIsNotAnAssignment(t *testing.T) {
 		"assignment with a quoted value": {"HOST=\"web1\"\necho \"$HOST\"\n", nil},
 		"export":                         {"export HOST=web1\necho \"$HOST\"\n", nil},
 		"in a chain":                     {"cd /srv && HOST=web1 ./run \"$HOST\"\n", nil},
+		// << in arithmetic is a shift, not a here-document: the lines after it are still shell.
+		"shift in arithmetic":              {"{\n  N=$((1 << SHIFT))\n  OUT=/tmp/zz\n  echo \"$OUT $N\"\n}\n", nil},
+		"shift, then a real here-document": {"echo $((1 << 3))\ncat <<EOF\nMODE=fast\nEOF\necho \"$MODE\"\n", []string{"mode"}},
 	} {
 		d, err := parseScript("deploy.sh", []byte("#!/bin/bash\n"+tc.text))
 		if err != nil {
@@ -860,6 +863,31 @@ func TestReservedNameErrorSuggestsAnotherName(t *testing.T) {
 		err := checkName(kind, tc.name, tc.reserved...)
 		if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "docs/reference/commands.md#names-a-tool-cant-use") {
 			t.Errorf("%s %q: %v", kind, tc.name, err)
+		}
+	}
+}
+
+// A here-string (cmd <<< word) is a word for the command, not a here-document: it is
+// not refused as one that is never closed, and what follows it is still shell.
+func TestScriptHereStringIsNotAHereDocument(t *testing.T) {
+	for name, tc := range map[string]struct {
+		text   string
+		params []string
+		steps  int
+	}{
+		"a variable":                    {"grep -q x <<< \"$DATA\"\n", []string{"data"}, 1},
+		"a word":                        {"cat <<< hello\n", nil, 1},
+		"in a pipeline":                 {"tr a b <<< \"$IN\" | sort\n", []string{"in"}, 1},
+		"then a here-document":          {"cat <<< \"$A\"\ncat <<EOF\nB=1\nEOF\n", []string{"a"}, 2},
+		"a here-document then a string": {"cat <<EOF\nB=1\nEOF\ngrep x <<< \"$C\"\n", []string{"c"}, 2},
+	} {
+		d, err := parseScript("deploy.sh", []byte("#!/bin/bash\n"+tc.text))
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if len(d.Steps) != tc.steps || !slices.Equal(paramFlags(d), tc.params) {
+			t.Errorf("%s: %d steps, parameters %v, want %d and %v", name, len(d.Steps), paramFlags(d), tc.steps, tc.params)
 		}
 	}
 }

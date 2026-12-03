@@ -238,7 +238,7 @@ func TestScriptCheckEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const todo = "Check: ``, // TODO: bash that exits 0 when this step's work is already done"
+	const todo = "Check: ``, // TODO: shell that exits 0 when this step's work is already done"
 	fields := strings.Count(string(src), todo)
 	if fields != 3 {
 		t.Fatalf("%d checks to fill in in:\n%s", fields, src)

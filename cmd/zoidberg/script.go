@@ -30,6 +30,9 @@ type scriptStep struct {
 	Text string
 	// Line is where the command starts in the script, counting from 1.
 	Line int
+	// Bodies are the lines of Text, counting from 0, that are the bodies of its
+	// here-documents: text for a command, not shell. The scanner finds them.
+	Bodies []int
 	// Block says the step is a whole if, for, while, case or { } block.
 	Block bool
 	// Prelude is how many of the script's state lines come before the step:
@@ -357,7 +360,13 @@ func (s *scanner) line(l string) {
 				s.word = append(s.word, c)
 			}
 		case '<':
-			if base && strings.HasPrefix(l[i:], "<<") && !strings.HasPrefix(l[i:], "<<<") {
+			if base && strings.HasPrefix(l[i:], "<<<") {
+				// A here-string (cmd <<< "$X") is a word for the command, not a here-document.
+				s.endWord()
+				i += 2
+				continue
+			}
+			if base && strings.HasPrefix(l[i:], "<<") {
 				rest := l[i+2:]
 				tabs := strings.HasPrefix(rest, "-")
 				rest = strings.TrimPrefix(rest, "-")
@@ -610,23 +619,16 @@ func blankQuoted(text string) string {
 	return b.String()
 }
 
-var heredocRE = regexp.MustCompile(`<<-?\s*(?:'([^']+)'|"([^"]+)"|([A-Za-z_]\w*))`)
-
-// blankHeredocs replaces the body of each here-document of the command with
-// blank lines: what is in it is text for the command, not shell.
-func blankHeredocs(text string) string {
+// blankBodies replaces the lines of the command that are here-document bodies (the
+// scanner found them) with empty ones: what is in them is text for the command, not shell.
+func blankBodies(text string, bodies []int) string {
+	if len(bodies) == 0 {
+		return text
+	}
 	lines := strings.Split(text, "\n")
-	for i := 0; i < len(lines); i++ {
-		m := heredocRE.FindStringSubmatch(lines[i])
-		if m == nil {
-			continue
-		}
-		delim := m[1] + m[2] + m[3]
-		for i++; i < len(lines); i++ {
-			if strings.TrimLeft(lines[i], "\t") == delim {
-				break
-			}
-			lines[i] = ""
+	for _, n := range bodies {
+		if n >= 0 && n < len(lines) {
+			lines[n] = ""
 		}
 	}
 	return strings.Join(lines, "\n")
@@ -638,14 +640,10 @@ func blankHeredocs(text string) string {
 // stop without it (set -u and no default, or ${X:?}), and when it is used in a
 // command that changes or removes something, where an empty value could do
 // harm the script would not have done.
-func (d *scriptDraft) findParams(texts []string) {
+func (d *scriptDraft) findParams(texts, code []string) {
 	all := blankSingles(strings.Join(texts, "\n"))
 	// Only what the shell would run counts as setting a variable: not the words of
 	// a message (`echo "hint: set HOST=web1"`) or the text of a here-document.
-	code := make([]string, len(texts))
-	for i, t := range texts {
-		code[i] = blankQuoted(blankHeredocs(t))
-	}
 	setting := strings.Join(code, "\n")
 	assigned := map[string]bool{}
 	for _, m := range assignedRE.FindAllStringSubmatch(setting, -1) {
@@ -884,6 +882,7 @@ func parseScript(source string, data []byte) (*scriptDraft, error) {
 		var sc scanner
 		sc.cmdPos = true
 		first := i
+		var bodies []int // the lines of the command's here-document bodies, counting from its first line
 		for ; i < len(lines); i++ {
 			sc.line(lines[i])
 			if len(sc.heredocs) > 0 {
@@ -900,6 +899,7 @@ func parseScript(source string, data []byte) (*scriptDraft, error) {
 							found = true
 							break
 						}
+						bodies = append(bodies, i-first)
 					}
 					if !found {
 						return nil, fmt.Errorf("line %d: the here-document %q is never closed", first+1, h.delim)
@@ -944,7 +944,7 @@ func parseScript(source string, data []byte) (*scriptDraft, error) {
 			pending = nil
 			continue
 		}
-		step := scriptStep{Text: trimmed, Line: first + 1, Comment: pending, Prelude: len(d.Prelude)}
+		step := scriptStep{Text: trimmed, Line: first + 1, Comment: pending, Prelude: len(d.Prelude), Bodies: bodies}
 		step.Block = sc.compound == 0 && (openers[sc.firstWord] || sc.firstWord == "{" || strings.HasPrefix(trimmed, "("))
 		if openers[sc.firstWord] || sc.firstWord == "{" || strings.HasPrefix(trimmed, "(") || sc.firstWord == "function" {
 			step.Block = true
@@ -981,13 +981,16 @@ func parseScript(source string, data []byte) (*scriptDraft, error) {
 	}
 
 	texts := make([]string, 0, len(d.Steps)+len(d.Prelude))
+	var code []string // the same, as the shell would run it: not the words of a message or of a here-document
 	for _, p := range d.Prelude {
 		texts = append(texts, p.Text)
+		code = append(code, blankQuoted(p.Text))
 	}
 	for _, s := range d.Steps {
 		texts = append(texts, s.Text)
+		code = append(code, blankQuoted(blankBodies(s.Text, s.Bodies)))
 	}
-	d.findParams(texts)
+	d.findParams(texts, code)
 	flags := map[string]bool{}
 	for _, p := range d.Params {
 		if flags[p.Flag] {
@@ -1034,7 +1037,7 @@ func (d *scriptDraft) checkLostState() error {
 		if strings.HasPrefix(strings.TrimSpace(st.Text), "(") {
 			continue // a subshell keeps its state to itself, as in the script
 		}
-		text := subRE.ReplaceAllString(blankQuoted(blankHeredocs(st.Text)), "") // what the shell runs, not the words of a message or a here-document
+		text := subRE.ReplaceAllString(blankQuoted(blankBodies(st.Text, st.Bodies)), "") // what the shell runs, not the words of a message or a here-document
 		for _, m := range inlineRE.FindAllStringSubmatchIndex(text, -1) {
 			if m[0] == 0 || strings.TrimSpace(text[:m[0]]) == "" {
 				continue // VAR=value command: the value is that command's own
@@ -1205,7 +1208,7 @@ func (a action) scriptFile() string {
 	}
 	w("// so a run does every step again that an earlier run didn't finish, and a dry run\n")
 	w("// can't say what would change: lint lists them. Write a check for a step by filling\n")
-	w("// in its Check: bash that exits 0 when the step's work is already done.\n")
+	w("// in its Check: a command for the script's shell that exits 0 when the step's work is already done.\n")
 	w("func %s() cli.Action {\n\treturn cli.Action{\n\t\tName: %s,\n", fn, strconv.Quote(a.Name))
 	if d.Title != "" {
 		w("\t\tShort: %s,\n", strconv.Quote(d.Title))
@@ -1231,7 +1234,7 @@ func (a action) scriptFile() string {
 				w("%s\tDoes: %s,\n", indent, strconv.Quote(comment(s.Comment[0])))
 			}
 			w("%s\tRun:  %s,\n", indent, goString(s.Text))
-			w("%s\tCheck: ``, // TODO: bash that exits 0 when this step's work is already done\n", indent)
+			w("%s\tCheck: ``, // TODO: shell that exits 0 when this step's work is already done\n", indent)
 			w("%s\tAbove: %d, From: %s,\n", indent, s.Prelude, strconv.Quote(fmt.Sprintf("%s line %d", comment(d.Source), s.Line)))
 			w("%s}.Step(%s),\n", indent, values)
 		}
@@ -1273,7 +1276,7 @@ func (a action) scriptFile() string {
 	if pp := d.paramPrelude(); pp != "" {
 		w("// %sParams gives the shell the named parameters: the first arguments, each\n// exported when it isn't empty. What is left of the arguments is the script's own.\nconst %sParams = %s\n\n", fn, fn, goString(pp))
 	}
-	w("// %sStep is one command of the script. Run is its bash. Check is bash that exits 0 when the step's\n", fn)
+	w("// %sStep is one command of the script. Run is its command. Check is a command that exits 0 when the step's\n", fn)
 	w("// work is already done, so a run skips the step and a dry run can say what would change: leave it\n")
 	w("// empty and the step has no check. Both run in %s with the script's own lines above the step\n", d.Interp)
 	w("// and the parameters' values, so a check can use the script's variables (a directory it set, a\n")
