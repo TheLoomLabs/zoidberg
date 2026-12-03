@@ -153,7 +153,7 @@ secret reference: [Secrets](secrets.md).
 ## What isn't carried, and what to check
 
 - **No checks.** A step has no check, so a run does it, and a dry run can't say what would change. That is on purpose: you want to try
-  the action on staging today. `lint` flags every step with `CheckArgv is empty` until you write one, and each step has an empty
+  the action on staging today. `lint` flags every step with "no check yet" until you write one, and each step has an empty
   `Check` to fill in: [Writing a check](#writing-a-check). After a failure `--resume` skips the steps that finished.
 - **A failing command stops the run**, as with `set -e`, whether or not the script had it. A command whose failure the script ignored
   (`rm old.pid` on a missing file) now stops the action at that step: add `|| true` to it, or write the check that says it is done.
