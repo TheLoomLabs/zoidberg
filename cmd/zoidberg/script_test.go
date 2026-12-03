@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/TheLoomLabs/zoidberg/cli"
 )
 
 func scriptNames(d *scriptDraft) []string {
@@ -888,6 +890,58 @@ func TestScriptHereStringIsNotAHereDocument(t *testing.T) {
 		}
 		if len(d.Steps) != tc.steps || !slices.Equal(paramFlags(d), tc.params) {
 			t.Errorf("%s: %d steps, parameters %v, want %d and %v", name, len(d.Steps), paramFlags(d), tc.steps, tc.params)
+		}
+	}
+}
+
+// A << inside a quote or an arithmetic expression is not a here-document: the rest of the
+// command is still shell, so a variable set inside a block and read later is still refused,
+// and a variable assigned there is still assigned.
+func TestScriptShiftOrQuotedHereDocumentTextDoesNotBlankTheCommand(t *testing.T) {
+	refused(t, "#!/bin/bash\nif true; then\n  echo $((1 << n))\n  B=1\nfi\necho \"$B\"\n", "B is set inside this command")
+	refused(t, "#!/bin/bash\nif true; then\n  echo \"tip: cat <<EOF > f\"\n  B=1\nfi\necho \"$B\"\n", "B is set inside this command")
+	// And with no later read there is no parameter: B is assigned in the block.
+	for name, text := range map[string]string{
+		"arithmetic": "if true; then\n  echo $((1 << n))\n  B=1\nfi\n",
+		"quoted":     "if true; then\n  echo \"tip: cat <<EOF > f\"\n  B=1\nfi\n",
+	} {
+		d, err := parseScript("deploy.sh", []byte("#!/bin/bash\n"+text))
+		if err != nil || len(d.Params) != 0 {
+			t.Errorf("%s: params %v, err %v", name, d.Params, err)
+		}
+	}
+}
+
+// A script variable that has the name of a flag every action takes ($TARGET, $REASON, $OUTPUT...)
+// gets another parameter name, so the tool starts; the script still sees the variable, and the
+// import says so.
+func TestScriptVariableNamedLikeAFlagGetsAnotherParameterName(t *testing.T) {
+	reserved := cli.ReservedFlagNames()
+	if len(reserved) < 20 {
+		t.Fatalf("only %d reserved names", len(reserved))
+	}
+	for _, flag := range reserved {
+		v := strings.ToUpper(strings.ReplaceAll(flag, "-", "_"))
+		d := mustParse(t, "#!/bin/bash\necho \"$"+v+"\"\n")
+		if got, want := paramFlags(d), []string{flag + "-name"}; !slices.Equal(got, want) || !d.Params[0].Renamed || d.Params[0].Var != v {
+			t.Errorf("$%s: parameters %v, want %v", v, got, want)
+		}
+		if slices.Contains(reserved, flag+"-name") {
+			t.Errorf("%s-name is a reserved flag too", flag)
+		}
+	}
+	d := mustParse(t, "#!/bin/bash\necho \"$TARGET $HOST $1\"\n")
+	if got, want := paramFlags(d), []string{"target-name", "host", "arg1"}; !slices.Equal(got, want) {
+		t.Errorf("parameters %v, want %v", got, want)
+	}
+	src := generateScript(t, d)
+	if !strings.Contains(src, `{Name: "target-name", Usage: "the script's $TARGET"}`) || strings.Contains(src, `Name: "target",`) {
+		t.Errorf("source:\n%s", src)
+	}
+	notes := scriptNotes(t, "#!/bin/bash\necho \"$TARGET\"\n")
+	for _, want := range []string{"parameters: --target-name", "the variable TARGET is the parameter --target-name, since --target is a flag every action has: the script still sees $TARGET"} {
+		if !strings.Contains(notes, want) {
+			t.Errorf("notes lack %q:\n%s", want, notes)
 		}
 	}
 }

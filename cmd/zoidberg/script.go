@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/TheLoomLabs/zoidberg/cli"
 )
 
 // Limits on a script: a hand-written one is far below both.
@@ -59,6 +61,9 @@ type scriptParam struct {
 	Var, Flag  string
 	Positional int
 	Required   bool
+	// Renamed says the flag is not the variable's name, since a flag every action
+	// takes has that name (a script that reads $TARGET): the script still sees $TARGET.
+	Renamed bool
 }
 
 // scriptDraft is a parsed script, ready to become an action. The step-making
@@ -733,7 +738,11 @@ func (d *scriptDraft) findParams(texts, code []string) {
 			continue
 		}
 		u := uses[name]
-		d.Params = append(d.Params, scriptParam{Var: name, Flag: flagName(name), Required: u.required || (destructive[name] && !u.hasDefault)})
+		p := scriptParam{Var: name, Flag: flagName(name), Required: u.required || (destructive[name] && !u.hasDefault)}
+		if slices.Contains(cli.ReservedFlagNames(), p.Flag) {
+			p.Flag, p.Renamed = p.Flag+"-name", true // --target is a flag of every action: --target-name is the parameter
+		}
+		d.Params = append(d.Params, p)
 	}
 	for n := 1; n <= maxPos; n++ {
 		name := strconv.Itoa(n)
@@ -1216,11 +1225,18 @@ func (a action) scriptFile() string {
 		w("\t\tShort: \"TODO: say what this action does\",\n")
 	}
 	steps := func(indent, values string) {
-		for _, s := range d.Steps {
+		for n, s := range d.Steps {
 			for _, c := range s.Comment {
 				w("%s// %s\n", indent, comment(c))
 			}
-			w("%s// %s, line %d\n", indent, comment(d.Source), s.Line)
+			// Where a step is from: a line of the script, or for a recording the step's place in
+			// the action (the lines of the recording's own script are nobody's to find).
+			from, note := fmt.Sprintf("%s line %d", comment(d.Source), s.Line), fmt.Sprintf("%s, line %d", comment(d.Source), s.Line)
+			if d.Recorded {
+				from = fmt.Sprintf("recorded step %d", n+1)
+				note = from
+			}
+			w("%s// %s\n", indent, note)
 			if s.Manual != "" {
 				w("%s&engine.Manual{StepName: %s, Instruction: %s},\n", indent, strconv.Quote(s.Name), goString(s.Manual))
 				continue
@@ -1235,7 +1251,7 @@ func (a action) scriptFile() string {
 			}
 			w("%s\tRun:  %s,\n", indent, goString(s.Text))
 			w("%s\tCheck: ``, // TODO: shell that exits 0 when this step's work is already done\n", indent)
-			w("%s\tAbove: %d, From: %s,\n", indent, s.Prelude, strconv.Quote(fmt.Sprintf("%s line %d", comment(d.Source), s.Line)))
+			w("%s\tAbove: %d, From: %s,\n", indent, s.Prelude, strconv.Quote(from))
 			w("%s}.Step(%s),\n", indent, values)
 		}
 	}
@@ -1344,6 +1360,11 @@ func printScriptNotes(w io.Writer, d *scriptDraft) {
 			flags = append(flags, "--"+p.Flag)
 		}
 		fmt.Fprintf(w, "the variables the script reads and never sets are parameters: %s\n", strings.Join(flags, ", "))
+		for _, p := range d.Params {
+			if p.Renamed {
+				fmt.Fprintf(w, "the variable %s is the parameter --%s, since --%s is a flag every action has: the script still sees $%s\n", p.Var, p.Flag, strings.TrimSuffix(p.Flag, "-name"), p.Var)
+			}
+		}
 		fmt.Fprintln(w, "a parameter's value is recorded in the audit log, runs and plans: if one of these holds a secret, keep it in the environment instead of giving it as a parameter")
 	}
 	if len(d.Secrets) > 0 {
