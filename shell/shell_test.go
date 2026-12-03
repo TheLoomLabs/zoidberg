@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -136,5 +137,66 @@ func TestFakeRecordsEnv(t *testing.T) {
 	}
 	if envs := f.Envs(); len(envs) != 2 || len(envs[0]) != 1 || envs[0][0] != "A=1" || envs[1] != nil {
 		t.Errorf("Envs() = %q", envs)
+	}
+}
+
+// A step with From says where the command is from, and leads with what the command
+// said, for every kind of way it can fail.
+func TestStepFrom(t *testing.T) {
+	apply := func(from string, err error) error {
+		s := &Step{StepName: "x", ApplyArgv: []string{"bash", "-c", "export A=1\nset -e\nthe generated prelude\nfalse"}, From: from,
+			Exec: &Fake{Func: func([]string) ([]byte, []byte, error) { return nil, nil, err }}}
+		return s.Apply(t.Context(), nil)
+	}
+	argv := []string{"bash", "-c", "the generated prelude"}
+	cases := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"exit with stderr", &ExitError{Argv: argv, Code: 1, Stderr: []byte("load balancer not reachable\n")}, "load balancer not reachable (deploy.sh line 21, exit status 1)"},
+		{"exit without stderr", &ExitError{Argv: argv, Code: 3}, "deploy.sh line 21: exit status 3"},
+		{"signal with stderr", &ExitError{Argv: argv, Code: -1, Signal: "killed", Stderr: []byte("hung")}, "hung (deploy.sh line 21, killed by signal killed)"},
+		{"signal", &ExitError{Argv: argv, Code: -1, Signal: "terminated"}, "deploy.sh line 21: killed by signal terminated"},
+		{"not found", errors.New(`exec: "bash": executable file not found in $PATH`), `deploy.sh line 21: exec: "bash": executable file not found in $PATH`},
+	}
+	for _, c := range cases {
+		err := apply("deploy.sh line 21", c.err)
+		if err == nil || err.Error() != c.want {
+			t.Errorf("%s: %v, want %q", c.name, err, c.want)
+		}
+		if strings.Contains(fmt.Sprint(err), "prelude") {
+			t.Errorf("%s: the message has the generated command: %v", c.name, err)
+		}
+		_, wasExit := c.err.(*ExitError)
+		if ee, isExit := errors.AsType[*ExitError](err); isExit != wasExit || isExit && (len(ee.Argv) != 3 || ee.From != "deploy.sh line 21") {
+			t.Errorf("%s: an exit error stays one, with its Argv: %v", c.name, err)
+		}
+		if !wasExit && !errors.Is(err, c.err) {
+			t.Errorf("%s: %v no longer wraps %v", c.name, err, c.err)
+		}
+	}
+	// A context that ended still matches.
+	ended := fmt.Errorf("bash: %w: %w", context.Canceled, errors.New("signal: killed"))
+	if err := apply("deploy.sh line 21", ended); !errors.Is(err, context.Canceled) || !strings.HasPrefix(err.Error(), "deploy.sh line 21: ") {
+		t.Errorf("a cancelled run: %v", err)
+	}
+	// Without From it reads as it did.
+	plain := &ExitError{Argv: []string{"sh", "-c", "exit 3"}, Code: 3, Stderr: []byte("oops")}
+	if err := apply("", plain); err != plain || err.Error() != "sh -c exit 3: exit status 3: oops" {
+		t.Errorf("no From: %v", err)
+	}
+	// A check that isn't done is still just not done; one that can't run says where it is from.
+	check := func(err error) (bool, error) {
+		s := &Step{StepName: "x", CheckArgv: []string{"bash", "-c", "x"}, From: "deploy.sh line 21",
+			Exec: &Fake{Func: func([]string) ([]byte, []byte, error) { return nil, nil, err }}}
+		return s.Check(t.Context(), nil)
+	}
+	if done, err := check(&ExitError{Argv: argv, Code: 1}); done || err != nil {
+		t.Errorf("a check that exits 1: %v, %v", done, err)
+	}
+	notFound := errors.New("exec: not found")
+	if _, err := check(notFound); !errors.Is(err, notFound) || err.Error() != "deploy.sh line 21: exec: not found" {
+		t.Errorf("a check that can't run: %v", err)
 	}
 }

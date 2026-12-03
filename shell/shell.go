@@ -45,9 +45,24 @@ type ExitError struct {
 	// empty when it exited.
 	Signal string
 	Stderr []byte
+	// From, when set, is where the command is from, such as "failover.sh line 21": the
+	// message leads with what the command said and names this in place of the
+	// command's own text, which for an imported script is a page of generated shell.
+	// Argv and Stderr still hold what they held.
+	From string
 }
 
 func (e *ExitError) Error() string {
+	if e.From != "" {
+		how := fmt.Sprintf("exit status %d", e.Code)
+		if e.Signal != "" {
+			how = "killed by signal " + e.Signal
+		}
+		if s := strings.TrimSpace(string(e.Stderr)); s != "" {
+			return fmt.Sprintf("%s (%s, %s)", s, e.From, how)
+		}
+		return e.From + ": " + how
+	}
 	msg := fmt.Sprintf("%s: exit status %d", strings.Join(e.Argv, " "), e.Code)
 	if e.Signal != "" {
 		msg = fmt.Sprintf("%s: killed by signal %s", strings.Join(e.Argv, " "), e.Signal)
@@ -174,8 +189,29 @@ type Step struct {
 	StepName  string
 	CheckArgv []string
 	ApplyArgv []string
+	// From, when set, says where the commands are from, such as "failover.sh line 21",
+	// and a failure leads with what the command said: "<its stderr> (failover.sh line
+	// 21, exit status 1)", not the commands' own text, which for an imported script is
+	// the generated shell. Any other error (a command that wasn't found, a context that
+	// ended) is "<From>: <error>", and still matches what it matched before: errors.Is
+	// context.Canceled, errors.AsType[*ExitError] for an exit. The text of the commands is in Doc and in the
+	// source of the step.
+	From string
 	// Exec runs the commands. Nil means Exec{}.
 	Exec Executor
+}
+
+// report is err as the step says it: with From, when the step has one.
+func (s *Step) report(err error) error {
+	if err == nil || s.From == "" {
+		return err
+	}
+	if ee, ok := err.(*ExitError); ok {
+		withFrom := *ee
+		withFrom.From = s.From
+		return &withFrom
+	}
+	return fmt.Errorf("%s: %w", s.From, err)
 }
 
 func (s *Step) Name() string { return s.StepName }
@@ -218,7 +254,7 @@ func (s *Step) Check(ctx context.Context, _ *engine.Env) (bool, error) {
 	if _, ok := errors.AsType[*ExitError](err); ok {
 		return false, nil
 	}
-	return err == nil, err
+	return err == nil, s.report(err)
 }
 
 func (s *Step) Apply(ctx context.Context, env *engine.Env) error {
@@ -226,7 +262,10 @@ func (s *Step) Apply(ctx context.Context, env *engine.Env) error {
 		return errors.New("no apply command")
 	}
 	stdout, _, err := s.executor().Run(ctx, s.ApplyArgv[0], s.ApplyArgv[1:]...)
-	if err == nil && env != nil && env.Out != nil {
+	if err != nil {
+		return s.report(err)
+	}
+	if env != nil && env.Out != nil {
 		_, err = env.Out.Write(stdout)
 	}
 	return err
