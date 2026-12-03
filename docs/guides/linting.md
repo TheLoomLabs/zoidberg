@@ -68,6 +68,9 @@ for a SQL step, or an HTTP step's `CheckRequest` has no URL. The step's apply th
 and a dry run, `check` and a gate's plan can't say whether it would change anything. Checking before
 changing is what lets a run be repeated, resumed and verified.
 
+A step made from a script has a `Check` next to its command instead, and the finding says so (`no check yet: fill in the step's
+Check, next to its command in the action's file`): [Writing a check](from-a-script.md#writing-a-check).
+
 Give the step a check that says whether its change is in place: a command that exits 0 when it is, a
 query that returns a row, a request whose answer shows it. Where the step is safe to repeat by nature,
 such as an `rsync` that copies only what differs, or one that can't be read back, such as a message

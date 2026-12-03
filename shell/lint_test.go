@@ -2,6 +2,7 @@ package shell
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/TheLoomLabs/zoidberg/engine"
@@ -52,5 +53,23 @@ func TestLintLeavesAnEmbeddingStepAlone(t *testing.T) {
 	}
 	if got := engine.LintOf(mine.Step); len(got) != 1 {
 		t.Errorf("the ready-made step itself: %v", got)
+	}
+}
+
+// A step made from a script (it has From) is told to fill in its Check, the field next to its
+// command; a step written by hand is told what it always was.
+func TestLintNoCheckNamesTheFieldTheStepHas(t *testing.T) {
+	imported := &Step{StepName: "s", ApplyArgv: []string{"bash", "-c", "x"}, From: "deploy.sh line 9"}
+	got := engine.LintOf(imported)
+	if len(got) != 1 || got[0].Rule != engine.RuleNoCheck || !strings.Contains(got[0].Message, "fill in the step's Check, next to its command") || strings.Contains(got[0].Message, "CheckArgv") {
+		t.Errorf("a step from a script: %+v", got)
+	}
+	by := &Step{StepName: "s", ApplyArgv: []string{"touch", "/x"}}
+	if got := engine.LintOf(by); len(got) != 1 || !strings.Contains(got[0].Message, "CheckArgv is empty") {
+		t.Errorf("a step written by hand: %+v", got)
+	}
+	withCheck := &Step{StepName: "s", CheckArgv: []string{"test", "-d", "/x"}, ApplyArgv: []string{"mkdir", "/x"}, From: "deploy.sh line 9"}
+	if got := engine.LintOf(withCheck); len(got) != 0 {
+		t.Errorf("a step from a script with its check: %+v", got)
 	}
 }

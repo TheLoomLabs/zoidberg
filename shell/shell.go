@@ -56,7 +56,7 @@ func (e *ExitError) Error() string {
 	if e.From != "" {
 		how := fmt.Sprintf("exit status %d", e.Code)
 		if e.Signal != "" {
-			how = "killed by signal " + e.Signal
+			how = "ended by a signal (" + e.Signal + ")"
 		}
 		if s := strings.TrimSpace(string(e.Stderr)); s != "" {
 			return fmt.Sprintf("%s (%s, %s)", s, e.From, how)
@@ -65,7 +65,7 @@ func (e *ExitError) Error() string {
 	}
 	msg := fmt.Sprintf("%s: exit status %d", strings.Join(e.Argv, " "), e.Code)
 	if e.Signal != "" {
-		msg = fmt.Sprintf("%s: killed by signal %s", strings.Join(e.Argv, " "), e.Signal)
+		msg = fmt.Sprintf("%s: ended by a signal (%s)", strings.Join(e.Argv, " "), e.Signal)
 	}
 	if s := strings.TrimSpace(string(e.Stderr)); s != "" {
 		msg += ": " + s
@@ -238,6 +238,9 @@ func init() {
 // runs every time, or a check that is the apply.
 func (s *Step) lint() []engine.Finding {
 	switch {
+	case len(s.CheckArgv) == 0 && s.From != "":
+		// A step made from a script has its check written beside its command, in the field that makes this one.
+		return []engine.Finding{{Rule: engine.RuleNoCheck, Message: "no check yet: fill in the step's Check, next to its command in the action's file, so that a run skips the step when its work is done and a dry run can tell whether it would change anything"}}
 	case len(s.CheckArgv) == 0:
 		return []engine.Finding{{Rule: engine.RuleNoCheck, Message: "CheckArgv is empty, so the apply runs on every run and a dry run can't tell whether it would change anything"}}
 	case slices.Equal(s.CheckArgv, s.ApplyArgv):

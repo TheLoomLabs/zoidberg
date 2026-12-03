@@ -135,7 +135,7 @@ func TestExecLimitAndSignal(t *testing.T) {
 	}
 	_, _, err = Exec{}.Run(t.Context(), "/bin/sh", "-c", "kill -TERM $$")
 	exit, ok := errors.AsType[*ExitError](err)
-	if !ok || exit.Code != -1 || exit.Signal != "terminated" || !strings.Contains(err.Error(), "killed by signal terminated") {
+	if !ok || exit.Code != -1 || exit.Signal != "terminated" || !strings.Contains(err.Error(), "ended by a signal (terminated)") {
 		t.Errorf("err = %v (%#v)", err, exit)
 	}
 }
