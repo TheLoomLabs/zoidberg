@@ -22,7 +22,54 @@ type handoffRun struct {
 	h      Handoff
 	runID  chan string
 	accept func(user string, groups []string) string
-	out    bytes.Buffer
+	out    lockedBuffer
+}
+
+// lockedBuffer is what a run writes to while a test, in another goroutine, reads
+// what it has said so far.
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
+func (l *lockedBuffer) Reset() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.b.Reset()
+}
+
+func (l *lockedBuffer) Len() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Len()
+}
+
+// said waits until the run has written all of the words, and reports whether it did
+// within the time: what a test waits on instead of a sleep that guesses how long the
+// run takes to look.
+func (l *lockedBuffer) said(within time.Duration, words ...string) bool {
+	for end := time.Now().Add(within); time.Now().Before(end); time.Sleep(time.Millisecond) {
+		out, all := l.String(), true
+		for _, w := range words {
+			all = all && strings.Contains(out, w)
+		}
+		if all {
+			return true
+		}
+	}
+	return false
 }
 
 func newHandoffRun(t *testing.T, gate bool) *handoffRun {
@@ -199,7 +246,10 @@ func TestHandedOffStepIgnoresAnswersTheRunDoesNotAccept(t *testing.T) {
 		h.answer(run, map[string]any{"result": "confirmed", "user": Operator()})                    // the runner
 		h.answer(run, map[string]any{"result": "confirmed", "user": "mallory", "process": "other"}) // another version of the steps
 		h.answer(run, map[string]any{"result": "confirmed", "user": "dana", "via": "typed"})        // not by the command
-		time.Sleep(60 * time.Millisecond)
+		// The run reads the newest answer first and stops at the one it accepts, so
+		// erin's comes only once it has looked at the three above and said why it
+		// ignored them: a sleep would guess how soon its first look is.
+		h.out.said(10*time.Second, "ignored the confirmed of step promote by "+Operator(), "by mallory: it was made against another version of the steps")
 		h.answer(run, map[string]any{"result": "confirmed", "user": "erin"})
 	}()
 	if err := h.run(t.Context()); err != nil {
