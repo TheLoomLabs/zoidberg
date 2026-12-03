@@ -247,8 +247,8 @@ func TestRecordedDraftIsTheDraftTheScriptMakes(t *testing.T) {
 	if len(d.Prelude) != 2 || d.Steps[0].Prelude != 2 {
 		t.Errorf("cd and export are carried as state: %+v", d.Prelude)
 	}
-	for _, want := range []string{"recorded from a shell session", `StepName: "systemctl-stop-app"`, "bash"} {
-		if !strings.Contains(got, want) {
+	for _, want := range []string{"recorded from a shell session", `Name: "systemctl-stop-app"`, "bash"} {
+		if !strings.Contains(squash(got), want) {
 			t.Errorf("the source lacks %q:\n%s", want, got)
 		}
 	}
@@ -519,7 +519,7 @@ func TestRecordedDraftStopsWhenASecretVariableIsNotSet(t *testing.T) {
 	if d.Steps[0].Prelude != 2 || d.Prelude[0].Line != 0 || d.Prelude[1].Text != "cd /srv" {
 		t.Errorf("%+v steps %+v", d.Prelude, d.Steps)
 	}
-	if !strings.Contains(src, "dbSh(") && !strings.Contains(src, "Sh(2,") {
+	if !strings.Contains(src, "Above: 2,") {
 		t.Errorf("the step does not get both prelude lines:\n%s", src)
 	}
 }

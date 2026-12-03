@@ -37,6 +37,10 @@ func refused(t *testing.T, text, want string) {
 	}
 }
 
+// squash is src with each run of white space made one space, so that a test doesn't
+// depend on how gofmt lines up the fields of a literal.
+func squash(src string) string { return strings.Join(strings.Fields(src), " ") }
+
 func generateScript(t *testing.T, d *scriptDraft) string {
 	t.Helper()
 	a := action{System: "app", Resource: "deploy", Name: "run", Script: d}
@@ -104,17 +108,25 @@ func TestScriptCommentsBecomeDescriptions(t *testing.T) {
 		`Short: "Deploy the app.",`,
 		"// Stop it first.\n",
 		"// Really.\n",
-		`engine.Purpose(&shell.Step{StepName: "systemctl-stop-app"`,
-		`"Stop it first."),`,
 		"// deploy.sh, line 7\n",
-		"// TODO: write a check for this step.\n",
 	} {
 		if !strings.Contains(src, want) {
 			t.Errorf("source lacks %q:\n%s", want, src)
 		}
 	}
-	if strings.Contains(src, `engine.Purpose(&shell.Step{StepName: "systemctl-start-app"`) {
-		t.Error("a step with no comment above it has a purpose")
+	for _, want := range []string{
+		`Name: "stop-it-first",`,
+		`Does: "Stop it first.",`,
+		"Check: ``, // TODO: bash that exits 0 when this step's work is already done",
+		`From: "deploy.sh line 7"`,
+	} {
+		if !strings.Contains(squash(src), want) {
+			t.Errorf("source lacks %q:\n%s", want, src)
+		}
+	}
+	// A step with no comment above it has no purpose and is named after its command.
+	if strings.Count(src, "Does:") != 1 || !strings.Contains(squash(src), `Name: "systemctl-start-app",`) {
+		t.Errorf("source:\n%s", src)
 	}
 }
 
@@ -248,7 +260,7 @@ func TestScriptStateLinesAreCarriedOnlyToTheStepsBelowThem(t *testing.T) {
 	}
 	// The generated file hands each step its own count.
 	src := generateScript(t, d)
-	if !strings.Contains(src, "appDeployRunSh(2, `cmd1`)") || !strings.Contains(src, "appDeployRunSh(5, `cmd2`)") || !strings.Contains(src, "appDeployRunSh(7, `cmd4`)") {
+	if flat := squash(src); !strings.Contains(flat, "Run: `cmd1`,") || !strings.Contains(flat, "Above: 2,") || !strings.Contains(flat, "Above: 5,") || !strings.Contains(flat, "Above: 7,") {
 		t.Errorf("counts not in source:\n%s", src)
 	}
 }
@@ -418,7 +430,9 @@ func TestScriptGeneratedSource(t *testing.T) {
 	src = generateScript(t, d)
 	for _, want := range []string{
 		`{Name: "host", Usage: "the script's $HOST", Required: true},`,
-		"appDeployRunSh(1, `echo $HOST`, v[\"host\"])",
+		"Run:   `echo $HOST`,",
+		"values := []string{v[\"host\"]}",
+		"}.Step(values),",
 		"export HOST=\"$1\"",
 		`[]string{"sh", "-c", script, "deploy.sh"}`,
 	} {
@@ -775,5 +789,37 @@ func TestScriptAssignmentInTextIsNotAnAssignment(t *testing.T) {
 		if got := paramFlags(d); !slices.Equal(got, tc.want) {
 			t.Errorf("%s: parameters %v, want %v", name, got, tc.want)
 		}
+	}
+}
+
+// A step is named after the comment above it when there is one, since that says what the step is
+// for better than `if` or `cat`; otherwise after its command, as before.
+func TestScriptStepNamesComeFromTheCommentAbove(t *testing.T) {
+	d := mustParse(t, "#!/bin/bash\n"+
+		"# Stop the writers on the old primary.\nssh \"$PRIMARY\" systemctl stop api\n"+
+		"# Drain traffic: fails unless the load balancer is reachable.\nif true; then echo hi; fi\n"+
+		"# Write the config file.\ncat > conf <<EOF\nx\nEOF\n"+
+		"# Write the config file.\ncat > other <<EOF\ny\nEOF\n"+
+		"systemctl start api\n"+
+		"# Set the token to hunter2 and password everywhere please\nmake deploy\n")
+	want := []string{"stop-writers-on-old-primary", "drain-traffic-fails-unless-load", "write-config-file", "write-config-file-2", "systemctl-start-api", "make-deploy"}
+	if got := scriptNames(d); !slices.Equal(got, want) {
+		t.Errorf("names %q, want %q", got, want)
+	}
+	for in, want := range map[string]string{
+		"":                            "",
+		"!!!":                         "",
+		"Restart it.":                 "restart-it",
+		"The a of":                    "",
+		"Ünïcode wörds are fine":      "ünïcode-wörds-are-fine",
+		"One two three four five six": "one-two-three-four-five",
+		"Supercalifragilistic expialidocious extraordinarily long": "supercalifragilistic",
+	} {
+		if got := commentName([]string{in}); got != want {
+			t.Errorf("commentName(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if got := commentName(nil); got != "" {
+		t.Errorf("no comment: %q", got)
 	}
 }
