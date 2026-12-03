@@ -71,7 +71,7 @@ func TestScriptEndToEnd(t *testing.T) {
 	if err := cmd.Execute(); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"8 steps", "--work, --greeting, --arg1", "SECRET_TOKEN look like credentials and are not parameters"} {
+	for _, want := range []string{"8 steps", "--work, --greeting, --arg1", "SECRET_TOKEN looks like a credential and is not a parameter"} {
 		if !strings.Contains(made.String(), want) {
 			t.Errorf("the output lacks %q:\n%s", want, made.String())
 		}
