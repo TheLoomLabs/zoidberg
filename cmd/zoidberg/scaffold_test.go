@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -9,6 +10,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/TheLoomLabs/zoidberg/cli"
+	"github.com/TheLoomLabs/zoidberg/engine"
 )
 
 func TestCheckAction(t *testing.T) {
@@ -520,3 +524,54 @@ func TestInitModulePathAsToolName(t *testing.T) {
 		t.Errorf("init Ops: err = %v", err)
 	}
 }
+
+// registers says whether a tool with this system is accepted.
+func registers(sys cli.System) (ok bool) {
+	defer func() { ok = recover() == nil }()
+	cli.New("tool", sys)
+	return true
+}
+
+// The reference lists the names a tool's systems and resources can't have: the ones zoidberg
+// new refuses, which are the ones the tool's registration refuses.
+func TestReservedNamesAreDocumentedAndReal(t *testing.T) {
+	doc, err := os.ReadFile("../../docs/reference/commands.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, section, _ := strings.Cut(string(doc), "## Names a tool can't use")
+	section, _, _ = strings.Cut(section, "\n## ")
+	tool := func(system, resource string) cli.System {
+		act := cli.Action{Name: "a", Steps: []engine.Step{&fakeStepForReserved{}}}
+		return cli.System{Name: system, Resources: []cli.Resource{{Name: resource, Actions: []cli.Action{act}}}}
+	}
+	if !registers(tool("fine", "things")) {
+		t.Fatal("the control tool is refused: the test proves nothing")
+	}
+	for kind, names := range map[string][]string{"system": reservedSystems, "resource": reservedResources} {
+		var line string
+		for l := range strings.Lines(section) {
+			if strings.Contains(l, "A **"+kind+"**") {
+				line = l
+			}
+		}
+		for _, name := range names {
+			if !strings.Contains(line, "`"+name+"`") {
+				t.Errorf("the reference doesn't list the %s name %q:\n%s", kind, name, section)
+			}
+			sys := tool(name, "things")
+			if kind == "resource" {
+				sys = tool("fine", name)
+			}
+			if registers(sys) {
+				t.Errorf("a tool with a %s called %q is accepted", kind, name)
+			}
+		}
+	}
+}
+
+type fakeStepForReserved struct{}
+
+func (*fakeStepForReserved) Name() string                                     { return "x" }
+func (*fakeStepForReserved) Check(context.Context, *engine.Env) (bool, error) { return true, nil }
+func (*fakeStepForReserved) Apply(context.Context, *engine.Env) error         { return nil }

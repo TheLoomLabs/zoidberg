@@ -55,6 +55,9 @@ gh attestation verify zoidberg_*_darwin_arm64.tar.gz --repo TheLoomLabs/zoidberg
   --signer-workflow TheLoomLabs/zoidberg/.github/workflows/release.yml
 ```
 
+`gh attestation verify` needs the GitHub CLI to be signed in, even for a public repository: run `gh auth login` first,
+or it stops asking for credentials. The checksum check above needs no account.
+
 `--signer-workflow` makes it fail for an archive built by any other workflow of the repository.
 `checksums.txt` is attested the same way.
 

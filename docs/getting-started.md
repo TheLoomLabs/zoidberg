@@ -9,7 +9,10 @@ add that folder to your `PATH`:
 export PATH="$PATH:$(go env GOPATH)/bin"
 ```
 
-[Concepts](concepts.md) is the short version of the ideas behind it.
+A tool is a small Go program that you own and build: zoidberg writes the project and a file for each action, and you
+write the steps in it, in Go. [Concepts](concepts.md) is the short version of the ideas behind it. If the process
+already exists as a shell script, [start from your script](guides/from-a-script.md) instead of from an empty
+action: `zoidberg new <system> <resource> <action> --from script.sh`, or [record a session](guides/recording-a-session.md).
 
 ## Make a tool
 
@@ -168,6 +171,9 @@ of those.
 
 ## Where next
 
+- Already have a shell script? [Start from your script](guides/from-a-script.md) (`zoidberg new ... --from script.sh`):
+  one step for each command, then a check for each step, written in bash. Or [record a session](guides/recording-a-session.md)
+  as you do the work.
 - Already have a runbook? [Start from it](guides/from-a-runbook.md): one manual step for each step of it,
   automated one at a time.
 - [Writing actions](guides/writing-actions.md) is the guide to what you just did, and the next ones are

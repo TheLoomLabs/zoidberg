@@ -43,9 +43,10 @@ DB_TOKEN looks like a credential and is not a parameter: it stays in the environ
 next: check the draft for anything that must not be committed, then update the docs: go run . docs > DOCS.md
 ```
 
-The action has the script's header comment as its description, a step for each command (the comment above
-a command is its description), the parameters `--primary`, `--standby` and `--arg1`, and no checks. The file is
-plain, gofmt'd Go, and each step says which line of the script it came from, so you can edit it in place.
+The action has the script's header comment as its description (the comment at the top, whether a blank line or a line
+such as `set -euo pipefail` follows it), a step for each command (the comment above a command is its description), the
+parameters `--primary`, `--standby` and `--arg1`, and no checks yet: [Writing a check](#writing-a-check) is the next thing to
+do. The file is plain, gofmt'd Go, and each step says which line of the script it came from, so you can edit it in place.
 
 ## What a step is
 
@@ -57,7 +58,58 @@ continuation lines, quotes, `$( )`, here-documents and the words that open and c
 - A whole `if`, `for`, `while`, `until`, `case` or `{ }` block is one step, kept whole and named after its first
   line. It isn't split, since what is inside depends on the rest of the block.
 
-Step names are the command's first words without flags (`ssh-primary-systemctl-stop`), unique, as for a runbook.
+A step is named after the comment above it when it has one (`stop-writers-on-old-primary`), and otherwise after the command's
+first words without flags (`ssh-primary-systemctl-stop`): unique, as for a runbook.
+
+## Writing a check
+
+Each step in the generated file is a literal with the command in `Run` and an empty `Check` under it. For this part of `deploy-config.sh`:
+
+```sh
+set -euo pipefail
+BASE=/srv/cache
+CONF_DIR="$BASE/$ENV/cache"
+
+# Make sure the config directory exists.
+mkdir -p "$CONF_DIR"
+```
+
+the generated step is:
+
+```go
+appDeployRunStep{
+	Name:  "make-sure-config-directory",
+	Does:  "Make sure the config directory exists.",
+	Run:   `mkdir -p "$CONF_DIR"`,
+	Check: ``, // TODO: bash that exits 0 when this step's work is already done
+	Above: 3, From: "deploy-config.sh line 8",
+}.Step(values),
+```
+
+Fill in the `Check`, in bash, next to the command it checks:
+
+```go
+appDeployRunStep{
+	Name:  "make-sure-config-directory",
+	Does:  "Make sure the config directory exists.",
+	Run:   `mkdir -p "$CONF_DIR"`,
+	Check: `test -d "$CONF_DIR"`,
+	Above: 3, From: "deploy-config.sh line 8",
+}.Step(values),
+```
+
+The check runs the way the step does: in the script's shell, after the script's own lines that set state above the step, with the
+parameters set. So it can use the script's variables, `$CONF_DIR` here, which the script set above, and `$ENV`, a parameter.
+It is done when the check exits 0: a run skips the step, and a dry run says `would-skip` instead of `would-apply`. An empty
+`Check` is no check, as before. `Above` and `From` are for the tool: leave them. (`Above` is how many of the script's state lines
+the step gets, and `From` is what an error names.)
+
+Three things to know about a check:
+
+- **It runs in a dry run too**, which is how a dry run can say what would change. So it must change nothing, and it runs after the
+  state lines above the step: a `source`d file, for one, is run for the check as well, even in a dry run.
+- **With `set -u`, a variable that isn't set makes the check fail**, which reads as "not done", so the step runs.
+- **`lint`** lists each step that has no check, until it has one.
 
 ## Lines that set state
 
@@ -79,7 +131,8 @@ line 30 doesn't change a step on line 10. `cd dir || exit 1` is state; `cd dir &
 
 ## Variables become parameters
 
-A variable the script reads and never sets (`$HOST`, `${HOST:-x}`) is a parameter, `--host`, a string. Names are lower-cased with `-`
+A variable the script reads and never sets (`$HOST`, `${HOST:-x}`) is a parameter, `--host`, a string. Only an assignment the shell would run sets a variable: `NAME=1` inside an
+echoed message (`echo "hint: set HOST=web1"`) or the text of a here-document is not one, so `$HOST` is still a parameter. Names are lower-cased with `-`
 (`HOST_NAME` is `--host-name`). The script's arguments `$1`, `$2`, `${3:-x}` are `--arg1`, `--arg2`, `--arg3`. A parameter is
 **required** when the script would stop without it (`${HOST:?}`, or `set -u` and no default) and when it is used in a command that changes or
 removes something (`rm`, `mv`, `cp`, `chmod`, `systemctl`, `docker`, `git`...) with no default, so that `rm -rf "$1/data"` can't run as
@@ -98,10 +151,13 @@ secret reference: [Secrets](secrets.md).
 ## What isn't carried, and what to check
 
 - **No checks.** A step has no check, so a run does it, and a dry run can't say what would change. That is on purpose: you want to try
-  the action on staging today. `lint` flags every step with `CheckArgv is empty` until you write one, and each step carries
-  a `TODO` above it. After a failure `--resume` skips the steps that finished.
+  the action on staging today. `lint` flags every step with `CheckArgv is empty` until you write one, and each step has an empty
+  `Check` to fill in: [Writing a check](#writing-a-check). After a failure `--resume` skips the steps that finished.
 - **A failing command stops the run**, as with `set -e`, whether or not the script had it. A command whose failure the script ignored
   (`rm old.pid` on a missing file) now stops the action at that step: add `|| true` to it, or write the check that says it is done.
+- **A failure says what the script said**, then where it is from: `load balancer not reachable (set LB_READY=1) (deploy.sh line 21, exit status 1)`.
+  The generated shell (the state lines, the parameters' `export`) is not in the error, `runs show` or a change record; it is in the
+  action's file and in `<tool> docs`, which print each step's commands.
 - **The script's own folder.** `cd "$(dirname "$0")"`, the first line of many scripts, is refused with a hint of its own, since the
   tool doesn't have the script's folder: its steps run in the folder you start it from, and `$0` is only the script's file name. Take the
   folder as a parameter (`cd "$WORKDIR"`, or an absolute path), or start the tool from that folder and remove the line. A step
@@ -119,5 +175,6 @@ secret reference: [Secrets](secrets.md).
   written then.
 
 A step is a `shell.Step`: its `ApplyArgv` runs the interpreter the script names, `bash -c <the lines above, then the command> <name> <values>`,
-and `CheckArgv`, when you set it, is a command that exits 0 when the work is done: `CheckArgv: []string{"test", "-f", "/srv/db/ready"}`. See
+and `CheckArgv`, which a non-empty `Check` sets, is the same with the check in place of the command. `From` is where an error says the step
+is from. You can also write a step by hand with a check that isn't bash: `CheckArgv: []string{"test", "-f", "/srv/db/ready"}`. See
 [Script steps](script-steps.md) for scripts that answer `check` and `apply` themselves.
