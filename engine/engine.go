@@ -223,6 +223,12 @@ type Options struct {
 	AuditPath string
 	// Resume continues the run recorded in the state.
 	Resume bool
+	// ResumeParked, with Resume, continues the run only if the state still says
+	// it is parked, and fails with ErrNotParked before anything is written if it
+	// isn't: a caller that lists the parked runs and resumes each, as a cron
+	// line does, must not resume one that another caller finished, or ended, in
+	// between (a resume of a finished run reports its steps again, and writes).
+	ResumeParked bool
 	// Params are the values this run was started with; every audit line
 	// records them.
 	Params map[string]string
@@ -528,6 +534,9 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 		}
 		if loaded.Abandoned {
 			return ErrAbandoned
+		}
+		if r.ResumeParked && loaded.Parked == nil {
+			return ErrNotParked
 		}
 		if loaded.Reverts != r.Reverts {
 			return &RevertMismatchError{Started: loaded.Reverts, Now: r.Reverts}

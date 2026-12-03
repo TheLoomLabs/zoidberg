@@ -535,3 +535,43 @@ func TestAParkedRunsCredentialNoteIsKeptWhenARevertIsDeclined(t *testing.T) {
 		t.Errorf("after a declined revert: parked %v, %d notes, %v", left.Parked != nil, len(left.Credentials), err)
 	}
 }
+
+// A resume that must find the run parked fails, writing nothing, when it
+// isn't: another caller finished it, or ended it, since it was listed.
+func TestResumeParkedOnlyResumesAParkedRun(t *testing.T) {
+	p := newParkRig(t, WaitFor("soak", time.Hour), &mark{name: "after"})
+	resumeParked := func() error {
+		r := &Runner{Steps: p.steps, Options: Options{StatePath: p.state, AuditPath: p.audit, Resume: true, ResumeParked: true}, now: func() time.Time { return p.clock }}
+		return r.Run(t.Context(), &Env{})
+	}
+	if err := p.run(false, nil); !errors.Is(err, ErrParked) {
+		t.Fatal(err)
+	}
+	if err := resumeParked(); !errors.Is(err, ErrParked) { // too early: as any resume
+		t.Fatalf("early: %v", err)
+	}
+	p.clock = p.clock.Add(time.Hour)
+	if err := resumeParked(); err != nil {
+		t.Fatalf("due: %v", err)
+	}
+	// Finished: a plain resume re-reports it and writes; this one fails and writes nothing.
+	before := p.results()
+	if err := resumeParked(); !errors.Is(err, ErrNotParked) {
+		t.Fatalf("finished: %v", err)
+	}
+	if got := p.results(); !slices.Equal(got, before) {
+		t.Errorf("the refused resume wrote history: %q", got)
+	}
+	// Abandoned: refused as before.
+	p2 := newParkRig(t, WaitFor("soak", time.Hour))
+	if err := p2.run(false, nil); !errors.Is(err, ErrParked) {
+		t.Fatal(err)
+	}
+	if _, err := Abandon(t.Context(), store.Files(p2.state, "")); err != nil {
+		t.Fatal(err)
+	}
+	r := &Runner{Steps: p2.steps, Options: Options{StatePath: p2.state, AuditPath: p2.audit, Resume: true, ResumeParked: true}, now: func() time.Time { return p2.clock }}
+	if err := r.Run(t.Context(), &Env{}); !errors.Is(err, ErrAbandoned) {
+		t.Errorf("abandoned: %v", err)
+	}
+}
