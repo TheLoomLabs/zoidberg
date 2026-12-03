@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -23,5 +24,70 @@ func TestResumeWithoutAValueSaysHowToSeeTheRunsValues(t *testing.T) {
 	_, _, err = execute(t.Context(), t.TempDir(), systems, strings.NewReader(""), "s", "r", "deploy")
 	if err == nil || strings.Contains(err.Error(), "--resume") || !strings.Contains(err.Error(), "s r deploy needs --env") {
 		t.Errorf("a first run: %v", err)
+	}
+}
+
+// A person who fixes the cause by changing a value, then resumes, is told the run has other
+// values: which differ, and the two ways on. Nothing is said when there is no such run.
+func TestResumeWithOtherValuesSaysWhichRunAndHowToGoOn(t *testing.T) {
+	fail := true
+	one := &fakeStep{name: "one"}
+	systems := []System{{Name: "s", Resources: []Resource{{Name: "r", Actions: []Action{{
+		Name:   "deploy",
+		Params: []Param{{Name: "env", Required: true}, {Name: "lb"}},
+		Build: func(v Values) ([]engine.Step, error) {
+			var err error
+			if fail && v["lb"] == "" {
+				err = errors.New("load balancer not reachable")
+			}
+			return []engine.Step{one, &fakeStep{name: "drain", applyErr: err}}, nil
+		},
+	}}}}}}
+	state := t.TempDir()
+	run := func(args ...string) (string, error) {
+		_, _, err := execute(t.Context(), state, systems, strings.NewReader(""), append([]string{"s", "r", "deploy"}, args...)...)
+		if err == nil {
+			return "", nil
+		}
+		return err.Error(), err
+	}
+
+	// No run at all: as before, no hint.
+	if msg, _ := run("--env", "stg", "--lb", "1", "--resume"); !strings.Contains(msg, "no previous run to resume") || strings.Contains(msg, "other values") {
+		t.Errorf("no run: %q", msg)
+	}
+	// A run that failed with lb empty.
+	if _, err := run("--env", "stg"); err == nil {
+		t.Fatal("the first run should fail")
+	}
+	fail = false
+	// The cause is fixed by a value, and then --resume: the run has other values.
+	msg, err := run("--env", "stg", "--lb", "1", "--resume")
+	if ExitCode(err) != ExitUsage {
+		t.Fatalf("exit %d: %v", ExitCode(err), err)
+	}
+	for _, want := range []string{
+		"no previous run to resume for s r deploy",
+		"failed at drain",
+		`has other values (lb was "", now "1")`,
+		"a resume takes the values of the run it continues",
+		"to go on with that run: tool",
+		"--env=stg --resume",
+		"to start a new run with these values: the same command without --resume",
+	} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("the message lacks %q:\n%s", want, msg)
+		}
+	}
+	// The two ways on work: the run's own values resume it; the same values without --resume start a new run.
+	if msg, err := run("--env=stg", "--resume"); err != nil {
+		t.Errorf("resume with the run's values: %v", msg)
+	}
+	if msg, err := run("--env", "stg", "--lb", "1"); err != nil {
+		t.Errorf("a new run with the new values: %v", msg)
+	}
+	// Once it has finished there is nothing to resume, and no hint about a run that can't be.
+	if msg, _ := run("--env", "stg", "--lb", "2", "--resume"); !strings.Contains(msg, "no previous run to resume") || strings.Contains(msg, "other values") {
+		t.Errorf("after the run finished: %q", msg)
 	}
 }

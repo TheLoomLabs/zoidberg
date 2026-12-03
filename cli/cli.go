@@ -744,7 +744,8 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 		// Say so before the run makes its directory, so a mistyped value
 		// doesn't leave an empty one behind.
 		if _, err := dir.LoadState(cmd.Context()); errors.Is(err, store.ErrNotExist) {
-			return withCode(ExitUsage, fmt.Errorf("no previous run to resume for %s; run without --resume", name))
+			return withCode(ExitUsage, fmt.Errorf("no previous run to resume for %s; run without --resume%s", name,
+				otherValuesHint(cmd.Context(), g, path, tgt, values)))
 		}
 	}
 	// A revert's steps can't be rebuilt by the person who would confirm one, so a
