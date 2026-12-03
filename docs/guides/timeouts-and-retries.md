@@ -247,9 +247,13 @@ waiting for window db replica cutover on prod-us (run 9c0d1e2f): target prod-us 
 - **The exit code is 0 when nothing needs a person:** nothing due, runs resumed or parked again, a run **waiting for the window** (a closed
   window leaves it parked; `rot` lists one that stays overdue, and `--outside-window` is for a person, never given by the cron line), a run
   **being resumed elsewhere** (another process, or a cron line on another machine sharing the state, holds its lock: the lock decides), and
-  one **no longer parked** (finished or ended since it was listed). Otherwise it is the code of the problem: 9, 8 or 2 for a **refused** run
+  one **no longer parked** (finished, abandoned or ended since it was listed). Otherwise it is the code of the problem: 9, 8 or 2 for a **refused** run
   (the rules, a plan, a missing reason, a changed process: the line has the words), 3 for one that **needs a person**, 1 for one that
   **failed**, and 10 when the problems are of different kinds.
+- **A signal stops the whole command.** SIGINT, SIGTERM or SIGHUP (a CI cancel, `systemctl stop`) stops the run in hand as it stops any run, starts no other,
+  says how many due runs were left for the next call, and exits with the signal's code (130, 143 or 129).
+- **A parked run whose state can't be read** (damaged or gone) is listed by `runs due` with `could not read: why`, and `resume-due` reports it as
+  not resumed (exit 2), so one cron line doesn't say all is well while a run is overdue.
 - **`--reason` is given to every resume** that it makes, for the targets that require one; there is no default, and a run on such a target
   without it is refused with the usual words.
 - **Not resumed, and left parked, with the words:** a run whose target is no longer in the targets file or whose action is gone; one whose

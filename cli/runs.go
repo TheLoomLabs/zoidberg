@@ -134,6 +134,8 @@ type runInfo struct {
 	// fleetTargets are the targets the run's fleet selected, when its lines say.
 	fleetTargets []string
 	hasStart     bool
+	// unreadable says why a parked run's state can't resume it (runs due).
+	unreadable string
 }
 
 // runQuery says which runs readRuns returns.

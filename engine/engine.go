@@ -532,11 +532,11 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 		if err != nil {
 			return err
 		}
+		if r.ResumeParked && loaded.Parked == nil {
+			return ErrNotParked // also an abandoned run: it is no longer parked
+		}
 		if loaded.Abandoned {
 			return ErrAbandoned
-		}
-		if r.ResumeParked && loaded.Parked == nil {
-			return ErrNotParked
 		}
 		if loaded.Reverts != r.Reverts {
 			return &RevertMismatchError{Started: loaded.Reverts, Now: r.Reverts}
