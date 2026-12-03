@@ -7,6 +7,11 @@ code is the process and its documentation. Each action is a list of steps that c
 change anything, so a run is safe to repeat, can continue where a failed run stopped, and leaves
 a record.
 
+A tool is a small Go program that you own and build: `zoidberg init` writes the project, `zoidberg new` adds an
+action as a Go file, and the steps are Go you write or edit. You don't have to start from nothing: a [shell
+script](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/guides/from-a-script.md) or a
+[runbook](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/guides/from-a-runbook.md) you already have becomes an action.
+
 The idea comes from Maximos Nikiforakis's post
 [Process as Code](https://maximosnikiforakis.gr/posts/process-as-code.html).
 
@@ -127,6 +132,11 @@ zoidberg init ops
 cd ops && go mod tidy
 zoidberg new app backup run
 ```
+
+Already have the process as a shell script? Start from it: `zoidberg new app backup run --from backup.sh` makes the
+action from the script, one step for each command, with the variables it reads as parameters; `zoidberg record` makes one
+from a shell session you do. Then you add a check to each step, in bash, so a run can skip what is done: [Starting from a
+shell script](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/guides/from-a-script.md).
 
 [Getting started](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/getting-started.md)
 continues from here: it writes the action's steps in the file `zoidberg new` made, then runs them (a

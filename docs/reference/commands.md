@@ -34,6 +34,18 @@ the name of one of the tool's systems.
 | `<system> config` | Inspect the system's configuration. |
 | `<system> config show` | Print the non-secret configuration and the targets. |
 
+## Names a tool can't use
+
+A system, a resource or an action can't be named like a command the tool already has at that level: `zoidberg new` refuses the
+name, and a tool that registers one stops at start.
+
+- A **system** can't be `help`, `completion`, `docs`, `runs`, `check`, `lint`, `rot`, `rehearse`, `plan`, `apply` or `rules`.
+- A **resource** can't be `config`.
+- An action's parameter can't be named like one of [the flags every action takes](#flags-of-an-action).
+
+The way out is a more specific name, such as `checks` or `config-files`: the names are the words a person types, so they can be
+longer than the built-in one.
+
 ## Flags on every command
 
 | Flag | Meaning |

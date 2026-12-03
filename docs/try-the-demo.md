@@ -64,7 +64,8 @@ skipped     publish
 The audit log of all three runs is in
 `${XDG_STATE_HOME:-$HOME/.local/state}/demo/notes/site/publish/audit.jsonl`.
 
-Take the site down again with `demo notes site unpublish`. It asks before changing anything,
+Take the site down again with `demo notes site unpublish`. It needs a real terminal, since you type the answers to it: with
+input from a pipe or a script it stops at the first question, changes nothing and exits with code 3. It asks before changing anything,
 showing the plan of its steps, and one step is done by hand: it waits until you say it's done.
 Any answer but `yes` stops the run, and `--resume` asks again:
 

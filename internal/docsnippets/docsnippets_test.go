@@ -25,6 +25,7 @@ var docs = map[string]int{
 	"../../docs/guides/composing-processes.md":   1,
 	"../../docs/guides/documenting-actions.md":   1,
 	"../../docs/guides/executors.md":             1,
+	"../../docs/guides/from-a-script.md":         2,
 	"../../docs/guides/http.md":                  7,
 	"../../docs/guides/linting.md":               1,
 	"../../docs/guides/manual-steps.md":          1,

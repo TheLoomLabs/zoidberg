@@ -18,6 +18,17 @@ listed below.
 
 ## Unreleased
 
+**Changed:** an action that `zoidberg new --from` or `zoidberg record` makes from a script now has each step as a literal,
+`<action>Step{Name, Does, Run, Check, Above, From}.Step(values)`, with an empty `Check` under the command: fill it in with bash that exits 0 when the step's
+work is done, and it can use the script's variables ([Writing a check](guides/from-a-script.md#writing-a-check)). The step is named after the comment above it when there is one,
+the script's header comment is the action's description even when a line such as `set -euo pipefail` follows it, and `NAME=1` in an echoed message or a here-document no longer
+stops `$NAME` from being a parameter. A file made before keeps working as it is. A failing step says what the command said, then where it is from
+(`load balancer not reachable (deploy.sh line 21, exit status 1)`), not the generated shell: `shell.Step` has a new field, `From`, which does that for any step
+that sets it, and a step without one reads as before.
+
+**Changed:** a `--resume` that is missing a value says where to see the run's values (`<tool> runs --action "..."`); `zoidberg new` refuses a reserved system or resource name with
+a name to use instead, and [the reserved names are listed](reference/commands.md#names-a-tool-cant-use); `lint` and the notes of an import read right for one finding or one credential.
+
 **New:** a run can wait hours or days without a terminal held open. `engine.WaitFor`, `engine.WaitUntil` and
 `engine.Limits{Park: true}` (with `Poll` and `Within`) end the run's process at the wait: the run records when it is due and
 exits with the new code 12, `parked`, and a later `--resume`, by anyone, goes on once it is due, or says so and exits 12 again
