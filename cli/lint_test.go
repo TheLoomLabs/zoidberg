@@ -354,3 +354,18 @@ func TestLintEscapesNames(t *testing.T) {
 		t.Errorf("an escape sequence reached the output: %q", out)
 	}
 }
+
+// The count of findings is in the summary; what lint says after it is not the same count over again.
+func TestLintSaysWhatToDoNotTheCountTwice(t *testing.T) {
+	root := New("tool", lintTool(Action{Name: "a", Steps: []engine.Step{noCheckStep("one"), noCheckStep("two")}})...)
+	var out, errOut bytes.Buffer
+	root.SetOut(&out)
+	root.SetErr(&errOut)
+	root.SetArgs([]string{"lint"})
+	if err := root.ExecuteContext(t.Context()); ExitCode(err) != ExitFailed {
+		t.Fatalf("exit %d", ExitCode(err))
+	}
+	if !strings.Contains(out.String(), "1 action: 2 findings, 0 not checked") || errOut.String() != "2 findings to fix, listed above\n" {
+		t.Errorf("stdout:\n%s\nstderr:\n%s", out.String(), errOut.String())
+	}
+}
