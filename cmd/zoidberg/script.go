@@ -580,6 +580,58 @@ func blankSingles(text string) string {
 	return b.String()
 }
 
+// blankQuoted replaces what is inside quotes, single or double, with spaces, so that
+// the words of a message are not read as commands or assignments.
+func blankQuoted(text string) string {
+	var b strings.Builder
+	var q byte // the quote that is open, or 0
+	for i := 0; i < len(text); i++ {
+		c := text[i]
+		switch {
+		case q == 0 && c == '\\' && i+1 < len(text):
+			b.WriteByte(c)
+			i++
+			b.WriteByte(text[i])
+		case q == 0 && (c == '"' || c == '\''):
+			q = c
+			b.WriteByte(c)
+		case q != 0 && c == q:
+			q = 0
+			b.WriteByte(c)
+		case q == '"' && c == '\\' && i+1 < len(text):
+			b.WriteString("  ")
+			i++
+		case q != 0 && c != '\n':
+			b.WriteByte(' ')
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
+}
+
+var heredocRE = regexp.MustCompile(`<<-?\s*(?:'([^']+)'|"([^"]+)"|([A-Za-z_]\w*))`)
+
+// blankHeredocs replaces the body of each here-document of the command with
+// blank lines: what is in it is text for the command, not shell.
+func blankHeredocs(text string) string {
+	lines := strings.Split(text, "\n")
+	for i := 0; i < len(lines); i++ {
+		m := heredocRE.FindStringSubmatch(lines[i])
+		if m == nil {
+			continue
+		}
+		delim := m[1] + m[2] + m[3]
+		for i++; i < len(lines); i++ {
+			if strings.TrimLeft(lines[i], "\t") == delim {
+				break
+			}
+			lines[i] = ""
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
 // findParams reads the variables the script reads and never sets: its
 // arguments, and the names it expects the caller to provide. A name that looks
 // like a credential is not one. A parameter is required when the script would
@@ -588,11 +640,18 @@ func blankSingles(text string) string {
 // harm the script would not have done.
 func (d *scriptDraft) findParams(texts []string) {
 	all := blankSingles(strings.Join(texts, "\n"))
+	// Only what the shell would run counts as setting a variable: not the words of
+	// a message (`echo "hint: set HOST=web1"`) or the text of a here-document.
+	code := make([]string, len(texts))
+	for i, t := range texts {
+		code[i] = blankQuoted(blankHeredocs(t))
+	}
+	setting := strings.Join(code, "\n")
 	assigned := map[string]bool{}
-	for _, m := range assignedRE.FindAllStringSubmatch(all, -1) {
+	for _, m := range assignedRE.FindAllStringSubmatch(setting, -1) {
 		assigned[m[1]] = true
 	}
-	for _, m := range loopVarRE.FindAllStringSubmatch(all, -1) {
+	for _, m := range loopVarRE.FindAllStringSubmatch(setting, -1) {
 		for _, n := range m[1:] {
 			if n != "" {
 				assigned[n] = true
@@ -818,6 +877,7 @@ func parseScript(source string, data []byte) (*scriptDraft, error) {
 			i++
 			continue
 		}
+		inHeader := header
 		header = false
 
 		// A command, to its end.
@@ -876,6 +936,11 @@ func parseScript(source string, data []byte) (*scriptDraft, error) {
 		}
 		if prelude {
 			d.Prelude = append(d.Prelude, preludeLine{trimmed, first + 1})
+			// A comment at the top that goes straight on to a line that sets state
+			// (`set -euo pipefail`) is the script's header: no step is described by it.
+			if inHeader && len(pending) > 0 && d.Title == "" {
+				d.Title = pending[0]
+			}
 			pending = nil
 			continue
 		}
@@ -965,7 +1030,7 @@ func (d *scriptDraft) checkLostState() error {
 		if strings.HasPrefix(strings.TrimSpace(st.Text), "(") {
 			continue // a subshell keeps its state to itself, as in the script
 		}
-		text := subRE.ReplaceAllString(blankSingles(st.Text), "")
+		text := subRE.ReplaceAllString(blankQuoted(blankHeredocs(st.Text)), "") // what the shell runs, not the words of a message or a here-document
 		for _, m := range inlineRE.FindAllStringSubmatchIndex(text, -1) {
 			if m[0] == 0 || strings.TrimSpace(text[:m[0]]) == "" {
 				continue // VAR=value command: the value is that command's own

@@ -715,3 +715,65 @@ func TestScriptPortMapsAreNotPasswords(t *testing.T) {
 		}
 	}
 }
+
+// The comment at the top of a script is its description whether a blank line or a line
+// that sets state (set -euo pipefail) follows it; a comment above a command is that step's.
+func TestScriptHeaderIsTheDescription(t *testing.T) {
+	for name, text := range map[string]string{
+		"blank line":      "#!/bin/bash\n# Fail the primary over.\n\nset -e\nsystemctl stop api\n",
+		"state line":      "#!/bin/bash\n# Fail the primary over.\nset -euo pipefail\nsystemctl stop api\n",
+		"state line, two": "#!/bin/bash\n# Fail the primary over.\n# Second line.\nset -e\ncd /srv\nsystemctl stop api\n",
+	} {
+		if d := mustParse(t, text); d.Title != "Fail the primary over." {
+			t.Errorf("%s: title %q", name, d.Title)
+		}
+	}
+	// A comment that goes straight on to a command describes that command's step, as before.
+	d := mustParse(t, "#!/bin/bash\n# Stop the API.\nsystemctl stop api\n")
+	if d.Title != "" || len(d.Steps[0].Comment) != 1 {
+		t.Errorf("title %q, step comment %q", d.Title, d.Steps[0].Comment)
+	}
+	// And a comment lower in the script is not the header.
+	if d := mustParse(t, "#!/bin/bash\nset -e\n# Later.\ncd /srv\nsystemctl stop api\n"); d.Title != "" {
+		t.Errorf("title %q", d.Title)
+	}
+	src := generateScript(t, mustParse(t, "#!/bin/bash\n# Fail the primary over.\nset -euo pipefail\nsystemctl stop api\n"))
+	if !strings.Contains(src, `Short: "Fail the primary over."`) {
+		t.Errorf("the generated action lacks its description:\n%s", src)
+	}
+}
+
+func paramFlags(d *scriptDraft) []string {
+	var out []string
+	for _, p := range d.Params {
+		out = append(out, p.Flag)
+	}
+	return out
+}
+
+// Only what the shell would run sets a variable: NAME=1 in a message or in the text of a
+// here-document is not an assignment, so the variable the script reads is a parameter.
+func TestScriptAssignmentInTextIsNotAnAssignment(t *testing.T) {
+	for name, tc := range map[string]struct {
+		text string
+		want []string
+	}{
+		"double quotes":                  {"echo \"$HOST\"\necho \"hint: set HOST=web1\"\n", []string{"host"}},
+		"single quotes":                  {"echo \"$HOST\"\necho 'set HOST=web1'\n", []string{"host"}},
+		"here-document":                  {"cat > /etc/app.conf <<EOF\nHOST=$HOST\nEOF\necho ok\n", []string{"host"}},
+		"quoted heredoc":                 {"cat <<'EOF'\nMODE=fast\nEOF\necho \"$MODE\"\n", []string{"mode"}},
+		"real assignment":                {"HOST=web1\necho \"$HOST\"\n", nil},
+		"assignment with a quoted value": {"HOST=\"web1\"\necho \"$HOST\"\n", nil},
+		"export":                         {"export HOST=web1\necho \"$HOST\"\n", nil},
+		"in a chain":                     {"cd /srv && HOST=web1 ./run \"$HOST\"\n", nil},
+	} {
+		d, err := parseScript("deploy.sh", []byte("#!/bin/bash\n"+tc.text))
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if got := paramFlags(d); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: parameters %v, want %v", name, got, tc.want)
+		}
+	}
+}
