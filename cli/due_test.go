@@ -4,7 +4,11 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -231,6 +235,76 @@ func TestResumeDueNoLongerParked(t *testing.T) {
 	// What the refused resume wrote: nothing (the other caller's resume wrote its own lines).
 	if got := c.history(); got <= before {
 		t.Errorf("history %d -> %d", before, got)
+	}
+}
+
+// Ended by someone between the listing and the resume: no longer parked, not a refusal.
+func TestResumeDueAbandonedAfterListingIsNoLongerParked(t *testing.T) {
+	c := newDueCtx(t)
+	setClock(t, utcTime("2026-03-02 09:00"), "UTC")
+	c.park("prod", "soak")
+	setClock(t, utcTime("2026-03-03 10:00"), "UTC")
+	dueBeforeResume = func(*runInfo) {
+		dueBeforeResume = nil
+		if _, _, err := c.run("--target", "prod", "s", "r", "soak", "--abandon", "--reason", "CHG-9 not needed"); err != nil {
+			t.Error(err)
+		}
+	}
+	t.Cleanup(func() { dueBeforeResume = nil })
+	out, code := c.resumeDue()
+	if code != 0 || !strings.Contains(out, "no longer parked") || !strings.Contains(out, "1 due: 1 no longer parked") || strings.Contains(out, "refused") || c.tool.after.applies != 0 {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+}
+
+// A signal stops the whole command: the run in hand stops as any run does, and no other is started.
+func TestResumeDueSignalStopsTheWholeCommand(t *testing.T) {
+	c := newDueCtx(t)
+	setClock(t, utcTime("2026-03-02 09:00"), "UTC")
+	c.park("prod", "soak")
+	c.park("stg", "soak")
+	setClock(t, utcTime("2026-03-03 10:00"), "UTC")
+	dueBeforeResume = func(*runInfo) {
+		dueBeforeResume = nil
+		if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+			t.Error(err)
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+	t.Cleanup(func() { dueBeforeResume = nil })
+	out, code := c.resumeDue()
+	if code != ExitTerminated || !strings.Contains(out, "interrupted") || !strings.Contains(out, "1 left for the next call") || c.tool.after.applies != 0 {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+	// Both are still parked or resumable: the second was never started.
+	if list, _, _ := c.run("runs", "due"); !strings.Contains(list, "stg") {
+		t.Errorf("stg should still be listed:\n%s", list)
+	}
+}
+
+// A parked run whose state can't be read is said so, and is a problem, not "nothing is due".
+func TestResumeDueUnreadableStateIsReported(t *testing.T) {
+	c := newDueCtx(t)
+	setClock(t, utcTime("2026-03-02 09:00"), "UTC")
+	c.park("prod", "soak")
+	setClock(t, utcTime("2026-03-03 10:00"), "UTC")
+	damaged := 0
+	filepath.WalkDir(c.state, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && d.Name() == "state.json" {
+			damaged++
+			os.WriteFile(p, []byte("{not json"), 0o600)
+		}
+		return nil
+	})
+	if damaged != 1 {
+		t.Fatalf("found %d state files", damaged)
+	}
+	if list, _, _ := c.run("runs", "due"); !strings.Contains(list, "could not read: its state isn't readable") {
+		t.Errorf("runs due:\n%s", list)
+	}
+	out, code := c.resumeDue()
+	if code != ExitUsage || !strings.Contains(out, "could not read") || strings.Contains(out, "nothing is due") || c.tool.after.applies != 0 {
+		t.Fatalf("exit %d\n%s", code, out)
 	}
 }
 

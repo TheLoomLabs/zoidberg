@@ -571,7 +571,7 @@ func TestResumeParkedOnlyResumesAParkedRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := &Runner{Steps: p2.steps, Options: Options{StatePath: p2.state, AuditPath: p2.audit, Resume: true, ResumeParked: true}, now: func() time.Time { return p2.clock }}
-	if err := r.Run(t.Context(), &Env{}); !errors.Is(err, ErrAbandoned) {
+	if err := r.Run(t.Context(), &Env{}); !errors.Is(err, ErrNotParked) {
 		t.Errorf("abandoned: %v", err)
 	}
 }

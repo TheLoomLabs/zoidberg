@@ -6,15 +6,19 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
 
+	"encoding/json/v2"
+
 	"github.com/spf13/cobra"
 
 	"github.com/TheLoomLabs/zoidberg/engine"
 	"github.com/TheLoomLabs/zoidberg/internal/printable"
+	"github.com/TheLoomLabs/zoidberg/store"
 )
 
 // The outcomes of `runs resume-due`, one for each parked run that was due.
@@ -28,6 +32,7 @@ const (
 	dueNoLonger     = "no-longer-parked"   // another caller finished it, or ended it, since it was listed
 	dueFailed       = "failed"             // a step failed
 	dueNotResumable = "not-resumed"        // its target or action is gone, or its values can't be rebuilt
+	dueStopped      = "interrupted"        // a signal stopped it
 )
 
 // dueBeforeResume, when set, is called before each due run is resumed: a test
@@ -38,13 +43,50 @@ var dueBeforeResume func(*runInfo)
 // soonest due first: those overdue come first, oldest due first.
 func parkedRuns(ctx context.Context, g *globals, output string, warn io.Writer) ([]*runInfo, error) {
 	runs, err := loadRuns(ctx, g, output, runQuery{keep: func(r *runInfo) bool {
-		return r.Result == string(engine.Parked) && r.Resumable && !r.ParkedUntil.IsZero()
+		return r.Result == string(engine.Parked) && !r.ParkedUntil.IsZero()
 	}}, warn)
 	if err != nil {
 		return nil, err
 	}
+	// A parked run that isn't the run its state holds: the state can't be read, or
+	// is gone. It is listed with why, not left out, so a cron line doesn't say all is
+	// well while a run is overdue.
+	var st store.Store
+	for _, r := range runs {
+		if r.Resumable {
+			continue
+		}
+		if st == nil {
+			if st, err = g.openStore(ctx); err != nil {
+				return nil, withCode(ExitUsage, err)
+			}
+		}
+		r.unreadable = stateTrouble(ctx, st.Dir(r.log), r.ID)
+	}
 	slices.SortStableFunc(runs, func(a, b *runInfo) int { return a.ParkedUntil.Compare(b.ParkedUntil) })
 	return runs, nil
+}
+
+// stateTrouble says why the state of dir doesn't hold run id as a parked run that
+// can be resumed, without a path in it.
+func stateTrouble(ctx context.Context, dir store.Dir, id string) string {
+	data, err := dir.LoadState(ctx)
+	switch {
+	case errors.Is(err, fs.ErrNotExist) || errors.Is(err, store.ErrNotExist):
+		return "its state is gone"
+	case err != nil:
+		return "its state couldn't be read"
+	}
+	var st struct {
+		RunID string `json:"run_id"`
+	}
+	switch {
+	case json.Unmarshal(data, &st) != nil:
+		return "its state isn't readable: it is damaged"
+	case st.RunID != id:
+		return "its state holds another run"
+	}
+	return "its state doesn't say it is resumable"
 }
 
 // dueEntry is a parked run, in `runs due`.
@@ -56,6 +98,8 @@ type dueEntry struct {
 	Step    string    `json:"step"`
 	Due     time.Time `json:"due"`
 	Overdue bool      `json:"overdue"`
+	// Unreadable says why the run can't be resumed, when its state can't be read.
+	Unreadable string `json:"unreadable,omitempty"`
 }
 
 func runsDueCmd(g *globals) *cobra.Command {
@@ -79,7 +123,7 @@ that are no longer in the targets file.`,
 			out := cmd.OutOrStdout()
 			if output == "json" {
 				for _, r := range runs {
-					writeJSON(out, dueEntry{Type: "parked", RunID: r.ID, Action: r.Action, Target: r.Target, Step: r.ParkedAt, Due: r.ParkedUntil.UTC(), Overdue: !r.ParkedUntil.After(at)})
+					writeJSON(out, dueEntry{Type: "parked", RunID: r.ID, Action: r.Action, Target: r.Target, Step: r.ParkedAt, Due: r.ParkedUntil.UTC(), Overdue: !r.ParkedUntil.After(at), Unreadable: r.unreadable})
 				}
 				return nil
 			}
@@ -90,13 +134,20 @@ that are no longer in the targets file.`,
 			w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 			fmt.Fprintln(w, "RUN\tACTION\tTARGET\tSTEP\tDUE")
 			for _, r := range runs {
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", short(r.ID), printable.Line(r.Action), printable.Line(dash(r.Target)), printable.Line(r.ParkedAt), dueText(r.ParkedUntil, at))
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", short(r.ID), printable.Line(r.Action), printable.Line(dash(r.Target)), printable.Line(r.ParkedAt), dueText(r.ParkedUntil, at)+unreadableNote(r))
 			}
 			return w.Flush()
 		},
 	}
 	cmd.Flags().StringVar(&output, "output", "text", "text, or json for one JSON object per run")
 	return cmd
+}
+
+func unreadableNote(r *runInfo) string {
+	if r.unreadable == "" {
+		return ""
+	}
+	return " could not read: " + r.unreadable
 }
 
 // dueText says when a run is due, and how long ago or from now.
@@ -129,7 +180,7 @@ func (r resumeResult) problem() int {
 	switch r.Outcome {
 	case dueNeedsPerson:
 		return ExitNeedsPerson
-	case dueRefused, dueNotResumable:
+	case dueRefused, dueNotResumable, dueStopped:
 		return r.ExitCode
 	case dueFailed:
 		return ExitFailed
@@ -149,6 +200,9 @@ type resumeSummary struct {
 	NoLongerPark int    `json:"no_longer_parked"`
 	Failed       int    `json:"failed"`
 	NotResumed   int    `json:"not_resumed"`
+	Interrupted  int    `json:"interrupted,omitempty"`
+	// Left is how many due runs a signal stopped it from starting.
+	Left int `json:"left,omitempty"`
 }
 
 func (s *resumeSummary) add(r resumeResult) {
@@ -170,6 +224,8 @@ func (s *resumeSummary) add(r resumeResult) {
 		s.NoLongerPark++
 	case dueFailed:
 		s.Failed++
+	case dueStopped:
+		s.Interrupted++
 	default:
 		s.NotResumed++
 	}
@@ -184,12 +240,16 @@ func (s resumeSummary) text() string {
 		n    int
 		word string
 	}{{s.Resumed, "resumed"}, {s.ParkedAgain, "parked again"}, {s.Waiting, "waiting for the window"}, {s.Refused, "refused"}, {s.NeedsPerson, "need a person"},
-		{s.Elsewhere, "being resumed elsewhere"}, {s.NoLongerPark, "no longer parked"}, {s.Failed, "failed"}, {s.NotResumed, "not resumed"}} {
+		{s.Elsewhere, "being resumed elsewhere"}, {s.NoLongerPark, "no longer parked"}, {s.Failed, "failed"}, {s.NotResumed, "not resumed"}, {s.Interrupted, "interrupted"}} {
 		if p.n > 0 {
 			parts = append(parts, fmt.Sprintf("%d %s", p.n, p.word))
 		}
 	}
-	return fmt.Sprintf("%d due: %s", s.Due, strings.Join(parts, ", "))
+	text := fmt.Sprintf("%d due: %s", s.Due, strings.Join(parts, ", "))
+	if s.Left > 0 {
+		text += fmt.Sprintf("; %d left for the next call", s.Left)
+	}
+	return text
 }
 
 func runsResumeDueCmd(g *globals) *cobra.Command {
@@ -219,7 +279,9 @@ require one; there is no default.
 
 The exit code is 0 when nothing needs a person: nothing due, runs resumed or parked again,
 waiting for the window, or resumed elsewhere. Otherwise it is the code of the problem, and 10
-when the problems are of different kinds. --output json writes a line for each run and a
+when the problems are of different kinds. A signal stops the
+command: the run in hand stops as any run does, no other is started, and the exit code is the
+signal's. A parked run whose state can't be read is a line of its own ("could not read") and a problem. --output json writes a line for each run and a
 summary line.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -240,6 +302,11 @@ summary line.`,
 					due = append(due, r)
 				}
 			}
+			// A signal stops the whole command: the run in hand stops as any run does,
+			// and no other is started.
+			ctx, stop := cancelOnSignal(cmd.Context())
+			defer stop()
+			cmd.SetContext(ctx)
 			var cfg *config
 			var inventoryErr error
 			if len(due) > 0 {
@@ -252,20 +319,32 @@ summary line.`,
 			var sum resumeSummary
 			sum.Type = "summary"
 			var results []resumeResult
-			for _, r := range due {
-				if cmd.Context().Err() != nil {
+			stopped := ExitOK // the signal's code, when one stopped it
+			for i, r := range due {
+				if ctx.Err() != nil {
+					stopped, sum.Left = runCode(ctx, errors.New("stopped")), len(due)-i
 					break // a signal: the runs left are due next time
 				}
 				if dueBeforeResume != nil {
 					dueBeforeResume(r)
 				}
-				res := resumeDueRun(cmd, g, cfg, r, strings.TrimSpace(reason))
+				var res resumeResult
+				if r.unreadable != "" {
+					res = resumeResult{Type: "resume", RunID: r.ID, Action: r.Action, Target: r.Target, Due: r.ParkedUntil.UTC(),
+						Outcome: dueNotResumable, ExitCode: ExitUsage, Error: "could not read: " + r.unreadable}
+				} else {
+					res = resumeDueRun(cmd, g, cfg, r, strings.TrimSpace(reason))
+				}
 				results = append(results, res)
 				sum.add(res)
 				if output == "json" {
 					writeJSON(out, res)
 				} else {
 					writeResume(out, res)
+				}
+				if stoppedCode(res.ExitCode) {
+					stopped, sum.Left = res.ExitCode, len(due)-i-1
+					break
 				}
 			}
 			if output == "json" {
@@ -275,6 +354,9 @@ summary line.`,
 			}
 			if inventoryErr != nil {
 				fmt.Fprintf(cmd.ErrOrStderr(), "warning: %v\n", inventoryErr)
+			}
+			if stopped != ExitOK {
+				return withCode(stopped, fmt.Errorf("stopped by a signal, with %d due runs left for the next call", sum.Left))
 			}
 			return dueExit(results)
 		},
@@ -403,6 +485,8 @@ func resumeDueRun(cmd *cobra.Command, g *globals, cfg *config, r *runInfo, reaso
 		res.Outcome, res.Until = dueParkedAgain, parked.Due.UTC()
 	case errors.Is(err, engine.ErrNotParked):
 		res.Outcome, res.Error = dueNoLonger, "it was finished or ended since it was listed"
+	case stoppedCode(res.ExitCode):
+		res.Outcome, res.Error = dueStopped, "stopped by a signal"
 	case res.ExitCode == ExitLocked:
 		res.Outcome, res.Error = dueElsewhere, "another process holds its lock"
 	case res.ExitCode == ExitOutsideWindow:
