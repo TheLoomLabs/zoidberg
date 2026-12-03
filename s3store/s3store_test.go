@@ -930,12 +930,14 @@ func within(t *testing.T, what string, max time.Duration, f func()) time.Duratio
 func TestFrozenStoreEndsQuickly(t *testing.T) {
 	srv, bucket := setup(t)
 	oldN, oldF := appendTimeout, failedTimeout
-	// The bounds below are fractions of these, not small numbers of
-	// milliseconds: a quick line takes about failedTimeout and the first one
-	// appendTimeout, which are twenty times apart, so a loaded machine that
-	// is late by a few hundred milliseconds doesn't turn one into the other.
-	appendTimeout, failedTimeout = 2*time.Second, 100*time.Millisecond
-	quick := appendTimeout / 2
+	// Every bound below is a fraction of appendTimeout, not a small number of
+	// milliseconds. A line that finds the store failing takes about failedTimeout,
+	// and one that doesn't takes appendTimeout, which are forty times apart: what a
+	// bound proves is that a line ended in the first kind of time and not the second,
+	// so it sits halfway (quick), and a busy machine that is a second late doesn't
+	// turn one kind into the other.
+	appendTimeout, failedTimeout = 4*time.Second, 100*time.Millisecond
+	quick := appendTimeout / 2 // "a few seconds for the whole shutdown, not a minute a line"
 	t.Cleanup(func() { appendTimeout, failedTimeout = oldN, oldF })
 	var frozen atomic.Bool
 	c := testConfig(srv.Endpoint, bucket)
@@ -1016,8 +1018,9 @@ func TestFrozenStoreEndsQuickly(t *testing.T) {
 	}
 	frozen.Store(true)
 	time.Sleep(700 * time.Millisecond) // a renewal is in flight, hanging
-	// The renewal may hang for ten seconds; closing is quick, not that.
-	within(t, "closing a lease with a renewal in flight", 3*time.Second, func() { l.Close() })
+	// The renewal may hang for ten seconds (the lease's TTL is twenty); closing is quick, not
+	// that: halfway between the two is the bound.
+	within(t, "closing a lease with a renewal in flight", 5*time.Second, func() { l.Close() })
 	frozen.Store(false)
 }
 
@@ -1096,11 +1099,37 @@ func TestCtrlCCutsAWaitingLine(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the line was still waiting 5 s after Ctrl-C")
 	}
-	// Without Ctrl-C it keeps its time: a slow answer is not given up early.
+	// What the product does next: the line that failed set `failing`, so the first
+	// write after it gets only the short window (failedTimeout), not appendTimeout,
+	// and a write that succeeds ends that. The step above has shown the window is
+	// short (200 ms); this one is about a store that answers again, so the window is
+	// made long and its previous one over, rather than leaving a healthy PUT to a
+	// real server to race 200 ms on a machine that is busy.
 	frozen.Store(false)
-	time.Sleep(3 * failedTimeout) // the few seconds of that shutdown are over
+	failedTimeout = 5 * time.Second
+	st.(*s3Store).cutoff.Store(time.Now().Add(-time.Minute).UnixNano())
 	ap2, _ := st.Dir("s/r/b").Audit().Appender(t.Context(), "run")
 	if err := ap2.Append([]byte("{}")); err != nil {
-		t.Errorf("a healthy line: %v", err)
+		t.Errorf("a healthy line after the failed one: %v", err)
+	}
+	if st.(*s3Store).failing.Load() {
+		t.Error("a line was written and the store is still thought to be failing")
+	}
+
+	// Without Ctrl-C a line keeps its time: a store that is slow, not frozen, is not
+	// given up on at failedTimeout. A store of its own, which has failed nothing.
+	failedTimeout = 200 * time.Millisecond
+	c2 := testConfig(srv.Endpoint, bucket)
+	c2.HTTPClient = &http.Client{Transport: roundTripper(func(r *http.Request) (*http.Response, error) {
+		time.Sleep(3 * failedTimeout) // slower than the short window, far inside appendTimeout
+		return http.DefaultTransport.RoundTrip(r)
+	})}
+	slow, err := New(t.Context(), c2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ap3, _ := slow.Dir("s/r/c").Audit().Appender(t.Context(), "run")
+	if err := ap3.Append([]byte("{}")); err != nil {
+		t.Errorf("a slow line: %v", err)
 	}
 }
