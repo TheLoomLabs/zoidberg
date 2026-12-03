@@ -289,8 +289,10 @@ func TestSameRunSharesResume(t *testing.T) {
 	}
 
 	_, err := run(t, dir, a.systems(), "s", "r", "deploy", "--version", "1.5.0", "--resume")
-	if want := "no previous run to resume for s r deploy (version=1.5.0); run without --resume"; err == nil || err.Error() != want {
-		t.Errorf("other version: err = %v, want %q", err, want)
+	// Not the run with these values; and the failed run with the other version is named, as the hint does.
+	if want := "no previous run to resume for s r deploy (version=1.5.0); run without --resume"; err == nil || !strings.HasPrefix(err.Error(), want) ||
+		!strings.Contains(err.Error(), `has other values (version was "1.4.0", now "1.5.0")`) {
+		t.Errorf("other version: err = %v, want %q and the other run's values", err, want)
 	}
 
 	a.fail = nil
