@@ -428,6 +428,8 @@ type runOpts struct {
 	unlock bool
 	// abandon ends the parked run of the action and target, and starts no run.
 	abandon bool
+	// resumeParked, with resume, goes on only with a run that is still parked.
+	resumeParked bool
 	// fleet is the id of the fleet run this run is one target of (see
 	// runFleet), recorded on its start line; runID, when set, is given the
 	// run's id as it starts.
@@ -771,6 +773,7 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 		ConfirmPoll:      confirmPoll,
 		Dir:              dir,
 		Resume:           resume,
+		ResumeParked:     o.resumeParked,
 		Params:           values,
 		Target:           targetName,
 		Version:          act.Version,

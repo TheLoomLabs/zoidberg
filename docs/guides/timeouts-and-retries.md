@@ -218,13 +218,41 @@ $ echo $?
 - **A cron line that fires after the run finished** does no harm: a `--resume` of a finished run
   reports each step as `resumed`, runs nothing again, and exits 0. After `--abandon` it exits 2 ("the
   run was abandoned"), and with no run at all, 2 ("no previous run to resume"). Remove the cron line when the
-  action is done; listing and resuming every parked run that is due from one line is not part of this.
+  action is done.
 - `--dry-run` shows `would-park (until ...)` and changes nothing; Ctrl-C or SIGTERM while the
   run is being parked stops it as it stops any run, and a resume checks the step again.
 
-A cron line that goes on with a parked run when it is due:
+### One cron line for every parked run
+
+`runs due` lists the parked runs and when each is due, overdue first. `runs resume-due` goes on with the ones that are due,
+across actions and targets, so a team writes one line, once, and nothing per run:
 
 ```sh
-# every 15 minutes: go on with the cut-over if it is due, say nothing while it is parked
-*/15 * * * *  mytool db replica cutover --target prod-eu --resume --reason "CHG-1234 scheduled cut-over"; [ $? -eq 12 ] && exit 0
+# every 5 minutes: go on with every parked run that is due
+*/5 * * * *  mytool runs resume-due --reason "CHG-1234 scheduled cut-over"
 ```
+
+Each run is resumed as its action's `--resume` would, with the values it recorded, held to the target's rules, window and reason and to the
+check that the process didn't change, and the history names who resumed it: the user the cron line runs as. Runs not yet due are left
+alone and write nothing. Only parked runs are resumed: a run that stopped for another reason waits for a person to decide. The runs go one
+at a time, oldest due first, without a terminal, so a step that needs a person stops that run. A line says how each ended:
+
+```text
+resumed            db replica cutover on prod-eu (run 1a2b3c4d)
+parked again       db replica backfill on prod-eu (run 5e6f7a8b): parked again until 2026-03-03 11:00:00 UTC
+waiting for window db replica cutover on prod-us (run 9c0d1e2f): target prod-us is outside its maintenance window (...); the next one opens ...
+3 due: 1 resumed, 1 parked again, 1 waiting for the window
+```
+
+- **The exit code is 0 when nothing needs a person:** nothing due, runs resumed or parked again, a run **waiting for the window** (a closed
+  window leaves it parked; `rot` lists one that stays overdue, and `--outside-window` is for a person, never given by the cron line), a run
+  **being resumed elsewhere** (another process, or a cron line on another machine sharing the state, holds its lock: the lock decides), and
+  one **no longer parked** (finished or ended since it was listed). Otherwise it is the code of the problem: 9, 8 or 2 for a **refused** run
+  (the rules, a plan, a missing reason, a changed process: the line has the words), 3 for one that **needs a person**, 1 for one that
+  **failed**, and 10 when the problems are of different kinds.
+- **`--reason` is given to every resume** that it makes, for the targets that require one; there is no default, and a run on such a target
+  without it is refused with the usual words.
+- **Not resumed, and left parked, with the words:** a run whose target is no longer in the targets file or whose action is gone; one whose
+  target values changed since it parked (the line says which: `host: was db1, now db2`); the **apply of a plan** (the plan file isn't recorded:
+  `mytool apply FILE --resume`); and a **rehearsal**, which `rehearse` owns.
+- `--output json` writes a line for each run (`run_id`, `action`, `target`, `outcome`, `exit_code`, `due`, `until`, `error`) and a summary line.

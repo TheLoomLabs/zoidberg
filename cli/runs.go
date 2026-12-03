@@ -537,7 +537,7 @@ func runsCmd(g *globals) *cobra.Command {
 	f.StringVar(&fleet, "fleet", "", "only the runs of this fleet run (--targets), by ID or the start of one; reads every log unless --action, --target or --limit narrow it")
 	f.IntVar(&limit, "limit", 20, "show at most this many runs; 0 shows all")
 	f.StringVar(&output, "output", "text", "text, or json for one JSON object per run")
-	cmd.AddCommand(runShowCmd(g), runsReportCmd(g), runsCleanCmd(g), runsConfirmCmd(g), runsDeclineCmd(g))
+	cmd.AddCommand(runShowCmd(g), runsReportCmd(g), runsCleanCmd(g), runsConfirmCmd(g), runsDeclineCmd(g), runsDueCmd(g), runsResumeDueCmd(g))
 	return cmd
 }
 
