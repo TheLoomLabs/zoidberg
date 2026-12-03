@@ -25,6 +25,10 @@ exits with the new code 12, `parked`, and a later `--resume`, by anyone, goes on
 shows parked runs with when they are due, and `rot` lists one nobody resumed (`parked-overdue`). A new run over a parked one
 is refused with exit 4, and a parked `apply` resumes after its plan's expiry. A tool that doesn't use these steps behaves as before.
 
+**New:** `runs due` lists the parked runs, and `runs resume-due` goes on with every one that is due, so one cron or CI line replaces a line for each parked
+run ([One cron line for every parked run](guides/timeouts-and-retries.md#one-cron-line-for-every-parked-run)). `engine.Options.ResumeParked` makes a resume fail,
+writing nothing, when the run is no longer parked. Nothing in an existing tool changes.
+
 **New:** the `state` of a parked run has a `parked` record, and the audit log's `parked` result, `due` and `note` fields are
 added: a program that reads them should ignore what it doesn't know, as it does for other fields.
 `engine.Options.Clock` is new, for tests that move time.

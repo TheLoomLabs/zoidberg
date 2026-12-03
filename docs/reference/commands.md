@@ -26,6 +26,8 @@ the name of one of the tool's systems.
 | `runs` | List recent runs, newest first. |
 | `runs clean` | Remove old runs from the history. |
 | `runs confirm` | Confirm a manual step or gate that the target's rules hand to another person than the one running it: [A step another person confirms](../guides/second-person.md). The arguments are the run's ID or the start of it, and the step. |
+| `runs due` | List the [parked runs](../guides/timeouts-and-retries.md#parking-a-run-for-hours-or-days) and when each is due, those overdue first. Changes nothing. |
+| `runs resume-due` | Go on with every parked run that is due, as `--resume` of its action would, for one cron or CI line. Runs not yet due are left alone and write nothing. |
 | `runs decline` | Decline such a step with a reason, which stops the run as failed. Arguments as for `runs confirm`. |
 | `runs report` | Rank the manual steps by the time people spent on them. |
 | `runs show` | Show one run's steps; the argument is its ID or the start of it. |
@@ -111,6 +113,9 @@ Every action takes these, besides its own parameters. A parameter can't have one
 | `runs clean --older-than` | Remove the runs that ended longer ago than this, a [length of time](#lengths-of-time) such as `90d`, `2w` or `12h`. |
 | `runs clean --target` | Only runs against this target. |
 | `runs report --action` | Only steps of this action, or of the actions under a system or resource. |
+| `runs due --output` | `text`, or `json` for one JSON object per run. |
+| `runs resume-due --output` | `text`, or `json` for one JSON object per run and a summary. |
+| `runs resume-due --reason` | Why these runs are resumed, such as `CHG-1234 scheduled cut-over`: given to each resume, for the targets that require a reason. There is no default. |
 | `runs confirm --reason` | A note for the history, such as a ticket: one line. |
 | `runs confirm --yes` | Don't ask for the yes. The checks still apply: who you are, that the run waits for the step, and that this tool's action is the one that waits. |
 | `runs decline --reason` | Why the step is declined, one line, shown to the person running it. Required. |
