@@ -1029,6 +1029,11 @@ func examples(command string, exs []Example, indent string) string {
 // named.
 var sharedFlags = []string{"dry-run", "explain", "resume", "yes", "allow-changed", "non-interactive", "output", "exit-code", "reason", "outside-window", "confirm-wait", "plan", "revert", "undo-on-failure", "unlock", "abandon", "targets", "concurrency", "canary", "max-failures", "fleet", "state-dir", "config", "target", "help"}
 
+// ReservedFlagNames are the names an action's parameter can't have, since they are the flags
+// every action takes: a tool that makes parameters from something else, such as the variables
+// of a script, uses them to choose another name. The list is a copy.
+func ReservedFlagNames() []string { return slices.Clone(sharedFlags) }
+
 // maxReason bounds --reason: a line, such as a ticket and a few words.
 const maxReason = 500
 

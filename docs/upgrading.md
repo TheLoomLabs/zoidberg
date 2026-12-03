@@ -22,7 +22,9 @@ listed below.
 `<action>Step{Name, Does, Run, Check, Above, From}.Step(values)`, with an empty `Check` under the command: fill it in with a shell command that exits 0 when the step's
 work is done, and it can use the script's variables ([Writing a check](guides/from-a-script.md#writing-a-check)). The step is named after the comment above it when there is one,
 the script's header comment is the action's description even when a line such as `set -euo pipefail` follows it, and `NAME=1` in an echoed message or a here-document no longer
-stops `$NAME` from being a parameter. A file made before keeps working as it is. A failing step says what the command said, then where it is from
+stops `$NAME` from being a parameter. A script variable named like a flag every action takes (`$TARGET`, `$REASON`...) is the parameter `--target-name` (a tool made from
+such a script used to panic at start), a here-string (`cmd <<< "$X"`) is no longer refused as a here-document that is never closed, and a recording's
+failure names the step's place in the action (`recorded step 2`), not a line of the recording's own script. A file made before keeps working as it is. A failing step says what the command said, then where it is from
 (`load balancer not reachable (deploy.sh line 21, exit status 1)`), not the generated shell: `shell.Step` has a new field, `From`, which does that for any step
 that sets it, and a step without one reads as before.
 

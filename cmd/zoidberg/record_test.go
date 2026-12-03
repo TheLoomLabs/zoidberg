@@ -252,6 +252,15 @@ func TestRecordedDraftIsTheDraftTheScriptMakes(t *testing.T) {
 			t.Errorf("the source lacks %q:\n%s", want, got)
 		}
 	}
+	// A failure names the step's place in the action, not a line of the recording's own script.
+	for _, want := range []string{`From: "recorded step 1"`, `From: "recorded step 2"`, `From: "recorded step 3"`, "// recorded step 2\n"} {
+		if !strings.Contains(squash(got), want) && !strings.Contains(got, want) {
+			t.Errorf("the source lacks %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "recording, line") || strings.Contains(got, "recording line") {
+		t.Errorf("the source points at lines of the recording's script:\n%s", got)
+	}
 }
 
 func TestRecordedDraftHasAManualStepWhereTheSessionWas(t *testing.T) {

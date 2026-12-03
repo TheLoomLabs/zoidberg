@@ -4,11 +4,14 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/TheLoomLabs/zoidberg/cli"
 )
 
 const e2eScript = `#!/bin/bash
@@ -267,6 +270,11 @@ func TestScriptCheckEndToEnd(t *testing.T) {
 	}
 	run := []string{"app", "release", "put", "--work", work}
 
+	// The step's description, from the comment above it, is in the tool's docs.
+	if docs, code := ops("docs"); code != 0 || !strings.Contains(docs, "Make the folder.") {
+		t.Errorf("docs: exit %d, no description of the step:\n%s", code, docs)
+	}
+
 	// Before: the folder is not there, so the step would run. After a run: it is done.
 	if out, code := ops(append(slicesClone(run), "--dry-run")...); code != 0 || !strings.Contains(out, "would-apply make-folder") {
 		t.Fatalf("dry run: exit %d\n%s", code, out)
@@ -294,5 +302,94 @@ func TestScriptCheckEndToEnd(t *testing.T) {
 	out, code = ops(append(slicesClone(run), "--dry-run")...)
 	if code != 0 || !strings.Contains(out, "would-skip  make-folder") || !strings.Contains(out, "would-apply write-file") {
 		t.Errorf("a dry run after: exit %d\n%s", code, out)
+	}
+}
+
+// TestScriptReservedFlagNamesEndToEnd imports a script that reads a variable named like every flag
+// an action takes ($TARGET, $REASON, $DRY_RUN, ...), builds the tool and starts it: it must not
+// panic at registration, each variable gets a parameter of its own (--target-name), and the script
+// sees the values.
+func TestScriptReservedFlagNamesEndToEnd(t *testing.T) {
+	repo, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reserved := cli.ReservedFlagNames()
+	var script strings.Builder
+	script.WriteString("#!/bin/bash\n")
+	for _, flag := range reserved {
+		v := strings.ToUpper(strings.ReplaceAll(flag, "-", "_"))
+		fmt.Fprintf(&script, "echo \"%s=$%s\" >> \"$OUT\"\n", v, v)
+	}
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile("names.sh", []byte(script.String()), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := initProject("ops", project{Tool: "ops", Module: "example.com/ops", Replace: repo}); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir("ops")
+	state, out := t.TempDir(), filepath.Join(t.TempDir(), "seen")
+	env := append(os.Environ(), "GOFLAGS=-mod=mod", "GOPROXY=off", "XDG_STATE_HOME="+state)
+	goCmd := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("go", args...)
+		cmd.Env = env
+		if o, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("go %s: %v\n%s", strings.Join(args, " "), err, o)
+		}
+	}
+	cmd := command()
+	var made strings.Builder
+	cmd.SetOut(&made)
+	cmd.SetArgs([]string{"new", "app", "rel", "put", "--from", "../names.sh"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(made.String(), "the variable TARGET is the parameter --target-name, since --target is a flag every action has") {
+		t.Errorf("the import doesn't say a flag was renamed:\n%s", made.String())
+	}
+	goCmd("mod", "tidy")
+	goCmd("build", "-o", "ops", ".")
+	ops := func(args ...string) (string, int) {
+		t.Helper()
+		c := exec.Command("./ops", args...)
+		c.Env = env
+		o, err := c.CombinedOutput()
+		var exit *exec.ExitError
+		switch {
+		case errors.As(err, &exit):
+			return string(o), exit.ExitCode()
+		case err != nil:
+			t.Fatal(err)
+		}
+		return string(o), 0
+	}
+	// The tool starts: no panic at registration, in the tool's help, an action's help and lint.
+	for _, args := range [][]string{{"--help"}, {"app", "rel", "put", "--help"}} {
+		if o, code := ops(args...); code != 0 || strings.Contains(o, "panic") {
+			t.Fatalf("ops %s: exit %d\n%s", strings.Join(args, " "), code, o)
+		}
+	}
+	if o, _ := ops("lint"); strings.Contains(o, "panic") {
+		t.Fatalf("lint panics:\n%s", o)
+	}
+	// The script sees the values the renamed parameters were given.
+	args := []string{"app", "rel", "put", "--out", out}
+	for _, flag := range reserved {
+		args = append(args, "--"+flag+"-name", "v-"+flag)
+	}
+	if o, code := ops(args...); code != 0 {
+		t.Fatalf("run: exit %d\n%s", code, o)
+	}
+	seen, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, flag := range reserved {
+		want := strings.ToUpper(strings.ReplaceAll(flag, "-", "_")) + "=v-" + flag + "\n"
+		if !strings.Contains(string(seen), want) {
+			t.Errorf("the script didn't see %q:\n%s", want, seen)
+		}
 	}
 }
