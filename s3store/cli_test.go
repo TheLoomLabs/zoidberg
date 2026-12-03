@@ -720,3 +720,33 @@ func TestAParkedRunIsResumedByAnotherMachine(t *testing.T) {
 	alice.noLocalState()
 	bob.noLocalState()
 }
+
+// One cron line on one machine goes on with a run another machine parked, in
+// the shared store; a second machine's line right after finds nothing to do.
+func TestResumeDueAcrossMachines(t *testing.T) {
+	sh := newShared(t, `{"prod": {}}`)
+	alice, bob, carol := sh.machine("alice"), sh.machine("bob"), sh.machine("carol")
+	if _, _, err := alice.run("--target", "prod", "s", "r", "soak"); exitCode(err) != cli.ExitParked {
+		t.Fatalf("alice's run: %v", err)
+	}
+	if list := bob.mustRun("runs", "due"); !strings.Contains(list, "s r soak") || !strings.Contains(list, "prod") {
+		t.Errorf("bob's list:\n%s", list)
+	}
+	if out := bob.mustRun("runs", "resume-due"); !strings.Contains(out, "nothing is due") || sh.tool.c.count() != 0 {
+		t.Errorf("not due:\n%s", out)
+	}
+	time.Sleep(1300 * time.Millisecond)
+	out := bob.mustRun("runs", "resume-due")
+	if !strings.Contains(out, "1 due: 1 resumed") || sh.tool.c.count() != 1 {
+		t.Errorf("due:\n%s (c applied %d times)", out, sh.tool.c.count())
+	}
+	if out := carol.mustRun("runs", "resume-due"); !strings.Contains(out, "nothing is due") || sh.tool.c.count() != 1 {
+		t.Errorf("the second machine:\n%s", out)
+	}
+	if show := alice.mustRun("runs", "show", firstRunID(t, alice)); strings.Count(show, "alice") == 0 || strings.Count(show, "bob") == 0 {
+		t.Errorf("the run is by both of them:\n%s", show)
+	}
+	alice.noLocalState()
+	bob.noLocalState()
+	carol.noLocalState()
+}

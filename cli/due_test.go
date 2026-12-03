@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -26,6 +27,9 @@ func (d *dueTool) systems() []System {
 		}},
 		{Name: "poll", Steps: []engine.Step{engine.Limit(d.job, engine.Limits{Poll: time.Hour, Within: 48 * time.Hour, Park: true})}},
 		{Name: "ask", Steps: []engine.Step{engine.WaitFor("soak", time.Hour), &engine.Manual{StepName: "tell", Instruction: "tell them"}}},
+		{Name: "val", Params: []Param{{Name: "n"}}, Build: func(Values) ([]engine.Step, error) {
+			return []engine.Step{engine.WaitFor("soak", time.Hour), d.after}, nil
+		}},
 		{Name: "host", Params: []Param{{Name: "host"}}, Build: func(Values) ([]engine.Step, error) {
 			return []engine.Step{engine.WaitFor("soak", 24*time.Hour)}, nil
 		}},
@@ -312,5 +316,36 @@ func TestResumeDueLeavesARunAnotherProcessHolds(t *testing.T) {
 	}
 	if out, code := c.resumeDue(); code != 0 || !strings.Contains(out, "1 due: 1 resumed") || c.tool.after.applies != 1 {
 		t.Fatalf("free: exit %d\n%s", code, out)
+	}
+}
+
+// The values the run was started with are the run's: a value given on the command
+// line, which the cron line doesn't have, is rebuilt from the history.
+func TestResumeDueUsesTheValuesTheRunRecorded(t *testing.T) {
+	c := newDueCtx(t)
+	setClock(t, utcTime("2026-03-02 09:00"), "UTC")
+	c.park("prod", "val", "--n", "5")
+	setClock(t, utcTime("2026-03-02 10:30"), "UTC")
+	if out, code := c.resumeDue(); code != 0 || !strings.Contains(out, "1 due: 1 resumed") || c.tool.after.applies != 1 {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+}
+
+// Only a parked run is resumed: one that failed waits for a person to decide.
+func TestResumeDueLeavesAFailedRunAlone(t *testing.T) {
+	c := newDueCtx(t)
+	setClock(t, utcTime("2026-03-02 09:00"), "UTC")
+	c.park("prod", "soak")
+	setClock(t, utcTime("2026-03-03 09:30"), "UTC")
+	c.tool.after.applyErr = errors.New("boom")
+	if _, _, err := c.run("--target", "prod", "s", "r", "soak", "--resume"); ExitCode(err) != ExitFailed {
+		t.Fatalf("the resume fails: %v", err)
+	}
+	if out, code := c.resumeDue(); code != 0 || !strings.Contains(out, "nothing is due") {
+		t.Fatalf("a failed run: exit %d\n%s", code, out)
+	}
+	// And --target is refused: it goes on with every target's runs.
+	if _, _, err := c.run("--target", "prod", "runs", "resume-due"); ExitCode(err) != ExitUsage || !strings.Contains(err.Error(), "leave --target out") {
+		t.Errorf("--target: %v", err)
 	}
 }
