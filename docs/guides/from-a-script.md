@@ -81,12 +81,12 @@ appDeployRunStep{
 	Name:  "make-sure-config-directory",
 	Does:  "Make sure the config directory exists.",
 	Run:   `mkdir -p "$CONF_DIR"`,
-	Check: ``, // TODO: bash that exits 0 when this step's work is already done
+	Check: ``, // TODO: shell that exits 0 when this step's work is already done
 	Above: 3, From: "deploy-config.sh line 8",
 }.Step(values),
 ```
 
-Fill in the `Check`, in bash, next to the command it checks:
+Fill in the `Check`, next to the command it checks, as a command for the script's own shell (bash for `#!/bin/bash`, sh for `#!/bin/sh`):
 
 ```go
 appDeployRunStep{

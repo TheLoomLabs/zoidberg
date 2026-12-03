@@ -15,7 +15,7 @@ import (
 // command of it, each running that command in bash. The steps have no checks yet,
 // so a run does every step again that an earlier run didn't finish, and a dry run
 // can't say what would change: lint lists them. Write a check for a step by filling
-// in its Check: bash that exits 0 when the step's work is already done.
+// in its Check: a command for the script's shell that exits 0 when the step's work is already done.
 func appDeployRun() cli.Action {
 	return cli.Action{
 		Name:  "run",
@@ -32,7 +32,7 @@ func appDeployRun() cli.Action {
 					Name:  "make-sure-config-directory",
 					Does:  "Make sure the config directory exists.",
 					Run:   `mkdir -p "$CONF_DIR"`,
-					Check: ``, // TODO: bash that exits 0 when this step's work is already done
+					Check: ``, // TODO: shell that exits 0 when this step's work is already done
 					Above: 3, From: "deploy-config.sh line 8",
 				}.Step(values),
 				// Check the config directory is there.
@@ -41,7 +41,7 @@ func appDeployRun() cli.Action {
 					Name:  "check-config-directory-is-there",
 					Does:  "Check the config directory is there.",
 					Run:   `test -d "$CONF_DIR"`,
-					Check: ``, // TODO: bash that exits 0 when this step's work is already done
+					Check: ``, // TODO: shell that exits 0 when this step's work is already done
 					Above: 3, From: "deploy-config.sh line 11",
 				}.Step(values),
 			}, nil
@@ -49,7 +49,7 @@ func appDeployRun() cli.Action {
 	}
 }
 
-// appDeployRunChecked is the same action with the first step's Check filled in, in bash, as the
+// appDeployRunChecked is the same action with the first step's Check filled in, as the
 // guide says. A check can use the script's variables, such as CONF_DIR.
 func appDeployRunChecked() cli.Action {
 	return cli.Action{
@@ -76,7 +76,7 @@ func appDeployRunChecked() cli.Action {
 					Name:  "check-config-directory-is-there",
 					Does:  "Check the config directory is there.",
 					Run:   `test -d "$CONF_DIR"`,
-					Check: ``, // TODO: bash that exits 0 when this step's work is already done
+					Check: ``, // TODO: shell that exits 0 when this step's work is already done
 					Above: 3, From: "deploy-config.sh line 11",
 				}.Step(values),
 			}, nil
@@ -99,7 +99,7 @@ var appDeployRunPrelude = []string{
 // exported when it isn't empty. What is left of the arguments is the script's own.
 const appDeployRunParams = `if [ -n "$1" ]; then export ENV="$1"; fi; shift`
 
-// appDeployRunStep is one command of the script. Run is its bash. Check is bash that exits 0 when the step's
+// appDeployRunStep is one command of the script. Run is its command. Check is a command that exits 0 when the step's
 // work is already done, so a run skips the step and a dry run can say what would change: leave it
 // empty and the step has no check. Both run in bash with the script's own lines above the step
 // and the parameters' values, so a check can use the script's variables (a directory it set, a

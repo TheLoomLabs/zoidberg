@@ -172,7 +172,7 @@ of those.
 ## Where next
 
 - Already have a shell script? [Start from your script](guides/from-a-script.md) (`zoidberg new ... --from script.sh`):
-  one step for each command, then a check for each step, written in bash. Or [record a session](guides/recording-a-session.md)
+  one step for each command, then a check for each step, written in the script's own shell. Or [record a session](guides/recording-a-session.md)
   as you do the work.
 - Already have a runbook? [Start from it](guides/from-a-runbook.md): one manual step for each step of it,
   automated one at a time.

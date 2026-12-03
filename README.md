@@ -135,7 +135,7 @@ zoidberg new app backup run
 
 Already have the process as a shell script? Start from it: `zoidberg new app backup run --from backup.sh` makes the
 action from the script, one step for each command, with the variables it reads as parameters; `zoidberg record` makes one
-from a shell session you do. Then you add a check to each step, in bash, so a run can skip what is done: [Starting from a
+from a shell session you do. Then you add a check to each step, in the script's own shell, so a run can skip what is done: [Starting from a
 shell script](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/guides/from-a-script.md).
 
 [Getting started](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/getting-started.md)

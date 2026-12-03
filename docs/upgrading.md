@@ -19,7 +19,7 @@ listed below.
 ## Unreleased
 
 **Changed:** an action that `zoidberg new --from` or `zoidberg record` makes from a script now has each step as a literal,
-`<action>Step{Name, Does, Run, Check, Above, From}.Step(values)`, with an empty `Check` under the command: fill it in with bash that exits 0 when the step's
+`<action>Step{Name, Does, Run, Check, Above, From}.Step(values)`, with an empty `Check` under the command: fill it in with a shell command that exits 0 when the step's
 work is done, and it can use the script's variables ([Writing a check](guides/from-a-script.md#writing-a-check)). The step is named after the comment above it when there is one,
 the script's header comment is the action's description even when a line such as `set -euo pipefail` follows it, and `NAME=1` in an echoed message or a here-document no longer
 stops `$NAME` from being a parameter. A file made before keeps working as it is. A failing step says what the command said, then where it is from
