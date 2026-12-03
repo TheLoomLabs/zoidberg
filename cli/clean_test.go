@@ -317,14 +317,24 @@ func TestRunsCleanWhileRunning(t *testing.T) {
 	if len(runs) != ran {
 		t.Errorf("%d runs listed, %d ran", len(runs), ran)
 	}
-	for _, r := range runs {
-		if r.Result != "ok" || strings.HasPrefix(r.ID, "old-") {
-			t.Errorf("run %s: %s", r.ID, r.Result)
-		}
-	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
+	}
+	for _, r := range runs {
+		if r.Result != "ok" || strings.HasPrefix(r.ID, "old-") {
+			// Said with what the log holds, so that a run that lost a line to a clean (a
+			// bug of the product) can be told from one that is listed wrongly: this test
+			// failed once, unexplained, and a run that is not "ok" here must explain itself.
+			var mine []string
+			for line := range strings.Lines(string(data)) {
+				if strings.Contains(line, `"run_id":"`+r.ID+`"`) {
+					mine = append(mine, strings.TrimSpace(line))
+				}
+			}
+			t.Errorf("run %s: %s; its %d lines in the log, which has %d lines, after %d cleans and %d runs that found the lock taken:\n%s",
+				r.ID, r.Result, len(mine), strings.Count(string(data), "\n"), cleans, locked, strings.Join(mine, "\n"))
+		}
 	}
 	for line := range strings.Lines(string(data)) {
 		var rec map[string]any
