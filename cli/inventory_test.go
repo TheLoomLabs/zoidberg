@@ -546,7 +546,7 @@ func TestInventoryOutputSettingsAreTheFilesChoice(t *testing.T) {
 }
 
 // An inventory that gives only names says so with an empty list, and a command
-// that was killed is said to be, not "killed by signal killed".
+// that was killed is said to be, not "ended by a signal (killed)".
 func TestInventoryNamesOnlyAndKilledCommand(t *testing.T) {
 	inv := `{"output_settings": [], "command": ["./hosts.sh"], "defaults": {"settings": {"host": "shared.example.com"}}}`
 	cfg := inventoryDir(t, `{}`, inv, `{"targets": {"web-1": {}, "web-2": {}}}`)

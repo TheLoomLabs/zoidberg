@@ -945,3 +945,37 @@ func TestScriptVariableNamedLikeAFlagGetsAnotherParameterName(t *testing.T) {
 		}
 	}
 }
+
+// A comment is not shell: an apostrophe in a trailing comment ("# don't wait") doesn't open a quote
+// that hides the rest of the script from the scan for variables, and a variable named only in a
+// comment is not read.
+func TestScriptCommentsAreNotScanned(t *testing.T) {
+	for name, tc := range map[string]struct {
+		text string
+		want []string
+	}{
+		"apostrophe in a trailing comment":   {"echo one # it's fine\necho \"$FINAL\"\n", []string{"final"}},
+		"apostrophe, then more commands":     {"systemctl stop api # don't wait for it\nsystemctl stop web # we're done\necho \"$FINAL $OTHER\"\n", []string{"final", "other"}},
+		"an assignment after the comment":    {"echo one # it's fine\nB=1\necho \"$B\"\n", nil},
+		"a variable named in a comment only": {"echo ok # uses $HOST\n", nil},
+		"a # inside quotes is text":          {"echo \"a # b\" \"$HOST\"\n", []string{"host"}},
+		"a # inside single quotes is text":   {"echo 'a # b it' && echo \"$HOST\"\n", []string{"host"}},
+		"a # that ends a word is not one":    {"echo a#b \"$HOST\"\n", []string{"host"}},
+		"${#X} is not a comment":             {"echo ${#X} \"$OTHER\"\n", []string{"x", "other"}},
+		"an escaped #":                       {"echo \\# \"$HOST\"\n", []string{"host"}},
+		"an apostrophe in a heredoc body":    {"cat <<EOF\nit's $HOST\nEOF\necho \"$OTHER\"\n", []string{"host", "other"}},
+	} {
+		d, err := parseScript("deploy.sh", []byte("#!/bin/bash\n"+tc.text))
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if got := paramFlags(d); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: parameters %v, want %v", name, got, tc.want)
+		}
+	}
+	// The refusal of state set in a block still sees a read after a step with such a comment.
+	refused(t, "#!/bin/bash\nif true; then\n  B=1 # it's set\nfi\necho \"$B\" # don't\n", "B is set inside this command")
+	// ... also when the read comes after an apostrophe in a comment, in the same later step.
+	refused(t, "#!/bin/bash\nif true; then\n  B=1\nfi\n{\n  echo x # don't\n  echo \"$B\"\n}\n", "B is set inside this command")
+}

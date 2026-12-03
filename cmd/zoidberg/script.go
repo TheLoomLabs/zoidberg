@@ -624,6 +624,57 @@ func blankQuoted(text string) string {
 	return b.String()
 }
 
+// stripComments removes the comments of shell text (a # that begins a word, to the end of the
+// line) that are outside quotes, so that an apostrophe in one ("# don't touch it") does not open
+// a quote that swallows the script after it.
+func stripComments(text string) string {
+	var b strings.Builder
+	var q byte // the quote that is open, or 0
+	for i := 0; i < len(text); i++ {
+		c := text[i]
+		switch {
+		case c == '\\' && q != '\'' && i+1 < len(text):
+			b.WriteByte(c)
+			i++
+			b.WriteByte(text[i])
+		case q == 0 && (c == '"' || c == '\''):
+			q = c
+			b.WriteByte(c)
+		case q != 0 && c == q:
+			q = 0
+			b.WriteByte(c)
+		case q == 0 && c == '#' && (i == 0 || strings.IndexByte(" \t\n;&|(", text[i-1]) >= 0):
+			for i < len(text) && text[i] != '\n' {
+				i++
+			}
+			i-- // the newline stays
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
+}
+
+// shellCode is the command as the shell would run it: without here-document bodies and comments.
+func shellCode(text string, bodies []int) string {
+	return stripComments(blankBodies(text, bodies))
+}
+
+// shellReads is what the command reads, to find its variables: its code with single-quoted text
+// blanked, and the bodies of its here-documents, which expand variables as they are.
+func shellReads(text string, bodies []int) string {
+	var body []string
+	if len(bodies) > 0 {
+		lines := strings.Split(text, "\n")
+		for _, n := range bodies {
+			if n >= 0 && n < len(lines) {
+				body = append(body, lines[n])
+			}
+		}
+	}
+	return blankSingles(shellCode(text, bodies)) + "\n" + strings.Join(body, "\n")
+}
+
 // blankBodies replaces the lines of the command that are here-document bodies (the
 // scanner found them) with empty ones: what is in them is text for the command, not shell.
 func blankBodies(text string, bodies []int) string {
@@ -645,8 +696,8 @@ func blankBodies(text string, bodies []int) string {
 // stop without it (set -u and no default, or ${X:?}), and when it is used in a
 // command that changes or removes something, where an empty value could do
 // harm the script would not have done.
-func (d *scriptDraft) findParams(texts, code []string) {
-	all := blankSingles(strings.Join(texts, "\n"))
+func (d *scriptDraft) findParams(reads, code []string) {
+	all := strings.Join(reads, "\n")
 	// Only what the shell would run counts as setting a variable: not the words of
 	// a message (`echo "hint: set HOST=web1"`) or the text of a here-document.
 	setting := strings.Join(code, "\n")
@@ -672,8 +723,7 @@ func (d *scriptDraft) findParams(texts, code []string) {
 	}
 	// The variables a command that changes something uses are required.
 	destructive := map[string]bool{}
-	for _, t := range texts {
-		bt := blankSingles(t)
+	for _, bt := range reads {
 		for line := range strings.SplitSeq(bt, "\n") {
 			if !destructiveRE.MatchString(line) {
 				continue
@@ -981,7 +1031,7 @@ func parseScript(source string, data []byte) (*scriptDraft, error) {
 	}
 
 	for _, st := range d.Steps {
-		if m := argsRE.FindString(blankSingles(st.Text)); m != "" {
+		if m := argsRE.FindString(shellReads(st.Text, st.Bodies)); m != "" {
 			return nil, fmt.Errorf("line %d: %s stands for all of the script's arguments, which this tool can't pass on one at a time. Use $1, $2... for the arguments the script takes", st.Line, m)
 		}
 	}
@@ -989,17 +1039,18 @@ func parseScript(source string, data []byte) (*scriptDraft, error) {
 		return nil, err
 	}
 
-	texts := make([]string, 0, len(d.Steps)+len(d.Prelude))
-	var code []string // the same, as the shell would run it: not the words of a message or of a here-document
+	// Each line and step twice: what it reads, and what it does as the shell would run it (not
+	// the words of a message, a comment or a here-document).
+	var reads, code []string
 	for _, p := range d.Prelude {
-		texts = append(texts, p.Text)
-		code = append(code, blankQuoted(p.Text))
+		reads = append(reads, shellReads(p.Text, nil))
+		code = append(code, blankQuoted(shellCode(p.Text, nil)))
 	}
 	for _, s := range d.Steps {
-		texts = append(texts, s.Text)
-		code = append(code, blankQuoted(blankBodies(s.Text, s.Bodies)))
+		reads = append(reads, shellReads(s.Text, s.Bodies))
+		code = append(code, blankQuoted(shellCode(s.Text, s.Bodies)))
 	}
-	d.findParams(texts, code)
+	d.findParams(reads, code)
 	flags := map[string]bool{}
 	for _, p := range d.Params {
 		if flags[p.Flag] {
@@ -1046,19 +1097,19 @@ func (d *scriptDraft) checkLostState() error {
 		if strings.HasPrefix(strings.TrimSpace(st.Text), "(") {
 			continue // a subshell keeps its state to itself, as in the script
 		}
-		text := subRE.ReplaceAllString(blankQuoted(blankBodies(st.Text, st.Bodies)), "") // what the shell runs, not the words of a message or a here-document
+		text := subRE.ReplaceAllString(blankQuoted(shellCode(st.Text, st.Bodies)), "") // what the shell runs, not the words of a message or a here-document
 		for _, m := range inlineRE.FindAllStringSubmatchIndex(text, -1) {
 			if m[0] == 0 || strings.TrimSpace(text[:m[0]]) == "" {
 				continue // VAR=value command: the value is that command's own
 			}
 			name := text[m[2]:m[3]]
 			for _, later := range d.Steps[n+1:] {
-				if regexp.MustCompile(`\$\{?` + regexp.QuoteMeta(name) + `\b`).MatchString(blankSingles(later.Text)) {
+				if regexp.MustCompile(`\$\{?` + regexp.QuoteMeta(name) + `\b`).MatchString(shellReads(later.Text, later.Bodies)) {
 					return fmt.Errorf("line %d: %s is set inside this command, and the step at line %d reads it: each step is a shell of its own, so it would be empty there. Set it on a line of its own above, outside any block or chain", st.Line, name, later.Line)
 				}
 			}
 		}
-		if raw := blankSingles(st.Text); scriptDirRE.MatchString(raw) || strings.Contains(raw, "BASH_SOURCE") {
+		if raw := shellReads(st.Text, st.Bodies); scriptDirRE.MatchString(raw) || strings.Contains(raw, "BASH_SOURCE") {
 			note := fmt.Sprintf("line %d uses the script's own path: here $0 is only the script's file name and the steps run in the folder the tool is started from, so a path made from it differs from the script's", st.Line)
 			st.Notes = append(st.Notes, note)
 			d.Warnings = append(d.Warnings, note)

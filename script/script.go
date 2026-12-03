@@ -157,7 +157,7 @@ func (s *Step) run(ctx context.Context, env *engine.Env, phase string) (int, err
 	if exit, ok := errors.AsType[*shell.ExitError](err); ok {
 		code, how = exit.Code, fmt.Sprintf("exit status %d", exit.Code)
 		if exit.Signal != "" {
-			how = "killed by signal " + exit.Signal
+			how = "ended by a signal (" + exit.Signal + ")"
 		}
 	}
 	switch {

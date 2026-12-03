@@ -156,8 +156,8 @@ func TestStepFrom(t *testing.T) {
 	}{
 		{"exit with stderr", &ExitError{Argv: argv, Code: 1, Stderr: []byte("load balancer not reachable\n")}, "load balancer not reachable (deploy.sh line 21, exit status 1)"},
 		{"exit without stderr", &ExitError{Argv: argv, Code: 3}, "deploy.sh line 21: exit status 3"},
-		{"signal with stderr", &ExitError{Argv: argv, Code: -1, Signal: "killed", Stderr: []byte("hung")}, "hung (deploy.sh line 21, killed by signal killed)"},
-		{"signal", &ExitError{Argv: argv, Code: -1, Signal: "terminated"}, "deploy.sh line 21: killed by signal terminated"},
+		{"signal with stderr", &ExitError{Argv: argv, Code: -1, Signal: "killed", Stderr: []byte("hung")}, "hung (deploy.sh line 21, ended by a signal (killed))"},
+		{"signal", &ExitError{Argv: argv, Code: -1, Signal: "terminated"}, "deploy.sh line 21: ended by a signal (terminated)"},
 		{"not found", errors.New(`exec: "bash": executable file not found in $PATH`), `deploy.sh line 21: exec: "bash": executable file not found in $PATH`},
 	}
 	for _, c := range cases {

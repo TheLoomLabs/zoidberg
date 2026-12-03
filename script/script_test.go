@@ -304,7 +304,7 @@ func TestUnpassableOutputsRefused(t *testing.T) {
 func TestKilledBySignal(t *testing.T) {
 	path := writeScript(t, `kill -KILL $$`)
 	_, err := (&Step{StepName: "s", Path: path}).Check(t.Context(), &engine.Env{})
-	if err == nil || !strings.Contains(err.Error(), "check: killed by signal killed") {
+	if err == nil || !strings.Contains(err.Error(), "check: ended by a signal (killed)") {
 		t.Errorf("err = %v", err)
 	}
 }

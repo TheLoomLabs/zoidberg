@@ -24,7 +24,9 @@ work is done, and it can use the script's variables ([Writing a check](guides/fr
 the script's header comment is the action's description even when a line such as `set -euo pipefail` follows it, and `NAME=1` in an echoed message or a here-document no longer
 stops `$NAME` from being a parameter. A script variable named like a flag every action takes (`$TARGET`, `$REASON`...) is the parameter `--target-name` (a tool made from
 such a script used to panic at start), a here-string (`cmd <<< "$X"`) is no longer refused as a here-document that is never closed, and a recording's
-failure names the step's place in the action (`recorded step 2`), not a line of the recording's own script. A file made before keeps working as it is. A failing step says what the command said, then where it is from
+failure names the step's place in the action (`recorded step 2`), not a line of the recording's own script. An apostrophe in a comment of a script
+(`# don't wait`) no longer hides the variables after it from the import, and a variable named only in a comment is not a parameter. `lint` tells a step made from a script to fill in its
+`Check` (it said `CheckArgv`), and a command ended by a signal reads `ended by a signal (killed)`, not `killed by signal killed`. A file made before keeps working as it is. A failing step says what the command said, then where it is from
 (`load balancer not reachable (deploy.sh line 21, exit status 1)`), not the generated shell: `shell.Step` has a new field, `From`, which does that for any step
 that sets it, and a step without one reads as before.
 
