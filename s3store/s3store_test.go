@@ -1093,7 +1093,10 @@ func TestCtrlCCutsAWaitingLine(t *testing.T) {
 		if err == nil {
 			t.Error("a line was written to a frozen store")
 		}
-		if took := time.Since(cancelled); took > 800*time.Millisecond {
+		// The line ends about failedTimeout (200 ms) after Ctrl-C, and would end after
+		// appendTimeout (20 s) without it: the bound is between them, ten times the
+		// first, so a busy machine that is a second late is not taken for the second.
+		if took := time.Since(cancelled); took > 10*failedTimeout {
 			t.Errorf("the line ended %v after Ctrl-C", took)
 		}
 	case <-time.After(5 * time.Second):
