@@ -121,6 +121,20 @@ func (h *handoffRun) answer(run string, rec map[string]any) {
 	}
 }
 
+// waiting returns the run's ID once the run is waiting for the answer: it has appended its
+// awaiting line and shown what the other person types. The ID is given out earlier, by
+// the hook that builds the command, and an answer written before the awaiting line is
+// older than it, which a run doesn't read: it is the answer to another ask. A test that
+// answers waits here, not for a sleep that guesses how long the run takes to get there.
+func (h *handoffRun) waiting() string {
+	h.t.Helper()
+	run := <-h.runID
+	if !h.out.said(10*time.Second, "they type: ") {
+		h.t.Error("the run didn't say what to type in 10 s")
+	}
+	return run
+}
+
 func (h *handoffRun) run(ctx context.Context) error {
 	return h.r.Run(ctx, &Env{Out: &h.out, Prompt: &h.out, In: noRead{h.t}})
 }
@@ -134,8 +148,7 @@ func TestHandedOffStepWaitsForAnotherPersonAndGoesOn(t *testing.T) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		run := <-h.runID
-		time.Sleep(30 * time.Millisecond)
+		run := h.waiting()
 		h.answer(run, map[string]any{"result": "confirmed", "user": "dana"})
 	}()
 	if err := h.run(t.Context()); err != nil {
@@ -217,7 +230,7 @@ func TestHandedOffStepDeclined(t *testing.T) {
 	h := newHandoffRun(t, false)
 	h.r.ConfirmWait = 10 * time.Second
 	go func() {
-		run := <-h.runID
+		run := h.waiting()
 		h.answer(run, map[string]any{"result": "refused", "user": "dana", "error": "the dashboard still shows writes"})
 	}()
 	err := h.run(t.Context())
@@ -242,7 +255,7 @@ func TestHandedOffStepIgnoresAnswersTheRunDoesNotAccept(t *testing.T) {
 	h := newHandoffRun(t, false)
 	h.r.ConfirmWait = 10 * time.Second
 	go func() {
-		run := <-h.runID
+		run := h.waiting()
 		h.answer(run, map[string]any{"result": "confirmed", "user": Operator()})                    // the runner
 		h.answer(run, map[string]any{"result": "confirmed", "user": "mallory", "process": "other"}) // another version of the steps
 		h.answer(run, map[string]any{"result": "confirmed", "user": "dana", "via": "typed"})        // not by the command
@@ -302,7 +315,7 @@ func TestHandedOffStepDoneIsSkippedAndStoppedByTheContext(t *testing.T) {
 	h = newHandoffRun(t, false)
 	h.r.ConfirmWait = time.Minute
 	ctx, cancel := context.WithCancelCause(t.Context())
-	go func() { <-h.runID; cancel(errors.New("stopped by test")) }()
+	go func() { h.waiting(); cancel(errors.New("stopped by test")) }()
 	if err := h.run(ctx); err == nil || !strings.Contains(err.Error(), "stopped by test") {
 		t.Errorf("err = %v", err)
 	}
