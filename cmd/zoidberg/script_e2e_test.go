@@ -183,3 +183,116 @@ func TestScriptEndToEnd(t *testing.T) {
 }
 
 func slicesClone(s []string) []string { return append([]string(nil), s...) }
+
+const e2eCheckScript = `#!/bin/bash
+# Put a file in place.
+set -eu
+DIR="$WORK/out"
+
+# Make the folder.
+mkdir -p "$DIR"
+
+# Write the file.
+echo hi > "$DIR/file"
+
+# Needs a file that somebody provides.
+[ -f "$DIR/provided" ] || { echo "no provided file in $DIR" >&2; exit 4; }
+`
+
+// TestScriptCheckEndToEnd fills in the Check of an imported step, in bash, as the guide says, with a
+// variable the script set; builds the tool and runs it: a dry run says the step with the check
+// is done once its work is, and a step that fails says what the script said and where, not the
+// generated shell.
+func TestScriptCheckEndToEnd(t *testing.T) {
+	repo, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile("put.sh", []byte(e2eCheckScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := initProject("ops", project{Tool: "ops", Module: "example.com/ops", Replace: repo}); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir("ops")
+	state, work := t.TempDir(), t.TempDir()
+	env := append(os.Environ(), "GOFLAGS=-mod=mod", "GOPROXY=off", "XDG_STATE_HOME="+state)
+	goCmd := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("go", args...)
+		cmd.Env = env
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("go %s: %v\n%s", strings.Join(args, " "), err, out)
+		}
+	}
+	cmd := command()
+	cmd.SetOut(new(strings.Builder))
+	cmd.SetArgs([]string{"new", "app", "release", "put", "--from", "../put.sh"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	// What the guide says to do: fill in the Check next to the command, in bash, with the script's variable.
+	file := "app_release_put_action.go"
+	src, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const todo = "Check: ``, // TODO: bash that exits 0 when this step's work is already done"
+	fields := strings.Count(string(src), todo)
+	if fields != 3 {
+		t.Fatalf("%d checks to fill in in:\n%s", fields, src)
+	}
+	filled := strings.Replace(string(src), todo, "Check: `test -d \"$DIR\"`,", 1) // the first step: make the folder
+	if err := os.WriteFile(file, []byte(filled), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	goCmd("mod", "tidy")
+	goCmd("build", "-o", "ops", ".")
+	goCmd("vet", ".")
+
+	ops := func(args ...string) (string, int) {
+		t.Helper()
+		c := exec.Command("./ops", args...)
+		c.Env = env
+		out, err := c.CombinedOutput()
+		var exit *exec.ExitError
+		switch {
+		case errors.As(err, &exit):
+			return string(out), exit.ExitCode()
+		case err != nil:
+			t.Fatal(err)
+		}
+		return string(out), 0
+	}
+	run := []string{"app", "release", "put", "--work", work}
+
+	// Before: the folder is not there, so the step would run. After a run: it is done.
+	if out, code := ops(append(slicesClone(run), "--dry-run")...); code != 0 || !strings.Contains(out, "would-apply make-folder") {
+		t.Fatalf("dry run: exit %d\n%s", code, out)
+	}
+	out, code := ops(run...)
+	// The step that needs a file nobody provided fails, saying what the script said and where.
+	if code != 1 || !strings.Contains(out, "no provided file in "+work) || !strings.Contains(out, "put.sh line 13, exit status 4") {
+		t.Fatalf("run: exit %d\n%s", code, out)
+	}
+	// The error line has the script's words and where they are from, and none of the generated shell.
+	for line := range strings.Lines(out) {
+		if strings.HasPrefix(line, "Error:") {
+			for _, generated := range []string{"set -eu", "export ", "bash -c", "$DIR"} {
+				if strings.Contains(line, generated) {
+					t.Errorf("the failure carries the generated shell (%q): %s", generated, line)
+				}
+			}
+		}
+	}
+	if _, err := os.Stat(filepath.Join(work, "out", "file")); err != nil {
+		t.Errorf("the steps before the failing one ran: %v", err)
+	}
+	// The check ran with the script's variable: now that the folder is there, a dry run
+	// of a new run says the step is done.
+	out, code = ops(append(slicesClone(run), "--dry-run")...)
+	if code != 0 || !strings.Contains(out, "would-skip  make-folder") || !strings.Contains(out, "would-apply write-file") {
+		t.Errorf("a dry run after: exit %d\n%s", code, out)
+	}
+}

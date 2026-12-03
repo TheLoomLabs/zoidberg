@@ -1000,7 +1000,11 @@ func parseScript(source string, data []byte) (*scriptDraft, error) {
 	seen := map[string]bool{}
 	for n := range d.Steps {
 		s := &d.Steps[n]
-		s.Name = uniqueName(commandName(s.Text, n+1), seen)
+		name := commentName(s.Comment)
+		if name == "" {
+			name = commandName(s.Text, n+1)
+		}
+		s.Name = uniqueName(name, seen)
 		end := s.Line + strings.Count(s.Text, "\n")
 		for line := s.Line; line <= end; line++ {
 			for _, kind := range hits[line] {
@@ -1065,6 +1069,38 @@ func hasBackground(text string) bool {
 		}
 	}
 	return false
+}
+
+var commentSkip = map[string]bool{"a": true, "an": true, "the": true, "to": true, "of": true, "and": true}
+
+// commentName is a short name for a step from the comment above it, which says what the
+// step is for better than its first command (`if`, `cat`): its first words, without
+// the small ones, at most 32 characters. It is "" when there is no comment, or when
+// what is in it can't make a name (a word that may carry a credential, which a name
+// must not).
+func commentName(comment []string) string {
+	if len(comment) == 0 {
+		return ""
+	}
+	var words []string
+	for _, w := range wordsRE.FindAllString(strings.ToLower(comment[0]), -1) {
+		if commentSkip[w] {
+			continue
+		}
+		if credentialName.MatchString(w) {
+			return ""
+		}
+		words = append(words, w)
+	}
+	name := ""
+	for _, w := range words[:min(len(words), 5)] {
+		next := strings.TrimPrefix(name+"-"+w, "-")
+		if len(next) > 32 {
+			break // the name ends at the last word that fits, not one that comes after a gap
+		}
+		name = next
+	}
+	return name
 }
 
 var commandSkip = map[string]bool{"sudo": true, "time": true, "nohup": true, "exec": true, "command": true, "env": true, "nice": true}
@@ -1168,15 +1204,15 @@ func (a action) scriptFile() string {
 		w("// command of it, each running that command in %s. The steps have no checks yet,\n", d.Interp)
 	}
 	w("// so a run does every step again that an earlier run didn't finish, and a dry run\n")
-	w("// can't say what would change: lint lists them. Write a check for a step by\n")
-	w("// giving it a CheckArgv, a command that exits 0 when the step's work is done.\n")
+	w("// can't say what would change: lint lists them. Write a check for a step by filling\n")
+	w("// in its Check: bash that exits 0 when the step's work is already done.\n")
 	w("func %s() cli.Action {\n\treturn cli.Action{\n\t\tName: %s,\n", fn, strconv.Quote(a.Name))
 	if d.Title != "" {
 		w("\t\tShort: %s,\n", strconv.Quote(d.Title))
 	} else {
 		w("\t\tShort: \"TODO: say what this action does\",\n")
 	}
-	steps := func(indent string) {
+	steps := func(indent, values string) {
 		for _, s := range d.Steps {
 			for _, c := range s.Comment {
 				w("%s// %s\n", indent, comment(c))
@@ -1189,16 +1225,15 @@ func (a action) scriptFile() string {
 			for _, n := range s.Notes {
 				w("%s// check: %s\n", indent, comment(n))
 			}
-			w("%s// TODO: write a check for this step.\n", indent)
-			args := ""
-			if v := d.valuesList(); v != "" {
-				args = ", " + v
-			}
-			step := fmt.Sprintf("&shell.Step{StepName: %s, ApplyArgv: %sSh(%d, %s%s)}", strconv.Quote(s.Name), fn, s.Prelude, goString(s.Text), args)
+			w("%s%s{\n", indent, fn+"Step")
+			w("%s\tName: %s,\n", indent, strconv.Quote(s.Name))
 			if len(s.Comment) > 0 && s.Comment[0] != "" {
-				step = fmt.Sprintf("engine.Purpose(%s, %s)", step, strconv.Quote(comment(s.Comment[0])))
+				w("%s\tDoes: %s,\n", indent, strconv.Quote(comment(s.Comment[0])))
 			}
-			w("%s%s,\n", indent, step)
+			w("%s\tRun:  %s,\n", indent, goString(s.Text))
+			w("%s\tCheck: ``, // TODO: bash that exits 0 when this step's work is already done\n", indent)
+			w("%s\tAbove: %d, From: %s,\n", indent, s.Prelude, strconv.Quote(fmt.Sprintf("%s line %d", comment(d.Source), s.Line)))
+			w("%s}.Step(%s),\n", indent, values)
 		}
 	}
 	if len(d.Params) > 0 {
@@ -1214,12 +1249,12 @@ func (a action) scriptFile() string {
 			}
 			w("\t\t\t{Name: %s, Usage: %s%s},\n", strconv.Quote(p.Flag), strconv.Quote(usage), req)
 		}
-		w("\t\t},\n\t\tBuild: func(v cli.Values) ([]engine.Step, error) {\n\t\t\treturn []engine.Step{\n")
-		steps("\t\t\t\t")
+		w("\t\t},\n\t\tBuild: func(v cli.Values) ([]engine.Step, error) {\n\t\t\tvalues := []string{%s}\n\t\t\treturn []engine.Step{\n", d.valuesList())
+		steps("\t\t\t\t", "values")
 		w("\t\t\t}, nil\n\t\t},\n")
 	} else {
 		w("\t\tSteps: []engine.Step{\n")
-		steps("\t\t\t")
+		steps("\t\t\t", "nil")
 		w("\t\t},\n")
 	}
 	w("\t}\n}\n\n")
@@ -1238,6 +1273,19 @@ func (a action) scriptFile() string {
 	if pp := d.paramPrelude(); pp != "" {
 		w("// %sParams gives the shell the named parameters: the first arguments, each\n// exported when it isn't empty. What is left of the arguments is the script's own.\nconst %sParams = %s\n\n", fn, fn, goString(pp))
 	}
+	w("// %sStep is one command of the script. Run is its bash. Check is bash that exits 0 when the step's\n", fn)
+	w("// work is already done, so a run skips the step and a dry run can say what would change: leave it\n")
+	w("// empty and the step has no check. Both run in %s with the script's own lines above the step\n", d.Interp)
+	w("// and the parameters' values, so a check can use the script's variables (a directory it set, a\n")
+	w("// host it was given), and with set -u an unset one makes the check fail, which reads as not done.\n")
+	w("// A check runs in a dry run too. Above is how many of those lines come before the step, and From is\n")
+	w("// where a failure says the step is from: leave both as they are.\n")
+	w("type %sStep struct {\n\tName, Does, Run, Check, From string\n\tAbove int\n}\n\n", fn)
+	w("// Step is the step to run: with the check when there is one, and the description when there is one.\n")
+	w("func (s %sStep) Step(values []string) engine.Step {\n", fn)
+	w("\tst := &shell.Step{StepName: s.Name, ApplyArgv: %sSh(s.Above, s.Run, values...), From: s.From}\n", fn)
+	w("\tif s.Check != \"\" {\n\t\tst.CheckArgv = %sSh(s.Above, s.Check, values...)\n\t}\n", fn)
+	w("\tif s.Does != \"\" {\n\t\treturn engine.Purpose(st, s.Does)\n\t}\n\treturn st\n}\n\n")
 	w("// %sSh is the command that runs cmd after the first n lines of the prelude, in\n// %s. The parameters' values are arguments to the shell, never part of its text.\n", fn, d.Interp)
 	w("func %sSh(n int, cmd string, values ...string) []string {\n", fn)
 	var parts []string
