@@ -575,6 +575,10 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 	if o.apply != nil {
 		values, run, planErr = planValues(name, act.Params, tgt, o.apply)
 	} else if values, run, err = actionValues(name, act.Params, tgt, flagValues); err != nil {
+		if missing, ok := errors.AsType[*missingValueError](err); ok && resume {
+			// A resume is of the run with these values: it says which, when they are not given.
+			err = &missingValueError{fmt.Sprintf("%s; a --resume gives the values the run had, and `%s runs --action %q` lists them", missing.text, g.tool, name)}
+		}
 		return withCode(ExitUsage, err)
 	}
 	st, err := g.openStore(cmd.Context())

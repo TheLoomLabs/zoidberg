@@ -331,7 +331,7 @@ nothing was found, 1 when something was, and 6 when no action could be linted.`,
 				return withCode(ExitCouldntCheck, errors.New("nothing was linted"))
 			case len(all) > 0:
 				cmd.SilenceErrors = true
-				fmt.Fprintf(cmd.ErrOrStderr(), "%s found\n", plural(len(all), "finding"))
+				fmt.Fprintf(cmd.ErrOrStderr(), "%s to fix, listed above\n", plural(len(all), "finding"))
 				return withCode(ExitFailed, errLintFindings)
 			}
 			return nil

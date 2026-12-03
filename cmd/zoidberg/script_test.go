@@ -823,3 +823,43 @@ func TestScriptStepNamesComeFromTheCommentAbove(t *testing.T) {
 		t.Errorf("no comment: %q", got)
 	}
 }
+
+func scriptNotes(t *testing.T, text string) string {
+	t.Helper()
+	var out strings.Builder
+	printScriptNotes(&out, mustParse(t, text))
+	return out.String()
+}
+
+// The notes read right for one credential and one line that sets state, as for several.
+func TestScriptNotesAreSingularForOne(t *testing.T) {
+	one := scriptNotes(t, "#!/bin/bash\nset -e\necho \"$DB_TOKEN\"\n")
+	for _, want := range []string{"DB_TOKEN looks like a credential and is not a parameter", "1 line that sets state (set, cd, export, an assignment, a function) is not a step"} {
+		if !strings.Contains(one, want) {
+			t.Errorf("notes lack %q:\n%s", want, one)
+		}
+	}
+	two := scriptNotes(t, "#!/bin/bash\nset -e\ncd /srv\necho \"$DB_TOKEN $API_KEY\"\n")
+	for _, want := range []string{"DB_TOKEN, API_KEY look like credentials and are not parameters", "2 lines that set state"} {
+		if !strings.Contains(two, want) {
+			t.Errorf("notes lack %q:\n%s", want, two)
+		}
+	}
+}
+
+// A reserved name is refused with a way out and where the reserved names are listed.
+func TestReservedNameErrorSuggestsAnotherName(t *testing.T) {
+	for kind, tc := range map[string]struct {
+		name     string
+		reserved []string
+		want     string
+	}{
+		"resource": {"config", reservedResources, `such as "configs"`},
+		"system":   {"rules", reservedSystems, `such as "rules-set"`},
+	} {
+		err := checkName(kind, tc.name, tc.reserved...)
+		if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "docs/reference/commands.md#names-a-tool-cant-use") {
+			t.Errorf("%s %q: %v", kind, tc.name, err)
+		}
+	}
+}

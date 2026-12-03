@@ -39,10 +39,20 @@ func checkName(kind, name string, reserved ...string) error {
 		return fmt.Errorf("%s name %q: use lower-case letters, digits and single hyphens, starting with a letter", kind, name)
 	}
 	if slices.Contains(reserved, name) {
-		return fmt.Errorf("%s name %q is reserved for a built-in command", kind, name)
+		other := name + "s"
+		if strings.HasSuffix(name, "s") {
+			other = name + "-set"
+		}
+		return fmt.Errorf("%s name %q is reserved for a built-in command: use another, such as %q (the reserved names are in docs/reference/commands.md#names-a-tool-cant-use)", kind, name, other)
 	}
 	return nil
 }
+
+// The names a tool's systems and resources can't have: its built-in commands.
+var (
+	reservedSystems   = []string{"help", "completion", "docs", "runs", "check", "lint", "rot", "rehearse", "plan", "apply", "rules"}
+	reservedResources = []string{"config"}
+)
 
 // action is one action in a project, from its stub file's marker line.
 type action struct {
@@ -71,8 +81,8 @@ func (a action) Func() string {
 
 func checkAction(a action) error {
 	return errors.Join(
-		checkName("system", a.System, "help", "completion", "docs", "runs", "check", "lint", "rot", "rehearse", "plan", "apply", "rules"),
-		checkName("resource", a.Resource, "config"),
+		checkName("system", a.System, reservedSystems...),
+		checkName("resource", a.Resource, reservedResources...),
 		checkName("action", a.Name),
 	)
 }

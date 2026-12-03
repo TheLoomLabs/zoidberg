@@ -1317,7 +1317,11 @@ func printScriptNotes(w io.Writer, d *scriptDraft) {
 	}
 	fmt.Fprintf(w, "each step runs its command in %s, with no check yet: lint lists the %s without one, and until they have one a run does every step again that an earlier run didn't finish, and a dry run can't say what would change\n", d.Interp, plural(len(d.Steps)-manual, "step"))
 	if manual > 0 {
-		fmt.Fprintf(w, "%s stop the run for a person: they stand for the interactive sessions of the recording, where the work was done by hand\n", plural(manual, "manual step"))
+		if manual == 1 {
+			fmt.Fprintln(w, "1 manual step stops the run for a person: it stands for an interactive session of the recording, where the work was done by hand")
+		} else {
+			fmt.Fprintf(w, "%d manual steps stop the run for a person: they stand for the interactive sessions of the recording, where the work was done by hand\n", manual)
+		}
 	}
 	if d.Recorded {
 		fmt.Fprintln(w, "a step that fails stops the run: the commands that failed while recording are not in it")
@@ -1325,7 +1329,11 @@ func printScriptNotes(w io.Writer, d *scriptDraft) {
 		fmt.Fprintln(w, "a step that fails stops the run, as with set -e, whether or not the script had it: a command whose failure the script ignored now stops the action there")
 	}
 	if len(d.Prelude) > 0 {
-		fmt.Fprintf(w, "%s that set state (set, cd, export, assignments, functions) are not steps: each step gets the ones above it in the script\n", plural(len(d.Prelude), "line"))
+		if len(d.Prelude) == 1 {
+			fmt.Fprintln(w, "1 line that sets state (set, cd, export, an assignment, a function) is not a step: each step below it gets it")
+		} else {
+			fmt.Fprintf(w, "%d lines that set state (set, cd, export, assignments, functions) are not steps: each step gets the ones above it in the script\n", len(d.Prelude))
+		}
 	}
 	if len(d.Params) > 0 {
 		var flags []string
@@ -1336,7 +1344,11 @@ func printScriptNotes(w io.Writer, d *scriptDraft) {
 		fmt.Fprintln(w, "a parameter's value is recorded in the audit log, runs and plans: if one of these holds a secret, keep it in the environment instead of giving it as a parameter")
 	}
 	if len(d.Secrets) > 0 {
-		fmt.Fprintf(w, "%s look like credentials and are not parameters: they stay in the environment of the run, or give a step Secrets from a target's secret reference (docs/guides/secrets.md)\n", strings.Join(d.Secrets, ", "))
+		if len(d.Secrets) == 1 {
+			fmt.Fprintf(w, "%s looks like a credential and is not a parameter: it stays in the environment of the run, or give a step Secrets from a target's secret reference (docs/guides/secrets.md)\n", d.Secrets[0])
+		} else {
+			fmt.Fprintf(w, "%s look like credentials and are not parameters: they stay in the environment of the run, or give a step Secrets from a target's secret reference (docs/guides/secrets.md)\n", strings.Join(d.Secrets, ", "))
+		}
 	}
 	for _, warn := range d.Warnings {
 		fmt.Fprintf(w, "warning: %s\n", warn)
