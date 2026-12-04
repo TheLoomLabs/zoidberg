@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -37,7 +38,25 @@ func testConfig(endpoint, bucket string) Config {
 		Bucket: bucket, Prefix: "team/state", Endpoint: endpoint, PathStyle: true, Region: "us-east-1",
 		Credentials: credentials.NewStaticCredentialsProvider(versitytest.AccessKey, versitytest.SecretKey, ""),
 		TTL:         testTTL, Renew: testRenew, Grace: testGrace,
+		HTTPClient: slowWrites(),
 	}
+}
+
+// slowWrites is, when S3STORE_TEST_PUT_DELAY is set (a duration such as 700ms), a client that
+// holds every write back by that long: what a process that is starved of CPU looks like to a
+// lease, whose renewals then arrive late. It is how the tests that depend on a renewal's timing
+// are made to fail on purpose; unset, there is no client of its own and nothing changes.
+func slowWrites() *http.Client {
+	d, err := time.ParseDuration(os.Getenv("S3STORE_TEST_PUT_DELAY"))
+	if err != nil || d <= 0 {
+		return nil
+	}
+	return &http.Client{Transport: roundTripper(func(r *http.Request) (*http.Response, error) {
+		if r.Method == http.MethodPut {
+			time.Sleep(d)
+		}
+		return http.DefaultTransport.RoundTrip(r)
+	})}
 }
 
 // machine is a store of its own, as another computer would have.
@@ -329,16 +348,25 @@ func asleep(l store.Lease) {
 // can't land over the new one's either, whichever of them saves first.
 func TestFencedWithNoStateYet(t *testing.T) {
 	srv, bucket := setup(t)
-	alice, bob := machine(t, srv, bucket, "alice"), machine(t, srv, bucket, "bob")
+	alice := machine(t, srv, bucket, "alice")
 	old, _ := alice.Dir("s/r/a").Lock(t.Context())
 	asleep(old)
-	var cur store.Lease
-	var err error
-	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
-		if cur, err = bob.Dir("s/r/a").Lock(t.Context()); err == nil {
-			break
-		}
+	// The old holder's lock has lapsed, as it does TTL and Grace after its last renewal: the
+	// object is made that old, which is what a taker looks at, so the test does not wait for
+	// the time to pass. The new holder's lease is long, because the test measures no lease: a
+	// short one is lost by a machine that is a second late, which has nothing to do with
+	// fencing.
+	lock := filepath.Join(srv.Dir(), bucket, "team/state/s/r/a/lock")
+	if err := os.Chtimes(lock, time.Now().Add(-time.Hour), time.Now().Add(-time.Hour)); err != nil {
+		t.Fatal(err)
 	}
+	c := testConfig(srv.Endpoint, bucket)
+	c.Who, c.TTL = "bob", time.Minute
+	bob, err := New(t.Context(), c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cur, err := bob.Dir("s/r/a").Lock(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -766,8 +794,21 @@ func TestRenewalChangesTheVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(testRenew * 3 / 2)
-	_, second, err := d.readLock(t.Context())
+	// The renewal comes every testRenew; how soon after that it lands is the machine's, so the
+	// test waits for the version to change, with a deadline, and not for a time that guesses.
+	var second object
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		if _, second, err = d.readLock(t.Context()); err != nil || second.etag != first.etag || time.Now().After(deadline) {
+			break
+		}
+		select {
+		case <-l.Lost():
+			// Not a renewal that changes nothing: a machine so slow that the lease, which is good
+			// for a second after a renewal began, ran out before the first one. Say that.
+			t.Fatal("the lease was lost before it renewed: the machine was too slow for the test's 2 s lease")
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
 	if err != nil || second.etag == first.etag {
 		t.Errorf("version %s then %s, %v", first.etag, second.etag, err)
 	}
