@@ -16,7 +16,9 @@ Runs that a tool started before an upgrade can be continued with `--resume` afte
 release so far reads the state and audit files the earlier ones wrote. The exceptions are
 listed below.
 
-## Unreleased
+## v0.17.0
+
+From v0.16.0.
 
 **Changed:** `zoidberg new --from` a script and `zoidberg record` print a few short lines after "created ..." (the parameters, that their values are recorded, a
 credential-looking name kept out, a manual step, the warnings, and that the steps have no checks yet) instead of every note. `--notes` prints them all, as before, so
