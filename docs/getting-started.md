@@ -18,6 +18,7 @@ action: `zoidberg new <system> <resource> <action> --from script.sh`, or [record
 
 `zoidberg init` creates a project for a tool called `ops`, and `go mod tidy` fetches what it needs:
 
+<!-- stranger: gs-init -->
 ```console
 $ zoidberg init ops
 created ops
@@ -36,6 +37,7 @@ operate: `app`), a resource (a kind of thing in it: `backup`) and the action its
 `run`). `zoidberg new` adds one as a stub whose single step fails until you replace it, so that an
 unfinished process can't succeed by accident:
 
+<!-- stranger: gs-new -->
 ```console
 $ zoidberg new app backup run
 created app_backup_run_action.go and updated registry.go
@@ -53,6 +55,7 @@ exit status 1
 Replace everything in `app_backup_run_action.go` with this. It makes a `backups` folder and archives a
 `data` folder into it. Keep the `// zoidberg:action` line: `registry.go` is made from it.
 
+<!-- stranger: gs-action -->
 ```go
 package main
 
@@ -93,6 +96,7 @@ succeeded, so a failed `tar` never leaves a file that the check would accept.
 The project has a test that fails when `DOCS.md`, the tool's documentation made from its code, is out of
 date. Make it again:
 
+<!-- stranger: gs-docs -->
 ```console
 $ go run . docs > DOCS.md
 ```
@@ -101,6 +105,7 @@ $ go run . docs > DOCS.md
 
 `--dry-run` runs each step's check and says what would happen, without changing anything:
 
+<!-- stranger: gs-dry -->
 ```console
 $ go run . app backup run --dry-run
 would-apply backups-dir
@@ -112,6 +117,7 @@ Run it. There is no `data` folder yet, so `tar` fails, after the first step made
 the error line, and the lines after it, are what your `tar` said, and they differ between systems, so they are
 left out here:
 
+<!-- stranger: gs-run -->
 ```console
 $ go run . app backup run
 applied     backups-dir
@@ -124,6 +130,7 @@ exit status 1
 Make the folder, and continue the run that failed. `--resume` skips the steps that run completed and
 carries on from the one that failed:
 
+<!-- stranger: gs-resume -->
 ```console
 $ mkdir data && echo hello > data/notes.txt
 $ go run . app backup run --resume
@@ -133,6 +140,7 @@ applied     archive
 
 A run without `--resume` checks every step again, and both are done:
 
+<!-- stranger: gs-again -->
 ```console
 $ go run . app backup run
 skipped     backups-dir
@@ -142,6 +150,7 @@ skipped     archive
 `runs` lists what ran, newest first: the run that skipped everything, the run that failed and was
 resumed (one run, with two attempts), and the stub's failed run from the start:
 
+<!-- stranger: gs-runs -->
 ```console
 $ go run . runs
 STARTED              ACTION          TARGET  RESULT          USER  RUN       VALUES  REASON

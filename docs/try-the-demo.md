@@ -14,6 +14,7 @@ temporary directory, so the paths you see may differ from the ones below.
 
 See its configuration:
 
+<!-- stranger: demo-config -->
 ```console
 $ go run ./examples/demo notes config show
 dir=/tmp/zoidberg-demo
@@ -21,6 +22,7 @@ dir=/tmp/zoidberg-demo
 
 Preview the run. It shows what each step would change, and changes nothing:
 
+<!-- stranger: demo-dry-run -->
 ```console
 $ go run ./examples/demo notes site publish --dry-run
 would-apply create-dir
@@ -34,6 +36,7 @@ would-apply publish
 
 Run it. The first two steps succeed and the publish step fails:
 
+<!-- stranger: demo-run -->
 ```console
 $ go run ./examples/demo notes site publish
 applied     create-dir
@@ -45,6 +48,7 @@ exit status 1
 
 Fix the cause and resume. The completed steps aren't run again:
 
+<!-- stranger: demo-resume -->
 ```console
 $ DEMO_PUBLISH_OK=1 go run ./examples/demo notes site publish --resume
 resumed     create-dir
@@ -54,6 +58,7 @@ applied     publish
 
 Run it again. Every check now says done, so nothing changes:
 
+<!-- stranger: demo-again -->
 ```console
 $ go run ./examples/demo notes site publish
 skipped     create-dir
