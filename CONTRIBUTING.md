@@ -52,6 +52,24 @@ commands, flags and names it uses, and the lint rules it lists. If you
 change a flag, a field or a message, the test that fails says which page to update. Add a new page
 to git before running the tests, since they read tracked files.
 
+## The recording in the README
+
+The recording at the top of the README (`docs/recording/zoidberg.gif`) is made from a script, not filmed:
+`docs/recording/zoidberg.tape` is a [VHS](https://github.com/charmbracelet/vhs) tape that types real
+commands into the real tool, built from your checkout. To render it again, when what the tool prints changes,
+install Docker and run `docs/recording/render.sh` from anywhere in the clone. It writes the GIF to
+`docs/recording/zoidberg.gif` (commit it) and an MP4 to `docs/recording/out/` (not committed). Look at the
+result: it should be 20 to 30 seconds, under 2 MB, with nothing on screen that is not the tool's.
+The runbook it shows calls `lbctl` and `deployctl`: stand-ins in `docs/recording/bin/` (they change nothing but a few
+files under `./.lb`) that the hidden part of the tape puts on PATH. Everything else on screen is the tool's own output,
+and nothing is edited out of sight.
+
+The tape must keep running. The Stranger workflow's `recording` job runs the commands the tape types
+(`.github/stranger/walkthrough.sh tape`) and checks the tape's syntax with the pinned VHS image
+(`docs/recording/Dockerfile` names it, once). A command whose status is not 0 has `# exit N` on the line
+above it. Only `Type` and `Enter` run anything, so the check refuses what edits a typed line (Backspace,
+Ctrl+C, Tab, a counted Enter...). CI never renders or commits the GIF.
+
 ## A pull request
 
 - One concern per pull request: one fix, one feature, or one documentation change, small enough to

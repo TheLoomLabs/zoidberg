@@ -7,6 +7,8 @@ code is the process and its documentation. Each action is a list of steps that c
 change anything, so a run is safe to repeat, can continue where a failed run stopped, and leaves
 a record.
 
+![A terminal recording: a short bash runbook is shown with cat (its lbctl and deployctl commands are stand-ins for your own load balancer and deploy tool), zoidberg new turns it into an action with --from, a dry run lists the steps, a real run stops at a step that cannot finish yet and the error names the script's line, the cause is fixed and --resume skips the steps already done, and runs lists the record.](https://raw.githubusercontent.com/TheLoomLabs/zoidberg/main/docs/recording/zoidberg.gif)
+
 A tool is a small Go program that you own and build: `zoidberg init` writes the project, `zoidberg new` adds an
 action as a Go file, and the steps are Go you write or edit. You don't have to start from nothing: a [shell
 script](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/guides/from-a-script.md) or a
