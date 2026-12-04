@@ -14,21 +14,36 @@ go install github.com/TheLoomLabs/zoidberg/cmd/zoidberg@latest
 
 ## Without Go
 
+This installs the `zoidberg` command without Go. To build the tools it makes (a tool is a small Go program that
+you own), you still need Go 1.27.4 or later.
+
 Each release has an archive for each system, `zoidberg_<version>_<os>_<arch>.tar.gz`, and a
 `checksums.txt` for them all. The version has no leading `v`: release `v1.2.0` has
 `zoidberg_1.2.0_darwin_arm64.tar.gz`. `<os>` is `darwin` (macOS) or `linux`, and `<arch>` is `amd64`
-(what `uname -m` calls `x86_64`) or `arm64`. An archive holds the `zoidberg` binary, `README.md`
+(what `uname -m` calls `x86_64`) or `arm64` (what it calls `aarch64` on Linux, and `arm64` on macOS). An archive holds the `zoidberg` binary, `README.md`
 and `LICENSE`.
 
 Download the archive for your system and `checksums.txt` from the [latest
-release](https://github.com/TheLoomLabs/zoidberg/releases/latest), or with the GitHub CLI, here for
+release](https://github.com/TheLoomLabs/zoidberg/releases/latest). On Linux, `curl` needs no account (this
+finds the archive for your machine in `checksums.txt`):
+
+<!-- stranger: linux-curl -->
+```sh
+arch=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
+base=https://github.com/TheLoomLabs/zoidberg/releases/latest/download
+curl -fsSLO $base/checksums.txt
+archive=$(grep -o "zoidberg_[0-9.]*_linux_${arch}\.tar\.gz\$" checksums.txt)
+curl -fsSLO $base/$archive
+```
+
+Or with the GitHub CLI, which needs `gh auth login` first even for a public repository, here for
 macOS on Apple silicon:
 
 ```sh
 gh release download --repo TheLoomLabs/zoidberg --pattern '*_darwin_arm64.tar.gz' --pattern checksums.txt
 ```
 
-and for Linux on amd64:
+and for Linux on amd64 (`*_linux_arm64.tar.gz` for arm64):
 
 <!-- stranger: linux-download -->
 ```sh
@@ -44,12 +59,12 @@ tar -xzf zoidberg_*_darwin_arm64.tar.gz zoidberg
 sudo mv zoidberg /usr/local/bin/
 ```
 
-On Linux, for amd64 (the archive you downloaded, `*_linux_amd64.tar.gz`):
+On Linux, for either architecture (the one archive you downloaded):
 
 <!-- stranger: linux-install -->
 ```sh
 sha256sum --ignore-missing -c checksums.txt
-tar -xzf zoidberg_*_linux_amd64.tar.gz zoidberg
+tar -xzf zoidberg_*_linux_*.tar.gz zoidberg
 sudo mv zoidberg /usr/local/bin/
 ```
 
@@ -64,11 +79,13 @@ gh attestation verify zoidberg_*_darwin_arm64.tar.gz --repo TheLoomLabs/zoidberg
   --signer-workflow TheLoomLabs/zoidberg/.github/workflows/release.yml
 ```
 
-On Linux, for amd64:
+`gh attestation` needs GitHub CLI 2.49.0 or later (`gh --version`). The `gh` that a Linux distribution packages is
+often older (Ubuntu 24.04 has 2.45.0, which stops with `unknown command "attestation"`): install a current one from
+[GitHub CLI's own packages](https://github.com/cli/cli/blob/trunk/docs/install_linux.md). On Linux:
 
 <!-- stranger: linux-attest -->
 ```sh
-gh attestation verify zoidberg_*_linux_amd64.tar.gz --repo TheLoomLabs/zoidberg \
+gh attestation verify zoidberg_*_linux_*.tar.gz --repo TheLoomLabs/zoidberg \
   --signer-workflow TheLoomLabs/zoidberg/.github/workflows/release.yml
 ```
 
