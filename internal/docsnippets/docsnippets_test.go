@@ -60,8 +60,8 @@ func TestEveryDocumentIsChecked(t *testing.T) {
 			t.Fatal(err)
 		}
 		n := 0
-		for _, b := range fenced(string(text)) {
-			if b.lang == "go" {
+		for _, b := range mdfiles.Fenced(string(text)) {
+			if b.Lang == "go" {
 				n++
 			}
 		}
@@ -115,16 +115,16 @@ func TestSnippets(t *testing.T) {
 			t.Fatal(err)
 		}
 		var goBlocks int
-		for _, b := range fenced(string(text)) {
+		for _, b := range mdfiles.Fenced(string(text)) {
 			switch {
-			case b.lang == "go":
+			case b.Lang == "go":
 				goBlocks++
-				if !foundIn(b.lines, sources) {
-					t.Errorf("%s:%d: this Go snippet is not code from the repository:\n%s", doc, b.line, strings.Join(b.lines, "\n"))
+				if !foundIn(b.Lines, sources) {
+					t.Errorf("%s:%d: this Go snippet is not code from the repository:\n%s", doc, b.Line, strings.Join(b.Lines, "\n"))
 				}
-			case b.lang == "sh" && len(b.lines) > 0 && strings.HasPrefix(b.lines[0], "#!"):
-				if !slices.Contains(scripts, strings.Join(b.lines, "\n")+"\n") {
-					t.Errorf("%s:%d: this script is not a .sh file of the repository", doc, b.line)
+			case b.Lang == "sh" && len(b.Lines) > 0 && strings.HasPrefix(b.Lines[0], "#!"):
+				if !slices.Contains(scripts, strings.Join(b.Lines, "\n")+"\n") {
+					t.Errorf("%s:%d: this script is not a .sh file of the repository", doc, b.Line)
 				}
 			}
 		}
@@ -132,41 +132,6 @@ func TestSnippets(t *testing.T) {
 			t.Errorf("%s has %d Go snippets, want at least %d; is it still the same document?", doc, goBlocks, least)
 		}
 	}
-}
-
-// block is a fenced code block: its language, the guide line it starts on,
-// and its lines without the fence's indentation.
-type block struct {
-	lang  string
-	line  int
-	lines []string
-}
-
-func fenced(doc string) []block {
-	var blocks []block
-	var cur *block
-	var indent string
-	var ticks int // the length of the fence that opened cur
-	for i, line := range strings.Split(doc, "\n") {
-		trimmed := strings.TrimLeft(line, " ")
-		n := len(trimmed) - len(strings.TrimLeft(trimmed, "`"))
-		switch {
-		case cur == nil && n >= 3:
-			indent = line[:len(line)-len(trimmed)]
-			cur = &block{lang: trimmed[n:], line: i + 1}
-			ticks = n
-		case cur != nil && n >= ticks && len(line)-len(trimmed) < len(indent)+4 && strings.TrimSpace(trimmed[n:]) == "":
-			// A fence closes with at least as many backticks as opened it, and
-			// shorter ones inside are text (a ````markdown block showing ```).
-			// One indented four more spaces than the opener is text too (a
-			// console block showing a fenced list item).
-			blocks = append(blocks, *cur)
-			cur = nil
-		case cur != nil:
-			cur.lines = append(cur.lines, strings.TrimPrefix(line, indent))
-		}
-	}
-	return blocks
 }
 
 // foundIn reports whether snippet is consecutive lines of one of sources,
