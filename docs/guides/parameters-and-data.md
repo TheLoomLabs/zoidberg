@@ -17,6 +17,12 @@
   can be set to `""`.
 - `Validate`, if set, gets the value and returns an error saying what is wrong with it. It
   isn't called for an optional parameter left empty.
+- `Env`, an untyped parameter's environment variable: when the flag is left out, the variable's value is the
+  parameter's, if it is set and not empty, before `Default` is. So the order is the target's value, the flag, the
+  variable, then `Default`, and the value is settled before the run starts: the run's header, the audit log, `runs`, a
+  plan and the run's state all hold it, and a run is kept by it as by any value. An empty flag (`--env=`) is refused
+  when there is a `Default`. It is what `zoidberg new --from` gives the parameters of a script's variables
+  ([Starting from a shell script](from-a-script.md#variables-become-parameters)).
 - `SameRun` marks a parameter that doesn't change which run this is; see below.
 
 The example's version becomes part of a path, so its `Validate` accepts only digits and dots:

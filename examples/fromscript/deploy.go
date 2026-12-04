@@ -21,7 +21,7 @@ func appDeployRun() cli.Action {
 		Name:  "run",
 		Short: "Roll out the cache config.",
 		Params: []cli.Param{
-			{Name: "env", Usage: "the script's $ENV", Required: true},
+			{Name: "env", Usage: "the script's $ENV", Env: "ENV", Required: true},
 		},
 		Build: func(v cli.Values) ([]engine.Step, error) {
 			values := []string{v["env"]}
@@ -56,7 +56,7 @@ func appDeployRunChecked() cli.Action {
 		Name:  "run-checked",
 		Short: "Roll out the cache config.",
 		Params: []cli.Param{
-			{Name: "env", Usage: "the script's $ENV", Required: true},
+			{Name: "env", Usage: "the script's $ENV", Env: "ENV", Required: true},
 		},
 		Build: func(v cli.Values) ([]engine.Step, error) {
 			values := []string{v["env"]}
@@ -96,8 +96,8 @@ var appDeployRunPrelude = []string{
 }
 
 // appDeployRunParams gives the shell the named parameters: the first arguments, each
-// exported when it isn't empty. What is left of the arguments is the script's own.
-const appDeployRunParams = `if [ -n "$1" ]; then export ENV="$1"; fi; shift`
+// set when it isn't empty, and not there when it is. What is left of the arguments is the script's own.
+const appDeployRunParams = `if [ -n "$1" ]; then export ENV="$1"; else unset ENV; fi; shift`
 
 // appDeployRunStep is one command of the script. Run is its command. Check is a command that exits 0 when the step's
 // work is already done, so a run skips the step and a dry run can say what would change: leave it

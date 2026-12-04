@@ -41,6 +41,7 @@ created db_cluster_failover_action.go with 3 steps from failover.sh and updated 
 each step runs its command in bash, with no check yet: lint lists the 3 steps without one, ...
 3 lines that set state (set, cd, export, assignments, functions) are not steps: each step gets the ones above it in the script
 the variables the script reads and never sets are parameters: --primary, --standby, --arg1
+when a flag is left out a parameter takes the environment variable of the script's name, then its default: the run records the value the steps get
 DB_TOKEN looks like a credential and is not a parameter: it stays in the environment of the run, ...
 next: check the draft for anything that must not be committed, then update the docs: go run . docs > DOCS.md
 ```
@@ -135,15 +136,24 @@ line 30 doesn't change a step on line 10. `cd dir || exit 1` is state; `cd dir &
 
 ## Variables become parameters
 
-A variable the script reads and never sets (`$HOST`, `${HOST:-x}`) is a parameter, `--host`, a string. Only an assignment the shell would run sets a variable: `NAME=1` inside an
+A variable the script reads and never sets (`$HOST`, `${HOST:-x}`) is a parameter, `--host`, a string. So is a setting the script gives a default from itself, the usual way a runbook
+declares one: `ENV="${ENV:-staging}"`, `ENV=${ENV:-staging}`, `export ENV=${ENV:-staging}` or `: "${ENV:=staging}"` is the parameter `--env` with the default `staging`, and the line stays
+in the script's own lines, harmless. (`X=${X:-}`, the usual setting of a `set -u` script, is a parameter with no default.) Only the forms with a colon and a plain default, with no `$`, backtick,
+backslash or quote in it, since for the shell and for a parameter an empty value means no value there. `ENV=${ENV-staging}` (no colon), `LOG=${LOG:-$HOME/log}` (a default made of another variable or a command),
+a variable the script sets some other way too, and one the shell has (`TMPDIR=${TMPDIR:-/tmp}`) stay as the script has them, and the import says which and why. Only an assignment the shell would run sets a variable: `NAME=1` inside an
 echoed message (`echo "hint: set HOST=web1"`) or the text of a here-document is not one, so `$HOST` is still a parameter. Names are lower-cased with `-`
 (`HOST_NAME` is `--host-name`). The script's arguments `$1`, `$2`, `${3:-x}` are `--arg1`, `--arg2`, `--arg3`. A parameter is
 **required** when the script would stop without it (`${HOST:?}`, or `set -u` and no default) and when it is used in a command that changes or
 removes something (`rm`, `mv`, `cp`, `chmod`, `systemctl`, `docker`, `git`...) with no default, so that `rm -rf "$1/data"` can't run as
-`rm -rf /data`. Otherwise it is optional, and when left empty the environment's own value stays. Variables the shell has (`HOME`, `PATH`, `USER`,
+`rm -rf /data`. Otherwise it is optional. Variables the shell has (`HOME`, `PATH`, `USER`,
 `PWD`, `TMPDIR`...) and variables the script sets are not parameters. A variable that has the name of a flag every action takes (`$TARGET`,
 `$REASON`, `$OUTPUT`, `$PLAN`, `$YES`... [the list](../reference/commands.md#names-a-tool-cant-use)) gets the parameter `--target-name`, `--reason-name`, and so on:
 the import says so, and the script still sees `$TARGET`. The values reach the shell as arguments, never pasted into the command's text.
+
+**Where a value comes from.** The flag, when it is on the command line; otherwise the environment variable of the script's name (`ENV=prod tool ...`, `LB_READY=1 tool ...`), when it is set and
+not empty; otherwise the default. `--help` and `<tool> docs` say so. The value is settled before the run starts, so the run's header (`with lb-ready=1 (lb-ready from $LB_READY)`), `runs`, the audit
+log, a plan and the run's own state all hold what the step sees, and the step sees nothing else for that variable: a value the run didn't record can't reach it. A flag given empty (`--env=`) is refused
+when the setting has a default, and says to leave the flag out. A run is kept by its values, so a value changed by the environment is another run, as a changed flag is.
 
 `$@`, `$*`, `$#`, `shift` and `getopts` are refused, with their line: each step is a shell of its own, started with the arguments as
 given, so they would not mean what they mean in the script. Use `$1`, `$2`. In a function's own text they are the function's, and stay.
@@ -159,6 +169,10 @@ secret reference: [Secrets](secrets.md).
 - **No checks.** A step has no check, so a run does it, and a dry run can't say what would change. That is on purpose: you want to try
   the action on staging today. `lint` flags every step with "no check yet" until you write one, and each step has an empty
   `Check` to fill in: [Writing a check](#writing-a-check). After a failure `--resume` skips the steps that finished.
+- **Fixing the cause by a value starts a new run.** A run that failed because `LB_READY` was not set, then `LB_READY=1 tool ... --resume`: a run is kept by its values, so there is no run with
+  these values to resume, and the error says so, names the variable (`lb-ready was "", now "1" (from $LB_READY)`) and gives two ways on. The same command without `--resume` is a new run: a step with a
+  check that says its work is done is skipped, and a step with no check runs again, so [write the checks](#writing-a-check) of the steps that must not repeat. Or the old run as it was, with the values it
+  had (the command is in the error): what the old value caused happens again, so that is for a failure that was not the value's.
 - **A failing command stops the run**, as with `set -e`, whether or not the script had it. A command whose failure the script ignored
   (`rm old.pid` on a missing file) now stops the action at that step: add `|| true` to it, or write the check that says it is done.
 - **A failure says what the script said**, then where it is from: `load balancer not reachable (set LB_READY=1) (deploy.sh line 21, exit status 1)`.

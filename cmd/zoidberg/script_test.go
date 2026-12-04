@@ -434,7 +434,7 @@ func TestScriptGeneratedSource(t *testing.T) {
 	d = mustParse(t, "set -u\necho $HOST\n")
 	src = generateScript(t, d)
 	for _, want := range []string{
-		`{Name: "host", Usage: "the script's $HOST", Required: true},`,
+		`{Name: "host", Usage: "the script's $HOST", Env: "HOST", Required: true},`,
 		"Run:   `echo $HOST`,",
 		"values := []string{v[\"host\"]}",
 		"}.Step(values),",
@@ -527,16 +527,17 @@ func TestNewFromScript(t *testing.T) {
 	}
 }
 
-// The shell text that gives the named parameters to the script keeps the
-// environment's own value for one left empty, and passes the rest through as the
-// script's own arguments.
+// The shell text that gives the named parameters to the script makes the run's value the
+// only one the step sees: an empty one leaves the variable unset, whatever the
+// environment had (the cli settles a value from the environment before the run, so the
+// run records it), and the rest pass through as the script's own arguments.
 func TestScriptParameterPreludeInTheShell(t *testing.T) {
 	sh, err := exec.LookPath("bash")
 	if err != nil {
 		t.Skip("no bash")
 	}
 	d := mustParse(t, "echo $HOST $REGION $1 $2\n")
-	if got := d.paramPrelude(); !strings.Contains(got, `if [ -n "$1" ]; then export HOST="$1"; fi; shift`) {
+	if got := d.paramPrelude(); !strings.Contains(got, `if [ -n "$1" ]; then export HOST="$1"; else unset HOST; fi; shift`) {
 		t.Fatalf("prelude %q", got)
 	}
 	run := func(env []string, args ...string) string {
@@ -550,8 +551,8 @@ func TestScriptParameterPreludeInTheShell(t *testing.T) {
 		return strings.TrimSpace(string(out))
 	}
 	// Params are host, region, arg1, arg2.
-	if got := run([]string{"HOST=fromenv", "REGION=eu"}, "", "", "a", "b"); got != "fromenv|eu|a|b" {
-		t.Errorf("empty values: %q", got)
+	if got := run([]string{"HOST=fromenv", "REGION=eu"}, "", "", "a", "b"); got != "||a|b" {
+		t.Errorf("empty values: %q, an outside value must not reach the step", got)
 	}
 	if got := run([]string{"HOST=fromenv"}, "given", "us", "a", "b"); got != "given|us|a|b" {
 		t.Errorf("given values: %q", got)
@@ -938,7 +939,7 @@ func TestScriptVariableNamedLikeAFlagGetsAnotherParameterName(t *testing.T) {
 		t.Errorf("parameters %v, want %v", got, want)
 	}
 	src := generateScript(t, d)
-	if !strings.Contains(src, `{Name: "target-name", Usage: "the script's $TARGET"}`) || strings.Contains(src, `Name: "target",`) {
+	if !strings.Contains(src, `{Name: "target-name", Usage: "the script's $TARGET", Env: "TARGET"}`) || strings.Contains(src, `Name: "target",`) {
 		t.Errorf("source:\n%s", src)
 	}
 	notes := scriptNotes(t, "#!/bin/bash\necho \"$TARGET\"\n")
@@ -981,4 +982,109 @@ func TestScriptCommentsAreNotScanned(t *testing.T) {
 	refused(t, "#!/bin/bash\nif true; then\n  B=1 # it's set\nfi\necho \"$B\" # don't\n", "B is set inside this command")
 	// ... also when the read comes after an apostrophe in a comment, in the same later step.
 	refused(t, "#!/bin/bash\nif true; then\n  B=1\nfi\n{\n  echo x # don't\n  echo \"$B\"\n}\n", "B is set inside this command")
+}
+
+// A setting the script gives a default from itself (ENV="${ENV:-staging}", the usual way a runbook
+// declares one) is a parameter with that default, and the line is state, not a step. Only the colon
+// forms with a plain default: an empty value counts as no value for the parameter, as it does for the
+// shell, so the step sees what the run records.
+func TestScriptSettingWithADefaultIsAParameter(t *testing.T) {
+	for _, tc := range []struct {
+		name, script, flag, def string
+		steps                   int
+	}{
+		{"quoted", "ENV=\"${ENV:-staging}\"\necho $ENV\n", "env", "staging", 1},
+		{"bare", "ENV=${ENV:-staging}\necho $ENV\n", "env", "staging", 1},
+		{"exported", "export ENV=${ENV:-staging}\necho $ENV\n", "env", "staging", 1},
+		{"assign form", "ENV=\"${ENV:=staging}\"\necho $ENV\n", "env", "staging", 1},
+		{"colon command, quoted", "# the environment\n: \"${ENV:=staging}\"\necho $ENV\n", "env", "staging", 1},
+		{"colon command, bare", ": ${ENV:=staging}\necho $ENV\n", "env", "staging", 1},
+		{"a default with a space inside the quotes", "MSG=\"${MSG:-hello world}\"\necho \"$MSG\"\n", "msg", "hello world", 1},
+		{"the empty default of a set -u script", "set -u\nX=${X:-}\necho \"$X\"\n", "x", "", 1},
+		{"a plain use under set -u is not required: the setting has a default", "set -euo pipefail\nENV=${ENV:-staging}\necho $ENV\n", "env", "staging", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := mustParse(t, tc.script)
+			if len(d.Params) != 1 || d.Params[0].Flag != tc.flag || !d.Params[0].Defaulted || d.Params[0].Default != tc.def || d.Params[0].Required {
+				t.Fatalf("params = %+v, want --%s with default %q, optional\n%s", d.Params, tc.flag, tc.def, tc.script)
+			}
+			if len(d.Steps) != tc.steps {
+				t.Errorf("%d steps, want %d: the line that gives the default is state", len(d.Steps), tc.steps)
+			}
+			if len(d.Kept) != 0 {
+				t.Errorf("kept = %+v", d.Kept)
+			}
+		})
+	}
+}
+
+// What is left as the script has it, with the reason the import gives: the no-colon forms (an empty
+// value is a value there, which a parameter can't say), a default that is computed or has quotes in it,
+// a variable set some other way too, one the shell has. A credential stays in the environment as ever.
+func TestScriptSettingsLeftAsTheScriptHasThem(t *testing.T) {
+	for _, tc := range []struct{ name, script, variable, why string }{
+		{"no colon", "ENV=${ENV-staging}\necho $ENV\n", "ENV", "treats an empty value as set"},
+		{"no colon, set", "ENV=\"${ENV=staging}\"\necho $ENV\n", "ENV", "treats an empty value as set"},
+		{"computed", "LOG=\"${LOG:-$HOME/log}\"\necho $LOG\n", "LOG", "computed or quoted"},
+		{"quotes inside", "A=\"${A:-'x'}\"\necho $A\n", "A", "computed or quoted"},
+		{"a space without quotes", "A=${A:-a b}\necho $A\n", "A", "computed or quoted"},
+		{"set another way too", "ENV=${ENV:-staging}\nENV=prod\necho $ENV\n", "ENV", "some other way too"},
+		{"a default twice", "ENV=${ENV:-a}\nENV=${ENV:-b}\necho $ENV\n", "ENV", "more than once"},
+		{"the shell's own", "TMPDIR=\"${TMPDIR:-/tmp}\"\necho $TMPDIR\n", "TMPDIR", "the shell has it"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := mustParse(t, tc.script)
+			for _, p := range d.Params {
+				if p.Var == tc.variable {
+					t.Errorf("%s became a parameter: %+v", tc.variable, p)
+				}
+			}
+			found := false
+			for _, k := range d.Kept {
+				if k.Var == tc.variable && strings.Contains(k.Why, tc.why) {
+					found = true
+				}
+			}
+			if !found {
+				t.Errorf("kept = %+v, want %s with %q", d.Kept, tc.variable, tc.why)
+			}
+		})
+	}
+	// A credential's default stays in the environment: not a parameter, not a note.
+	if d := mustParse(t, "TOKEN=\"${TOKEN:-x}\"\necho $TOKEN\n"); len(d.Params) != 0 {
+		t.Errorf("a credential became a parameter: %+v", d.Params)
+	}
+	// A `:` that does more than give the default is a command, and a step.
+	d := mustParse(t, ": \"${X:=d}\" && echo done\n")
+	if len(d.Steps) != 1 || len(d.Params) != 0 {
+		t.Errorf("steps %d, params %+v for a : with && after it", len(d.Steps), d.Params)
+	}
+}
+
+// The generated action gives each named parameter the variable of the script's name to take its
+// value from when the flag is left out, and a default where the script has one; the note says so.
+func TestScriptGeneratedParametersTakeTheEnvironmentAndTheDefault(t *testing.T) {
+	d := mustParse(t, "set -u\nENV=\"${ENV:-staging}\"\necho $ENV $LB_READY\n")
+	a := action{System: "app", Resource: "deploy", Name: "run", Script: d}
+	src := squash(a.scriptFile())
+	for _, want := range []string{
+		`{Name: "env", Usage: "the script's $ENV", Env: "ENV", Default: "staging"},`,
+		`{Name: "lb-ready", Usage: "the script's $LB_READY", Env: "LB_READY", Required: true},`,
+		`else unset ENV; fi; shift`,
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("source lacks %q:\n%s", want, a.scriptFile())
+		}
+	}
+	var out strings.Builder
+	printScriptNotes(&out, d)
+	for _, want := range []string{
+		"the settings the script gives a default and the variables it reads and never sets are parameters: --env, --lb-ready",
+		"--env has the default staging",
+		"when a flag is left out a parameter takes the environment variable of the script's name, then its default: the run records the value the steps get",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("the notes lack %q:\n%s", want, out.String())
+		}
+	}
 }
