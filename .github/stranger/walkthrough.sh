@@ -18,11 +18,21 @@ mode=${1:?usage: walkthrough.sh release|goinstall|walk}
 if [ -z "${STRANGER_CLEAN:-}" ]; then
   gobin=$(dirname "$(command -v go)")
   exec env -i STRANGER_CLEAN=1 HOME="$(mktemp -d)" PATH="$gobin:/usr/local/bin:/usr/bin:/bin" \
-    REPO="$REPO" DOCBLOCK="$DOCBLOCK" GH_TOKEN="${GH_TOKEN:-}" bash "$0" "$@"
+    REPO="$REPO" DOCBLOCK="$DOCBLOCK" GH_TOKEN="${GH_TOKEN:-}" GITHUB_ACTIONS="${GITHUB_ACTIONS:-}" bash "$0" "$@"
 fi
 
-fail() { echo "STRANGER FAILED: $*" >&2; exit 1; }
 OUT=$(mktemp)
+# fail MESSAGE: stops. On GitHub Actions the message and the end of the last output are also an
+# error annotation, which anyone can read on the run's page without signing in.
+fail() {
+  echo "STRANGER FAILED: $*" >&2
+  if [ -n "${GITHUB_ACTIONS:-}" ]; then
+    local detail
+    detail=$(tail -n 12 "$OUT" 2>/dev/null | cut -c1-300 | awk 'BEGIN { ORS = "%0A" } { gsub(/%/, "%25"); gsub(/\r/, ""); print }')
+    echo "::error title=stranger::$* %0A$detail"
+  fi
+  exit 1
+}
 
 # doc_text FILE NAME: the block of a document, as written.
 doc_text() { "$DOCBLOCK" text "$REPO/$1" "$2"; }
@@ -77,10 +87,15 @@ onpath() { # onpath WHERE: zoidberg resolves to WHERE
 
 case $mode in
 release)
-  cd "$(mktemp -d)"
-  doc_run docs/install.md linux-download
+  # The download that needs no account, then the checksum, the unpacking and the attestation.
+  curled=$(mktemp -d); cd "$curled"
+  doc_run docs/install.md linux-curl
   doc_run docs/install.md linux-install
   doc_run docs/install.md linux-attest
+  # The same archive by the GitHub CLI, which the job's token lets sign in.
+  ghdir=$(mktemp -d); cd "$ghdir"
+  doc_run docs/install.md linux-download
+  cmp "$curled"/zoidberg_*_linux_amd64.tar.gz "$ghdir"/zoidberg_*_linux_amd64.tar.gz || fail "curl and gh downloaded different archives"
   onpath /usr/local/bin/zoidberg
   latest=$(gh release view --repo TheLoomLabs/zoidberg --json tagName --jq .tagName)
   zoidberg --version | grep -qF "${latest#v}" || fail "zoidberg --version doesn't say the latest release, $latest"
