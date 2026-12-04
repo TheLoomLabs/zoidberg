@@ -16,7 +16,9 @@ Runs that a tool started before an upgrade can be continued with `--resume` afte
 release so far reads the state and audit files the earlier ones wrote. The exceptions are
 listed below.
 
-## Unreleased
+## v0.16.0
+
+From v0.15.0.
 
 **Changed:** an action that `zoidberg new --from` or `zoidberg record` makes from a script now has each step as a literal,
 `<action>Step{Name, Does, Run, Check, Above, From}.Step(values)`, with an empty `Check` under the command: fill it in with a shell command that exits 0 when the step's
