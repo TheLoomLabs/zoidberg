@@ -38,13 +38,17 @@ curl -fsS -X POST "https://hooks.example.com?token=$DB_TOKEN" -d "done: $1"
 ```console
 $ zoidberg new db cluster failover --from failover.sh
 created db_cluster_failover_action.go with 3 steps from failover.sh and updated registry.go
-each step runs its command in bash, with no check yet: lint lists the 3 steps without one, ...
-3 lines that set state (set, cd, export, assignments, functions) are not steps: each step gets the ones above it in the script
-the variables the script reads and never sets are parameters: --primary, --standby, --arg1
-when a flag is left out a parameter takes the environment variable of the script's name, then its default: the run records the value the steps get
-DB_TOKEN looks like a credential and is not a parameter: it stays in the environment of the run, ...
-next: check the draft for anything that must not be committed, then update the docs: go run . docs > DOCS.md
+parameters: --primary, --standby, --arg1
+values are recorded in runs and the audit log: keep secrets out of them (new --notes)
+DB_TOKEN: looks like a credential, so not a parameter: it stays in the environment
+no checks yet: without a Check, a new run does every step again (zoidberg lint lists them)
+next: check the draft for anything not to commit, then: go run . docs > DOCS.md
 ```
+
+That is the short form: what needs a look before a run. `zoidberg new --notes` (and `zoidberg record --notes`) prints
+every note: that a step that fails stops the run as with `set -e`, which lines of the script set state and are not steps
+(each step gets the ones above it), and that a flag left out takes the environment variable of the script's name, then its
+default. The note that a parameter's value is recorded is also at the top of the generated file, next to the code.
 
 The action has the script's header comment as its description (the comment at the top, whether a blank line or a line
 such as `set -euo pipefail` follows it), a step for each command (the comment above a command is its description), the

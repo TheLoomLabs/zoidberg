@@ -16,6 +16,7 @@ import (
 // recordCmd is zoidberg record: a shell session becomes an action.
 func recordCmd() *cobra.Command {
 	var shell, save string
+	var notes bool
 	cmd := &cobra.Command{
 		Use:   "record <system> <resource> <action> [--save list.sh]",
 		Short: "Do the work in a shell and have it become an action, a step for each command",
@@ -114,11 +115,16 @@ recording. Your own shell history is not changed.`,
 				return nil
 			}
 			fmt.Fprintf(out, "created %s with %s from the recording and updated %s\n", file, plural(len(a.Script.Steps), "step"), registry)
-			printScriptNotes(out, a.Script)
+			if notes {
+				printScriptNotes(out, a.Script)
+			} else {
+				printScriptSummary(out, a.Script, "record --notes")
+			}
 			return nil
 		},
 	}
 	cmd.Flags().StringVar(&shell, "shell", "", "the shell to record: bash or zsh (default $SHELL)")
+	cmd.Flags().BoolVar(&notes, "notes", false, "print every note about the action made, not only what needs a look before a run")
 	cmd.Flags().StringVar(&save, "save", "", "write the cleaned list of commands to this script file instead of making the action")
 	return cmd
 }
