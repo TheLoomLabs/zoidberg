@@ -30,6 +30,14 @@ failure names the step's place in the action (`recorded step 2`), not a line of 
 (`load balancer not reachable (deploy.sh line 21, exit status 1)`), not the generated shell: `shell.Step` has a new field, `From`, which does that for any step
 that sets it, and a step without one reads as before.
 
+**Changed:** a setting a script gives a default from itself (`ENV="${ENV:-staging}"`, `ENV=${ENV:-staging}`, `export ENV=${ENV:-staging}`, `: "${ENV:=staging}"`; the colon forms with a plain default) is now a parameter, `--env`, with that
+default: it was not one, and `--env prod` was an unknown flag. A parameter of an action made from a script takes the environment variable of the script's name when its flag is left out, then its default, and the value is
+settled before the run starts, so the header, `runs`, the audit log and the run's own state hold the value the steps get. Before, a value from the environment reached a step without being recorded: `LB_READY=1 tool ...` ran
+with `lb-ready=""` in the record. `cli.Param` has a new field, `Env`, which does that for a tool you write: the flag, then the variable, then `Default`. **A tool made before keeps its old generated shell, so it still records
+what its parameters were given and not what its steps saw when the environment supplied the value.** To bring one up to date, make the action again with `zoidberg new ... --from` into another folder and copy your checks over, or add
+`Env: "NAME"` to each `cli.Param` of the action and change its `...Params` line to `if [ -n "$1" ]; then export NAME="$1"; else unset NAME; fi; shift` for each. A `--resume` that finds no run with these values, because a value now comes from
+the environment or a flag, says which value changed (and from which variable) and gives two ways on: a new run, in which a step with no check runs again, or the old run as it was.
+
 **Changed:** a `--resume` that is missing a value says where to see the run's values (`<tool> runs --action "..."`); `zoidberg new` refuses a reserved system or resource name with
 a name to use instead, and [the reserved names are listed](reference/commands.md#names-a-tool-cant-use); `lint` and the notes of an import read right for one finding or one credential.
 

@@ -57,9 +57,6 @@ func actionValues(name string, params []Param, tgt *target, flags map[string]*pa
 			if v := os.Getenv(p.Env); !f.given && v != "" {
 				f.value = v
 			}
-			if f.value == "" {
-				f.value = p.Default
-			}
 		}
 		if p.Required && f.value == "" {
 			if tgt != nil {
