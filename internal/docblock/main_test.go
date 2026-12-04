@@ -8,13 +8,14 @@ import (
 	"testing"
 )
 
-const doc = "intro\n\n<!-- stranger: first -->\n```console\n$ run one\nout\n$ run two\nError: x\nexit status 1\n$ run three\n```\n\n<!-- stranger: script -->\n```sh\n#!/bin/bash\n\necho hi\n```\n\n```sh\nnot marked\n```\n"
+const doc = "<!-- stranger: continued -->\n```sh\ngh attestation verify a.tar.gz --repo x/y \\\n  --signer-workflow x/y/w.yml\necho after\n```\n\nintro\n\n<!-- stranger: first -->\n```console\n$ run one\nout\n$ run two\nError: x\nexit status 1\n$ run three\n```\n\n<!-- stranger: script -->\n```sh\n#!/bin/bash\n\necho hi\n```\n\n```sh\nnot marked\n```\n"
 
 func TestRender(t *testing.T) {
 	for _, tc := range []struct{ mode, name, want string }{
 		{"cmds", "first", "0\trun one\n1\trun two\n0\trun three\n"},
 		{"cmds", "script", "0\t#!/bin/bash\n0\techo hi\n"},
 		{"text", "script", "#!/bin/bash\n\necho hi\n"},
+		{"cmds", "continued", "0\tgh attestation verify a.tar.gz --repo x/y   --signer-workflow x/y/w.yml\n0\techo after\n"},
 	} {
 		got, err := render(tc.mode, doc, tc.name)
 		if err != nil || got != tc.want {

@@ -105,10 +105,21 @@ func render(mode, doc, name string) (string, error) {
 func commands(b block) (string, error) {
 	var out strings.Builder
 	if b.lang != "console" {
+		// A line that ends in a backslash goes on in the next one: they are one command.
+		var cur string
 		for _, l := range b.lines {
-			if strings.TrimSpace(l) != "" {
-				fmt.Fprintf(&out, "0\t%s\n", l)
+			if strings.TrimSpace(l) == "" && cur == "" {
+				continue
 			}
+			if before, ok := strings.CutSuffix(l, "\\"); ok {
+				cur += before
+				continue
+			}
+			fmt.Fprintf(&out, "0\t%s\n", cur+l)
+			cur = ""
+		}
+		if cur != "" {
+			fmt.Fprintf(&out, "0\t%s\n", cur)
 		}
 		return out.String(), nil
 	}
