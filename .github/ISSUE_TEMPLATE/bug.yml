@@ -1,0 +1,31 @@
+name: Bug report
+description: Something zoidberg does that it shouldn't, or doesn't do that it says it does
+title: "Bug: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Don't paste secrets, passwords, tokens or host names.** Replace them with placeholders.
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened?
+      description: The command you ran and what you saw.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we see it?
+      description: The shortest steps that show it, if you have them.
+  - type: input
+    id: version
+    attributes:
+      label: Version and system
+      description: The output of `zoidberg --version`, and Linux or macOS.

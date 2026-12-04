@@ -1,0 +1,35 @@
+name: My runbook doesn't fit
+description: A runbook or script that zoidberg turned into the wrong action, or couldn't turn into one
+title: "Runbook: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you: this is the most useful thing you can tell us. It takes two minutes.
+
+        **Don't paste secrets, passwords, tokens, host names or customer names.** Cut or replace them with placeholders (`HOST`, `TOKEN`) before you paste.
+  - type: textarea
+    id: does
+    attributes:
+      label: What does the runbook do?
+      description: In a few sentences, in your words. Who runs it, how often, what goes wrong when it fails.
+    validations:
+      required: true
+  - type: textarea
+    id: happened
+    attributes:
+      label: What did zoidberg do, or what couldn't it do?
+      description: The command you ran (for example `zoidberg new app deploy run --from runbook.sh`) and what you saw or expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: script
+    attributes:
+      label: The script, or the part that doesn't fit
+      description: Redacted, and as short as you can make it. Leave empty if you can't share any of it.
+      render: shell
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The output of `zoidberg --version`.
