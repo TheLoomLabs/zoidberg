@@ -74,7 +74,7 @@ func TestScriptEndToEnd(t *testing.T) {
 	if err := cmd.Execute(); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"8 steps", "--work, --greeting, --arg1", "SECRET_TOKEN looks like a credential and is not a parameter"} {
+	for _, want := range []string{"8 steps", "parameters: --work, --greeting, --arg1", "SECRET_TOKEN: looks like a credential, so not a parameter"} {
 		if !strings.Contains(made.String(), want) {
 			t.Errorf("the output lacks %q:\n%s", want, made.String())
 		}
@@ -342,7 +342,7 @@ func TestScriptReservedFlagNamesEndToEnd(t *testing.T) {
 	cmd := command()
 	var made strings.Builder
 	cmd.SetOut(&made)
-	cmd.SetArgs([]string{"new", "app", "rel", "put", "--from", "../names.sh"})
+	cmd.SetArgs([]string{"new", "app", "rel", "put", "--from", "../names.sh", "--notes"})
 	if err := cmd.Execute(); err != nil {
 		t.Fatal(err)
 	}
@@ -451,7 +451,7 @@ func TestScriptValuesEndToEnd(t *testing.T) {
 	cmd := command()
 	var made strings.Builder
 	cmd.SetOut(&made)
-	cmd.SetArgs([]string{"new", "app", "release", "put", "--from", "../deploy.sh"})
+	cmd.SetArgs([]string{"new", "app", "release", "put", "--from", "../deploy.sh", "--notes"})
 	if err := cmd.Execute(); err != nil {
 		t.Fatal(err)
 	}

@@ -28,5 +28,7 @@ and [Install](../install.md) show it in use.
 | `skill install --codex` | Install for Codex, even when `~/.codex` and `~/.agents` don't exist. |
 | `skill install --dry-run` | Say what it would do, and write nothing. |
 | `record --shell` | The shell to record: `bash` or `zsh`. Your `$SHELL` when left out; any other shell is refused. |
+| `record --notes` | Print every note about the action made, not only the few lines that need a look before a run. |
 | `record --save` | Write the cleaned list of commands to this script file (mode 0600, never over a file that exists) instead of making the action, to edit and give to `new --from`. |
+| `new --notes` | With `--from` a shell script: print every note about the action made (what each step does, the parameters and what is recorded of them), not only the few lines that need a look before a run. |
 | `new --from` | Make the action from this file: a [shell script](../guides/from-a-script.md) (`.sh`, `.bash`, or a `#!` line naming a shell) gets a step for each command, and any other file is read as a [Markdown runbook](../guides/from-a-runbook.md), with a manual step for each of its steps. |

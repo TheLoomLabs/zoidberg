@@ -67,6 +67,7 @@ func command() *cobra.Command {
 	initCmd.Flags().StringVar(&replace, "replace", "", "build against the zoidberg checkout in this directory, not a published version")
 
 	var from string
+	var notes bool
 	newCmd := &cobra.Command{
 		Use:   "new <system> <resource> <action> [--from runbook.md|script.sh]",
 		Short: "Add an action to the tool in the current directory: a stub, or one made from a runbook or a shell script",
@@ -138,7 +139,11 @@ run. Check the draft for secrets before committing it.`,
 				fmt.Fprintf(cmd.OutOrStdout(), "created %s and updated %s\n", file, registry)
 			}
 			if a.Script != nil && !existing {
-				printScriptNotes(cmd.OutOrStdout(), a.Script)
+				if notes {
+					printScriptNotes(cmd.OutOrStdout(), a.Script)
+				} else {
+					printScriptSummary(cmd.OutOrStdout(), a.Script, "new --notes")
+				}
 			} else if a.Runbook != nil && !existing {
 				fmt.Fprintln(cmd.OutOrStdout(), "next: check the instructions for anything that must not be committed, then update the docs: go run . docs > DOCS.md")
 			} else {
@@ -147,6 +152,7 @@ run. Check the draft for secrets before committing it.`,
 			return nil
 		},
 	}
+	newCmd.Flags().BoolVar(&notes, "notes", false, "with --from a script: print every note about the action made, not only what needs a look before a run")
 	newCmd.Flags().StringVar(&from, "from", "", "make the action from this Markdown runbook (manual steps) or shell script (a step for each command)")
 
 	releaseCmd := &cobra.Command{

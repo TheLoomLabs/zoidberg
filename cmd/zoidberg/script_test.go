@@ -512,7 +512,7 @@ func TestNewFromScript(t *testing.T) {
 	}
 	// A script, by its #!, and a runbook, by its extension, in the same project.
 	out, err := run("new", "app", "deploy", "run", "--from", file)
-	if err != nil || !strings.Contains(out, "created app_deploy_run_action.go with 1 step from "+file) || !strings.Contains(out, "lint lists the 1 step without one") {
+	if err != nil || !strings.Contains(out, "created app_deploy_run_action.go with 1 step from "+file) || !strings.Contains(out, "no checks yet") {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	rb := filepath.Join(t.TempDir(), "r.md")
@@ -1145,5 +1145,153 @@ func TestScriptMachineVariablesAreNotParameters(t *testing.T) {
 	// A variable of the script's own is.
 	if d := mustParse(t, "echo \"$SERVICE\"\n"); len(d.Params) != 1 {
 		t.Errorf("SERVICE: %+v", d.Params)
+	}
+}
+
+// What zoidberg new --from a script prints after "created": a few short lines, every one
+// that needs a look before a run, and --notes for the rest, which the action's file also
+// says of parameters.
+func TestNewFromScriptShortOutput(t *testing.T) {
+	dir := t.TempDir()
+	if err := initProject(dir, project{Tool: "ops", Module: "example.com/ops", Version: "v0.0.1"}); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	run := func(args ...string) string {
+		cmd := command()
+		var out strings.Builder
+		cmd.SetArgs(args)
+		cmd.SetOut(&out)
+		cmd.SetErr(&out)
+		if err := cmd.Execute(); err != nil {
+			t.Fatalf("%v\n%s", err, out.String())
+		}
+		return out.String()
+	}
+	script := filepath.Join(t.TempDir(), "roll.sh")
+	os.WriteFile(script, []byte("#!/bin/bash\n# Roll it out.\nset -euo pipefail\nENV=\"${ENV:-staging}\"\n# Drain.\nlbctl drain \"web-$ENV\" \"$TOKEN\"\n# Switch.\ndeployctl switch \"web-$ENV\"\n"), 0o755)
+	out := run("new", "app", "roll", "out", "--from", script)
+	for _, want := range []string{
+		"created app_roll_out_action.go with 2 steps from ",
+		"parameters: --env (default staging)\n",
+		"values are recorded in runs and the audit log: keep secrets out of them (new --notes)\n",
+		"TOKEN: looks like a credential, so not a parameter: it stays in the environment\n",
+		"no checks yet: without a Check, a new run does every step again (zoidberg lint lists them)\n",
+		"next: check the draft for anything not to commit, then: go run . docs > DOCS.md\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the short output lacks %q:\n%s", want, out)
+		}
+	}
+	for _, l := range strings.Split(strings.TrimSpace(out), "\n") {
+		if !strings.HasPrefix(l, "created ") && len(l) > 90 {
+			t.Errorf("a line of %d characters wraps in a terminal: %q", len(l), l)
+		}
+	}
+	if strings.Contains(out, "unlike the script") {
+		t.Errorf("the script has set -euo pipefail, and the output says it differs:\n%s", out)
+	}
+	if strings.Contains(out, "set -e") || strings.Contains(out, "environment variable of the script's name") {
+		t.Errorf("the notes that --notes prints are in the short output:\n%s", out)
+	}
+	src, _ := os.ReadFile("app_roll_out_action.go")
+	if !strings.Contains(string(src), "// A parameter's value is recorded in the audit log, runs and plans") || !strings.Contains(string(src), "docs/guides/secrets.md") {
+		t.Errorf("the action's file doesn't carry the note about parameters:\n%s", src)
+	}
+	// --notes: all of it, as before.
+	os.Remove("app_roll_out_action.go")
+	registryText, _ := os.ReadFile(registry)
+	os.WriteFile(registry, []byte(strings.ReplaceAll(string(registryText), "\tappRollOut(),\n", "")), 0o644)
+	full := run("new", "app", "roll", "out", "--from", script, "--notes")
+	for _, want := range []string{"set -e", "environment variable of the script's name", "a parameter's value is recorded in the audit log, runs and plans", "lint lists the 2 steps without one"} {
+		if !strings.Contains(full, want) {
+			t.Errorf("--notes lacks %q:\n%s", want, full)
+		}
+	}
+	// A script with no parameter: no paragraph about them in the file.
+	plain := filepath.Join(t.TempDir(), "plain.sh")
+	os.WriteFile(plain, []byte("#!/bin/sh\necho a\n"), 0o755)
+	if out := run("new", "app", "plain", "run", "--from", plain); strings.Contains(out, "parameters:") || strings.Contains(out, "keep secrets out") || !strings.Contains(out, "unlike the script, a failing command stops the action (the script has no set -e)\n") {
+		t.Errorf("no parameters and no set -e, and the output says otherwise:\n%s", out)
+	}
+	if src, _ := os.ReadFile("app_plain_run_action.go"); strings.Contains(string(src), "A parameter's value is recorded") {
+		t.Errorf("the file has the note about parameters though it has none:\n%s", src)
+	}
+}
+
+// Each line of the short summary appears when it applies, and a renamed parameter is on the
+// parameters line, since it changes what a person types.
+func TestScriptSummaryLines(t *testing.T) {
+	d := mustParse(t, "REGION=${REGION-eu}\necho $TARGET $REGION\nlbctl drain web\n")
+	d.Steps[1].Manual = "do it by hand"
+	d.Warnings = []string{"something to look at"}
+	var out strings.Builder
+	printScriptSummary(&out, d, "record --notes")
+	for _, want := range []string{
+		"parameters: --target-name (for $TARGET)\n",
+		"(record --notes)\n",
+		"REGION keeps its default: not a parameter (record --notes says why)\n",
+		"1 manual step stops the run for a person\n",
+		"warning: something to look at\n",
+		"no checks yet: ",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("the summary lacks %q:\n%s", want, out.String())
+		}
+	}
+	for _, l := range strings.Split(strings.TrimSpace(out.String()), "\n") {
+		if !strings.HasPrefix(l, "parameters: ") && len(l) > 90 {
+			t.Errorf("a line of %d characters wraps in a terminal: %q", len(l), l)
+		}
+	}
+	// A renamed parameter that has a default says both.
+	if d2 := mustParse(t, "TARGET=${TARGET:-web}\necho $TARGET\n"); true {
+		var o strings.Builder
+		printScriptSummary(&o, d2, "x")
+		if !strings.Contains(o.String(), "parameters: --target-name (for $TARGET, default web)\n") {
+			t.Errorf("renamed with a default:\n%s", o.String())
+		}
+	}
+	d.Steps[0].Manual = "by hand too"
+	out.Reset()
+	printScriptSummary(&out, d, "x")
+	if !strings.Contains(out.String(), "2 manual steps stop the run for a person\n") || strings.Contains(out.String(), "no checks yet") {
+		t.Errorf("all steps manual:\n%s", out.String())
+	}
+}
+
+// set -e in any of its forms is the script stopping at a failure, as the action does.
+func TestScriptStopsOnFailure(t *testing.T) {
+	for _, tc := range []struct {
+		script string
+		want   bool
+	}{
+		{"echo a\n", false},
+		{"set -e\necho a\n", true},
+		{"set -euo pipefail\necho a\n", true},
+		{"set -o errexit\necho a\n", true},
+		{"set -o pipefail\necho a\n", false},
+		{"set -u\necho a\n", false},
+		{"set --\necho a\n", false},
+		{"cd /tmp\necho a\n", false},
+	} {
+		if got := scriptStopsOnFailure(mustParse(t, tc.script)); got != tc.want {
+			t.Errorf("scriptStopsOnFailure(%q) = %v, want %v", tc.script, got, tc.want)
+		}
+	}
+	// A recorded session is not a script with or without set -e.
+	rec := mustParse(t, "echo a\n")
+	rec.Recorded = true
+	var o strings.Builder
+	printScriptSummary(&o, rec, "record --notes")
+	if strings.Contains(o.String(), "unlike the script") {
+		t.Errorf("a recording:\n%s", o.String())
+	}
+	// Two credentials are both named.
+	d := mustParse(t, "curl -u $API_TOKEN:$DB_PASSWORD x\n")
+	var out strings.Builder
+	printScriptSummary(&out, d, "new --notes")
+	if !strings.Contains(out.String(), "API_TOKEN, DB_PASSWORD: looks like a credential") {
+		t.Errorf("both credentials:\n%s", out.String())
 	}
 }

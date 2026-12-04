@@ -1392,6 +1392,9 @@ func (a action) scriptFile() string {
 	w("// so a run does every step again that an earlier run didn't finish, and a dry run\n")
 	w("// can't say what would change: lint lists them. Write a check for a step by filling\n")
 	w("// in its Check: a command for the script's shell that exits 0 when the step's work is already done.\n")
+	if len(d.Params) > 0 {
+		w("//\n%s", commentLines(strings.ToUpper(parameterRecorded[:1])+parameterRecorded[1:]+".", 92))
+	}
 	w("func %s() cli.Action {\n\treturn cli.Action{\n\t\tName: %s,\n", fn, strconv.Quote(a.Name))
 	if d.Title != "" {
 		w("\t\tShort: %s,\n", strconv.Quote(d.Title))
@@ -1507,6 +1510,96 @@ func (a action) scriptFile() string {
 	return b.String()
 }
 
+// scriptStopsOnFailure says the script has set -e (set -euo pipefail, set -o errexit...): the
+// action stopping at a failed step is then what the script does.
+func scriptStopsOnFailure(d *scriptDraft) bool {
+	for _, p := range d.Prelude {
+		f := strings.Fields(p.Text)
+		if len(f) < 2 || f[0] != "set" {
+			continue
+		}
+		for i, a := range f[1:] {
+			if strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && strings.Contains(a, "e") && a != "-o" {
+				return true
+			}
+			if a == "-o" && i+2 < len(f) && f[i+2] == "errexit" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// parameterRecorded is the note about a parameter's value, which the action's file and
+// zoidberg new --notes both carry.
+const parameterRecorded = "a parameter's value is recorded in the audit log, runs and plans, whether it came from the flag or from the environment: if one of these holds a secret, it must not be a parameter: name the variable like a credential in the script (PASSWORD, TOKEN, SECRET, KEY...), which keeps it out of the record, or give the step Secrets from a target's secret reference (docs/guides/secrets.md)"
+
+// commentLines is text as comment lines of at most width characters.
+func commentLines(text string, width int) string {
+	var b strings.Builder
+	line := "//"
+	for _, word := range strings.Fields(text) {
+		if len(line)+1+len(word) > width && line != "//" {
+			b.WriteString(line + "\n")
+			line = "//"
+		}
+		line += " " + word
+	}
+	return b.String() + line + "\n"
+}
+
+// printScriptSummary is what zoidberg new --from a script (or record) prints after
+// "created": a few short lines, the ones that need a look before a run. notes is the
+// command that prints all of them (printScriptNotes).
+func printScriptSummary(w io.Writer, d *scriptDraft, notes string) {
+	manual := 0
+	for _, s := range d.Steps {
+		if s.Manual != "" {
+			manual++
+		}
+	}
+	if len(d.Params) > 0 {
+		var ps []string
+		for _, p := range d.Params {
+			text := "--" + p.Flag
+			var about []string
+			if p.Renamed {
+				about = append(about, "for $"+p.Var)
+			}
+			if p.Defaulted && p.Default != "" {
+				about = append(about, "default "+p.Default)
+			}
+			if len(about) > 0 {
+				text += " (" + strings.Join(about, ", ") + ")"
+			}
+			ps = append(ps, text)
+		}
+		fmt.Fprintf(w, "parameters: %s\n", strings.Join(ps, ", "))
+		fmt.Fprintf(w, "values are recorded in runs and the audit log: keep secrets out of them (%s)\n", notes)
+	}
+	for _, k := range d.Kept {
+		fmt.Fprintf(w, "%s keeps its default: not a parameter (%s says why)\n", k.Var, notes)
+	}
+	if len(d.Secrets) > 0 {
+		fmt.Fprintf(w, "%s: looks like a credential, so not a parameter: it stays in the environment\n", strings.Join(d.Secrets, ", "))
+	}
+	if manual == 1 {
+		fmt.Fprintln(w, "1 manual step stops the run for a person")
+	} else if manual > 1 {
+		fmt.Fprintf(w, "%d manual steps stop the run for a person\n", manual)
+	}
+	for _, warn := range d.Warnings {
+		fmt.Fprintf(w, "warning: %s\n", warn)
+	}
+	if !d.Recorded && len(d.Steps) > manual && !scriptStopsOnFailure(d) {
+		fmt.Fprintln(w, "unlike the script, a failing command stops the action (the script has no set -e)")
+	}
+	if len(d.Steps) > manual {
+		fmt.Fprintln(w, "no checks yet: without a Check, a new run does every step again (zoidberg lint lists them)")
+	}
+	fmt.Fprintln(w, "next: check the draft for anything not to commit, then: go run . docs > DOCS.md")
+}
+
 // printScriptNotes says what the new action is and isn't, and what to check,
 // after zoidberg new --from a script.
 func printScriptNotes(w io.Writer, d *scriptDraft) {
@@ -1569,7 +1662,7 @@ func printScriptNotes(w io.Writer, d *scriptDraft) {
 				fmt.Fprintf(w, "the variable %s is the parameter --%s, since --%s is a flag every action has: the script still sees $%s\n", p.Var, p.Flag, strings.TrimSuffix(p.Flag, "-name"), p.Var)
 			}
 		}
-		fmt.Fprintln(w, "a parameter's value is recorded in the audit log, runs and plans, whether it came from the flag or from the environment: if one of these holds a secret, it must not be a parameter: name the variable like a credential in the script (PASSWORD, TOKEN, SECRET, KEY...), which keeps it out of the record, or give the step Secrets from a target's secret reference (docs/guides/secrets.md)")
+		fmt.Fprintln(w, parameterRecorded)
 	}
 	for _, k := range d.Kept {
 		fmt.Fprintf(w, "%s gives itself a default and is not a parameter: %s\n", k.Var, k.Why)

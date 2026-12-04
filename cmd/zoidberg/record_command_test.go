@@ -49,7 +49,7 @@ func TestRecordMakesTheAction(t *testing.T) {
 		"recorded ", "left out: it only looks", "left out: it failed (exit 1)",
 		`true -u root -p"${PASSWORD}"`, "a secret on a command line was replaced by ${PASSWORD}",
 		"read the list: a secret in a form no pattern knows is not replaced",
-		"created app_db_rebuild_action.go with ", "manual step", "the commands that failed while recording are not in it",
+		"created app_db_rebuild_action.go with ", "manual step", "no checks yet",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the output lacks %q:\n%s", want, out)
@@ -209,5 +209,13 @@ func TestRecordAHereDocumentInEachShell(t *testing.T) {
 				t.Errorf("the session itself did not write the file: %q", b)
 			}
 		})
+	}
+}
+
+func TestRecordNotes(t *testing.T) {
+	recordProject(t)
+	out, err := recordIn(t, "echo a\nexit\n", "app", "db", "quick", "--notes")
+	if err != nil || !strings.Contains(out, "lint lists the 1 step without one") {
+		t.Fatalf("%v\n%s", err, out)
 	}
 }
