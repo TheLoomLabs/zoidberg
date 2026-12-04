@@ -175,9 +175,17 @@ PY
   run ./ops app deploy run --env stg --dry-run; has "would-apply make-sure-config-directory"
   WANT=1 run ./ops app deploy run --env stg
   has "load balancer not reachable (set LB_READY=1)"; has "deploy-config.sh line"; hasnt "pipefail"; hasnt "bash -c"
-  LB_READY=1 run ./ops app deploy run --env stg --resume
-  has "resumed"; has "cache on stg is up"
-  run ./ops runs; has "app deploy run"
+  # --resume continues the run that failed, with its own values: what finished is not run again, and it fails again at the same step.
+  WANT=1 run ./ops app deploy run --env stg --resume
+  has "resumed     make-sure-config-directory"; has "load balancer not reachable"
+  # The cause is fixed by a value from the environment. A run is kept by its values, so there is no run with
+  # these ones to resume: the error says so, names the variable and gives the two ways on.
+  LB_READY=1 WANT=2 run ./ops app deploy run --env stg --resume
+  has 'lb-ready was "", now "1" (from $LB_READY)'; has "to start a new run with these values"; has "to go on with that run as it was"
+  # The first way, a new run: it works, and the record holds the value the step saw.
+  LB_READY=1 run ./ops app deploy run --env stg
+  has '(lb-ready from $LB_READY)'; has "cache on stg is up"
+  run ./ops runs; has "app deploy run"; has "lb-ready=1"
   id=$(grep -oE '[0-9a-f]{8}' "$OUT" | head -1)
   run ./ops runs show "$id"; has "make-sure-config-directory"
   run ./ops app deploy run --env stg --dry-run; has "would-skip  make-sure-config-directory"
