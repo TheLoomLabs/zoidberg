@@ -85,3 +85,40 @@ func TestWalkthroughMarkers(t *testing.T) {
 		}
 	}
 }
+
+func TestTapeCommands(t *testing.T) {
+	tape := "Output a.gif\nSet FontSize 14\nHide\nType \"cd $ZB_SRC\"\nEnter\nShow\nCtrl+L\n" +
+		"Type@50ms 'echo '\nType `echo \"hi\"`\nEnter\n# exit 1\nType \"false\"\nEnter\nSleep 1s\nWait@120s /\\$ $/\n" +
+		"# not a status\nType \"true\"\nEnter@1s\n"
+	want := "0\tcd $ZB_SRC\n0\techo echo \"hi\"\n1\tfalse\n0\ttrue\n"
+	if got, err := tapeCommands(tape); err != nil || got != want {
+		t.Errorf("tapeCommands = %q, %v; want %q", got, err, want)
+	}
+}
+
+func TestTapeRefusals(t *testing.T) {
+	for _, tc := range []struct{ name, tape, want string }{
+		{"Ctrl+C", "Type \"a\"\nCtrl+C\nEnter\n", "changes what was typed"},
+		{"Backspace", "Type \"ab\"\nBackspace\nEnter\n", "changes what was typed"},
+		{"Tab", "Type \"a\"\nTab\nEnter\n", "changes what was typed"},
+		{"Space", "Type \"a\"\nSpace\nType \"b\"\nEnter\n", "changes what was typed"},
+		{"Env", "Env X 1\nType \"a\"\nEnter\n", "changes what was typed"},
+		{"a counted Enter", "Type \"a\"\nEnter 2\n", "Enter runs one command"},
+		{"an Enter with nothing typed", "Enter\n", "nothing typed"},
+		{"no Enter at the end", "Type \"a\"\nEnter\nType \"b\"\n", "ends in the middle"},
+		{"Ctrl+L mid-command", "Type \"a\"\nCtrl+L\nEnter\n", "in the middle of a command"},
+		{"Wait mid-command", "Type \"a\"\nWait /x/\nEnter\n", "in the middle of a command"},
+		{"a backslash", "Type \"a\\\\n\"\nEnter\n", "backslash"},
+		{"an unquoted Type", "Type a\nEnter\n", "quoted text"},
+		{"a lone quote", "Type \"\nEnter\n", "quoted text"},
+		{"a quote that is not closed by the same one", "Type \"abc'\nEnter\n", "quoted text"},
+		{"the quote inside", "Type \"a\"b\"\nEnter\n", "is inside it"},
+		{"a bad status", "# exit x\nType \"a\"\nEnter\n", "not an exit status"},
+		{"a status with no command", "Type \"a\"\nEnter\n# exit 1\n", "no command after it"},
+		{"no command", "Output a.gif\n", "types no command"},
+	} {
+		if _, err := tapeCommands(tc.tape); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: error = %v, want it to contain %q", tc.name, err, tc.want)
+		}
+	}
+}
