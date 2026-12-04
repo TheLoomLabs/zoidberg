@@ -7,6 +7,7 @@ zoidberg runs on Linux and macOS, on amd64 and arm64; other systems aren't suppo
 
 You need Go 1.27.4 or later, the version in zoidberg's `go.mod`:
 
+<!-- stranger: go-install -->
 ```sh
 go install github.com/TheLoomLabs/zoidberg/cmd/zoidberg@latest
 ```
@@ -27,6 +28,13 @@ macOS on Apple silicon:
 gh release download --repo TheLoomLabs/zoidberg --pattern '*_darwin_arm64.tar.gz' --pattern checksums.txt
 ```
 
+and for Linux on amd64:
+
+<!-- stranger: linux-download -->
+```sh
+gh release download --repo TheLoomLabs/zoidberg --pattern '*_linux_amd64.tar.gz' --pattern checksums.txt
+```
+
 Then, in the folder you downloaded to, check the archive against `checksums.txt`, unpack it, and
 put `zoidberg` in a folder on your `PATH`. On macOS:
 
@@ -36,8 +44,9 @@ tar -xzf zoidberg_*_darwin_arm64.tar.gz zoidberg
 sudo mv zoidberg /usr/local/bin/
 ```
 
-On Linux, for amd64 (download `*_linux_amd64.tar.gz`):
+On Linux, for amd64 (the archive you downloaded, `*_linux_amd64.tar.gz`):
 
+<!-- stranger: linux-install -->
 ```sh
 sha256sum --ignore-missing -c checksums.txt
 tar -xzf zoidberg_*_linux_amd64.tar.gz zoidberg
@@ -52,6 +61,14 @@ v0.11.0 carry it):
 
 ```sh
 gh attestation verify zoidberg_*_darwin_arm64.tar.gz --repo TheLoomLabs/zoidberg \
+  --signer-workflow TheLoomLabs/zoidberg/.github/workflows/release.yml
+```
+
+On Linux, for amd64:
+
+<!-- stranger: linux-attest -->
+```sh
+gh attestation verify zoidberg_*_linux_amd64.tar.gz --repo TheLoomLabs/zoidberg \
   --signer-workflow TheLoomLabs/zoidberg/.github/workflows/release.yml
 ```
 
@@ -105,6 +122,7 @@ in the project's folder: it writes `.claude/skills/zoidberg` and `.agents/skills
 `go install` puts `zoidberg` in `$(go env GOPATH)/bin` (or in `$GOBIN`, if it is set). If the shell says
 `zoidberg: command not found`, add that folder to your `PATH`:
 
+<!-- stranger: path -->
 ```sh
 export PATH="$PATH:$(go env GOPATH)/bin"
 ```

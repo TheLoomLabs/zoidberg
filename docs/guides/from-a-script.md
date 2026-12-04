@@ -12,6 +12,7 @@ No script yet? [Record a session](recording-a-session.md) instead: do the work i
 
 A script, `failover.sh`:
 
+<!-- stranger: failover-script -->
 ```sh
 #!/bin/bash
 # Fail the primary over to the standby.
@@ -33,6 +34,7 @@ done
 curl -fsS -X POST "https://hooks.example.com?token=$DB_TOKEN" -d "done: $1"
 ```
 
+<!-- stranger: failover-new -->
 ```console
 $ zoidberg new db cluster failover --from failover.sh
 created db_cluster_failover_action.go with 3 steps from failover.sh and updated registry.go
@@ -76,6 +78,7 @@ mkdir -p "$CONF_DIR"
 
 the generated step is:
 
+<!-- stranger: generated-step -->
 ```go
 appDeployRunStep{
 	Name:  "make-sure-config-directory",
@@ -88,6 +91,7 @@ appDeployRunStep{
 
 Fill in the `Check`, next to the command it checks, as a command for the script's own shell (bash for `#!/bin/bash`, sh for `#!/bin/sh`):
 
+<!-- stranger: filled-step -->
 ```go
 appDeployRunStep{
 	Name:  "make-sure-config-directory",
