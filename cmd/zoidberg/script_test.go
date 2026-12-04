@@ -1260,23 +1260,44 @@ func TestScriptSummaryLines(t *testing.T) {
 	}
 }
 
-// set -e in any of its forms is the script stopping at a failure, as the action does.
-func TestScriptStopsOnFailure(t *testing.T) {
+// set -e and set +e in any of their forms: whether the script turns errexit on, and whether it
+// turns it off anywhere.
+func TestScriptErrexit(t *testing.T) {
 	for _, tc := range []struct {
-		script string
-		want   bool
+		script  string
+		on, off bool
 	}{
-		{"echo a\n", false},
-		{"set -e\necho a\n", true},
-		{"set -euo pipefail\necho a\n", true},
-		{"set -o errexit\necho a\n", true},
-		{"set -o pipefail\necho a\n", false},
-		{"set -u\necho a\n", false},
-		{"set --\necho a\n", false},
-		{"cd /tmp\necho a\n", false},
+		{"echo a\n", false, false},
+		{"set -e\necho a\n", true, false},
+		{"set -euo pipefail\necho a\n", true, false},
+		{"set -o errexit\necho a\n", true, false},
+		{"set -o pipefail\necho a\n", false, false},
+		{"set -u\necho a\n", false, false},
+		{"set --\necho a\n", false, false},
+		{"cd /tmp\necho a\n", false, false},
+		{"set -e\nset +e\nfalse\necho b\n", true, true},
+		{"set +e\nfalse\necho b\n", false, true},
+		{"set +eu\nfalse\n", false, true},
+		{"set +o errexit\nfalse\n", false, true},
+		{"set -e\nrm x\nset +e\nfalse\nset -e\necho b\n", true, true},
+		{"set +u\necho a\n", false, false},
 	} {
-		if got := scriptStopsOnFailure(mustParse(t, tc.script)); got != tc.want {
-			t.Errorf("scriptStopsOnFailure(%q) = %v, want %v", tc.script, got, tc.want)
+		on, off := errexitIn(mustParse(t, tc.script))
+		if on != tc.on || off != tc.off {
+			t.Errorf("errexitIn(%q) = %v, %v, want %v, %v", tc.script, on, off, tc.on, tc.off)
+		}
+	}
+	// Any set +e is said, and set -e then set +e is not told as "no set -e".
+	for script, want := range map[string]string{
+		"set -e\nset +e\nfalse\necho b\n": "(the script has set +e)",
+		"set -e\necho a\n":                "",
+		"echo a\n":                        "(the script has no set -e)",
+	} {
+		var o strings.Builder
+		printScriptSummary(&o, mustParse(t, script), "new --notes")
+		got := o.String()
+		if want == "" && strings.Contains(got, "unlike the script") || want != "" && !strings.Contains(got, "unlike the script, a failing command stops the action "+want+"\n") {
+			t.Errorf("%q:\n%s", script, got)
 		}
 	}
 	// A recorded session is not a script with or without set -e.
@@ -1293,5 +1314,75 @@ func TestScriptStopsOnFailure(t *testing.T) {
 	printScriptSummary(&out, d, "new --notes")
 	if !strings.Contains(out.String(), "API_TOKEN, DB_PASSWORD: looks like a credential") {
 		t.Errorf("both credentials:\n%s", out.String())
+	}
+}
+
+// What a machine exports never becomes a parameter, by prefix: XDG_, LC_ and SUDO_, and the SSH_
+// names that ssh and its agent set. A runbook's own SSH_HOST is a setting like any other.
+func TestScriptMachineVariablesByPrefix(t *testing.T) {
+	d := mustParse(t, "echo $XDG_STATE_HOME $XDG_CONFIG_HOME $LC_FOO $SUDO_COMMAND $SSH_AUTH_SOCK $SSH_ORIGINAL_COMMAND $SSH_AGENT_PID $SSH_HOST $SSH_USER $MY_XDG_X $XDGX\n")
+	var flags []string
+	for _, p := range d.Params {
+		flags = append(flags, p.Flag)
+	}
+	if want := []string{"ssh-host", "ssh-user", "my-xdg-x", "xdgx"}; !slices.Equal(flags, want) {
+		t.Errorf("params %q, want %q", flags, want)
+	}
+	// A default a script gives one of them is left to the script, with the reason.
+	d = mustParse(t, "XDG_STATE_HOME=${XDG_STATE_HOME:-/x}\necho $XDG_STATE_HOME\n")
+	if len(d.Params) != 0 || len(d.Kept) != 1 || d.Kept[0].Var != "XDG_STATE_HOME" || !strings.Contains(d.Kept[0].Why, "the shell has it") {
+		t.Errorf("params %+v, kept %+v", d.Params, d.Kept)
+	}
+}
+
+// A credential-looking name that gives itself a default stays out of the parameters, and the
+// short output says so like it does for any other credential.
+func TestScriptCredentialSelfDefaultIsSaid(t *testing.T) {
+	for _, script := range []string{
+		"TOKEN=${TOKEN:-x}\necho hi\n",
+		"API_TOKEN=\"${API_TOKEN:-}\"\ncurl -H \"$API_TOKEN\" x\n",
+	} {
+		d := mustParse(t, script)
+		if len(d.Params) != 0 || len(d.Secrets) != 1 {
+			t.Errorf("%q: params %+v, secrets %q", script, d.Params, d.Secrets)
+			continue
+		}
+		var o strings.Builder
+		printScriptSummary(&o, d, "new --notes")
+		if !strings.Contains(o.String(), d.Secrets[0]+": looks like a credential, so not a parameter: it stays in the environment\n") {
+			t.Errorf("%q:\n%s", script, o.String())
+		}
+	}
+	// Named twice, once in the default and once as a read: said once.
+	if d := mustParse(t, "DB_PASSWORD=${DB_PASSWORD:-}\nmysql -p$DB_PASSWORD\n"); len(d.Secrets) != 1 {
+		t.Errorf("secrets %q", d.Secrets)
+	}
+}
+
+// A warning is as long as its text, and the short output keeps every line to 90 characters:
+// it wraps, and --notes has the line whole.
+func TestScriptWarningsWrapInTheShortOutput(t *testing.T) {
+	long := "line 5 may hold a password given as user:password: the script's text is copied as it is, so check it, and move the value to a secret (docs/guides/secrets.md) before committing"
+	d := mustParse(t, "echo a\n")
+	d.Warnings = []string{long, "short"}
+	var short, full strings.Builder
+	printScriptSummary(&short, d, "new --notes")
+	printScriptNotes(&full, d)
+	words := ""
+	for _, l := range strings.Split(strings.TrimSpace(short.String()), "\n") {
+		if len(l) > 90 {
+			t.Errorf("a line of %d characters: %q", len(l), l)
+		}
+		if after, ok := strings.CutPrefix(l, "warning: "); ok {
+			words += after + " "
+		} else if strings.HasPrefix(l, "  ") {
+			words += strings.TrimSpace(l) + " "
+		}
+	}
+	if !strings.Contains(words, long) || !strings.Contains(short.String(), "warning: short\n") {
+		t.Errorf("the warning is not all there:\n%s", short.String())
+	}
+	if !strings.Contains(full.String(), "warning: "+long+"\n") {
+		t.Errorf("--notes has not the whole line:\n%s", full.String())
 	}
 }
