@@ -1,0 +1,25 @@
+# Only what the image builds from: the module and its packages, and the recording's own files.
+# Everything else, whatever it is called, stays out of the build context.
+*
+!go.mod
+!go.sum
+!cli
+!cmd
+!engine
+!files
+!httpexec
+!internal
+!mssqlexec
+!mysqlexec
+!processtest
+!s3store
+!script
+!secret
+!shell
+!skills
+!sqlexec
+!sqlstep
+!sshexec
+!store
+!docs/recording
+docs/recording/out

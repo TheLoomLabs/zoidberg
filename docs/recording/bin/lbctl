@@ -1,0 +1,18 @@
+#!/bin/bash
+# A stand-in for a load balancer's command line, for the recording (docs/recording/zoidberg.tape):
+# it changes nothing but a few files under ./.lb, and does what the runbook's comments say.
+#   lbctl drain POOL | wait-drained POOL | mark-drained POOL | enable POOL
+set -eu
+cmd=${1:?usage: lbctl drain|wait-drained|mark-drained|enable POOL}
+pool=${2:?usage: lbctl $cmd POOL}
+mkdir -p .lb
+case $cmd in
+drain) echo "$pool: draining"; : > ".lb/$pool.draining" ;;
+wait-drained)
+  # The pool drains in its own time: it is drained once the load balancer says so.
+  [ -e ".lb/$pool.drained" ] || { echo "$pool: still draining" >&2; exit 1; }
+  echo "$pool: drained" ;;
+mark-drained) echo "$pool: drained"; : > ".lb/$pool.drained" ;;
+enable) echo "$pool: in service" ;;
+*) echo "lbctl: unknown command $cmd" >&2; exit 2 ;;
+esac

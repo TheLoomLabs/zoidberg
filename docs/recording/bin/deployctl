@@ -1,0 +1,6 @@
+#!/bin/bash
+# A stand-in for a deploy tool's command line, for the recording (docs/recording/zoidberg.tape).
+#   deployctl switch POOL
+set -eu
+[ "${1:-}" = switch ] && [ -n "${2:-}" ] || { echo "usage: deployctl switch POOL" >&2; exit 2; }
+echo "$2: serving release v42"
