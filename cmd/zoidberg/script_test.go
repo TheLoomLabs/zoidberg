@@ -1031,6 +1031,9 @@ func TestScriptSettingsLeftAsTheScriptHasThem(t *testing.T) {
 		{"set another way too", "ENV=${ENV:-staging}\nENV=prod\necho $ENV\n", "ENV", "some other way too"},
 		{"a default twice", "ENV=${ENV:-a}\nENV=${ENV:-b}\necho $ENV\n", "ENV", "more than once"},
 		{"the shell's own", "TMPDIR=\"${TMPDIR:-/tmp}\"\necho $TMPDIR\n", "TMPDIR", "the shell has it"},
+		{"two settings on a line", "X=${X:-d} Y=${Y:-e}\necho $X $Y\n", "X", "the line does more than give the default"},
+		{"a second statement after it", "X=${X:-d}; Y=1\necho $X\n", "X", "the line does more than give the default"},
+		{"a second statement after a quoted one", "X=\"${X:-d}\"; Y=1\necho $X\n", "X", "the line does more than give the default"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := mustParse(t, tc.script)
@@ -1039,14 +1042,15 @@ func TestScriptSettingsLeftAsTheScriptHasThem(t *testing.T) {
 					t.Errorf("%s became a parameter: %+v", tc.variable, p)
 				}
 			}
-			found := false
+			found, notes := false, 0
 			for _, k := range d.Kept {
-				if k.Var == tc.variable && strings.Contains(k.Why, tc.why) {
-					found = true
+				if k.Var == tc.variable {
+					notes++
+					found = found || strings.Contains(k.Why, tc.why)
 				}
 			}
-			if !found {
-				t.Errorf("kept = %+v, want %s with %q", d.Kept, tc.variable, tc.why)
+			if !found || notes != 1 {
+				t.Errorf("kept = %+v, want one note for %s, with %q", d.Kept, tc.variable, tc.why)
 			}
 		})
 	}
@@ -1078,10 +1082,16 @@ func TestScriptGeneratedParametersTakeTheEnvironmentAndTheDefault(t *testing.T) 
 	}
 	var out strings.Builder
 	printScriptNotes(&out, d)
+	if strings.Contains(out.String(), "keep it in the environment") {
+		t.Errorf("the notes tell a person to keep a secret in the environment, which a parameter records:\n%s", out.String())
+	}
 	for _, want := range []string{
 		"the settings the script gives a default and the variables it reads and never sets are parameters: --env, --lb-ready",
 		"--env has the default staging",
 		"when a flag is left out a parameter takes the environment variable of the script's name, then its default: the run records the value the steps get",
+		// A secret in the environment is recorded when its variable is a parameter: the note says what keeps it out.
+		"whether it came from the flag or from the environment: if one of these holds a secret, it must not be a parameter: name the variable like a credential in the script",
+		"or give the step Secrets from a target's secret reference",
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("the notes lack %q:\n%s", want, out.String())
