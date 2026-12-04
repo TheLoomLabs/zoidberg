@@ -458,7 +458,7 @@ func resumeDueRun(cmd *cobra.Command, g *globals, cfg *config, r *runInfo, reaso
 	for _, p := range it.act.Params {
 		flags[p.Name] = &paramValue{p: p, value: p.Default}
 		v, recorded := r.Params[p.Name]
-		if _, fromTarget := tgt.value(p.Name); fromTarget || !recorded || v == "" && p.Default == "" {
+		if _, fromTarget := tgt.value(p.Name); fromTarget || !recorded || v == "" && p.Default == "" && p.Env == "" {
 			continue
 		}
 		flags[p.Name].value, flags[p.Name].given = v, true

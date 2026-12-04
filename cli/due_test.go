@@ -18,7 +18,10 @@ import (
 
 // dueTool has an action that parks for a day, one that parks on a check, one that
 // asks a person after its wait, and one that takes a value.
-type dueTool struct{ before, after, job *fakeStep }
+type dueTool struct {
+	before, after, job *fakeStep
+	lb                 string // the value the last build of the envval action was given
+}
 
 func newDueTool() *dueTool {
 	return &dueTool{before: &fakeStep{name: "lower"}, after: &fakeStep{name: "cut-over"}, job: &fakeStep{name: "job"}}
@@ -33,6 +36,10 @@ func (d *dueTool) systems() []System {
 		{Name: "ask", Steps: []engine.Step{engine.WaitFor("soak", time.Hour), &engine.Manual{StepName: "tell", Instruction: "tell them"}}},
 		{Name: "val", Params: []Param{{Name: "n"}}, Build: func(Values) ([]engine.Step, error) {
 			return []engine.Step{engine.WaitFor("soak", time.Hour), d.after}, nil
+		}},
+		{Name: "envval", Params: []Param{{Name: "lb", Env: "SV_DUE_LB"}}, Build: func(v Values) ([]engine.Step, error) {
+			d.lb = v["lb"]
+			return []engine.Step{engine.WaitFor("soak", 24*time.Hour), d.after}, nil
 		}},
 		{Name: "host", Params: []Param{{Name: "host"}}, Build: func(Values) ([]engine.Step, error) {
 			return []engine.Step{engine.WaitFor("soak", 24*time.Hour)}, nil
@@ -421,5 +428,20 @@ func TestResumeDueLeavesAFailedRunAlone(t *testing.T) {
 	// And --target is refused: it goes on with every target's runs.
 	if _, _, err := c.run("--target", "prod", "runs", "resume-due"); ExitCode(err) != ExitUsage || !strings.Contains(err.Error(), "leave --target out") {
 		t.Errorf("--target: %v", err)
+	}
+}
+
+// A parked run of an action whose parameter takes the environment's value is resumed with the value it
+// recorded, not with the value the environment of the shell that calls resume-due has.
+func TestResumeDueTakesTheRecordedValueNotTheEnvironment(t *testing.T) {
+	c := newDueCtx(t)
+	t.Setenv("SV_DUE_LB", "")
+	setClock(t, utcTime("2026-03-02 09:00"), "UTC")
+	c.park("prod", "envval")
+	t.Setenv("SV_DUE_LB", "1")
+	setClock(t, utcTime("2026-03-03 09:30"), "UTC")
+	out, code := c.resumeDue()
+	if code != 0 || !strings.Contains(out, "1 due: 1 resumed") || c.tool.lb != "" || c.tool.after.applies != 1 {
+		t.Fatalf("exit %d, the resumed run got lb=%q\n%s", code, c.tool.lb, out)
 	}
 }

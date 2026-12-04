@@ -70,10 +70,12 @@ func TestResumeWithOtherValuesSaysWhichRunAndHowToGoOn(t *testing.T) {
 		"no previous run to resume for s r deploy",
 		"failed at drain",
 		`has other values (lb was "", now "1")`,
-		"a resume takes the values of the run it continues",
-		"to go on with that run: tool",
+		"A run is kept by its values, so --resume continues only a run that has the same ones",
+		"to start a new run with these values: the same command without --resume. A step with a check that says its work is done is skipped; a step with no check runs again",
+		"linting.md#no-check",
+		"to go on with that run as it was: tool",
 		"--env=stg --resume",
-		"to start a new run with these values: the same command without --resume",
+		"what the old value caused happens again",
 	} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("the message lacks %q:\n%s", want, msg)

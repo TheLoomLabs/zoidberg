@@ -13,11 +13,14 @@ import (
 
 // otherValuesHint says, for a --resume that found no run with these values, that the
 // action has an unfinished run on the target with other values, which values differ, and
-// the two ways on: resume that run with its own values, or start a new one. A run is
-// kept by its values, so a person who fixes the cause by changing a value and then
-// resumes would otherwise only hear that there is nothing to resume. It is "" when there
-// is no such run, or the history can't be read.
-func otherValuesHint(ctx context.Context, g *globals, path []string, tgt *target, values Values) string {
+// the two ways on: a new run with these values, which skips the steps that have a check
+// saying they are done and does the others again, or the old run as it was, with its own
+// values. A run is kept by its values, so a person who fixes the cause by changing a value
+// and then resumes would otherwise only hear that there is nothing to resume. fromEnv names
+// the parameters whose value now came from an environment variable, so that a shell that
+// differs from the one that started the run is seen as the reason. It is "" when there is
+// no such run, or the history can't be read.
+func otherValuesHint(ctx context.Context, g *globals, path []string, tgt *target, values Values, fromEnv map[string]string) string {
 	name := strings.Join(path, " ")
 	targetName := ""
 	if tgt != nil {
@@ -38,14 +41,23 @@ func otherValuesHint(ctx context.Context, g *globals, path []string, tgt *target
 		var diff []string
 		for _, k := range slices.Sorted(maps.Keys(values)) {
 			if had := r.Params[k]; had != values[k] {
-				diff = append(diff, fmt.Sprintf("%s was %q, now %q", k, printable.Line(had), printable.Line(values[k])))
+				d := fmt.Sprintf("%s was %q, now %q", k, printable.Line(had), printable.Line(values[k]))
+				if v := fromEnv[k]; v != "" {
+					d += " (from $" + v + ")"
+				}
+				diff = append(diff, d)
 			}
 		}
 		if len(diff) == 0 {
 			continue
 		}
-		fmt.Fprintf(&b, "\nthe last run of %s, %s, has other values (%s), and a resume takes the values of the run it continues:\n  to go on with that run: %s\n  to start a new run with these values: the same command without --resume",
-			name, printable.Line(r.resultText()), strings.Join(diff, "; "), resumeCommand(g, r))
+		fmt.Fprintf(&b, "\nthe last run of %s, %s, has other values (%s). A run is kept by its values, so --resume continues only a run that has the same ones:\n"+
+			"  to start a new run with these values: the same command without --resume. A step with a check that says its work is done is skipped; a step with no check runs again (%s)\n"+
+			"  to go on with that run as it was: %s (it has its own values, so what the old value caused happens again)",
+			name, printable.Line(r.resultText()), strings.Join(diff, "; "), noCheckLink, resumeCommand(g, r))
 	}
 	return b.String()
 }
+
+// noCheckLink is where a person reads what a step's check is for.
+const noCheckLink = "https://github.com/TheLoomLabs/zoidberg/blob/main/docs/guides/linting.md#no-check"

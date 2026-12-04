@@ -762,13 +762,15 @@ func resumeCommand(g *globals, r *runInfo) string {
 		}
 	}
 	args = append(args, r.path...)
-	defaults := map[string]string{}
+	defaults, fromEnv := map[string]string{}, map[string]bool{}
 	for _, p := range g.actions[r.Action] {
-		defaults[p.Name] = p.Default
+		defaults[p.Name], fromEnv[p.Name] = p.Default, p.Env != ""
 	}
 	for _, k := range slices.Sorted(maps.Keys(r.Params)) {
 		v := r.Params[k]
-		if _, ok := tgt.value(k); ok || v == "" && defaults[k] == "" {
+		// An empty value is left out when leaving the flag out gives it too: not for a
+		// parameter that takes the environment's value, which a resume would take today.
+		if _, ok := tgt.value(k); ok || v == "" && defaults[k] == "" && !fromEnv[k] {
 			continue
 		}
 		args = append(args, "--"+k+"="+v)

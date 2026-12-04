@@ -255,6 +255,16 @@ type Param struct {
 	// Required parameters must be given a non-empty value.
 	Required bool
 	Default  string
+	// Env, when set, is the name of an environment variable. A parameter that no
+	// target sets and whose flag isn't on the command line takes the variable's value,
+	// when it isn't empty, before Default does. So the order is the target, the flag,
+	// the variable, the default, and the value is settled before the run starts: the
+	// run's header, the audit log, runs, a plan and the run's own state all hold the
+	// value the steps get, and a resume goes by the values the run recorded, which it
+	// finds from the flags and the variable as they are now. A variable that is set
+	// but empty is no value. A flag given empty (--env=) is refused when there is a
+	// Default, since the steps would not see the empty value: leave the flag out.
+	Env string
 	// Type is the kind of value: String (the zero value), Int or Bool.
 	Type Type
 	// Choices, if set, are the only values allowed. They need Type String.
@@ -654,7 +664,7 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 		name += " (" + run.String() + ")"
 	}
 	if len(values) > 0 {
-		fmt.Fprintf(env.Out, "with %s\n", printable.Line(values.String()))
+		fmt.Fprintf(env.Out, "with %s%s\n", printable.Line(values.String()), fromEnvironment(act.Params, tgt, flagValues))
 	} else {
 		values = nil // a fixed action: no params in the audit
 	}
@@ -745,7 +755,7 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 		// doesn't leave an empty one behind.
 		if _, err := dir.LoadState(cmd.Context()); errors.Is(err, store.ErrNotExist) {
 			return withCode(ExitUsage, fmt.Errorf("no previous run to resume for %s; run without --resume%s", name,
-				otherValuesHint(cmd.Context(), g, path, tgt, values)))
+				otherValuesHint(cmd.Context(), g, path, tgt, values, envSources(act.Params, tgt, flagValues))))
 		}
 	}
 	// A revert's steps can't be rebuilt by the person who would confirm one, so a
@@ -972,6 +982,13 @@ func actionCmd(g *globals, path []string, act Action) *cobra.Command {
 		}
 		if p.Required {
 			usage += " (required)"
+		}
+		if p.Env != "" {
+			usage += " (when the flag is left out: $" + p.Env + " if it is set"
+			if p.Default != "" {
+				usage += ", else " + p.Default
+			}
+			usage += ")"
 		}
 		flagValues[p.Name] = &paramValue{p: p, value: p.Default}
 		f.Var(flagValues[p.Name], p.Name, usage)

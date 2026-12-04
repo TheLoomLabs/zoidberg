@@ -2,6 +2,9 @@ package cli
 
 import (
 	"fmt"
+	"maps"
+	"os"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -125,6 +128,10 @@ func checkParam(action string, p Param) {
 		fail("a Bool parameter can't be Required")
 	case len(p.Choices) > 0 && p.Type != String:
 		fail("Choices need Type String")
+	case p.Env != "" && !envName.MatchString(p.Env):
+		fail("Env %q is not the name of an environment variable", p.Env)
+	case p.Env != "" && p.Type != String:
+		fail("Env needs Type String")
 	}
 	if p.Default == "" {
 		return
@@ -140,4 +147,35 @@ func checkParam(action string, p Param) {
 	if len(p.Choices) > 0 && !slices.Contains(p.Choices, p.Default) {
 		fail("Default %q is not one of the Choices", p.Default)
 	}
+}
+
+// envName is what the name of an environment variable looks like.
+var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// envSources says, for the parameters that take their value from an environment variable,
+// which got it from there: the flag isn't on the command line, no target sets the
+// parameter, and the variable has a value. It maps the parameter's name to the variable's.
+func envSources(params []Param, tgt *target, flags map[string]*paramValue) map[string]string {
+	from := map[string]string{}
+	for _, p := range params {
+		if _, fromTarget := tgt.value(p.Name); p.Env == "" || fromTarget || flags[p.Name].given || os.Getenv(p.Env) == "" {
+			continue
+		}
+		from[p.Name] = p.Env
+	}
+	return from
+}
+
+// fromEnvironment is the note after a run's values that says which came from the
+// environment, or "".
+func fromEnvironment(params []Param, tgt *target, flags map[string]*paramValue) string {
+	from := envSources(params, tgt, flags)
+	if len(from) == 0 {
+		return ""
+	}
+	var parts []string
+	for _, k := range slices.Sorted(maps.Keys(from)) {
+		parts = append(parts, k+" from $"+from[k])
+	}
+	return " (" + strings.Join(parts, ", ") + ")"
 }
