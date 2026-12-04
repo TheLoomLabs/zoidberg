@@ -7,11 +7,13 @@
 #   walkthrough.sh goinstall   install.md: go install ...@latest
 #   walkthrough.sh walk        the demo, getting started, starting from a script, recording:
 #                              on a binary built from the checkout
+#   walkthrough.sh tape        the commands docs/recording/zoidberg.tape types (the README's
+#                              recording), on a binary built from the checkout
 #
 # Needs: REPO (the checkout), DOCBLOCK (the built internal/docblock), GH_TOKEN for release.
 set -euo pipefail
 
-mode=${1:?usage: walkthrough.sh release|goinstall|walk}
+mode=${1:?usage: walkthrough.sh release|goinstall|walk|tape}
 : "${REPO:?}" "${DOCBLOCK:?}"
 
 # A clean HOME, GOPATH and PATH: only what a newcomer has (Go, and the system's own tools).
@@ -42,11 +44,18 @@ doc_text() { "$DOCBLOCK" text "$REPO/$1" "$2"; }
 # document ends with "exit status 1" must fail). Their output is shown, and kept in $OUT
 # for the checks that follow.
 doc_run() {
-  local cmds want cmd rc
+  local cmds
   cmds=$("$DOCBLOCK" cmds "$REPO/$1" "$2") || fail "the block $2 of $1"
   : > "$OUT"
+  run_cmds "$1: $2" "$cmds"
+}
+
+# run_cmds WHERE CMDS: runs "<status><TAB><command>" lines (what docblock prints for a block of a
+# document, or for a tape), each in this shell, and fails when one exits with another status.
+run_cmds() {
+  local where=$1 cmds=$2 want cmd rc
   while IFS=$'\t' read -r want cmd; do
-    echo "+ $cmd   ($1: $2)"
+    echo "+ $cmd   ($where)"
     if [ "$cmd" = "go mod tidy" ] && [ -n "${STRANGER_REPLACE:-}" ]; then
       # Not in the document: the tool's library is this checkout, so that what a change
       # makes `new` write is built against the change. It comes before tidy, which would
@@ -59,7 +68,7 @@ doc_run() {
     rc=$?
     set -e
     cat "$OUT.one" | tee -a "$OUT" | tail -n 40
-    [ "$rc" = "$want" ] || fail "'$cmd' ($1: $2) exited $rc; the document shows $want"
+    [ "$rc" = "$want" ] || fail "'$cmd' ($where) exited $rc; it should exit $want"
   done <<< "$cmds"
 }
 
@@ -199,6 +208,19 @@ PY
   has "recorded 2 commands"; has "created app_cleanup_run_action.go"
   run go build -o ops .
   run ./ops app cleanup run --dry-run; has "would-apply"
+  ;;
+
+tape)
+  # The README's recording: what its tape types, in the order it types it (internal/docblock reads
+  # the tape), with the library of the tool it makes taken from this checkout (ZB_SRC, as in the
+  # image the recording is made in).
+  (cd "$REPO" && go install ./cmd/zoidberg)
+  export PATH="$(go env GOPATH)/bin:$PATH" ZB_SRC="$REPO"
+  cmds=$("$DOCBLOCK" tape "$REPO/docs/recording/zoidberg.tape") || fail "reading docs/recording/zoidberg.tape"
+  : > "$OUT"
+  run_cmds docs/recording/zoidberg.tape "$cmds"
+  # What the recording says happens, still happens.
+  has "(runbook.sh line"; has "resumed     stop-sending-traffic-old-release"; has "web-staging: in service"
   ;;
 
 *) fail "unknown mode $mode" ;;

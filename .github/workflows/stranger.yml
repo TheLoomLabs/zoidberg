@@ -34,7 +34,7 @@ concurrency:
   group: stranger-${{ github.ref }}
   cancel-in-progress: true
 
-# Three jobs, each with its own clean HOME and GOPATH (the script makes them): the release
+# Four jobs, each with its own clean HOME and GOPATH (the script makes them): the release
 # binary, the one `go install` makes, and the one built from the checkout would otherwise
 # shadow each other, as the install page's PATH line lets them.
 jobs:
@@ -93,3 +93,29 @@ jobs:
         env:
           REPO: ${{ github.workspace }}
         run: DOCBLOCK="$RUNNER_TEMP/docblock" .github/stranger/walkthrough.sh walk
+
+  recording:
+    name: the README's recording (docs/recording)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Build the helper that reads the documents
+        run: go build -o "$RUNNER_TEMP/docblock" ./internal/docblock
+      # The commands the tape types, run against a tool built from this checkout: it fails when one
+      # exits with another status than the tape says. The GIF is never rendered here.
+      - name: The commands the tape types
+        env:
+          REPO: ${{ github.workspace }}
+        run: DOCBLOCK="$RUNNER_TEMP/docblock" .github/stranger/walkthrough.sh tape
+      # The syntax, by the image the recording is made in (named once, in the Dockerfile).
+      - name: The tape's syntax
+        run: |
+          image=$(awk '$1 == "FROM" && $2 ~ /charmbracelet\/vhs/ { print $2 }' docs/recording/Dockerfile)
+          test -n "$image"
+          docker run --rm -v "$PWD:/w" -w /w "$image" validate docs/recording/zoidberg.tape
