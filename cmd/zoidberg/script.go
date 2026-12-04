@@ -577,6 +577,10 @@ var (
 	selfAssignRE  = regexp.MustCompile(`^(?:export\s+)?([A-Za-z_]\w*)=(.*)$`)
 	selfColonRE   = regexp.MustCompile(`^:\s+(.*)$`)
 	selfDefaultRE = regexp.MustCompile(`^\$\{([A-Za-z_]\w*)(:?)([-=])(.*)\}$`)
+	// selfPrefixRE starts a default from the variable itself; moreRE is what follows it
+	// when the line does something else too (a second assignment, a command).
+	selfPrefixRE = regexp.MustCompile(`^"?\$\{([A-Za-z_]\w*):?[-=]`)
+	moreRE       = regexp.MustCompile(`\}\s*(?:;|&&|\|\|?)|\}"?\s+[A-Za-z_]\w*=`)
 )
 
 // selfDefault reads a line that gives a variable a default from itself: X=${X:-d},
@@ -601,13 +605,23 @@ func selfDefault(text string) (name, def, why string, ok bool) {
 		value = value[1 : len(value)-1]
 	}
 	m := selfDefaultRE.FindStringSubmatch(value)
-	if m == nil || (!colonCommand && m[1] != name) || (colonCommand && m[3] != "=") {
+	if m == nil {
+		// A line that starts like a default and does something else after it (X=${X:-d}; Y=1)
+		// is left alone, and says why.
+		if p := selfPrefixRE.FindStringSubmatch(value); p != nil && (colonCommand || p[1] == name) {
+			return p[1], "", "the line does more than give the default", false
+		}
+		return "", "", "", false
+	}
+	if (!colonCommand && m[1] != name) || (colonCommand && m[3] != "=") {
 		return "", "", "", false
 	}
 	name, def = m[1], m[4]
 	switch {
 	case m[2] == "":
 		return name, def, "its form ${" + name + m[3] + "...} treats an empty value as set, which a parameter does not", false
+	case moreRE.MatchString(def):
+		return name, def, "the line does more than give the default", false
 	case strings.ContainsAny(def, "$`\\'\"}") || (!quoted && strings.ContainsAny(def, " \t")):
 		return name, def, "its default is computed or quoted, not a plain value", false
 	}
@@ -755,6 +769,14 @@ func (d *scriptDraft) findParams(reads, code []string) {
 	// A prelude line that gives a variable a default from itself (X=${X:-staging}) makes the
 	// variable a parameter with that default, and is not an assignment: it is left out of
 	// what sets variables, unless the variable is set some other way too.
+	kept := func(name, why string) {
+		for _, k := range d.Kept {
+			if k.Var == name {
+				return // one note for a variable: the first reason is the cause of the rest
+			}
+		}
+		d.Kept = append(d.Kept, keptVar{name, why})
+	}
 	defaults, defaultLine := map[string]string{}, map[int]string{}
 	for i, p := range d.Prelude {
 		name, def, why, ok := selfDefault(p.Text)
@@ -762,14 +784,14 @@ func (d *scriptDraft) findParams(reads, code []string) {
 		case name == "":
 			continue
 		case ok && shellVars[name]:
-			d.Kept = append(d.Kept, keptVar{name, "the shell has it, so it is left to the script"})
+			kept(name, "the shell has it, so it is left to the script")
 		case ok && credentialName.MatchString(name):
 			// stays in the environment, as any credential does
 		case !ok:
-			d.Kept = append(d.Kept, keptVar{name, why})
+			kept(name, why)
 		default:
 			if _, twice := defaults[name]; twice {
-				d.Kept = append(d.Kept, keptVar{name, "the script gives it a default more than once"})
+				kept(name, "the script gives it a default more than once")
 				continue
 			}
 			defaults[name], defaultLine[i] = def, name
@@ -800,7 +822,7 @@ func (d *scriptDraft) findParams(reads, code []string) {
 	}
 	for name := range defaults {
 		if assigned[name] {
-			d.Kept = append(d.Kept, keptVar{name, "the script sets it some other way too"}) // and it is no parameter: it is assigned
+			kept(name, "the script sets it some other way too") // and it is no parameter: it is assigned
 		}
 	}
 	setU := false
@@ -1538,7 +1560,7 @@ func printScriptNotes(w io.Writer, d *scriptDraft) {
 				fmt.Fprintf(w, "the variable %s is the parameter --%s, since --%s is a flag every action has: the script still sees $%s\n", p.Var, p.Flag, strings.TrimSuffix(p.Flag, "-name"), p.Var)
 			}
 		}
-		fmt.Fprintln(w, "a parameter's value is recorded in the audit log, runs and plans: if one of these holds a secret, keep it in the environment instead of giving it as a parameter")
+		fmt.Fprintln(w, "a parameter's value is recorded in the audit log, runs and plans, whether it came from the flag or from the environment: if one of these holds a secret, it must not be a parameter: name the variable like a credential in the script (PASSWORD, TOKEN, SECRET, KEY...), which keeps it out of the record, or give the step Secrets from a target's secret reference (docs/guides/secrets.md)")
 	}
 	for _, k := range d.Kept {
 		fmt.Fprintf(w, "%s gives itself a default and is not a parameter: %s\n", k.Var, k.Why)

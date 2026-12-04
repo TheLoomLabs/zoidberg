@@ -140,7 +140,7 @@ A variable the script reads and never sets (`$HOST`, `${HOST:-x}`) is a paramete
 declares one: `ENV="${ENV:-staging}"`, `ENV=${ENV:-staging}`, `export ENV=${ENV:-staging}` or `: "${ENV:=staging}"` is the parameter `--env` with the default `staging`, and the line stays
 in the script's own lines, harmless. (`X=${X:-}`, the usual setting of a `set -u` script, is a parameter with no default.) Only the forms with a colon and a plain default, with no `$`, backtick,
 backslash or quote in it, since for the shell and for a parameter an empty value means no value there. `ENV=${ENV-staging}` (no colon), `LOG=${LOG:-$HOME/log}` (a default made of another variable or a command),
-a variable the script sets some other way too, and one the shell has (`TMPDIR=${TMPDIR:-/tmp}`) stay as the script has them, and the import says which and why. Only an assignment the shell would run sets a variable: `NAME=1` inside an
+a variable the script sets some other way too, a line that does more than give the default (`X=${X:-d}; Y=1`, or two settings on one line), and one the shell has (`TMPDIR=${TMPDIR:-/tmp}`) stay as the script has them, and the import says which and why. Only an assignment the shell would run sets a variable: `NAME=1` inside an
 echoed message (`echo "hint: set HOST=web1"`) or the text of a here-document is not one, so `$HOST` is still a parameter. Names are lower-cased with `-`
 (`HOST_NAME` is `--host-name`). The script's arguments `$1`, `$2`, `${3:-x}` are `--arg1`, `--arg2`, `--arg3`. A parameter is
 **required** when the script would stop without it (`${HOST:?}`, or `set -u` and no default) and when it is used in a command that changes or
@@ -154,6 +154,9 @@ the import says so, and the script still sees `$TARGET`. The values reach the sh
 not empty; otherwise the default. `--help` and `<tool> docs` say so. The value is settled before the run starts, so the run's header (`with lb-ready=1 (lb-ready from $LB_READY)`), `runs`, the audit
 log, a plan and the run's own state all hold what the step sees, and the step sees nothing else for that variable: a value the run didn't record can't reach it. A flag given empty (`--env=`) is refused
 when the setting has a default, and says to leave the flag out. A run is kept by its values, so a value changed by the environment is another run, as a changed flag is.
+That also means a value from the environment is recorded as a flag's is: a secret that is a parameter ends up in the audit log and `runs`, whichever way it was given. The list of names that look like credentials
+below is what keeps a variable out of the parameters, and it can't be complete (`DB_URL` with a password in it isn't on it): such a variable must not be a parameter, so name it like a credential in the script, or remove its
+`cli.Param` and its line of the action's `...Params` text, and give the step `Secrets` from a target's secret reference ([Secrets](secrets.md)).
 
 `$@`, `$*`, `$#`, `shift` and `getopts` are refused, with their line: each step is a shell of its own, started with the arguments as
 given, so they would not mean what they mean in the script. Use `$1`, `$2`. In a function's own text they are the function's, and stay.
