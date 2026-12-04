@@ -16,6 +16,17 @@ Runs that a tool started before an upgrade can be continued with `--resume` afte
 release so far reads the state and audit files the earlier ones wrote. The exceptions are
 listed below.
 
+## Unreleased
+
+From v0.17.0.
+
+**Changed:** `zoidberg new --from` a script: `XDG_*`, `LC_*` and `SUDO_*` names, and the names ssh and its agent set (`SSH_AUTH_SOCK`, `SSH_CONNECTION`...), are never parameters; a
+runbook's own `SSH_HOST` or `SSH_USER` still is. A credential-looking name that gives itself a default (`TOKEN=${TOKEN:-x}`) is named in the short output with the other credentials.
+A script that has `set +e` gets the line that a failing command stops the action, which the script may not do. A warning wraps at 90 characters in the short output; `--notes` has it whole.
+When `--resume` finds only a run with other values, the command it prints to go on with that run gives the values that changed and the ones you typed as a flag; a value the
+environment gives again is left out of the command and named after it (`with the environment as it is now: --pw from $PW_VAR`). The command is shorter; the values of a run are
+still printed where they were (`runs show`, the line that starts a run), so keep secrets out of them.
+
 ## v0.17.0
 
 From v0.16.0.
