@@ -1,0 +1,95 @@
+name: Stranger
+
+# A newcomer on Linux: what the install page, the demo, getting started and the guide to
+# starting from a script tell someone to type, run as written. The commands are the
+# documents' own (internal/docblock prints the block under a `<!-- stranger: name -->`
+# marker), so a change to a document or to the code it describes that breaks them fails
+# here. Not a required check: it reaches the network (the latest release, the module proxy).
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - "README.md"
+      - "docs/**"
+      - "cmd/**"
+      - "cli/**"
+      - "engine/**"
+      - "shell/**"
+      - "script/**"
+      - "files/**"
+      - "examples/**"
+      - "internal/docblock/**"
+      - "internal/mdfiles/**"
+      - ".github/stranger/**"
+      - ".github/workflows/stranger.yml"
+      - "go.mod"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stranger-${{ github.ref }}
+  cancel-in-progress: true
+
+# Three jobs, each with its own clean HOME and GOPATH (the script makes them): the release
+# binary, the one `go install` makes, and the one built from the checkout would otherwise
+# shadow each other, as the install page's PATH line lets them.
+jobs:
+  release:
+    name: release binary (install.md)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Build the helper that reads the documents
+        run: go build -o "$RUNNER_TEMP/docblock" ./internal/docblock
+      # The job's token is the `gh auth login` that gh attestation verify needs.
+      - name: The latest release, its checksum and its attestation
+        env:
+          REPO: ${{ github.workspace }}
+          GH_TOKEN: ${{ github.token }}
+        run: DOCBLOCK="$RUNNER_TEMP/docblock" .github/stranger/walkthrough.sh release
+
+  go-install:
+    name: go install (install.md)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Build the helper that reads the documents
+        run: go build -o "$RUNNER_TEMP/docblock" ./internal/docblock
+      - name: go install @latest
+        env:
+          REPO: ${{ github.workspace }}
+        run: DOCBLOCK="$RUNNER_TEMP/docblock" .github/stranger/walkthrough.sh goinstall
+
+  walkthrough:
+    name: demo, getting started, a script (built from this checkout)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Build the helper that reads the documents
+        run: go build -o "$RUNNER_TEMP/docblock" ./internal/docblock
+      - name: The walkthrough
+        env:
+          REPO: ${{ github.workspace }}
+        run: DOCBLOCK="$RUNNER_TEMP/docblock" .github/stranger/walkthrough.sh walk
