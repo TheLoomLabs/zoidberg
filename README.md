@@ -76,26 +76,25 @@ demo](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/try-the-demo.md) ru
 - **Manual steps.** Start from a runbook as a list of questions to a person, and automate it one
   step at a time. [Manual
   steps](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/guides/manual-steps.md)
-- **Targets.** One file says what `staging` and `prod` mean, with secrets as references and an
-  optional question, reason or webhook per run. [Targets](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/guides/targets.md)
-- **Plans, windows and rules.** A change can need a plan someone else approved, a maintenance
-  window, and a person from the right group. [Safe production
+- **Named environments.** One file says what `staging` and `prod` mean, keeps secrets as references, and can ask a
+  question, ask for a reason or call a webhook before a run. [Targets](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/guides/targets.md)
+- **Approvals and maintenance windows.** A change can wait for a plan someone else approved, for a maintenance
+  window, and for a person from the right group. [Safe production
   changes](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/guides/safe-production-changes.md)
-- **Shared state.** A team keeps state, locks and history in one bucket. [Working in a
+- **Working as a team.** A team keeps run state, locks and history in one shared bucket. [Working in a
   team](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/guides/teams.md)
-- **Fleets.** One action on forty hosts, with a canary and a failure limit. [Fleets and
+- **Many hosts at once.** One action on forty hosts, a few of them first and a limit on how many may fail. [Fleets and
   inventories](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/guides/fleets-and-inventories.md)
 - **Undo.** Each step can say how to undo it. [Undoing a
   run](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/guides/rollback.md)
-- **Processes made of processes.** An action can use another, as one run: one plan, one resume, one history. [Composing
-  processes](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/guides/composing-processes.md)
+- **Actions that use actions.** One action can run another as part of itself: one plan, one resume, one history.
+  [Composing processes](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/guides/composing-processes.md)
 - **Steps for what you run.** Shell commands, scripts you have, SQL, HTTP and SSH. [The
   executors](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/guides/executors.md)
-- **Drift checks for CI and cron.** `check` exits non-zero when a system has moved away from
-  what the process leaves. [CI, cron and
-  bots](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/guides/ci-cron-and-bots.md)
-- **Tests and generated docs.** Run an action in a Go test with no real system, and print the
-  process as a runbook. [Testing](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/guides/testing.md)
+- **Checks for CI and cron.** `check` exits non-zero when a system has moved away from what the process leaves.
+  [CI, cron and bots](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/guides/ci-cron-and-bots.md)
+- **Tests and a printed runbook.** Run an action in a Go test with no real system, and print the process as a
+  runbook. [Testing](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/guides/testing.md)
 
 The [guides](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/README.md#guides) have the rest.
 
@@ -150,7 +149,7 @@ dry run, a failure, a resume) and reads the history.
 - [Concepts](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/concepts.md): the model in one page
 - [The gallery](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/gallery.md): seven finished processes to start from, each with its diagram
 - [Guides](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/README.md#guides): one page per topic
-- [Reference](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/README.md#reference): commands, exit codes, the targets file, JSON events, limitations
+- [Reference](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/README.md#reference): commands, exit codes, limitations
 - [Organising your work](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/organising-work.md): one repository or many, shared steps, a team
 - [Upgrading](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/upgrading.md): what each release breaks or needs
 - [skills/](https://github.com/TheLoomLabs/zoidberg/blob/main/skills/README.md): a skill for coding assistants that turns a description of a procedure into a tool
@@ -159,11 +158,15 @@ dry run, a failure, a resume) and reads the history.
 
 ## Status
 
-zoidberg has the step engine with dry-run, resume, locking and the audit log; manual steps and
-gates; shell, script, SQL, HTTP and SSH steps; targets, plans, rules and fleets; run history;
-and a test kit. The API can still change between releases:
-[Upgrading](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/upgrading.md) lists what each
-one breaks or needs.
+zoidberg is before 1.0 and young: few people use it yet. Every change is tested on Linux in CI,
+including a check that follows these documents as a newcomer would; on macOS the maintainers run the
+tests by hand. A run started by an older release can still be resumed after you upgrade, except where
+[Upgrading](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/upgrading.md) says otherwise. The Go
+API can change between releases, and Upgrading says what each release changes and what to do.
+
+If a runbook of yours doesn't fit, [open an
+issue](https://github.com/TheLoomLabs/zoidberg/issues/new/choose): right now that is the most useful thing
+you can tell us.
 
 ## License
 
