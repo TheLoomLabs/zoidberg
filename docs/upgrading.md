@@ -37,6 +37,8 @@ with `lb-ready=""` in the record. `cli.Param` has a new field, `Env`, which does
 what its parameters were given and not what its steps saw when the environment supplied the value.** To bring one up to date, make the action again with `zoidberg new ... --from` into another folder and copy your checks over, or add
 `Env: "NAME"` to each `cli.Param` of the action and change its `...Params` line to `if [ -n "$1" ]; then export NAME="$1"; else unset NAME; fi; shift` for each. A `--resume` that finds no run with these values, because a value now comes from
 the environment or a flag, says which value changed (and from which variable) and gives two ways on: a new run, in which a step with no check runs again, or the old run as it was.
+Since a parameter now takes the environment's value, the names that never become parameters are more: more names that look like credentials (`PW`, `PSWD`, `JWT`, `BEARER`, `SIGNING_KEY`...) and the variables a machine or terminal commonly exports
+(`NAME`, `LOGNAME`, `HOSTNAME`, `USERNAME`, `SHLVL`, `XDG_*`, `SSH_*`...): a script that reads `$NAME` as its own setting now gets no `--name`, so give the setting a name the machine doesn't have.
 
 **Changed:** a `--resume` that is missing a value says where to see the run's values (`<tool> runs --action "..."`); `zoidberg new` refuses a reserved system or resource name with
 a name to use instead, and [the reserved names are listed](reference/commands.md#names-a-tool-cant-use); `lint` and the notes of an import read right for one finding or one credential.

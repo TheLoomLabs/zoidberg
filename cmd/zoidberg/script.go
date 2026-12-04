@@ -554,7 +554,7 @@ func assignOnly(words []string) bool {
 var (
 	// credentialName is a variable name that looks like a credential: it is
 	// never made a parameter, whose value goes into the audit log and the plan.
-	credentialName = regexp.MustCompile(`(?i)(pass(word|wd|phrase)?|secret|token|credential|api_?key|access_?key|private_?key|auth|cert(ificate)?_?key|(^|_)(key|pwd|pat|dsn)($|_)|webhook|cookie|session|conn(ection)?_?str|(database|db)_?url)`)
+	credentialName = regexp.MustCompile(`(?i)(pass(word|wd|phrase)?|secret|token|credential|api_?key|access_?key|private_?key|priv_?key|(encryption|signing|master|license|ssh|gpg|hmac)_?key|auth|cert(ificate)?_?key|(^|_)(key|pwd|pw|psw|pswd|pat|dsn|jwt|otp|totp|mfa|hmac|creds?|signing)($|_)|bearer|webhook|cookie|session|conn(ection)?_?str|(database|db)_?url)`)
 	varRE          = regexp.MustCompile(`\$(?:([A-Za-z_]\w*)|\{[#!]?([A-Za-z_]\w*)([^}]*)\}|(\d)|\{(\d+)([^}]*)\})`)
 	// destructiveRE are commands that change or remove what a path names: a
 	// variable used in one of them is required, never empty.
@@ -570,6 +570,15 @@ var (
 		"PPID": true, "SECONDS": true, "LINENO": true, "BASH_SOURCE": true, "BASH_VERSION": true, "FUNCNAME": true, "OPTIND": true,
 		"OPTARG": true, "REPLY": true, "PIPESTATUS": true, "HOSTTYPE": true, "OSTYPE": true, "MACHTYPE": true, "EDITOR": true,
 		"DISPLAY": true, "TZ": true, "PS1": true, "CI": true, "SSH_AUTH_SOCK": true, "BASH_REMATCH": true, "BASH": true,
+		// What a machine, a login or a terminal commonly exports: a parameter takes the environment's variable of its
+		// name when its flag is left out, so one of these would always be filled in silently.
+		"NAME": true, "USERNAME": true, "COMPUTERNAME": true, "LANGUAGE": true, "LC_CTYPE": true, "LC_MESSAGES": true,
+		"LC_COLLATE": true, "LC_TIME": true, "LC_NUMERIC": true, "LC_MONETARY": true, "SHLVL": true, "COLUMNS": true,
+		"LINES": true, "TERM_PROGRAM": true, "COLORTERM": true, "MAIL": true, "PAGER": true, "VISUAL": true, "TEMP": true,
+		"TMP": true, "SUDO_USER": true, "SUDO_UID": true, "SUDO_GID": true, "SSH_CLIENT": true, "SSH_CONNECTION": true,
+		"SSH_TTY": true, "XDG_RUNTIME_DIR": true, "XDG_SESSION_ID": true, "XDG_SESSION_TYPE": true, "XDG_DATA_DIRS": true,
+		"XDG_CONFIG_DIRS": true, "XDG_CURRENT_DESKTOP": true, "DBUS_SESSION_BUS_ADDRESS": true, "LS_COLORS": true,
+		"LESS": true, "MANPATH": true, "HISTSIZE": true, "HISTFILE": true, "HISTFILESIZE": true, "WAYLAND_DISPLAY": true, "_": true,
 	}
 )
 

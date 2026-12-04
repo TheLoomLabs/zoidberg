@@ -1098,3 +1098,52 @@ func TestScriptGeneratedParametersTakeTheEnvironmentAndTheDefault(t *testing.T) 
 		}
 	}
 }
+
+// A variable whose name looks like a credential is never a parameter, since a parameter's value is
+// recorded, now from the environment as well as from a flag. Each name, alone, whole or part of one.
+func TestScriptCredentialNamesAreNeverParameters(t *testing.T) {
+	for _, name := range []string{
+		"PW", "DB_PW", "PW_FILE", "PSW", "PSWD", "ADMIN_PSWD", "PASSWD", "DB_PASSWD", "PASSWORD", "PASSPHRASE",
+		"JWT", "AUTH_JWT", "BEARER", "BEARER_TOKEN", "SIGNING", "SIGNING_KEY", "PRIVATE_KEY", "PRIV_KEY", "PRIVATEKEY",
+		"API_KEY", "APIKEY", "ENCRYPTION_KEY", "MASTER_KEY", "LICENSE_KEY", "SSH_KEY", "GPG_KEY", "HMAC", "HMAC_SECRET",
+		"ENCRYPTIONKEY", "SIGNINGKEY", "MASTERKEY", "LICENSEKEY", "SSHKEY", "GPGKEY", "PRIVKEY", "HMACKEY",
+		"OTP", "TOTP", "MFA", "CREDS", "CRED", "CREDENTIALS", "TOKEN", "SECRET", "KEY", "DSN", "PAT", "COOKIE", "SESSION", "WEBHOOK",
+	} {
+		d := mustParse(t, "echo \"$"+name+"\"\n")
+		if len(d.Params) != 0 || !slices.Contains(d.Secrets, name) {
+			t.Errorf("%s: params %+v, secrets %v: a credential must stay out of the parameters", name, d.Params, d.Secrets)
+		}
+	}
+	// A credential with a default from itself is still not a parameter.
+	if d := mustParse(t, "DB_PW=\"${DB_PW:-x}\"\necho \"$DB_PW\"\n"); len(d.Params) != 0 {
+		t.Errorf("a credential with a default became a parameter: %+v", d.Params)
+	}
+	// Names that only have the letters inside a word are not credentials.
+	for _, name := range []string{"UPWARD", "SNOWPLOW", "POWER", "DESIGNING", "OTHER", "PAWS", "HOSTS", "REGION", "VERSION", "LB_READY", "OUTPUT_DIR"} {
+		d := mustParse(t, "echo \"$"+name+"\"\n")
+		if len(d.Params) != 1 || len(d.Secrets) != 0 {
+			t.Errorf("%s: params %+v, secrets %v, want a parameter", name, d.Params, d.Secrets)
+		}
+	}
+}
+
+// What a machine, a login or a terminal commonly exports is not a parameter either: a parameter takes the
+// environment's variable of its name when the flag is left out, so one of these would always be filled in
+// silently. PWD is the directory, not a password.
+func TestScriptMachineVariablesAreNotParameters(t *testing.T) {
+	for _, name := range []string{
+		"HOME", "USER", "LOGNAME", "HOSTNAME", "NAME", "USERNAME", "COMPUTERNAME", "PWD", "OLDPWD", "SHELL", "TERM", "LANG",
+		"LANGUAGE", "LC_CTYPE", "LC_MESSAGES", "SHLVL", "COLUMNS", "LINES", "TERM_PROGRAM", "COLORTERM", "PAGER", "TMPDIR", "TEMP", "TMP",
+		"SUDO_USER", "SSH_CLIENT", "SSH_CONNECTION", "SSH_TTY", "XDG_RUNTIME_DIR", "XDG_SESSION_ID", "XDG_DATA_DIRS", "DBUS_SESSION_BUS_ADDRESS",
+		"LS_COLORS", "HISTSIZE", "WAYLAND_DISPLAY", "_",
+	} {
+		d := mustParse(t, "echo \"$"+name+"\"\n")
+		if len(d.Params) != 0 || len(d.Secrets) != 0 {
+			t.Errorf("%s: params %+v, secrets %v: the machine's own variable is neither a parameter nor a credential to warn about", name, d.Params, d.Secrets)
+		}
+	}
+	// A variable of the script's own is.
+	if d := mustParse(t, "echo \"$SERVICE\"\n"); len(d.Params) != 1 {
+		t.Errorf("SERVICE: %+v", d.Params)
+	}
+}

@@ -146,7 +146,8 @@ echoed message (`echo "hint: set HOST=web1"`) or the text of a here-document is 
 **required** when the script would stop without it (`${HOST:?}`, or `set -u` and no default) and when it is used in a command that changes or
 removes something (`rm`, `mv`, `cp`, `chmod`, `systemctl`, `docker`, `git`...) with no default, so that `rm -rf "$1/data"` can't run as
 `rm -rf /data`. Otherwise it is optional. Variables the shell has (`HOME`, `PATH`, `USER`,
-`PWD`, `TMPDIR`...) and variables the script sets are not parameters. A variable that has the name of a flag every action takes (`$TARGET`,
+`PWD`, `TMPDIR`, and what a machine or a terminal commonly exports: `LOGNAME`, `HOSTNAME`, `NAME`, `USERNAME`, `LANGUAGE`, `SHLVL`, `XDG_*`, `SSH_*`...) and variables the script sets are not parameters.
+A parameter falls back to the machine's environment variable of the same name when its flag is left out, so a setting of your own should have a name the machine doesn't (not `NAME`). A variable that has the name of a flag every action takes (`$TARGET`,
 `$REASON`, `$OUTPUT`, `$PLAN`, `$YES`... [the list](../reference/commands.md#names-a-tool-cant-use)) gets the parameter `--target-name`, `--reason-name`, and so on:
 the import says so, and the script still sees `$TARGET`. The values reach the shell as arguments, never pasted into the command's text.
 
@@ -161,7 +162,7 @@ below is what keeps a variable out of the parameters, and it can't be complete (
 `$@`, `$*`, `$#`, `shift` and `getopts` are refused, with their line: each step is a shell of its own, started with the arguments as
 given, so they would not mean what they mean in the script. Use `$1`, `$2`. In a function's own text they are the function's, and stay.
 
-A variable whose name looks like a credential (`PASSWORD`, `PWD`, `TOKEN`, `PAT`, `SECRET`, `KEY`, `API_KEY`, `WEBHOOK`, `DSN`, `COOKIE`,
+A variable whose name looks like a credential (`PASSWORD`, `PASSWD`, `PW`, `PSWD`, `TOKEN`, `JWT`, `BEARER`, `PAT`, `SECRET`, `KEY`, `API_KEY`, `PRIVATE_KEY`, `SIGNING_KEY`, `WEBHOOK`, `DSN`, `COOKIE`,
 `SESSION`...; the list can't be complete) is **not** a parameter:
 a parameter's value goes into the audit log, `runs`, a plan and the shell's argument list. It stays in the environment the run
 inherits, and the output says which. To keep it out of the environment of the tool, give the step `Secrets` from a target's
