@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"os"
 	"strings"
 	"text/tabwriter"
 
@@ -46,6 +47,19 @@ func actionValues(name string, params []Param, tgt *target, flags map[string]*pa
 				return nil, nil, fmt.Errorf("--%s: target %s sets %s; leave the flag out, or use another target", p.Name, tgt.name, p.Name)
 			}
 			f.value, f.given, fromTarget = v, true, true
+		}
+		if p.Env != "" {
+			// The flag wins, even an empty one (it says there is no value, which a
+			// default would contradict); then the variable, when it has a value; then the default.
+			if f.given && f.value == "" && p.Default != "" && !fromTarget {
+				return nil, nil, fmt.Errorf("--%s: an empty value is not allowed, since the default is %s: leave the flag out to get it", p.Name, printable.Line(p.Default))
+			}
+			if v := os.Getenv(p.Env); !f.given && v != "" {
+				f.value = v
+			}
+			if f.value == "" {
+				f.value = p.Default
+			}
 		}
 		if p.Required && f.value == "" {
 			if tgt != nil {

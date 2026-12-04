@@ -234,6 +234,10 @@ func action(b *strings.Builder, path string, act Action) (drawn bool) {
 			if prm.Default != "" {
 				def = code(prm.Default)
 			}
+			if prm.Env != "" {
+				// The value of the variable when the flag is left out, then the default.
+				def = strings.TrimSuffix("`$"+prm.Env+"`, else "+def, ", else ")
+			}
 			if len(prm.Choices) > 0 {
 				choices := make([]string, len(prm.Choices))
 				for i, c := range prm.Choices {
