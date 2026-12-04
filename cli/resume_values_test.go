@@ -93,3 +93,85 @@ func TestResumeWithOtherValuesSaysWhichRunAndHowToGoOn(t *testing.T) {
 		t.Errorf("after the run finished: %q", msg)
 	}
 }
+
+// The command that goes on with the old run gives the values it needs and no more: the ones that
+// changed and the ones typed as a flag, not one the environment gives again (the hint names it).
+// Whichever way a value was given, the printed command, run as printed, resumes the old run.
+func TestResumeHintCommandLeavesOutWhatTheEnvironmentGivesAndStillResumes(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		env        string   // PW_VAR in the environment of both commands, "" for none
+		pwFlag     []string // how the unchanged value pw is given
+		wantIn     []string
+		wantNotIn  []string
+		wantViaEnv string
+	}{
+		{"the unchanged value comes from the environment", "hunter2", nil,
+			[]string{"--env=prod", "--resume"}, []string{"hunter2", "--pw="}, "--pw from $PW_VAR"},
+		{"the unchanged value is a flag typed today", "", []string{"--pw", "s3cret"},
+			[]string{"--env=prod", "--pw=s3cret", "--resume"}, nil, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fail := true
+			systems := []System{{Name: "s", Resources: []Resource{{Name: "r", Actions: []Action{{
+				Name:   "deploy",
+				Params: []Param{{Name: "env", Required: true}, {Name: "pw", Env: "PW_VAR"}, {Name: "lb"}},
+				Build: func(v Values) ([]engine.Step, error) {
+					var err error
+					if fail && v["lb"] == "" {
+						err = errors.New("load balancer not reachable")
+					}
+					return []engine.Step{&fakeStep{name: "one"}, &fakeStep{name: "drain", applyErr: err}}, nil
+				},
+			}}}}}}
+			state := t.TempDir()
+			t.Setenv("PW_VAR", tc.env)
+			run := func(args ...string) (string, error) {
+				_, _, err := execute(t.Context(), state, systems, strings.NewReader(""), append([]string{"s", "r", "deploy"}, args...)...)
+				if err == nil {
+					return "", nil
+				}
+				return err.Error(), err
+			}
+			base := append([]string{"--env", "prod"}, tc.pwFlag...)
+			if _, err := run(base...); err == nil {
+				t.Fatal("the first run should fail")
+			}
+			fail = false
+			msg, err := run(append(append([]string{}, base...), "--lb", "1", "--resume")...)
+			if ExitCode(err) != ExitUsage {
+				t.Fatalf("exit %d: %v", ExitCode(err), err)
+			}
+			_, after, _ := strings.Cut(msg, "to go on with that run as it was: ")
+			printed, _, _ := strings.Cut(after, " (it has its own values")
+			for _, want := range tc.wantIn {
+				if !strings.Contains(printed, want) {
+					t.Errorf("the printed command %q lacks %q", printed, want)
+				}
+			}
+			// The hint: the first line of the message, which gives today's values as it always did, is not it.
+			_, hint, _ := strings.Cut(msg, "\nthe last run of ")
+			for _, not := range tc.wantNotIn {
+				if strings.Contains(hint, not) {
+					t.Errorf("the hint has %q:\n%s", not, hint)
+				}
+			}
+			if tc.wantViaEnv != "" && !strings.Contains(after, "(with the environment as it is now: "+tc.wantViaEnv+")") {
+				t.Errorf("the message doesn't say what the environment gives:\n%s", after)
+			}
+			// Run as printed (without its --state-dir, which is this test's own), it resumes the old run.
+			fields := strings.Fields(printed)[1:] // after the tool's name
+			var args []string
+			for i := 0; i < len(fields); i++ {
+				if fields[i] == "--state-dir" {
+					i++
+					continue
+				}
+				args = append(args, fields[i])
+			}
+			if _, _, err := execute(t.Context(), state, systems, strings.NewReader(""), args...); err != nil {
+				t.Errorf("the printed command %q doesn't resume the run: %v", printed, err)
+			}
+		})
+	}
+}

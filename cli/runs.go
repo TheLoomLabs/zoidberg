@@ -745,6 +745,12 @@ func loadRuns(ctx context.Context, g *globals, output string, q runQuery, warn i
 // out gives it too, since a typed parameter or one with choices refuses
 // an empty flag.
 func resumeCommand(g *globals, r *runInfo) string {
+	return resumeCommandFor(g, r, nil)
+}
+
+// resumeCommandFor is resumeCommand with only the recorded values that keep(name) says to
+// give: a value left out must be one that leaving its flag out gives again. nil gives all.
+func resumeCommandFor(g *globals, r *runInfo, keep func(name string) bool) string {
 	args := []string{g.tool}
 	if *g.stateDir != "" {
 		args = append(args, "--state-dir", *g.stateDir)
@@ -770,7 +776,7 @@ func resumeCommand(g *globals, r *runInfo) string {
 		v := r.Params[k]
 		// An empty value is left out when leaving the flag out gives it too: not for a
 		// parameter that takes the environment's value, which a resume would take today.
-		if _, ok := tgt.value(k); ok || v == "" && defaults[k] == "" && !fromEnv[k] {
+		if _, ok := tgt.value(k); ok || v == "" && defaults[k] == "" && !fromEnv[k] || keep != nil && !keep(k) {
 			continue
 		}
 		args = append(args, "--"+k+"="+v)
