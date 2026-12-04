@@ -575,12 +575,31 @@ var (
 		"NAME": true, "USERNAME": true, "COMPUTERNAME": true, "LANGUAGE": true, "LC_CTYPE": true, "LC_MESSAGES": true,
 		"LC_COLLATE": true, "LC_TIME": true, "LC_NUMERIC": true, "LC_MONETARY": true, "SHLVL": true, "COLUMNS": true,
 		"LINES": true, "TERM_PROGRAM": true, "COLORTERM": true, "MAIL": true, "PAGER": true, "VISUAL": true, "TEMP": true,
-		"TMP": true, "SUDO_USER": true, "SUDO_UID": true, "SUDO_GID": true, "SSH_CLIENT": true, "SSH_CONNECTION": true,
+		"TMP": true, "SUDO_USER": true, "SUDO_UID": true, "SUDO_GID": true, "SSH_CLIENT": true, "SSH_CONNECTION": true, "SSH_AGENT_PID": true, "SSH_ORIGINAL_COMMAND": true, "SSH_ASKPASS": true,
 		"SSH_TTY": true, "XDG_RUNTIME_DIR": true, "XDG_SESSION_ID": true, "XDG_SESSION_TYPE": true, "XDG_DATA_DIRS": true,
 		"XDG_CONFIG_DIRS": true, "XDG_CURRENT_DESKTOP": true, "DBUS_SESSION_BUS_ADDRESS": true, "LS_COLORS": true,
 		"LESS": true, "MANPATH": true, "HISTSIZE": true, "HISTFILE": true, "HISTFILESIZE": true, "WAYLAND_DISPLAY": true, "_": true,
 	}
 )
+
+// machineVarPrefixes start the names of what a machine, a login or a terminal exports
+// (XDG_RUNTIME_DIR, LC_TIME, SUDO_USER...): a name with one is the machine's, not the script's
+// setting, so it never becomes a parameter. SSH_ is not one: a runbook's own SSH_HOST and SSH_USER
+// are settings, and only the names ssh and its agent set are in shellVars.
+var machineVarPrefixes = []string{"XDG_", "LC_", "SUDO_"}
+
+// isShellVar says the name is one the shell or the environment normally has.
+func isShellVar(name string) bool {
+	if shellVars[name] {
+		return true
+	}
+	for _, p := range machineVarPrefixes {
+		if strings.HasPrefix(name, p) {
+			return true
+		}
+	}
+	return false
+}
 
 var (
 	selfAssignRE  = regexp.MustCompile(`^(?:export\s+)?([A-Za-z_]\w*)=(.*)$`)
@@ -786,16 +805,22 @@ func (d *scriptDraft) findParams(reads, code []string) {
 		}
 		d.Kept = append(d.Kept, keptVar{name, why})
 	}
+	addSecret := func(name string) {
+		if !slices.Contains(d.Secrets, name) {
+			d.Secrets = append(d.Secrets, name)
+		}
+	}
 	defaults, defaultLine := map[string]string{}, map[int]string{}
 	for i, p := range d.Prelude {
 		name, def, why, ok := selfDefault(p.Text)
 		switch {
 		case name == "":
 			continue
-		case ok && shellVars[name]:
+		case ok && isShellVar(name):
 			kept(name, "the shell has it, so it is left to the script")
 		case ok && credentialName.MatchString(name):
-			// stays in the environment, as any credential does
+			// stays in the environment, as any credential does, and the import says so
+			addSecret(name)
 		case !ok:
 			kept(name, why)
 		default:
@@ -873,7 +898,7 @@ func (d *scriptDraft) findParams(reads, code []string) {
 			continue
 		}
 		positional := name[0] >= '0' && name[0] <= '9'
-		if !positional && (assigned[name] || shellVars[name]) {
+		if !positional && (assigned[name] || isShellVar(name)) {
 			continue
 		}
 		u := uses[name]
@@ -903,7 +928,7 @@ func (d *scriptDraft) findParams(reads, code []string) {
 	}
 	for _, name := range named {
 		if credentialName.MatchString(name) {
-			d.Secrets = append(d.Secrets, name)
+			addSecret(name)
 			continue
 		}
 		u := uses[name]
@@ -1510,24 +1535,49 @@ func (a action) scriptFile() string {
 	return b.String()
 }
 
-// scriptStopsOnFailure says the script has set -e (set -euo pipefail, set -o errexit...): the
-// action stopping at a failed step is then what the script does.
-func scriptStopsOnFailure(d *scriptDraft) bool {
+// errexitIn reads the script's state lines for set -e and set +e, in any of their forms
+// (set -euo pipefail, set -o errexit, set +e, set +o errexit...): whether it turns errexit on,
+// and whether it turns it off. Nothing is run, so which commands run under which setting is
+// not known: a script that has set +e anywhere may carry on where the action stops.
+func errexitIn(d *scriptDraft) (on, off bool) {
 	for _, p := range d.Prelude {
 		f := strings.Fields(p.Text)
 		if len(f) < 2 || f[0] != "set" {
 			continue
 		}
 		for i, a := range f[1:] {
-			if strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && strings.Contains(a, "e") && a != "-o" {
-				return true
-			}
-			if a == "-o" && i+2 < len(f) && f[i+2] == "errexit" {
-				return true
+			switch {
+			case a == "-o" || a == "+o":
+				if i+2 < len(f) && f[i+2] == "errexit" {
+					on, off = on || a == "-o", off || a == "+o"
+				}
+			case strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && strings.Contains(a, "e"):
+				on = true
+			case strings.HasPrefix(a, "+") && strings.Contains(a, "e"):
+				off = true
 			}
 		}
 	}
-	return false
+	return on, off
+}
+
+// wrapLine is prefix and text as lines of at most width characters, the ones after the first
+// indented by two spaces. A word longer than a line is a line of its own.
+func wrapLine(prefix, text string, width int) string {
+	var b strings.Builder
+	line := prefix
+	for _, w := range strings.Fields(text) {
+		if len(line)+1+len(w) > width && strings.TrimSpace(line) != strings.TrimSpace(prefix) {
+			b.WriteString(line + "\n")
+			line = "  "
+		}
+		if strings.TrimSpace(line) == "" || line == prefix {
+			line += w
+		} else {
+			line += " " + w
+		}
+	}
+	return b.String() + line + "\n"
 }
 
 // parameterRecorded is the note about a parameter's value, which the action's file and
@@ -1589,10 +1639,15 @@ func printScriptSummary(w io.Writer, d *scriptDraft, notes string) {
 		fmt.Fprintf(w, "%d manual steps stop the run for a person\n", manual)
 	}
 	for _, warn := range d.Warnings {
-		fmt.Fprintf(w, "warning: %s\n", warn)
+		fmt.Fprint(w, wrapLine("warning: ", warn, 90)) // --notes has the line whole
 	}
-	if !d.Recorded && len(d.Steps) > manual && !scriptStopsOnFailure(d) {
-		fmt.Fprintln(w, "unlike the script, a failing command stops the action (the script has no set -e)")
+	if on, off := errexitIn(d); !d.Recorded && len(d.Steps) > manual {
+		switch {
+		case off:
+			fmt.Fprintln(w, "unlike the script, a failing command stops the action (the script has set +e)")
+		case !on:
+			fmt.Fprintln(w, "unlike the script, a failing command stops the action (the script has no set -e)")
+		}
 	}
 	if len(d.Steps) > manual {
 		fmt.Fprintln(w, "no checks yet: without a Check, a new run does every step again (zoidberg lint lists them)")

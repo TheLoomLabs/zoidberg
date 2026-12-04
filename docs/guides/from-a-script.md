@@ -150,7 +150,7 @@ echoed message (`echo "hint: set HOST=web1"`) or the text of a here-document is 
 **required** when the script would stop without it (`${HOST:?}`, or `set -u` and no default) and when it is used in a command that changes or
 removes something (`rm`, `mv`, `cp`, `chmod`, `systemctl`, `docker`, `git`...) with no default, so that `rm -rf "$1/data"` can't run as
 `rm -rf /data`. Otherwise it is optional. Variables the shell has (`HOME`, `PATH`, `USER`,
-`PWD`, `TMPDIR`, and what a machine or a terminal commonly exports: `LOGNAME`, `HOSTNAME`, `NAME`, `USERNAME`, `LANGUAGE`, `SHLVL`, `XDG_*`, `SSH_*`...) and variables the script sets are not parameters.
+`PWD`, `TMPDIR`, and what a machine or a terminal commonly exports: `LOGNAME`, `HOSTNAME`, `NAME`, `USERNAME`, `LANGUAGE`, `SHLVL`, `XDG_*`, `LC_*`, `SUDO_*`, and the names ssh and its agent set: `SSH_AUTH_SOCK`, `SSH_CONNECTION`...; a runbook's own `SSH_HOST` is a parameter) and variables the script sets are not parameters.
 A parameter falls back to the machine's environment variable of the same name when its flag is left out, so a setting of your own should have a name the machine doesn't (not `NAME`). A variable that has the name of a flag every action takes (`$TARGET`,
 `$REASON`, `$OUTPUT`, `$PLAN`, `$YES`... [the list](../reference/commands.md#names-a-tool-cant-use)) gets the parameter `--target-name`, `--reason-name`, and so on:
 the import says so, and the script still sees `$TARGET`. The values reach the shell as arguments, never pasted into the command's text.
