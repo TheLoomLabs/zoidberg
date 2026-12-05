@@ -14,7 +14,7 @@ site web upload: sync: no-check: CheckArgv is empty, so the apply runs on every 
 ```
 
 A line names the action, the step, the rule, what is wrong, and the section of this guide that
-explains it. The exit code is 0 when nothing was found, 1 when something was, and 6 when no action's
+explains it. The exit code is 0 when nothing was found (also for a tool with no actions yet, which says so), 1 when something was, and 6 when no action's
 steps could be built (see [Exit codes](../reference/exit-codes.md)). `--output json` writes one object
 per finding, one per action that wasn't checked, and a summary, for scripts; `--action "web content"`
 lints one action, or all the actions under a system or resource.
