@@ -371,14 +371,14 @@ func New(tool string, systems ...System) *cobra.Command {
 	root.AddCommand(rulesCmd(g))
 	for _, sys := range systems {
 		sysNames.add(sys.Name)
-		sysCmd := group(sys.Name, printable.Line(sys.Short))
+		sysCmd := group(sys.Name, orSaid(printable.Line(sys.Short), "Commands for "+sys.Name))
 		root.AddCommand(sysCmd)
 
 		resNames := names(sys.Name, "config")
 		sysCmd.AddCommand(configCmd(g, sys))
 		for _, res := range sys.Resources {
 			resNames.add(res.Name)
-			resCmd := group(res.Name, printable.Line(res.Short))
+			resCmd := group(res.Name, orSaid(printable.Line(res.Short), "Commands for "+sys.Name+" "+res.Name))
 			sysCmd.AddCommand(resCmd)
 
 			actNames := names(sys.Name + " " + res.Name)
@@ -1183,6 +1183,15 @@ func group(use, short string) *cobra.Command {
 			return cmd.Help()
 		},
 	}
+}
+
+// orSaid is short, or what to say in --help when nobody wrote one: a listing with a blank
+// reads as broken (a generated tool starts with no descriptions).
+func orSaid(short, fallback string) string {
+	if strings.TrimSpace(short) == "" {
+		return fallback
+	}
+	return short
 }
 
 func defaultStateDir(tool, flag string) (string, error) {

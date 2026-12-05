@@ -432,3 +432,41 @@ func TestDocsTOC(t *testing.T) {
 		}
 	}
 }
+
+// A system or a resource whose description was never written (the generated `descriptions` map
+// starts empty) is not listed in --help with a blank: it says what it is, and a written
+// description still wins.
+func TestHelpListsASystemAndAResourceWithoutADescription(t *testing.T) {
+	act := Action{Name: "run", Short: "run it", Steps: []engine.Step{&fakeStep{name: "one"}}}
+	bare := System{Name: "web", Resources: []Resource{{Name: "deploy", Actions: []Action{act}}}}
+	written := System{Name: "db", Short: "the database", Resources: []Resource{{Name: "backup", Short: "dumps", Actions: []Action{act}}}}
+	lineOf := func(out, name string) string {
+		for _, l := range strings.Split(out, "\n") {
+			if f := strings.Fields(l); len(f) > 0 && f[0] == name && strings.HasPrefix(l, "  ") {
+				return strings.TrimSpace(l)
+			}
+		}
+		return ""
+	}
+	out, _, err := execute(t.Context(), t.TempDir(), []System{bare, written}, strings.NewReader(""), "--help")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := lineOf(out, "web"); got != "web         Commands for web" {
+		t.Errorf("the system without a description: %q\n%s", got, out)
+	}
+	if got := lineOf(out, "db"); got != "db          the database" {
+		t.Errorf("the system with one: %q", got)
+	}
+	out, _, err = execute(t.Context(), t.TempDir(), []System{bare, written}, strings.NewReader(""), "web", "--help")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := lineOf(out, "deploy"); got != "deploy      Commands for web deploy" {
+		t.Errorf("the resource without a description: %q\n%s", got, out)
+	}
+	out, _, _ = execute(t.Context(), t.TempDir(), []System{bare, written}, strings.NewReader(""), "db", "--help")
+	if got := lineOf(out, "backup"); got != "backup      dumps" {
+		t.Errorf("the resource with one: %q", got)
+	}
+}
