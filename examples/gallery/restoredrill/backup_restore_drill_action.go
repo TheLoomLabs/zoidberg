@@ -60,7 +60,7 @@ func backupRestoreDrill() cli.Action {
 			{Name: "port", Usage: "the port PostgreSQL listens on at the scratch server", Type: cli.Int, Default: "5432", Validate: checkPort},
 			{Name: "sslmode", Usage: "how the connection is secured: verify-full, verify-ca or require", Default: "verify-full", Validate: checkSSLMode},
 			{Name: "db-user", Usage: "the PostgreSQL user that makes and drops the scratch database: it needs CREATEDB", Default: "drill", Validate: checkPGName},
-			{Name: "db-password", Usage: "a secret reference to its password, such as env:PG_DRILL_PASSWORD; from the target", Required: true, Validate: checkRef},
+			{Name: "db-password", Usage: "a secret reference to its password, such as env:PG_DRILL_PASSWORD; from the target", Required: true, Validate: secret.RequireRef},
 			{Name: "scratch-name", Usage: "what the scratch server's cluster_name setting must be: a server that isn't set up to say so is refused", Default: "restore-drill", Validate: checkClusterName},
 			{Name: "prod-host", Usage: "the production server's host name, which the scratch host must not be; from the target", Required: true, Validate: checkBareHost},
 			{Name: "drill-id", Usage: "the name of the scratch database, which must start with drill_, such as drill_20261130", Required: true, Validate: checkDrillID},
@@ -400,13 +400,6 @@ func checkClusterName(s string) error {
 func checkPath(s string) error {
 	if !pathRE.MatchString(s) || strings.Contains(s, "..") || strings.HasSuffix(s, "/") || s == "/" {
 		return fmt.Errorf("%q is not an absolute directory path", s)
-	}
-	return nil
-}
-
-func checkRef(s string) error {
-	if !secret.IsRef(s) {
-		return errors.New("use a secret reference, such as env:NAME, keychain:service/name or op://vault/item/field, not the value itself")
 	}
 	return nil
 }

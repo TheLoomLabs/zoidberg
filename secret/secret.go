@@ -56,6 +56,17 @@ func IsRef(s string) bool {
 	return false
 }
 
+// RequireRef is a Validate for a parameter that takes a secret reference and not the secret:
+// a value in a flag is in the shell's history, the run's header, the audit log, runs and the
+// run's state, and a reference is not secret. The message does not show the value, which may be
+// the secret itself.
+func RequireRef(value string) error {
+	if !IsRef(value) {
+		return errors.New("use a secret reference, such as env:NAME, keychain:service/name or op://vault/item/field, not the value itself")
+	}
+	return nil
+}
+
 // Local resolves references on this machine: from the environment, the
 // macOS Keychain (/usr/bin/security), the 1Password CLI (op) and the HashiCorp
 // Vault CLI (vault).

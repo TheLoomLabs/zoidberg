@@ -99,18 +99,18 @@ func clientAccountOnboard() cli.Action {
 			{Name: "port", Usage: "the port PostgreSQL listens on", Type: cli.Int, Default: "5432", Validate: checkPort},
 			{Name: "sslmode", Usage: "how the connection is secured: verify-full, verify-ca or require", Default: "verify-full", Validate: checkSSLMode},
 			{Name: "admin-user", Usage: "the PostgreSQL user that creates the role and the database: it needs CREATEROLE and CREATEDB", Default: "onboarder", Validate: checkPGName},
-			{Name: "admin-password", Usage: "a secret reference to its password, such as env:PG_ONBOARD_PASSWORD; from the target", Required: true, Validate: checkRef},
+			{Name: "admin-password", Usage: "a secret reference to its password, such as env:PG_ONBOARD_PASSWORD; from the target", Required: true, Validate: secret.RequireRef},
 			{Name: "folder-host", Usage: "the file server's address for ssh; from the target", Required: true, Validate: checkHost},
 			{Name: "clients-dir", Usage: "the directory on the file server that holds a folder for each client, an absolute path; from the target", Required: true, Validate: checkPath},
 			{Name: "folder-group", Usage: "the group that owns the client's folder", Default: "clients", Validate: checkGroup},
 			{Name: "user", Usage: "the ssh user, which can run sudo -n without a password for install, sh, test and cat", Default: "deploy", Validate: checkUser},
 			{Name: "dns-api", Usage: "the DNS provider's API address, such as https://dns.example.invalid/v1; from the target", Required: true, Validate: checkAPI},
-			{Name: "dns-token", Usage: "a secret reference to the DNS provider's token; from the target", Required: true, Validate: checkRef},
+			{Name: "dns-token", Usage: "a secret reference to the DNS provider's token; from the target", Required: true, Validate: secret.RequireRef},
 			{Name: "zone", Usage: "the DNS zone, such as example.invalid; from the target", Required: true, Validate: checkZone},
 			{Name: "address", Usage: "the IPv4 address the client's name points at; from the target", Required: true, Validate: checkIPv4},
 			{Name: "ttl", Usage: "the record's TTL in seconds (60 to 86400)", Type: cli.Int, Default: "3600", Validate: checkTTL},
 			{Name: "config-url", Usage: "where the config repository serves its files, such as https://git.example.invalid/raw/config/clients: the client's entry is <client>.yaml there; from the target", Required: true, Validate: checkAPI},
-			{Name: "config-token", Usage: "a secret reference to a token that reads the config repository; from the target", Required: true, Validate: checkRef},
+			{Name: "config-token", Usage: "a secret reference to a token that reads the config repository; from the target", Required: true, Validate: secret.RequireRef},
 		},
 		Examples: []cli.Example{
 			{Args: "--target staging --client acme-corp --dry-run", Text: "See what is there and what would be made for a new client on staging, changing nothing"},
@@ -493,13 +493,6 @@ func checkAPI(s string) error {
 func checkZone(s string) error {
 	if !zoneRE.MatchString(s) {
 		return fmt.Errorf("%q is not a zone name", s)
-	}
-	return nil
-}
-
-func checkRef(s string) error {
-	if !secret.IsRef(s) {
-		return errors.New("use a secret reference, such as env:NAME, keychain:service/name or op://vault/item/field, not the value itself")
 	}
 	return nil
 }
