@@ -20,6 +20,12 @@ ones need a server, whose address is in `ZOIDBERG_TEST_MSSQL_DSN`:
 go test -tags integration ./...
 ```
 
+What they download is kept, so it is fetched and unpacked once: the versitygw server in
+`zoidberg/versitygw` and the PostgreSQL binaries in `zoidberg/postgres`, both under your user cache
+folder (`~/Library/Caches` on macOS, `$XDG_CACHE_HOME` or `~/.cache` on Linux), and the PostgreSQL
+archive in `~/.embedded-postgres-go`. Delete any of them to start from nothing; the next run puts them
+back.
+
 ## The checks CI runs
 
 CI runs these on every pull request, so run them first:
@@ -32,6 +38,10 @@ go vet -tags integration ./...
 go test -race ./...
 go test -tags integration ./... # the integration tests, without -race
 ```
+
+Windows is not supported, and CI does not vet for it (that costs about 35 s a run), but the tests that
+need Unix say so with a build tag, so `GOOS=windows go vet ./...` (and with `-tags integration`) is clean:
+keep it so.
 
 CI also checks the release setup with GoReleaser (`goreleaser check`), and one integration test builds a
 new project's release with it: install `goreleaser` to run it. Without it the test is skipped (CI sets
