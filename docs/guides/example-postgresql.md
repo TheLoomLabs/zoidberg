@@ -134,7 +134,8 @@ in the same way.
 
 The example's integration tests start real PostgreSQL servers with
 [embedded-postgres](https://github.com/fergusstrange/embedded-postgres), which downloads
-the PostgreSQL binaries on first use and caches them in `~/.embedded-postgres-go`. They are
+the PostgreSQL binaries on first use and caches them in `~/.embedded-postgres-go`; the tests unpack them
+once, into `zoidberg/postgres` in your user cache directory, and not once for every server. They are
 behind a build tag, so `go test ./...` doesn't run them:
 
 ```sh
