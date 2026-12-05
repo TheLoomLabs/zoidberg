@@ -114,7 +114,8 @@ values of `Int` and `Bool` parameters.
   `script.Step`'s `Secrets` and `httpexec`'s `SecretHeaders` take, and let it resolve it.
 - **Values aren't secret.** They come from the command line, so they show up in shell
   history, the `with notice=5 version=1.4.0` line and every audit line. Pass a secret as a
-  [reference](secrets.md#secrets) instead.
+  [reference](secrets.md#secrets) instead, and give the parameter `Validate: secret.RequireRef`, so
+  that a value that is not one is refused.
 - **Each set of values has its own run.** State, the lock and `--resume` are kept per set of
   values, so deploying 1.4.0 and 1.5.0 never resume each other's runs, and can run at once. Values
   are used exactly as given: `--root /srv/x` and `--root /srv/x/` are different sets, with separate

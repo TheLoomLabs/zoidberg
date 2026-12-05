@@ -68,6 +68,7 @@ func command() *cobra.Command {
 
 	var from string
 	var notes bool
+	var secrets []string
 	newCmd := &cobra.Command{
 		Use:   "new <system> <resource> <action> [--from runbook.md|script.sh]",
 		Short: "Add an action to the tool in the current directory: a stub, or one made from a runbook or a shell script",
@@ -94,13 +95,16 @@ command in the shell the script names. A whole if, for, while or case block is o
 step. Lines that set state (set, cd, export, assignments, functions, source) are
 not steps: each step gets the ones above it. A variable the script reads and never
 sets becomes a parameter, and $1, $2 become --arg1, --arg2; one that looks like a
-credential stays in the environment. The steps have no checks yet: lint lists them.
+credential stays in the environment, unless --secret NAME asks for it as a parameter that takes a secret reference. The steps have no checks yet: lint lists them.
 A value made by a command (ID=$(create)), trap, exec, read and an exit in the middle
 are refused, since each step runs in a shell of its own. Nothing in the script is
 run. Check the draft for secrets before committing it.`,
 		Args: cobra.ExactArgs(3),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			a := action{System: args[0], Resource: args[1], Name: args[2]}
+			if len(secrets) > 0 && !cmd.Flags().Changed("from") {
+				return errors.New("--secret needs --from a script")
+			}
 			if cmd.Flags().Changed("from") {
 				if from == "" {
 					return errors.New("--from needs the runbook's file name")
@@ -120,6 +124,11 @@ run. Check the draft for secrets before committing it.`,
 					if a.Script, err = readScript(from); err != nil {
 						return err
 					}
+					if err := a.Script.applySecrets(secrets); err != nil {
+						return err
+					}
+				} else if len(secrets) > 0 {
+					return errors.New("--secret is for a script: a runbook has no variables")
 				} else if a.Runbook, err = readRunbook(from); err != nil {
 					return err
 				}
@@ -153,6 +162,7 @@ run. Check the draft for secrets before committing it.`,
 		},
 	}
 	newCmd.Flags().BoolVar(&notes, "notes", false, "with --from a script: print every note about the action made, not only what needs a look before a run")
+	newCmd.Flags().StringArrayVar(&secrets, "secret", nil, "with --from a script: make this variable a parameter that takes a secret reference such as env:NAME (its default), never the secret; repeat for more")
 	newCmd.Flags().StringVar(&from, "from", "", "make the action from this Markdown runbook (manual steps) or shell script (a step for each command)")
 
 	releaseCmd := &cobra.Command{

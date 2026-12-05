@@ -30,6 +30,11 @@ still printed where they were (`runs show`, the line that starts a run), so keep
 **Changed:** `zoidberg record` with input that is not a terminal no longer shows bash's two lines about job control, and the bash that macOS ships no longer prints its notice about zsh. A system or a resource that has no
 description is listed in `--help` as `Commands for <name>`, not with a blank; a description you write still wins.
 
+**Added:** `zoidberg new --from script.sh --secret NAME` (repeat it) makes a variable of the script a parameter that takes a secret reference, never the secret: its default is `env:NAME`, a
+value that is not a reference is refused without being shown, the step gets the variable resolved at each run, and the run's header, `runs`, the audit log and the run's state hold only the reference.
+`secret.RequireRef` is a `Validate` for a parameter of your own that takes a reference, and `shell.Step` has `Secrets` and `Resolver` fields. Nothing changes for a tool already made: no parameter takes
+a reference until you say so. Runs recorded before keep what they hold: to find a secret one took as a parameter, `runs show` the action and read the parameter; delete that run's folder under the state directory.
+
 ## v0.17.0
 
 From v0.16.0.

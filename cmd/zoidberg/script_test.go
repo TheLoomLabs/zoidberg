@@ -1386,3 +1386,70 @@ func TestScriptWarningsWrapInTheShortOutput(t *testing.T) {
 		t.Errorf("--notes has not the whole line:\n%s", full.String())
 	}
 }
+
+func TestSecretFlagMakesAVariableAReferenceParameter(t *testing.T) {
+	text := "#!/bin/bash\nset -eu\npsql \"$CONN\" -c \"$SQL\"\ncurl -u u:$API_TOKEN \"$URL\"\n"
+	d := mustParse(t, text)
+	if err := d.applySecrets([]string{"CONN", "API_TOKEN", "CONN"}); err != nil {
+		t.Fatal(err)
+	}
+	var flags []string
+	for _, p := range d.Params {
+		flags = append(flags, p.Flag)
+		if p.Secret && (p.Required || p.Default != "env:"+p.Var) {
+			t.Errorf("%s: required %v, default %q", p.Flag, p.Required, p.Default)
+		}
+	}
+	if want := []string{"conn", "sql", "url", "api-token"}; !slices.Equal(flags, want) {
+		t.Errorf("params %q, want %q", flags, want)
+	}
+	if len(d.Secrets) != 0 {
+		t.Errorf("a variable asked for is still listed as a credential kept in the environment: %q", d.Secrets)
+	}
+	src := generateScript(t, d)
+	flat := strings.Join(strings.Fields(src), " ") // gofmt aligns the map's values
+	for _, want := range []string{
+		`{Name: "conn", Usage: "a secret reference to the script's $CONN`, `Default: "env:CONN", Validate: secret.RequireRef}`,
+		`"CONN": v["conn"],`, `"API_TOKEN": v["api-token"],`, `Secrets: secrets, Resolver: &secret.Local{}`,
+		`values := []string{v["sql"], v["url"]}`,
+	} {
+		if !strings.Contains(flat, want) {
+			t.Errorf("source lacks %q:\n%s", want, src)
+		}
+	}
+	// A secret is not one of the arguments the shell gets and does not set the variable itself.
+	if strings.Contains(src, "export CONN=") || strings.Contains(src, "export API_TOKEN=") || strings.Contains(src, `Env: "CONN"`) {
+		t.Errorf("the prelude or an Env gives the secret:\n%s", src)
+	}
+	// Without --secret nothing changes: no import of secret, no secrets in the step.
+	plain := generateScript(t, mustParse(t, text))
+	if strings.Contains(plain, "secret.Local") || strings.Contains(plain, "Secrets:") {
+		t.Errorf("a script without --secret makes secrets:\n%s", plain)
+	}
+}
+
+func TestSecretFlagRefusesWhatIsNotAVariableTheCallerGives(t *testing.T) {
+	d := mustParse(t, "#!/bin/bash\nHOST=web1\necho \"$HOST $WHO\"\n")
+	for _, name := range []string{"HOST", "NOPE", "1ABC", "A-B", ""} {
+		if err := d.applySecrets([]string{name}); err == nil {
+			t.Errorf("--secret %q was accepted", name)
+		}
+	}
+	if err := d.applySecrets([]string{"WHO"}); err != nil {
+		t.Errorf("WHO: %v", err)
+	}
+}
+
+func TestSecretFlagNeedsAScript(t *testing.T) {
+	for _, args := range [][]string{
+		{"new", "app", "release", "put", "--secret", "X"},
+	} {
+		cmd := command()
+		cmd.SetArgs(args)
+		cmd.SetOut(&strings.Builder{})
+		cmd.SetErr(&strings.Builder{})
+		if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "--secret needs --from a script") {
+			t.Errorf("%v: %v", args, err)
+		}
+	}
+}
