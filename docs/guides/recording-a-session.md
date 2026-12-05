@@ -41,7 +41,7 @@ it writes nothing to the tool's audit log, and your shell history is not changed
 ## What becomes a step
 
 Every command you typed is listed, with what became of it, before anything is written. On a terminal you are asked before it is
-written (`--save` is the way to change the list first).
+written (`--save` is the way to change the list first). Without a terminal (input from a pipe or a job) nobody can be asked, so it is written without asking.
 
 - **A command that worked is a step**, in the order you ran it, named and written as a script's are. `cd`, `export`, `set` and
   assignments are state, put in front of the steps below them, as for a script.

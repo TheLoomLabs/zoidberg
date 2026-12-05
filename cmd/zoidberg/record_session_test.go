@@ -269,6 +269,38 @@ func TestRecordSessionReadsTheUsersOwnStartupFile(t *testing.T) {
 	}
 }
 
+// Without a terminal (a pipe, a CI job) bash says on its own that it has no job control: two
+// lines that are not about anything the person did. The recording does not show them, and shows
+// anything else the shell says.
+func TestRecordSessionWithoutATerminalHidesTheShellsJobControlWarnings(t *testing.T) {
+	for _, sc := range shellCases() {
+		shell := sc.path
+		t.Run(sc.name, func(t *testing.T) {
+			// A person may have set it already; the test must not rely on that.
+			t.Setenv("BASH_SILENCE_DEPRECATION_WARNING", "")
+			os.Unsetenv("BASH_SILENCE_DEPRECATION_WARNING")
+			s, _, _ := startSession(t, shell)
+			s.type_("echo hi", "echo a-real-complaint >&2", "echo \"y: no job control in this shell\" >&2")
+			if end := s.finish(); end.err != nil {
+				t.Fatal(end.err)
+			}
+			out := s.out.String()
+			for _, noise := range []string{"bash: no job control", "terminal process group", "default interactive shell is now zsh"} {
+				if strings.Contains(out, noise) {
+					t.Errorf("the recording shows the shell's %q warning:\n%s", noise, out)
+				}
+			}
+			if !strings.Contains(out, "a-real-complaint") {
+				t.Errorf("what the shell wrote to its error output is gone:\n%s", out)
+			}
+			// A line of the person's own that ends the way the shell's does is not the shell's.
+			if !strings.Contains(out, "y: no job control in this shell\n") {
+				t.Errorf("a command's own line was dropped for ending like the shell's:\n%s", out)
+			}
+		})
+	}
+}
+
 func TestRecordSessionIsStoppedBySIGTERMAndLeavesNothing(t *testing.T) {
 	s, tmp, _ := startSession(t, "bash")
 	keep := make(chan os.Signal, 1)

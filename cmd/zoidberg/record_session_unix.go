@@ -4,6 +4,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -170,6 +172,9 @@ func recordSession(shell string, stdin io.Reader, stdout, stderr io.Writer) ([]c
 			return nil, err
 		}
 		args = []string{"--rcfile", rc, "-i"}
+		// The bash that macOS ships ends its start with four lines about zsh being the default.
+		// They are not about anything the person did; this says they are known.
+		env = append(env, "BASH_SILENCE_DEPRECATION_WARNING=1")
 	case "zsh":
 		real := os.Getenv("ZDOTDIR")
 		if real == "" {
@@ -189,6 +194,18 @@ func recordSession(shell string, stdin io.Reader, stdout, stderr io.Writer) ([]c
 
 	cmd := exec.Command(program, args...)
 	cmd.Env, cmd.Stdin, cmd.Stdout, cmd.Stderr = env, stdin, stdout, stderr
+	var quiet *dropJobControlLines
+	if !terminal(stdin) {
+		// An interactive bash with no terminal says twice that it has no job control. It is
+		// not about anything the person did, and what else it writes is still shown.
+		quiet = &dropJobControlLines{w: stderr, own: jobControlLine(program)}
+		cmd.Stderr = quiet
+		if sameWriter(stdout, stderr) {
+			// exec writes one output that is both from a single goroutine; two would write the
+			// same writer at once.
+			cmd.Stdout = quiet
+		}
+	}
 	if _, ok := stdin.(*os.File); !ok {
 		// The shell's input is not a file of ours (a test's): give it a pipe,
 		// so that waiting for the shell does not wait for that input to end.
@@ -226,6 +243,9 @@ func recordSession(shell string, stdin io.Reader, stdout, stderr io.Writer) ([]c
 		}
 	}()
 	waitErr := cmd.Wait()
+	if quiet != nil {
+		quiet.flush()
+	}
 	close(done)
 	signal.Stop(sig)
 	pipe.Write([]byte("end\x00\x00"))
@@ -240,6 +260,58 @@ func recordSession(shell string, stdin io.Reader, stdout, stderr io.Writer) ([]c
 		return nil, waitErr
 	}
 	return caps, nil
+}
+
+// dropJobControlLines passes on what is written to it, a line at a time, except the two lines
+// an interactive bash writes when it has no terminal: "cannot set terminal process group (N):
+// Inappropriate ioctl for device" and "no job control in this shell".
+type dropJobControlLines struct {
+	w   io.Writer
+	own *regexp.Regexp
+	buf []byte
+}
+
+func (d *dropJobControlLines) Write(p []byte) (int, error) {
+	d.buf = append(d.buf, p...)
+	for {
+		i := bytes.IndexByte(d.buf, '\n')
+		if i < 0 {
+			return len(p), nil
+		}
+		line := d.buf[:i+1]
+		if !d.own.Match(bytes.TrimRight(line, "\r\n")) {
+			if _, err := d.w.Write(line); err != nil {
+				return len(p), err
+			}
+		}
+		d.buf = d.buf[i+1:]
+	}
+}
+
+// flush writes a last line that had no end.
+func (d *dropJobControlLines) flush() {
+	if len(d.buf) > 0 && !d.own.Match(bytes.TrimRight(d.buf, "\r\n")) {
+		d.w.Write(d.buf)
+	}
+	d.buf = nil
+}
+
+// sameWriter says a and b are the one writer, as exec does to give a command a single output.
+func sameWriter(a, b io.Writer) (same bool) {
+	defer func() {
+		if recover() != nil {
+			same = false // a type that can't be compared is not the same as another
+		}
+	}()
+	return a == b
+}
+
+// jobControlLine matches the two lines as the shell writes them: with its own name in front
+// ("bash: ", or "-bash: " for a login shell). A line a command of the person's writes that happens
+// to end the same way is not the shell's, and is shown.
+func jobControlLine(program string) *regexp.Regexp {
+	name := regexp.QuoteMeta(filepath.Base(program))
+	return regexp.MustCompile(`^-?` + name + `: (?:no job control in this shell|cannot set terminal process group \(\d+\): Inappropriate ioctl for device)$`)
 }
 
 // readRecorded reads the hook's frames, a status and a command each ended by a
