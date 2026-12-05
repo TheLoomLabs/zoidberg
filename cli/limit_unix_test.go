@@ -112,13 +112,3 @@ func TestTimeoutAndRetry(t *testing.T) {
 		}
 	}
 }
-
-// latestRun returns the ID of the newest run in dir.
-func latestRun(t *testing.T, dir string, systems []System) string {
-	t.Helper()
-	out, _, err := execute(t.Context(), dir, systems, strings.NewReader(""), "runs", "--output", "json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	return jsonRuns(t, out)[0].ID
-}

@@ -91,7 +91,7 @@ func Start(t testing.TB) *Server {
 	server.Stdout, server.Stderr = &log, &log
 	// Its own process group, so that the guard below can stop it and anything
 	// it started.
-	server.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	ownGroup(server)
 	if err := server.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +153,7 @@ fi`
 // it under each shell the machine has.
 func guard(shell string, parent, server int) {
 	g := exec.Command(shell, "-c", guardScript, "sh", strconv.Itoa(parent), strconv.Itoa(server))
-	g.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // not stopped by the test run's own group
+	ownGroup(g) // not stopped by the test run's own group
 	if err := g.Start(); err != nil {
 		return // the cleanup still stops the server when the test ends normally
 	}

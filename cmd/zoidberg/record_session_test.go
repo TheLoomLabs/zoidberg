@@ -3,6 +3,7 @@
 package main
 
 import (
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -413,5 +414,27 @@ func TestRecordSessionWithAnArrayPromptCommand(t *testing.T) {
 				t.Errorf("recorded %q", got)
 			}
 		})
+	}
+}
+
+func TestSweepRecordingsRemovesOnlyTheDeadOnes(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	mk := func(name string) string {
+		p := filepath.Join(tmp, name)
+		if err := os.Mkdir(p, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	dead := mk(fmt.Sprintf("%s%d-abc", recordDirPrefix, 2147483000))
+	alive := mk(fmt.Sprintf("%s%d-abc", recordDirPrefix, os.Getpid()))
+	other := mk("zoidberg-record-notapid-abc")
+	unrelated := mk("something-else")
+	sweepRecordings()
+	for p, wantExists := range map[string]bool{dead: false, alive: true, other: true, unrelated: true} {
+		if _, err := os.Stat(p); (err == nil) != wantExists {
+			t.Errorf("%s: exists = %v, want %v", filepath.Base(p), err == nil, wantExists)
+		}
 	}
 }
