@@ -778,6 +778,56 @@ func TestReleaseSetupPrivateCoversAJobAddedLater(t *testing.T) {
 	}
 }
 
+// What it says about a job that had no step is not "it covers A (it covered A ...)": the step it
+// had covers the same list, and a job that had none got one.
+func TestReleaseSetupPrivateSaysAJobThatHadNoStepGotOne(t *testing.T) {
+	dir := newTool(t)
+	path := filepath.Join(dir, ".github/workflows/ci.yml")
+	_, steps, _ := strings.Cut(read(t, dir, ".github/workflows/ci.yml"), "    steps:\n")
+	if _, err := runIn(t, dir, "release-setup", "--private", repoSteps); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(read(t, dir, ".github/workflows/ci.yml")+"\n  second:\n    runs-on: ubuntu-latest\n    steps:\n"+steps), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runIn(t, dir, "release-setup", "--private", repoSteps)
+	if err != nil || !strings.Contains(out, "to a job that had none") || strings.Contains(out, "it covered") {
+		t.Errorf("%v\n%s", err, out)
+	}
+}
+
+// A step someone moved after setup-go, in a job that has it, is the job's step: a second one
+// would be a duplicate.
+func TestReleaseSetupPrivateDoesNotDuplicateAStepMovedByHand(t *testing.T) {
+	dir := newTool(t)
+	if _, err := runIn(t, dir, "release-setup", "--private", repoSteps); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, ".github/workflows/ci.yml")
+	text := read(t, dir, ".github/workflows/ci.yml")
+	i := strings.Index(text, privateStepFirstLine)
+	j := strings.Index(text[i:], setupGoLine)
+	if i < 0 || j < 0 {
+		t.Fatalf("no step to move in:\n%s", text)
+	}
+	step, rest := text[i:i+j], text[i+j:]
+	// After the setup-go step: its own lines end at the next "      - " line.
+	k := strings.Index(rest[len(setupGoLine):], "\n      - ")
+	if k < 0 {
+		t.Fatal("no step after setup-go")
+	}
+	k += len(setupGoLine) + 1
+	moved := text[:i] + rest[:k] + step + rest[k:]
+	if err := os.WriteFile(path, []byte(moved), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runIn(t, dir, "release-setup", "--private", repoSteps)
+	got := read(t, dir, ".github/workflows/ci.yml")
+	if err != nil || strings.Count(got, "- name: Access to private modules") != 1 {
+		t.Errorf("%v, %d steps\n%s", err, strings.Count(got, "- name: Access to private modules"), out)
+	}
+}
+
 // A workflow that is a symlink is written through, not replaced by a file; a
 // file keeps its mode; a read-only one is left alone, with nothing changed.
 func TestReleaseSetupPrivateKeepsLinksAndModes(t *testing.T) {

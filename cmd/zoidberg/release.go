@@ -203,7 +203,7 @@ var jobHeaderRE = regexp.MustCompile(`(?m)^  [A-Za-z0-9_-]+:\n`)
 // coverLateJobs adds the step before the setup-go step of each job that has
 // none: a job added to the workflow after the step was. text's steps are all
 // want; a job has the step when one lies between its header, a line of two
-// spaces and a name, and its setup-go step.
+// spaces and a name, and the next job's.
 func coverLateJobs(text, want string) string {
 	headers := jobHeaderRE.FindAllStringIndex(text, -1)
 	for from := len(text); ; {
@@ -213,13 +213,18 @@ func coverLateJobs(text, want string) string {
 		}
 		a++ // the line's start
 		from = a
-		jobStart := 0
+		jobStart, jobEnd := 0, len(text)
 		for _, h := range headers {
 			if h[0] < a {
 				jobStart = h[0]
+			} else {
+				jobEnd = h[0]
+				break
 			}
 		}
-		if !strings.Contains(text[jobStart:a], privateStepName) {
+		// The step anywhere in the job counts, also after setup-go where someone moved it:
+		// a second one would be a duplicate.
+		if !strings.Contains(text[jobStart:jobEnd], privateStepName) {
 			text = text[:a] + want + text[a:]
 		}
 	}
