@@ -1,9 +1,12 @@
 package cli
 
 import (
+	"fmt"
 	"regexp"
 	"strconv"
 	"time"
+
+	"github.com/spf13/pflag"
 )
 
 // maxSpanDays keeps a length of days or weeks within what a Duration holds
@@ -38,4 +41,34 @@ func parseSpan(s string) (time.Duration, error) {
 		return time.Duration(days) * 24 * time.Hour, nil
 	}
 	return time.ParseDuration(s)
+}
+
+// spanValue is a flag that holds a length of time, read by parseSpan, so that a flag takes what
+// a field of the targets file takes: 30d and 2w as well as 36h.
+type spanValue struct{ d *time.Duration }
+
+func (v spanValue) String() string {
+	if v.d == nil {
+		return "0s"
+	}
+	return v.d.String()
+}
+
+func (v spanValue) Set(s string) error {
+	d, err := parseSpan(s)
+	if err != nil {
+		// In the words every other length of time is refused in, not time.ParseDuration's, which
+		// says d is an unknown unit of a flag that takes 1d.
+		return fmt.Errorf("want a length of time, such as \"30d\", \"2w\" or \"12h\", not %q", s)
+	}
+	*v.d = d
+	return nil
+}
+
+func (spanValue) Type() string { return "duration" }
+
+// spanVar defines a flag that holds a length of time, as DurationVar does, but read by parseSpan.
+func spanVar(f *pflag.FlagSet, p *time.Duration, name string, def time.Duration, usage string) {
+	*p = def
+	f.Var(spanValue{p}, name, usage)
 }

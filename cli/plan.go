@@ -410,7 +410,7 @@ checks: it is the plan's own run, and the plan is approved, unedited and not exp
 	f.StringVar(&o.output, "output", "text", "text, or json for one JSON event per line on stdout")
 	f.BoolVar(&o.outsideWindow, "outside-window", false, "run although the target's maintenance window is closed; needs --reason")
 	f.StringVar(&o.reason, "reason", "", "why you apply it; the plan's own reason is used when this is left out")
-	f.DurationVar(&o.confirmWait, "confirm-wait", 15*time.Minute, "how long to wait for a step that the target's rules hand to another person (rules.confirm); the plan's approver is not that person; when none confirms in time the apply stops, exit code 3, and --resume goes on; 0 stops at once")
+	spanVar(f, &o.confirmWait, "confirm-wait", 15*time.Minute, "how long to wait for a step that the target's rules hand to another person (rules.confirm); the plan's approver is not that person; when none confirms in time the apply stops, exit code 3, and --resume goes on; 0 stops at once")
 	return cmd
 }
 
