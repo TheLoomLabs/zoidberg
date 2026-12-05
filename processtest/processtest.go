@@ -1,9 +1,11 @@
 // Package processtest runs a process's actions in a Go test, with no real
-// database, host or API: the action's steps run through the real cli and
-// engine, in a temporary state directory, and the test says what the steps
-// find and what the "person" answers. It is for the process's own tests; a
-// step's executor has its own fakes for its unit tests (see sqlstep.Fake and
-// the Fake in each executor package).
+// database, host or API.
+//
+// The action's steps run through the real cli and engine, in a temporary state
+// directory, and the test says what the steps find and what the "person"
+// answers. It is for the process's own tests; a step's executor has its own
+// fakes for its unit tests (see sqlstep.Fake and the Fake in each executor
+// package).
 //
 //	func TestPublish(t *testing.T) {
 //		page := processtest.NewStep("write-page").FailApply(1, errors.New("disk full"))

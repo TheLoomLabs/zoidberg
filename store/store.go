@@ -1,8 +1,9 @@
-// Package store is where a tool keeps what a run leaves behind: the state
-// that --resume continues, the lock that keeps two runs of an action apart,
-// and the audit log, the history that runs, plans and reverts read. The engine
-// and the cli reach all three only through a Store; they never open a file
-// of their own.
+// Package store is where a tool keeps what a run leaves behind.
+//
+// That is the state that --resume continues, the lock that keeps two runs of an
+// action apart, and the audit log, the history that runs, plans and reverts
+// read. The engine and the cli reach all three only through a Store; they never
+// open a file of their own.
 //
 // A Store keeps one Dir for each action and target, named by a key: a slash
 // path such as "pg/user/create/target-prod". Local keeps the Dirs as
