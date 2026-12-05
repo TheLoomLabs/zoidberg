@@ -293,7 +293,7 @@ no way to silence a rule for every action.
 
 An action with parameters is built with a placeholder for each; one that
 can't be built that way is reported as not checked. The exit code is 0 when
-nothing was found, 1 when something was, and 6 when no action could be linted.`,
+nothing was found (also for a tool with no actions yet, which says so), 1 when something was, and 6 when no action could be linted.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if output != "text" && output != "json" {
@@ -310,7 +310,14 @@ nothing was found, 1 when something was, and 6 when no action could be linted.`,
 				if action != "" {
 					return withCode(ExitUsage, fmt.Errorf("--action %q matches no action; it is a system, a resource or an action, such as \"site release deploy\" or \"site release\"", action))
 				}
-				return withCode(ExitUsage, errors.New("this tool has no actions to lint"))
+				// A tool just made has none: that is a fact, not a mistake, and the CI step that runs
+				// lint is the first thing a new tool's first push meets.
+				if output == "json" {
+					writeJSON(cmd.OutOrStdout(), lintSummary{Type: "summary"})
+				} else {
+					fmt.Fprintln(cmd.OutOrStdout(), "no actions yet: add one with zoidberg new <system> <resource> <action>")
+				}
+				return nil
 			}
 			var all []lintFinding
 			var skipped []lintNotChecked

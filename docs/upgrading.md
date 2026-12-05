@@ -20,6 +20,7 @@ listed below.
 
 From v0.17.0.
 
+**Changed:** `lint` on a tool with no actions yet says "no actions yet" and exits 0 (it was a usage error, exit 2), so the CI step a new tool has is not red before its first action is written.
 **Changed:** `--confirm-wait` (on an action and on `apply`) takes a length of time written as every other flag and field of the targets file does: `30d` and `2w` as well as `15m` or `36h`
 ([lengths of time](reference/commands.md#lengths-of-time)). What it took before it takes the same way. `lint` has a new rule, `stub-step`: an action that still has the `todo` step `zoidberg new` writes is
 a finding, so the `lint` step of a tool's CI, which `zoidberg release-setup` writes, fails until the stub is replaced; silence it with a `LintIgnore` for the step if an action is meant to stay a stub. A shell step that

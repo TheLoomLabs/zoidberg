@@ -38,6 +38,23 @@ func lintRun(t *testing.T, systems []System, args ...string) (string, int) {
 	return out.String(), ExitCode(err)
 }
 
+// A tool with no actions yet is not a mistake: the CI step a new tool has runs lint before its first
+// action is written, and must not be red for that.
+func TestLintWithNoActionsYetExitsZero(t *testing.T) {
+	out, code := lintRun(t, nil)
+	if code != ExitOK || !strings.Contains(out, "no actions yet") {
+		t.Errorf("exit %d\n%s", code, out)
+	}
+	out, code = lintRun(t, nil, "--output", "json")
+	if code != ExitOK || !strings.Contains(out, `"type":"summary"`) || !strings.Contains(out, `"actions":0`) {
+		t.Errorf("json: exit %d\n%s", code, out)
+	}
+	// --action names one that is not there: still a mistake of the person who typed it.
+	if _, code := lintRun(t, nil, "--action", "x y z"); code != ExitUsage {
+		t.Errorf("--action with no actions: exit %d", code)
+	}
+}
+
 // A tool written right has nothing to report, which is what a team puts in CI.
 func TestLintCleanTool(t *testing.T) {
 	out, code := lintRun(t, lintTool(Action{Name: "a", Steps: []engine.Step{goodStep("one"), &engine.Gate{StepName: "sure"}, goodStep("two")}}))
