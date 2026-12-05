@@ -5,6 +5,8 @@ a CI job or a cron job can tell the outcomes apart. A tool's `main` passes the e
 `Execute` to `cli.ExitCode`, as the `main.go` that `zoidberg init` writes does:
 `os.Exit(cli.ExitCode(cli.New(name, systems()...).Execute()))`.
 
+`go run` hides the code: it prints `exit status N` and exits 1 itself. To read a tool's exit code, build it (`go build`) and run the binary.
+
 With `--output json` a run of an action, and `apply`, ends with an [`end` event](json-events.md), unless
 the command line couldn't be parsed, and its `result` names the code and its `exit_code` is the code
 itself. `check`, `runs`, `runs show`, `runs report` and `plan show` write no `end` event: their exit code is the
