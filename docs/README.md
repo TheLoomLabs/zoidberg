@@ -48,7 +48,7 @@ Running it:
 - [Undoing a run](guides/rollback.md): `--revert RUN` runs each step's undo, in reverse order.
 - [Working in a team](guides/teams.md): who may change what, and sharing state between machines.
 - [Fleets and inventories](guides/fleets-and-inventories.md): one action on many targets, and targets from a command.
-- [Running from CI, cron and bots](guides/ci-cron-and-bots.md)
+- [Running from CI, cron and bots](guides/ci-cron-and-bots.md): the exit code of a run nobody watches, and what to do for each.
 - [Run history](guides/run-history.md): every run is in the audit log, and `runs` lists them.
 - [Automation](guides/automation.md): exit codes, JSON events, drift checks, change records, rollback and plans, in short.
 - [Example: PostgreSQL](guides/example-postgresql.md): a small tool that manages roles, users and extensions.
@@ -63,5 +63,5 @@ Running it:
 - [The audit log](reference/audit-log.md): what a run records.
 - [Secret references](reference/secret-references.md): the forms a reference can take, and where each looks.
 - [Inventory output](reference/inventory-output.md): what an inventory command prints.
-- [Known limitations](reference/limitations.md)
+- [Known limitations](reference/limitations.md): the systems it runs on, what an interrupt does, and its other limits.
 - [Upgrading](upgrading.md): what each release breaks or needs.
