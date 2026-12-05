@@ -140,8 +140,8 @@ Every action takes these, besides its own parameters. A parameter can't have one
 
 ## Lengths of time
 
-Wherever a flag or a field of the targets file takes a length of time (`runs clean --older-than`, `runs report --since` when
-given as how long ago, `plan_expires_after`, an inventory's `timeout`), it is written the same way: a whole number of days or
+Wherever a flag or a field of the targets file takes a length of time (`runs clean --older-than`, `rot --older-than`, `runs report --since` when
+given as how long ago, `--confirm-wait`, `plan_expires_after`, an inventory's `timeout`), it is written the same way: a whole number of days or
 weeks, such as `30d` or `2w` (a day is 24 hours, a week 7 days), or a Go duration such as `36h`, `90m` or `30s`. A length such
 as `1d12h` isn't read; write `36h`. Each flag and field has its own range, in its own row. `runs report --since` counts days and
 weeks as calendar days, so `30d` ago is the same time of day across a clock change.
