@@ -19,6 +19,8 @@ import (
 	"github.com/TheLoomLabs/zoidberg/engine"
 	"github.com/TheLoomLabs/zoidberg/internal/leasetest"
 	"github.com/TheLoomLabs/zoidberg/secret"
+
+	"github.com/TheLoomLabs/zoidberg/internal/testchild"
 )
 
 // holdStep makes a database credential from Vault, says which role it is, and
@@ -46,6 +48,7 @@ func (holdStep) Apply(ctx context.Context, _ *engine.Env) error {
 // from the PostgreSQL server and the lease from Vault when the tool exits.
 func TestASignalRevokesTheCredentialOfARealRun(t *testing.T) {
 	if dir := os.Getenv("ZOIDBERG_LEASE_SIGNAL_CHILD"); dir != "" {
+		testchild.ExitWithParent()
 		root := cli.New("tool", cli.System{Name: "s", Resources: []cli.Resource{{Name: "r", Actions: []cli.Action{
 			{Name: "a", Steps: []engine.Step{holdStep{}}},
 		}}}})

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/TheLoomLabs/zoidberg/engine"
+	"github.com/TheLoomLabs/zoidberg/internal/testchild"
 )
 
 // startWithDefaultSignals starts cmd so that SIGINT and SIGHUP are not
@@ -50,6 +51,7 @@ func (stuckStep) Apply(context.Context, *engine.Env) error {
 // its context. The first SIGINT only cancels; the second must kill the tool.
 func TestSecondSignalKills(t *testing.T) {
 	if os.Getenv("ZOIDBERG_SIGNAL_CHILD") == "1" {
+		testchild.ExitWithParent()
 		root := New("tool", System{Name: "s", Resources: []Resource{{Name: "r", Actions: []Action{
 			{Name: "a", Steps: []engine.Step{stuckStep{}}},
 		}}}})
@@ -109,6 +111,7 @@ func (waitStep) Apply(ctx context.Context, _ *engine.Env) error {
 // and 129 for SIGHUP.
 func TestSignalExitCode(t *testing.T) {
 	if os.Getenv("ZOIDBERG_SIGNAL_CHILD") == "exit-code" {
+		testchild.ExitWithParent()
 		root := New("tool", System{Name: "s", Resources: []Resource{{Name: "r", Actions: []Action{
 			{Name: "a", Steps: []engine.Step{waitStep{}}},
 		}}}})
@@ -251,6 +254,7 @@ func TestIgnoredSignalStaysIgnored(t *testing.T) {
 // tool at once, with exit code 130, without waiting for the webhook again.
 func TestSignalDuringWebhook(t *testing.T) {
 	if os.Getenv("ZOIDBERG_SIGNAL_CHILD") == "webhook" {
+		testchild.ExitWithParent()
 		root := New("tool", System{Name: "s", Resources: []Resource{{Name: "r", Actions: []Action{
 			{Name: "a", Steps: []engine.Step{&fakeStep{name: "x"}}},
 		}}}})
