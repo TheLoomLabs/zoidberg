@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -63,6 +64,9 @@ func TestLintActionRules(t *testing.T) {
 		{"a name that isn't UTF-8", Action{Name: "a", Steps: []engine.Step{goodStep("\xff")}}, ruleStepName},
 		{"a gate last, fixed", Action{Name: "a", Steps: []engine.Step{goodStep("one"), &engine.Gate{StepName: "last"}}}, ruleGateLast},
 		{"a gate last, built: it may depend on the values", Action{Name: "a", Build: buildGateLast}, ""},
+		{"the stub step zoidberg new writes", Action{Name: "a", Steps: []engine.Step{todoStep{}}}, ruleStubStep},
+		{"the stub step among real ones", Action{Name: "a", Steps: []engine.Step{goodStep("one"), todoStep{}}}, ruleStubStep},
+		{"a step called todo that is not the stub", Action{Name: "a", Steps: []engine.Step{goodStep("todo")}}, ""},
 		{"a gate first", Action{Name: "a", Steps: []engine.Step{&engine.Gate{StepName: "g"}, goodStep("one")}}, ""},
 		{"a manual step last", Action{Name: "a", Steps: []engine.Step{goodStep("one"), &engine.Manual{StepName: "by-hand", Instruction: "do it"}}}, ""},
 	} {
@@ -369,3 +373,10 @@ func TestLintSaysWhatToDoNotTheCountTwice(t *testing.T) {
 		t.Errorf("stdout:\n%s\nstderr:\n%s", out.String(), errOut.String())
 	}
 }
+
+// todoStep is the project's stub step, as zoidberg new writes it (todo.go).
+type todoStep struct{}
+
+func (todoStep) Name() string                                     { return "todo" }
+func (todoStep) Check(context.Context, *engine.Env) (bool, error) { return false, nil }
+func (todoStep) Apply(context.Context, *engine.Env) error         { return errors.New("not implemented yet") }

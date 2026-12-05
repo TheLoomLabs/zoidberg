@@ -19,7 +19,9 @@ steps could be built (see [Exit codes](../reference/exit-codes.md)). `--output j
 per finding, one per action that wasn't checked, and a summary, for scripts; `--action "web content"`
 lints one action, or all the actions under a system or resource.
 
-`zoidberg init` puts `go run . lint` in the CI workflow of a new tool, before its tests. A tool made
+`zoidberg init` puts `go run . lint` in the CI workflow of a new tool, before its tests. An action that `zoidberg new`
+just made still has its `todo` step, so until its steps are written `lint` exits 1 with `stub-step` for it
+([below](#stub-step)), and so does that CI step: that is the tool saying the action is not done, not a mistake of the setup. A tool made
 before that adds the step by hand: in `.github/workflows/ci.yml`, after `go vet ./...`,
 
 ```yaml
@@ -69,7 +71,7 @@ and a dry run, `check` and a gate's plan can't say whether it would change anyth
 changing is what lets a run be repeated, resumed and verified.
 
 A step made from a script has a `Check` next to its command instead, and the finding says so (`no check yet: fill in the step's
-Check, next to its command in the action's file`): [Writing a check](from-a-script.md#writing-a-check).
+Check, next to its command in the action's file (a step you wrote with shell.Step has CheckArgv instead)`): [Writing a check](from-a-script.md#writing-a-check).
 
 Give the step a check that says whether its change is in place: a command that exits 0 when it is, a
 query that returns a row, a request whose answer shows it. Where the step is safe to repeat by nature,
@@ -111,6 +113,13 @@ under lint and are different for the values a run gets, so lint can't say they a
 A confirmation gate is the last step of a fixed action, so it asks before nothing. Move it before the
 steps it is to guard, or remove it. An action that builds its steps from parameters isn't checked for
 this: the steps after a gate may depend on a value.
+
+## stub-step
+
+The action still has the stub step `zoidberg new` writes (the `todo` step of the project's `todo.go`): its
+check never passes and applying it fails, so a run of the action can't succeed. Replace it with the process's
+steps. The stub is found by its type's name, `todoStep`, and its step name, `todo`; a step of your own that
+you named `todo` is not one.
 
 ## uses
 

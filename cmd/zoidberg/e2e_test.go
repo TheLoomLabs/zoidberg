@@ -109,9 +109,9 @@ func TestEndToEnd(t *testing.T) {
 	goCmd(false, "run", ".", "docs", "--check", "DOCS.md")
 	goCmd(false, "test", ".")
 
-	// A tool just made is written right: the CI step that runs lint passes on
-	// the todo steps, which are the tool's own.
-	if out := goCmd(false, "run", ".", "lint"); !strings.Contains(out, "3 actions: 0 findings, 0 not checked") {
+	// An action that still has the todo step zoidberg new wrote is not finished: lint says so
+	// for each, and exits 1, which fails the CI step that runs it until the steps are written.
+	if out := goCmd(true, "run", ".", "lint"); !strings.Contains(out, "3 actions: 3 findings, 0 not checked") || strings.Count(out, ": stub-step: ") != 3 {
 		t.Errorf("lint of a new tool:\n%s", out)
 	}
 
