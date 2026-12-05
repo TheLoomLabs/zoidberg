@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/TheLoomLabs/zoidberg/engine"
+	"github.com/TheLoomLabs/zoidberg/files"
 	"github.com/TheLoomLabs/zoidberg/shell"
 )
 
@@ -49,4 +51,24 @@ func ExampleLimits_retry() {
 	// Output:
 	// retrying    upload (attempt 1 failed: connection reset by peer; next in 10ms)
 	// applied     upload (attempt 2)
+}
+
+// A step has a Check, which says whether its work is already done, and an Apply, which does it:
+// a run applies a step only when its check says not, so running the same steps again is safe.
+func ExampleRunner() {
+	root, err := os.MkdirTemp("", "runner-example")
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	defer os.RemoveAll(root)
+	r := &engine.Runner{Steps: []engine.Step{files.Dir("site-dir", filepath.Join(root, "site"))}}
+	for range 2 {
+		if err := r.Run(context.Background(), &engine.Env{Out: os.Stdout}); err != nil {
+			fmt.Println(err)
+		}
+	}
+	// Output:
+	// applied     site-dir
+	// skipped     site-dir
 }
