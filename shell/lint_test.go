@@ -61,8 +61,12 @@ func TestLintLeavesAnEmbeddingStepAlone(t *testing.T) {
 func TestLintNoCheckNamesTheFieldTheStepHas(t *testing.T) {
 	imported := &Step{StepName: "s", ApplyArgv: []string{"bash", "-c", "x"}, From: "deploy.sh line 9"}
 	got := engine.LintOf(imported)
-	if len(got) != 1 || got[0].Rule != engine.RuleNoCheck || !strings.Contains(got[0].Message, "fill in the step's Check, next to its command") || strings.Contains(got[0].Message, "CheckArgv") {
+	if len(got) != 1 || got[0].Rule != engine.RuleNoCheck || !strings.Contains(got[0].Message, "fill in the step's Check, next to its command") {
 		t.Errorf("a step from a script: %+v", got)
+	}
+	// From is a public field: a step written by hand that sets it is told its own field as well.
+	if !strings.Contains(got[0].Message, "CheckArgv") {
+		t.Errorf("a step written by hand with From is not told CheckArgv: %q", got[0].Message)
 	}
 	by := &Step{StepName: "s", ApplyArgv: []string{"touch", "/x"}}
 	if got := engine.LintOf(by); len(got) != 1 || !strings.Contains(got[0].Message, "CheckArgv is empty") {
