@@ -83,13 +83,13 @@ func postgresRoleRotate() cli.Action {
 			{Name: "database", Usage: "the database to connect to", Default: "postgres", Validate: checkPGName},
 			{Name: "sslmode", Usage: "how the connections are secured: verify-full, verify-ca or require", Default: "verify-full", Validate: checkSSLMode},
 			{Name: "admin-user", Usage: "the PostgreSQL user that changes roles: it needs CREATEROLE and to be able to see pg_stat_activity (pg_monitor)", Default: "rotator", Validate: checkPGName},
-			{Name: "admin-password", Usage: "a secret reference to its password, such as env:PG_ROTATOR_PASSWORD; from the target", Required: true, Validate: checkRef},
+			{Name: "admin-password", Usage: "a secret reference to its password, such as env:PG_ROTATOR_PASSWORD; from the target", Required: true, Validate: secret.RequireRef},
 			{Name: "group", Usage: "the group role both login roles are members of, which holds the privileges; from the target", Required: true, Validate: checkPGName},
 			{Name: "role-new", Usage: "the login role the application moves to: the one it is NOT using now", Required: true, Validate: checkPGName},
 			{Name: "role-old", Usage: "the login role the application uses now, which is disabled at the end", Required: true, Validate: checkPGName},
-			{Name: "new-password", Usage: "a secret reference to the new password for role-new, which you made in your store first: this process neither makes nor shows a password", Required: true, Validate: checkRef},
+			{Name: "new-password", Usage: "a secret reference to the new password for role-new, which you made in your store first: this process neither makes nor shows a password", Required: true, Validate: secret.RequireRef},
 			{Name: "store-api", Usage: "the secret store's API address, such as https://secrets.example.invalid/v1; from the target", Required: true, Validate: checkAPI},
-			{Name: "store-token", Usage: "a secret reference to the secret store's token; from the target", Required: true, Validate: checkRef},
+			{Name: "store-token", Usage: "a secret reference to the secret store's token; from the target", Required: true, Validate: secret.RequireRef},
 			{Name: "secret-name", Usage: "the name of the secret the application reads, such as prod/app-db; from the target", Required: true, Validate: checkSecretName},
 			{Name: "app-host", Usage: "the application server's address for ssh; from the target", Required: true, Validate: checkHost},
 			{Name: "app-unit", Usage: "the application's systemd unit, which is restarted so it reads the secret", Required: true, Validate: checkUnit},
@@ -520,13 +520,6 @@ func checkAPI(s string) error {
 func checkSecretName(s string) error {
 	if len(s) > 200 || !secretRE.MatchString(s) {
 		return fmt.Errorf("%q is not a secret name such as prod/app-db", s)
-	}
-	return nil
-}
-
-func checkRef(s string) error {
-	if !secret.IsRef(s) {
-		return errors.New("use a secret reference, such as env:NAME, keychain:service/name or op://vault/item/field, not the value itself")
 	}
 	return nil
 }

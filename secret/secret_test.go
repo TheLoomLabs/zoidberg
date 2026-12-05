@@ -413,3 +413,21 @@ esac
 		t.Errorf("no vault on PATH: err = %v", err)
 	}
 }
+
+func TestRequireRefAcceptsReferencesAndNeverShowsTheValue(t *testing.T) {
+	for _, ref := range []string{"env:PW", "keychain:svc/acct", "op://Ops/pg/password", "vault:secret/pg#password", "vault-lease:database/creds/app#password"} {
+		if err := RequireRef(ref); err != nil {
+			t.Errorf("%s: %v", ref, err)
+		}
+	}
+	for _, literal := range []string{"hunter2-not-a-reference", "", "postgres://u:s3cret@host/db"} {
+		err := RequireRef(literal)
+		if err == nil {
+			t.Errorf("%q was accepted", literal)
+			continue
+		}
+		if literal != "" && strings.Contains(err.Error(), literal) {
+			t.Errorf("the error shows the value: %v", err)
+		}
+	}
+}
