@@ -187,10 +187,7 @@ func (s *Step) run(ctx context.Context, env *engine.Env, phase string) (int, err
 // shown is what may be shown of a script's stdout or stderr: redacted, and
 // saying so when it was cut at the limit, maybe through a secret.
 func shown(b []byte, forms []string) string {
-	if len(b) < limit.Max {
-		return redact.Text(string(b), forms)
-	}
-	return redact.TextCut(string(b), forms, true) + "\n[output cut at 1 MiB]\n"
+	return redact.Output(b, forms, limit.Max)
 }
 
 // environ returns the variables for the script and the secret values in
