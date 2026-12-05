@@ -1,6 +1,10 @@
-// Package cli builds a `<tool> {system} {resource} {action}` command tree
-// from registered processes. A tool's own main calls New, executes the
-// returned command and exits with ExitCode:
+// Package cli makes a command-line tool from the processes you write, as
+// `<tool> {system} {resource} {action}`, each with a dry run, a resume after a
+// failure and an audit log. Start with the guide, https://github.com/TheLoomLabs/zoidberg/blob/main/docs/getting-started.md:
+// `zoidberg init` writes the main below for you.
+//
+// A tool's own main calls New, executes the returned command and exits with
+// ExitCode:
 //
 //	func main() {
 //		os.Exit(cli.ExitCode(cli.New("mytool", systems...).Execute()))

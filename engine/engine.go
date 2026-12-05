@@ -3,6 +3,10 @@
 // For each step the [Runner] calls Check first and Apply only when Check
 // reports the step is not done, so re-running a process is safe.
 //
+// A tool is usually made with package cli, which runs this package for each
+// action. The steps come from packages such as shell, files, sqlexec and
+// httpexec, or are your own: anything with Name, Check and Apply is a [Step].
+//
 // Progress is written to a state file after every completed step. A normal
 // run starts from a fresh state. A resumed run (Options.Resume) skips the steps
 // that the state file records as completed, without calling Check, and then

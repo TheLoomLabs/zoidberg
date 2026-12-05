@@ -1,4 +1,6 @@
-// Command zoidberg starts tools built with zoidberg:
+// Command zoidberg makes a new tool, adds actions to it and sets up its releases.
+// The guide is https://github.com/TheLoomLabs/zoidberg/blob/main/docs/getting-started.md.
+// In short:
 //
 //	zoidberg init ops                # create the ops project in ./ops
 //	cd ops && go mod tidy
