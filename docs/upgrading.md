@@ -20,6 +20,12 @@ listed below.
 
 From v0.17.0.
 
+**Changed:** `--confirm-wait` (on an action and on `apply`) takes a length of time written as every other flag and field of the targets file does: `30d` and `2w` as well as `15m` or `36h`
+([lengths of time](reference/commands.md#lengths-of-time)). What it took before it takes the same way. `lint` has a new rule, `stub-step`: an action that still has the `todo` step `zoidberg new` writes is
+a finding, so the `lint` step of a tool's CI, which `zoidberg release-setup` writes, fails until the stub is replaced; silence it with a `LintIgnore` for the step if an action is meant to stay a stub. A shell step that
+was written by hand with `From` set is told in the `no-check` finding that its field is `CheckArgv`. `release-setup --private` says "to a job that had none" when only a job added later got the step, and a step moved by hand to
+after `setup-go` is not given a second one.
+
 **Changed:** `zoidberg new --from` a script: `XDG_*`, `LC_*` and `SUDO_*` names, and the names ssh and its agent set (`SSH_AUTH_SOCK`, `SSH_CONNECTION`...), are never parameters; a
 runbook's own `SSH_HOST` or `SSH_USER` still is. A credential-looking name that gives itself a default (`TOKEN=${TOKEN:-x}`) is named in the short output with the other credentials.
 A script that has `set +e` gets the line that a failing command stops the action, which the script may not do. A warning wraps at 90 characters in the short output; `--notes` has it whole.

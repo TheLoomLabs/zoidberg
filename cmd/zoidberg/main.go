@@ -18,6 +18,7 @@ import (
 	"io"
 	"os"
 	"runtime/debug"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -285,9 +286,13 @@ func plural(n int, noun string) string {
 // replaced a step, what it covered: the list given replaces the old one.
 func printPrivateEdits(w io.Writer, edits []privateEdit, repos []string) {
 	for _, e := range edits {
-		if e.was == nil {
+		switch {
+		case e.was == nil:
 			fmt.Fprintf(w, "updated %s: added the step \"Access to private modules\" for %s\n", e.name, strings.Join(repos, ", "))
-		} else {
+		case slices.Equal(e.was, repos):
+			// The steps it had cover the same list: what changed is a job that had none.
+			fmt.Fprintf(w, "updated %s: added the step \"Access to private modules\" to a job that had none; the others already cover %s\n", e.name, strings.Join(repos, ", "))
+		default:
 			fmt.Fprintf(w, "updated %s: the step \"Access to private modules\" covers %s (it covered %s; the list given replaces the old one)\n", e.name, strings.Join(repos, ", "), strings.Join(e.was, ", "))
 		}
 	}
