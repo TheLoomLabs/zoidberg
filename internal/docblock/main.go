@@ -145,8 +145,14 @@ func commands(b block) (string, error) {
 		want string
 	}
 	var cs []cmd
-	for _, l := range b.lines {
+	for i := 0; i < len(b.lines); i++ {
+		l := b.lines[i]
 		if c, ok := strings.CutPrefix(l, "$ "); ok {
+			// A command line that ends in a backslash goes on in the next line: one command.
+			for strings.HasSuffix(c, "\\") && i+1 < len(b.lines) {
+				i++
+				c = strings.TrimSuffix(c, "\\") + b.lines[i]
+			}
 			cs = append(cs, cmd{text: c, want: "0"})
 			continue
 		}
