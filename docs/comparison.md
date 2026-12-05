@@ -3,7 +3,8 @@
 zoidberg is for one kind of work: an operational process that is odd, rare or risky enough that
 people follow a runbook for it. A database failover, a customer migration, a certificate
 rotation, a one-time cutover. You write it once in Go, and the tool it becomes checks before it
-changes anything, can be stopped and resumed, and records who ran what and why.
+changes anything, can be stopped and resumed, and records who ran what and why. ([Concepts](concepts.md)
+is the model on one page.)
 
 Other tools are better at other jobs. This page says what each is for, where it beats zoidberg,
 where zoidberg fits, and how they work together. What it says about other tools comes from their
@@ -36,7 +37,7 @@ That is an ordered procedure with decisions, pauses and side effects that no pla
 and it can fail halfway. zoidberg is for that.
 
 **Together.** A step can run Terraform, so that an infrastructure change is one step in a process
-that also has a gate before it and a manual step after it. The check needs care.
+that also has a confirmation before it and a manual step after it. The check needs care.
 `terraform plan -detailed-exitcode` exits 0 when nothing would change, 2 when something would,
 and 1 on an error. A [shell step](guides/executors.md#shell-commands) reads every non-zero exit
 as "not done", so it would take an error, such as expired credentials, for pending changes and
@@ -137,7 +138,8 @@ often enough.
 **Where zoidberg fits.** A runbook goes out of date without anyone noticing, and nothing records
 that a step was done. You can start from the runbook you have: `zoidberg new ... --from` turns a
 Markdown runbook into an action with one manual step per step, which asks the operator, records
-the answer, and can be replaced one step at a time by code. `<tool> runs report` shows which
+the answer, and can be replaced one step at a time by code. (A shell script becomes one step for each
+command: [Starting from a script](guides/from-a-script.md).) `<tool> runs report` shows which
 manual step takes the most time, so you know what to automate next. See [Starting from a
 runbook](guides/from-a-runbook.md).
 
@@ -146,5 +148,5 @@ runbook](guides/from-a-runbook.md).
 - It does not know the desired state of a system. A step's check says whether that step's effect
   is in place, and that is all it knows.
 - It has no web interface, no scheduler and no central server. Something else starts a run.
-- It runs on Linux and macOS, and a tool is a Go program.
+- It runs on Linux and macOS, not Windows, and a tool is a Go program.
 - Its API can still change between releases; [Upgrading](upgrading.md) says what each one needs.
