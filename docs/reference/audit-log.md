@@ -1,7 +1,9 @@
 # The audit log
 
 Every run but a dry run (`--dry-run`, `--plan`, `check`) appends to a JSON Lines file, `audit.jsonl`, in the action's state directory
-(`<state-dir>/<system>/<resource>/<action>/`, and under `target-<name>/` for a run against a target).
+(`<state-dir>/<system>/<resource>/<action>/`, and under `target-<name>/` for a run against a target). An action that has parameters has
+one more folder, named by a hash of the values the run was given (16 hexadecimal digits, for example `.../deploy/fb6534c14b8198bd/audit.jsonl`),
+so each set of values has its own state and log; `runs` and `runs show` find them for you.
 With [shared state](../guides/teams.md#sharing-state-between-machines) the same lines are kept in the
 bucket. A run only ever appends to it; `runs clean` removes old runs from it while holding the run's lock.
 `runs` and `runs show` read it, and it is the record that [Run history](../guides/run-history.md)

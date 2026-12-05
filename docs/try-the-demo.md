@@ -67,10 +67,13 @@ skipped     publish
 ```
 
 The audit log of all three runs is in
-`${XDG_STATE_HOME:-$HOME/.local/state}/demo/notes/site/publish/audit.jsonl`.
+`${XDG_STATE_HOME:-$HOME/.local/state}/demo/notes/site/publish/audit.jsonl` (this action has no parameters; for one that has, there is a folder
+named by a hash of the values under `publish/`, and `demo runs` lists the runs without your finding the file).
 
 Take the site down again with `demo notes site unpublish`. It needs a real terminal, since you type the answers to it: with
-input from a pipe or a script it stops at the first question, changes nothing and exits with code 3. It asks before changing anything,
+input from a pipe or a script it stops at the first question, changes nothing and exits with code 3 (`go run` prints that as
+`exit status 3` and exits 1 itself, whatever the tool's code was: `go build -o demo ./examples/demo` gives a binary whose exit code you can read
+with `echo $?`). It asks before changing anything,
 showing the plan of its steps, and one step is done by hand: it waits until you say it's done.
 Any answer but `yes` stops the run, and `--resume` asks again:
 
