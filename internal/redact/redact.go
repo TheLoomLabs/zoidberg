@@ -73,6 +73,16 @@ func TextCut(s string, forms []string, cut bool) string {
 	return s
 }
 
+// Output is what may be shown of a command's output that was kept up to max bytes: redacted,
+// and when it reached max, cut there, maybe through a secret, so the start of a form at the
+// very end is taken out too and the text says it was cut.
+func Output(b []byte, forms []string, max int) string {
+	if len(b) < max {
+		return Text(string(b), forms)
+	}
+	return TextCut(string(b), forms, true) + "\n[output cut at 1 MiB]\n"
+}
+
 // StripControl removes terminal control characters other than newline and
 // tab.
 func StripControl(s string) string {

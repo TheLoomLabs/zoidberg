@@ -9,7 +9,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"os"
 	"os/exec"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -17,6 +20,7 @@ import (
 
 	"github.com/TheLoomLabs/zoidberg/engine"
 	"github.com/TheLoomLabs/zoidberg/internal/limit"
+	"github.com/TheLoomLabs/zoidberg/internal/redact"
 	"github.com/TheLoomLabs/zoidberg/internal/shellquote"
 )
 
@@ -199,7 +203,85 @@ type Step struct {
 	From string
 	// Exec runs the commands. Nil means Exec{}.
 	Exec Executor
+	// Secrets maps environment variable names to secret references, such as "DB_PASS":
+	// "env:DB_PASS" or "keychain:pgops/admin". They are resolved by Resolver at every
+	// check and apply and given to the command in its environment, never in its arguments,
+	// and the values are taken out of what the step shows: its output and its errors. Exec
+	// must be an EnvRunner (the default is) when there are any.
+	Secrets map[string]string
+	// Resolver resolves Secrets: &secret.Local{} (secret imports this package, so it can't be
+	// the default). A step with Secrets and no Resolver fails.
+	Resolver interface {
+		Resolve(ctx context.Context, ref string) (string, error)
+	}
 }
+
+// secretEnv resolves the step's Secrets: the environment the command runs in (the tool's own
+// and the secrets) and the forms of the values to take out of what is shown. With no Secrets
+// it is nil, nil, nil: the command runs as it always did.
+func (s *Step) secretEnv(ctx context.Context) (env, forms []string, err error) {
+	if len(s.Secrets) == 0 {
+		return nil, nil, nil
+	}
+	if s.Resolver == nil {
+		return nil, nil, errors.New("the step has secrets and no resolver")
+	}
+	env = os.Environ()
+	var values []string
+	for _, name := range slices.Sorted(maps.Keys(s.Secrets)) {
+		if !secretName.MatchString(name) || strings.HasPrefix(name, "ZOIDBERG_") {
+			return nil, nil, fmt.Errorf("secret variable name %q: want letters, digits and _, not starting with a digit or ZOIDBERG_", name)
+		}
+		value, err := s.Resolver.Resolve(ctx, s.Secrets[name])
+		if err != nil {
+			return nil, nil, err
+		}
+		env = append(env, name+"="+value)
+		values = append(values, value)
+	}
+	return env, redact.Forms(values), nil
+}
+
+var secretName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// run runs argv with the step's secrets, if it has any, and takes their values out of the
+// error's text.
+func (s *Step) run(ctx context.Context, argv []string) ([]byte, error) {
+	env, forms, err := s.secretEnv(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if env == nil {
+		stdout, _, err := s.executor().Run(ctx, argv[0], argv[1:]...)
+		return stdout, err
+	}
+	runner, ok := s.executor().(EnvRunner)
+	if !ok {
+		return nil, errors.New("the step has secrets and its executor can't set a command's environment")
+	}
+	stdout, _, err := runner.RunEnv(ctx, env, argv[0], argv[1:]...)
+	stdout = []byte(redact.Output(stdout, forms, limit.Max))
+	if ee, ok := errors.AsType[*ExitError](err); ok { // a runner may wrap it
+		hidden := *ee
+		hidden.Stderr = []byte(redact.Output(ee.Stderr, forms, limit.Max))
+		if any(err) == any(ee) {
+			err = &hidden
+		} else {
+			err = &scrubbedError{msg: redact.Text(err.Error(), forms), err: &hidden}
+		}
+	}
+	return stdout, err
+}
+
+// scrubbedError is an error that wrapped an *ExitError, with its text and the exit error's
+// stderr taken free of the secrets; errors.As still finds the exit error.
+type scrubbedError struct {
+	msg string
+	err error
+}
+
+func (e *scrubbedError) Error() string { return e.msg }
+func (e *scrubbedError) Unwrap() error { return e.err }
 
 // report is err as the step says it: with From, when the step has one.
 func (s *Step) report(err error) error {
@@ -222,7 +304,11 @@ func (s *Step) Doc() string {
 	if len(s.CheckArgv) > 0 {
 		check = shellquote.Join(s.CheckArgv...)
 	}
-	return "check: " + check + "\napply: " + shellquote.Join(s.ApplyArgv...)
+	doc := "check: " + check + "\napply: " + shellquote.Join(s.ApplyArgv...)
+	for _, name := range slices.Sorted(maps.Keys(s.Secrets)) {
+		doc += "\nsecret: " + name + " from " + s.Secrets[name] // a reference is not a secret
+	}
+	return doc
 }
 
 func init() {
@@ -253,7 +339,7 @@ func (s *Step) Check(ctx context.Context, _ *engine.Env) (bool, error) {
 	if len(s.CheckArgv) == 0 {
 		return false, nil
 	}
-	_, _, err := s.executor().Run(ctx, s.CheckArgv[0], s.CheckArgv[1:]...)
+	_, err := s.run(ctx, s.CheckArgv)
 	if _, ok := errors.AsType[*ExitError](err); ok {
 		return false, nil
 	}
@@ -264,7 +350,7 @@ func (s *Step) Apply(ctx context.Context, env *engine.Env) error {
 	if len(s.ApplyArgv) == 0 {
 		return errors.New("no apply command")
 	}
-	stdout, _, err := s.executor().Run(ctx, s.ApplyArgv[0], s.ApplyArgv[1:]...)
+	stdout, err := s.run(ctx, s.ApplyArgv)
 	if err != nil {
 		return s.report(err)
 	}
