@@ -326,7 +326,8 @@ func (s *Step) lint() []engine.Finding {
 	switch {
 	case len(s.CheckArgv) == 0 && s.From != "":
 		// A step made from a script has its check written beside its command, in the field that makes this one.
-		return []engine.Finding{{Rule: engine.RuleNoCheck, Message: "no check yet: fill in the step's Check, next to its command in the action's file, so that a run skips the step when its work is done and a dry run can tell whether it would change anything"}}
+		// From is a field of any step, so a step written by hand with it is told its own field too.
+		return []engine.Finding{{Rule: engine.RuleNoCheck, Message: "no check yet: fill in the step's Check, next to its command in the action's file (a step you wrote with shell.Step has CheckArgv instead), so that a run skips the step when its work is done and a dry run can tell whether it would change anything"}}
 	case len(s.CheckArgv) == 0:
 		return []engine.Finding{{Rule: engine.RuleNoCheck, Message: "CheckArgv is empty, so the apply runs on every run and a dry run can't tell whether it would change anything"}}
 	case slices.Equal(s.CheckArgv, s.ApplyArgv):
