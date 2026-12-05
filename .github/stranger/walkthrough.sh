@@ -125,6 +125,11 @@ walk)
   want=$(git -C "$REPO" rev-parse HEAD)
   go version -m "$(command -v zoidberg)" | grep -qF "vcs.revision=$want" || fail "zoidberg is not built from the checkout at $want"
 
+  # The script of from-a-script.md writes under here: a walk starts from nothing, and leaves nothing for
+  # the next one (a second local run would find the directory made and say the steps are done).
+  rm -rf "${TMPDIR:-/tmp}/stranger-fakesrv"
+  trap 'rm -rf "${TMPDIR:-/tmp}/stranger-fakesrv"' EXIT
+
   # try-the-demo.md
   cd "$REPO"
   rm -rf "${TMPDIR:-/tmp}/zoidberg-demo"
@@ -167,7 +172,7 @@ walk)
   # "Writing a check": the document's generated step is what the importer wrote, and its filled-in one works.
   doc_text docs/guides/from-a-script.md generated-step > "$OUT.gen"
   doc_text docs/guides/from-a-script.md filled-step > "$OUT.filled"
-  python3 -I - "$OUT.gen" "$OUT.filled" app_deploy_run_action.go <<'PY'
+  python3 -I - "$OUT.gen" "$OUT.filled" app_deploy_run_action.go <<'PY' || fail "the step the document says is generated is not in app_deploy_run_action.go"
 import sys
 gen, filled, path = (open(sys.argv[1]).read().splitlines(), open(sys.argv[2]).read().splitlines(), sys.argv[3])
 src = open(path).read().split("\n")

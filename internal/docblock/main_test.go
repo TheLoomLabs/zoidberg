@@ -24,6 +24,16 @@ func TestRender(t *testing.T) {
 	}
 }
 
+// A console command that goes on in the next line is one command, with the status the block shows
+// for it, and the output after it is not a command.
+func TestConsoleCommandThatGoesOnInTheNextLine(t *testing.T) {
+	doc := "<!-- stranger: wrapped -->\n```console\n$ run one \\\n  --flag x \\\n  --other y\nout\n$ run two\nexit status 1\n```\n"
+	want := "0\trun one   --flag x   --other y\n1\trun two\n"
+	if got, err := render("cmds", doc, "wrapped"); err != nil || got != want {
+		t.Errorf("= %q, %v; want %q", got, err, want)
+	}
+}
+
 func TestErrors(t *testing.T) {
 	for _, tc := range []struct{ name, doc, find, want string }{
 		{"no such marker", doc, "nothing", `no block has the marker "nothing"`},
