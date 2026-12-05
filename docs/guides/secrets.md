@@ -18,8 +18,15 @@ credential that Vault makes for one run ([below](#credentials-made-for-a-run)).
 - **Keep the value out of everything the run records.** A reference may appear in errors,
   output and state; the value must not. The executors take references, not values, and redact
   them: script steps take `Secrets`, HTTP steps `SecretHeaders`, `SecretRefs` and `OAuth2`,
-  SSH clients a `PassphraseRef`. A Go step that resolves a secret itself must keep it out of
-  its errors and output.
+  SSH clients a `PassphraseRef`, and shell steps `Secrets` and a `Resolver` (`&secret.Local{}`;
+  the step gets each as an environment variable of its command, never an argument). A Go step
+  that resolves a secret itself must keep it out of its errors and output.
+- **A parameter that takes a secret gives a reference, and says so.** Give it
+  `Validate: secret.RequireRef`: a value that is not a reference is refused (exit 2, `--dsn: use a
+  secret reference ... not the value itself`) and is never shown, so a secret typed into a flag, which
+  would be in the shell's history, the run's header, `runs`, the audit log and the run's state,
+  never gets there. The reference is what is recorded, and it names the run as any value does. Pass
+  it on to the step: `Secrets: map[string]string{"DB_PASS": v["db-pass"]}`.
 - **`secret.Local`** resolves all of them and is what steps use when you don't set a
   resolver. Tests pass a `secret.Fake` instead, a map from reference to value (see [Testing a
   process](testing.md#testing-a-process)).

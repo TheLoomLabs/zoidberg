@@ -68,6 +68,10 @@ type scriptParam struct {
 	// says it has one, which may be "" (X=${X:-}).
 	Default   string
 	Defaulted bool
+	// Secret says the parameter takes a secret reference, never the secret (--secret NAME):
+	// its default is env:NAME, the step gets the variable resolved from it, and it is not one
+	// of the arguments the shell gets.
+	Secret bool
 }
 
 // keptVar is a variable of the script that gives itself a default and is not made a
@@ -948,6 +952,50 @@ func (d *scriptDraft) findParams(reads, code []string) {
 	}
 }
 
+// applySecrets makes each of names, a variable the script reads and the caller gives, a
+// secret parameter: its flag takes a secret reference (default env:NAME), the step gets
+// the variable from it at each run, and no record holds anything but the reference. A name that
+// looks like a credential was not a parameter and now is one, since it was asked for.
+func (d *scriptDraft) applySecrets(names []string) error {
+	for _, name := range names {
+		if !shellVarName.MatchString(name) {
+			return fmt.Errorf("--secret %q: want a variable's name, such as DB_PASS", name)
+		}
+		i := slices.IndexFunc(d.Params, func(p scriptParam) bool { return p.Positional == 0 && p.Var == name })
+		switch {
+		case i >= 0 && d.Params[i].Secret:
+			continue // asked for twice
+		case i >= 0:
+		case slices.Contains(d.Secrets, name):
+			d.Secrets = slices.DeleteFunc(d.Secrets, func(n string) bool { return n == name })
+			p := scriptParam{Var: name, Flag: flagName(name)}
+			if slices.Contains(cli.ReservedFlagNames(), p.Flag) {
+				p.Flag, p.Renamed = p.Flag+"-name", true
+			}
+			d.Params = append(d.Params, p)
+			i = len(d.Params) - 1
+		default:
+			return fmt.Errorf("--secret %s: the script does not read $%s as something the caller gives (a variable it sets itself, or one that is not there, is not one)", name, name)
+		}
+		d.Params[i].Secret, d.Params[i].Required = true, false
+		d.Params[i].Default, d.Params[i].Defaulted = "env:"+name, true
+	}
+	return nil
+}
+
+var shellVarName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// secretParams are the parameters that take a reference.
+func (d *scriptDraft) secretParams() []scriptParam {
+	var out []scriptParam
+	for _, p := range d.Params {
+		if p.Secret {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
 // cmpFirst is the first of the strings that isn't empty.
 func cmpFirst(s ...string) string {
 	for _, x := range s {
@@ -1363,7 +1411,7 @@ func commandName(text string, n int) string {
 func (d *scriptDraft) paramPrelude() string {
 	var named []scriptParam
 	for _, p := range d.Params {
-		if p.Positional == 0 {
+		if p.Positional == 0 && !p.Secret {
 			named = append(named, p)
 		}
 	}
@@ -1384,7 +1432,9 @@ func (d *scriptDraft) paramPrelude() string {
 func (d *scriptDraft) valuesList() string {
 	var parts []string
 	for _, p := range d.Params {
-		parts = append(parts, `v[`+strconv.Quote(p.Flag)+`]`)
+		if !p.Secret { // a secret reaches the step as a variable, never as an argument
+			parts = append(parts, `v[`+strconv.Quote(p.Flag)+`]`)
+		}
 	}
 	return strings.Join(parts, ", ")
 }
@@ -1405,7 +1455,12 @@ func (a action) scriptFile() string {
 	var b strings.Builder
 	w := func(format string, args ...any) { fmt.Fprintf(&b, format, args...) }
 
-	w("package main\n\nimport (\n\t\"strings\"\n\n\t\"%s/cli\"\n\t\"%s/engine\"\n\t\"%s/shell\"\n)\n\n", modulePath, modulePath, modulePath)
+	secrets := d.secretParams()
+	w("package main\n\nimport (\n\t\"strings\"\n\n\t\"%s/cli\"\n\t\"%s/engine\"\n", modulePath, modulePath)
+	if len(secrets) > 0 {
+		w("\t\"%s/secret\"\n", modulePath)
+	}
+	w("\t\"%s/shell\"\n)\n\n", modulePath)
 	w("%s%s %s %s\n\n", marker, a.System, a.Resource, a.Name)
 	if d.Recorded {
 		w("// %s is the %s %s %s action, recorded from a shell session: one step for each\n", fn, a.System, a.Resource, a.Name)
@@ -1425,6 +1480,10 @@ func (a action) scriptFile() string {
 		w("\t\tShort: %s,\n", strconv.Quote(d.Title))
 	} else {
 		w("\t\tShort: \"TODO: say what this action does\",\n")
+	}
+	stepArgs := "values"
+	if len(secrets) > 0 {
+		stepArgs = "values, secrets"
 	}
 	steps := func(indent, values string) {
 		for n, s := range d.Steps {
@@ -1454,7 +1513,7 @@ func (a action) scriptFile() string {
 			w("%s\tRun:  %s,\n", indent, goString(s.Text))
 			w("%s\tCheck: ``, // TODO: shell that exits 0 when this step's work is already done\n", indent)
 			w("%s\tAbove: %d, From: %s,\n", indent, s.Prelude, strconv.Quote(from))
-			w("%s}.Step(%s),\n", indent, values)
+			w("%s}.Step(%s),\n", indent, strings.Replace(values, "values", stepArgs, 1))
 		}
 	}
 	if len(d.Params) > 0 {
@@ -1463,6 +1522,11 @@ func (a action) scriptFile() string {
 			usage := "the script's $" + p.Var
 			if p.Positional > 0 {
 				usage = "the script's argument $" + p.Var
+			}
+			if p.Secret {
+				w("\t\t\t{Name: %s, Usage: %s, Default: %s, Validate: secret.RequireRef},\n", strconv.Quote(p.Flag),
+					strconv.Quote("a secret reference to the script's $"+p.Var+", such as env:"+p.Var+", keychain:item or op://vault/item/field: the value is never recorded"), strconv.Quote(p.Default))
+				continue
 			}
 			req := ""
 			if p.Required {
@@ -1478,7 +1542,15 @@ func (a action) scriptFile() string {
 			}
 			w("\t\t\t{Name: %s, Usage: %s%s%s},\n", strconv.Quote(p.Flag), strconv.Quote(usage), env, req)
 		}
-		w("\t\t},\n\t\tBuild: func(v cli.Values) ([]engine.Step, error) {\n\t\t\tvalues := []string{%s}\n\t\t\treturn []engine.Step{\n", d.valuesList())
+		w("\t\t},\n\t\tBuild: func(v cli.Values) ([]engine.Step, error) {\n\t\t\tvalues := []string{%s}\n", d.valuesList())
+		if len(secrets) > 0 {
+			w("\t\t\t// A secret is a reference, given to the step as the variable the script reads: the run\n\t\t\t// holds the reference, and the step resolves it each time it runs.\n\t\t\tsecrets := map[string]string{\n")
+			for _, p := range secrets {
+				w("\t\t\t\t%s: v[%s],\n", strconv.Quote(p.Var), strconv.Quote(p.Flag))
+			}
+			w("\t\t\t}\n")
+		}
+		w("\t\t\treturn []engine.Step{\n")
 		steps("\t\t\t\t", "values")
 		w("\t\t\t}, nil\n\t\t},\n")
 	} else {
@@ -1511,8 +1583,13 @@ func (a action) scriptFile() string {
 	w("// where a failure says the step is from: leave both as they are.\n")
 	w("type %sStep struct {\n\tName, Does, Run, Check, From string\n\tAbove int\n}\n\n", fn)
 	w("// Step is the step to run: with the check when there is one, and the description when there is one.\n")
-	w("func (s %sStep) Step(values []string) engine.Step {\n", fn)
-	w("\tst := &shell.Step{StepName: s.Name, ApplyArgv: %sSh(s.Above, s.Run, values...), From: s.From}\n", fn)
+	if len(secrets) > 0 {
+		w("func (s %sStep) Step(values []string, secrets map[string]string) engine.Step {\n", fn)
+		w("\tst := &shell.Step{StepName: s.Name, ApplyArgv: %sSh(s.Above, s.Run, values...), From: s.From, Secrets: secrets, Resolver: &secret.Local{}}\n", fn)
+	} else {
+		w("func (s %sStep) Step(values []string) engine.Step {\n", fn)
+		w("\tst := &shell.Step{StepName: s.Name, ApplyArgv: %sSh(s.Above, s.Run, values...), From: s.From}\n", fn)
+	}
 	w("\tif s.Check != \"\" {\n\t\tst.CheckArgv = %sSh(s.Above, s.Check, values...)\n\t}\n", fn)
 	w("\tif s.Does != \"\" {\n\t\treturn engine.Purpose(st, s.Does)\n\t}\n\treturn st\n}\n\n")
 	w("// %sSh is the command that runs cmd after the first n lines of the prelude, in\n// %s. The parameters' values are arguments to the shell, never part of its text.\n", fn, d.Interp)
@@ -1582,7 +1659,7 @@ func wrapLine(prefix, text string, width int) string {
 
 // parameterRecorded is the note about a parameter's value, which the action's file and
 // zoidberg new --notes both carry.
-const parameterRecorded = "a parameter's value is recorded in the audit log, runs and plans, whether it came from the flag or from the environment: if one of these holds a secret, it must not be a parameter: name the variable like a credential in the script (PASSWORD, TOKEN, SECRET, KEY...), which keeps it out of the record, or give the step Secrets from a target's secret reference (docs/guides/secrets.md)"
+const parameterRecorded = "a parameter's value is recorded in the audit log, runs and plans, whether it came from the flag or from the environment: if one of these holds a secret, it must not be a parameter: name the variable like a credential in the script (PASSWORD, TOKEN, SECRET, KEY...), which keeps it out of the record, or give the step Secrets from a target's secret reference (docs/guides/secrets.md); new --from --secret NAME makes a variable a parameter that takes a reference"
 
 // commentLines is text as comment lines of at most width characters.
 func commentLines(text string, width int) string {
@@ -1616,7 +1693,9 @@ func printScriptSummary(w io.Writer, d *scriptDraft, notes string) {
 			if p.Renamed {
 				about = append(about, "for $"+p.Var)
 			}
-			if p.Defaulted && p.Default != "" {
+			if p.Secret {
+				about = append(about, "a secret reference, default "+p.Default)
+			} else if p.Defaulted && p.Default != "" {
 				about = append(about, "default "+p.Default)
 			}
 			if len(about) > 0 {
@@ -1625,7 +1704,9 @@ func printScriptSummary(w io.Writer, d *scriptDraft, notes string) {
 			ps = append(ps, text)
 		}
 		fmt.Fprintf(w, "parameters: %s\n", strings.Join(ps, ", "))
-		fmt.Fprintf(w, "values are recorded in runs and the audit log: keep secrets out of them (%s)\n", notes)
+		if len(d.secretParams()) < len(d.Params) {
+			fmt.Fprintf(w, "values are recorded in runs and the audit log: keep secrets out of them (%s)\n", notes)
+		}
 	}
 	for _, k := range d.Kept {
 		fmt.Fprintf(w, "%s keeps its default: not a parameter (%s says why)\n", k.Var, notes)

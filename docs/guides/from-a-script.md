@@ -166,6 +166,15 @@ below is what keeps a variable out of the parameters, and it can't be complete (
 `$@`, `$*`, `$#`, `shift` and `getopts` are refused, with their line: each step is a shell of its own, started with the arguments as
 given, so they would not mean what they mean in the script. Use `$1`, `$2`. In a function's own text they are the function's, and stay.
 
+**A secret that is a parameter: `--secret NAME`.** The list of names below can't know every secret, so say which variables
+are: `zoidberg new app release deploy --from deploy.sh --secret CONN --secret DBPW` (repeat it; the variable must be one the script
+reads and the caller gives, or the import says so). Each becomes a parameter whose value is a [secret reference](../reference/secret-references.md),
+`--conn env:CONN` or `--dbpw keychain:pgops/admin`, with the default `env:CONN`, so `CONN=... ./deploy.sh` is run as it always was:
+`CONN=... tool app release deploy`. The step resolves the reference at each run and gives the script the value as its variable `$CONN`;
+the value is not an argument, is taken out of the step's output and errors, and is in no record: the run's header, `runs`, the audit log, a plan and the run's state hold `env:CONN`.
+A value that is not a reference is refused without being shown. What is not covered: a secret the script's own commands print in some form the step has no way to know (a hash of it, say).
+`--secret` also works for a name on the list below, which makes that variable a parameter that takes a reference instead of leaving it in the environment.
+
 A variable whose name looks like a credential (`PASSWORD`, `PASSWD`, `PW`, `PSWD`, `TOKEN`, `JWT`, `BEARER`, `PAT`, `SECRET`, `KEY`, `API_KEY`, `PRIVATE_KEY`, `SIGNING_KEY`, `WEBHOOK`, `DSN`, `COOKIE`,
 `SESSION`...; the list can't be complete) is **not** a parameter:
 a parameter's value goes into the audit log, `runs`, a plan and the shell's argument list. It stays in the environment the run

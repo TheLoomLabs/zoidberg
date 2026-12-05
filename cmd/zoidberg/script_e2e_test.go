@@ -545,3 +545,130 @@ func TestScriptValuesEndToEnd(t *testing.T) {
 		t.Errorf("--env=: exit %d\n%s", code, out)
 	}
 }
+
+const secretScript = `#!/bin/bash
+set -eu
+cd "$WORK"
+echo "$CONN" > conn.txt
+echo "$DBPW" > dbpw.txt
+echo "connecting with $CONN"
+echo "done"
+`
+
+// TestSecretParametersEndToEnd makes an action from a script with --secret: the script reads the
+// resolved values, the run, runs and the audit log hold only the references, the output has
+// the values taken out, and a literal given for a secret is refused without being shown.
+func TestSecretParametersEndToEnd(t *testing.T) {
+	repo, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile("deploy.sh", []byte(secretScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := initProject("ops", project{Tool: "ops", Module: "example.com/ops", Replace: repo}); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir("ops")
+	state := t.TempDir()
+	work := t.TempDir()
+	const connValue, pwValue, otherValue = "postgres://u:conn-secret-1@h/db", "pw-secret-2", "other-secret-3"
+	env := append(os.Environ(), "GOFLAGS=-mod=mod", "GOPROXY=off", "XDG_STATE_HOME="+state,
+		"CONN="+connValue, "DBPW="+pwValue, "OTHER_PW="+otherValue)
+	goCmd := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("go", args...)
+		cmd.Env = env
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("go %s: %v\n%s", strings.Join(args, " "), err, out)
+		}
+	}
+	cmd := command()
+	var made strings.Builder
+	cmd.SetOut(&made)
+	cmd.SetArgs([]string{"new", "app", "release", "deploy", "--from", "../deploy.sh", "--secret", "CONN", "--secret", "DBPW"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(made.String(), "--conn (a secret reference, default env:CONN)") {
+		t.Errorf("the import says:\n%s", made.String())
+	}
+	goCmd("mod", "tidy")
+	goCmd("build", "-o", "ops", ".")
+	goCmd("vet", ".")
+
+	ops := func(args ...string) (string, int) {
+		t.Helper()
+		c := exec.Command("./ops", args...)
+		c.Env = env
+		out, err := c.CombinedOutput()
+		var exit *exec.ExitError
+		switch {
+		case errors.As(err, &exit):
+			return string(out), exit.ExitCode()
+		case err != nil:
+			t.Fatal(err)
+		}
+		return string(out), 0
+	}
+	read := func(name string) string {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join(work, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(string(b))
+	}
+	// A literal is refused, whatever its form, without being shown, and nothing runs.
+	for _, literal := range []string{connValue, "lit-secret-4"} {
+		out, code := ops("app", "release", "deploy", "--work", work, "--conn", literal)
+		if code != 2 || !strings.Contains(out, "--conn") || strings.Contains(out, literal) || strings.Contains(out, "conn-secret-1") {
+			t.Errorf("a literal: exit %d\n%s", code, out)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(work, "conn.txt")); err == nil {
+		t.Error("a step ran after a literal was refused")
+	}
+
+	// The defaults are references to the environment: the script reads the values.
+	out, code := ops("app", "release", "deploy", "--work", work, "--dbpw", "env:OTHER_PW")
+	if code != 0 {
+		t.Fatalf("run: exit %d\n%s", code, out)
+	}
+	if got := read("conn.txt"); got != connValue {
+		t.Errorf("the script read CONN as %q, want the resolved value", got)
+	}
+	if got := read("dbpw.txt"); got != otherValue {
+		t.Errorf("the script read DBPW as %q, want the value --dbpw env:OTHER_PW names", got)
+	}
+	if strings.Contains(out, "conn-secret-1") || !strings.Contains(out, "connecting with [redacted]") {
+		t.Errorf("the output shows the value, or lacks the redaction:\n%s", out)
+	}
+	for _, want := range []string{"conn=env:CONN", "dbpw=env:OTHER_PW"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the run's header lacks %q:\n%s", want, out)
+		}
+	}
+	// What the tool kept (its state, audit log and every listing) holds the references and no value.
+	listings := out
+	for _, args := range [][]string{{"runs"}, {"runs", "show", "app", "release", "deploy"}} {
+		o, _ := ops(args...)
+		listings += o
+	}
+	filepath.WalkDir(state, func(path string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			b, _ := os.ReadFile(path)
+			listings += string(b)
+		}
+		return nil
+	})
+	for _, secretValue := range []string{"conn-secret-1", pwValue, otherValue} {
+		if strings.Contains(listings, secretValue) {
+			t.Errorf("a record holds %q", secretValue)
+		}
+	}
+	if !strings.Contains(listings, "env:CONN") {
+		t.Error("no record holds the reference")
+	}
+}
