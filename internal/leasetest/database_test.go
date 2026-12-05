@@ -24,6 +24,8 @@ import (
 	"github.com/TheLoomLabs/zoidberg/internal/vaulttest"
 	"github.com/TheLoomLabs/zoidberg/secret"
 	"github.com/TheLoomLabs/zoidberg/sqlexec"
+
+	"github.com/TheLoomLabs/zoidberg/internal/testchild"
 )
 
 // These tests run Vault's database engine for real: a Vault dev server whose
@@ -570,6 +572,7 @@ func TestLeaseChild(t *testing.T) {
 	if dir == "" {
 		t.Skip("a tool for another test to run")
 	}
+	testchild.ExitWithParent()
 	var port int
 	fmt.Sscan(os.Getenv("ZOIDBERG_LEASE_PORT"), &port)
 	lb := &lab{Lab: &leasetest.Lab{Port: port}, l: &secret.Local{}}

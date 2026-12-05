@@ -12,12 +12,15 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/TheLoomLabs/zoidberg/internal/testchild"
 )
 
 // A signal while the inventory command runs stops it and what it started, as its
 // timeout does, and the tool ends with the signal's code.
 func TestInventorySignalStopsTheCommand(t *testing.T) {
 	if os.Getenv("ZOIDBERG_SIGNAL_CHILD") == "inventory" {
+		testchild.ExitWithParent()
 		root := New("tool", newInvTool().systems()...)
 		root.SetArgs([]string{"--state-dir", os.Getenv("ZOIDBERG_STATE_DIR"), "--config", os.Getenv("ZOIDBERG_CONFIG"), "s", "r", "ship", "--targets", "web-*"})
 		os.Exit(ExitCode(root.Execute()))

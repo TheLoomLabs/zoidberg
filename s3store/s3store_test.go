@@ -25,6 +25,8 @@ import (
 
 	"github.com/TheLoomLabs/zoidberg/internal/versitytest"
 	"github.com/TheLoomLabs/zoidberg/store"
+
+	"github.com/TheLoomLabs/zoidberg/internal/testchild"
 )
 
 const (
@@ -89,6 +91,7 @@ func TestMain(m *testing.M) {
 // helper takes the lock at the time it is told to, says whether it got it,
 // and holds it until it is killed or told to stop.
 func helper() {
+	testchild.ExitWithParent()
 	c := testConfig(os.Getenv("S3STORE_ENDPOINT"), os.Getenv("S3STORE_BUCKET"))
 	c.Who = os.Getenv("S3STORE_HELPER")
 	st, err := New(context.Background(), c)
