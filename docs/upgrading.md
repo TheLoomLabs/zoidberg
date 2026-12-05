@@ -27,6 +27,9 @@ When `--resume` finds only a run with other values, the command it prints to go 
 environment gives again is left out of the command and named after it (`with the environment as it is now: --pw from $PW_VAR`). The command is shorter; the values of a run are
 still printed where they were (`runs show`, the line that starts a run), so keep secrets out of them.
 
+**Changed:** `zoidberg record` with input that is not a terminal no longer shows bash's two lines about job control, and the bash that macOS ships no longer prints its notice about zsh. A system or a resource that has no
+description is listed in `--help` as `Commands for <name>`, not with a blank; a description you write still wins.
+
 ## v0.17.0
 
 From v0.16.0.
