@@ -24,6 +24,9 @@ have to look. Fix the cause. Silence a finding only when the code is right and s
   [step-name](../../../docs/guides/linting.md#step-name)
 - **gate-last**: a `Gate` as the last step asks before nothing. Put it before the steps it guards.
   [gate-last](../../../docs/guides/linting.md#gate-last)
+- **stub-step**: the `todo` step `zoidberg new` writes is still in the action; its check never passes and
+  applying it fails. Replace it with the process's steps.
+  [stub-step](../../../docs/guides/linting.md#stub-step)
 - **stale-ignore**: a `LintIgnore` that silences nothing. Remove it.
   [stale-ignore](../../../docs/guides/linting.md#stale-ignore)
 

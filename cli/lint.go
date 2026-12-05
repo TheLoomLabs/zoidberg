@@ -24,12 +24,20 @@ const (
 	ruleGateLast    = "gate-last"
 	ruleStaleIgnore = "stale-ignore"
 	ruleUses        = "uses"
+	ruleStubStep    = "stub-step"
 )
 
 // lintRules is every rule, in the order the guide gives them.
 var lintRules = []string{
 	engine.RuleNoCheck, engine.RuleCheckIsApply, engine.RuleCheckMethod,
-	ruleNoSteps, ruleStepName, ruleGateLast, ruleUses, ruleStaleIgnore,
+	ruleNoSteps, ruleStepName, ruleGateLast, ruleStubStep, ruleUses, ruleStaleIgnore,
+}
+
+// isStubStep says a step is the one zoidberg new writes into an action (todoStep of the
+// project's todo.go, named "todo"): its check never passes and applying it fails, so an action
+// that still has it can't succeed. The type is the project's own, so it is known by its name.
+func isStubStep(s engine.Step) bool {
+	return s.Name() == "todo" && strings.HasSuffix(fmt.Sprintf("%T", s), ".todoStep")
 }
 
 // lintGuide is where each rule is explained; its anchor is the rule's name.
@@ -194,6 +202,9 @@ func lintAction(it checkItem) (found []lintFinding, checked bool, why string) {
 			add(n, ruleStepName, "another step has the same name: two uses of an action need different names (the as of Steps), and a step of this action can't be named like a step of a used one")
 		}
 		seen[n], ranOn[n] = true, true
+		if isStubStep(s) {
+			add(n, ruleStubStep, "this is the stub step zoidberg new wrote: its check never passes and applying it fails, so the action can't succeed; replace it with the process's steps")
+		}
 		for _, f := range engine.LintOf(s) {
 			add(n, f.Rule, f.Message)
 		}
