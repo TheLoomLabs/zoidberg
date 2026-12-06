@@ -173,7 +173,7 @@ step with no check (`no-check`); an action that has it gives the step a `LintIgn
   quotes the URL. The query keeps its keys, as `Doc` shows it:
   `https://api.example.com/items?page=...&limit=...`. What a server echoes of the URL, as in
   `Cannot GET /items?access_token=...`, loses the password, the fragment and the query's values
-  too, raw and percent-decoded, when they are four characters or longer, so `page=2` stays. A word in an
+  too, raw and percent-decoded, in lower or upper case, or as JSON with its escapes, when they are four characters or longer, so `page=2` stays. A word in an
   error that equals such a value, such as `open` for `?state=open`, shows as `[redacted]` too.
   So a token httpexec doesn't know, such as one in a next link a server sent or an API key
   typed into a URL setting, doesn't reach stderr, the audit log or the run's state. A

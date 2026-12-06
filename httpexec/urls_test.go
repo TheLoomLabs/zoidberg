@@ -328,3 +328,23 @@ func TestEchoedURLHidden(t *testing.T) {
 		})
 	}
 }
+
+// A server that normalises what it echoes (lower case, upper case, percent escapes in lower case)
+// does not make an error show the query's values.
+func TestEchoedURLInOtherCaseHidden(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		token := r.URL.Query().Get("access_token")
+		w.WriteHeader(http.StatusInternalServerError)
+		io.WriteString(w, "lower "+strings.ToLower(token)+" upper "+strings.ToUpper(token))
+	}))
+	defer srv.Close()
+	_, err := (&Step{CheckRequest: Request{URL: withCredentials(srv.URL + "/items")}}).Check(t.Context(), &engine.Env{})
+	if err == nil {
+		t.Fatal("no error")
+	}
+	for _, leak := range []string{queryToken, strings.ToLower(queryToken), strings.ToUpper(queryToken)} {
+		if strings.Contains(err.Error(), leak) {
+			t.Errorf("the error shows %q:\n%v", leak, err)
+		}
+	}
+}
