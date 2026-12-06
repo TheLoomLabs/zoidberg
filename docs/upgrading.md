@@ -24,6 +24,8 @@ From v0.18.0.
 case of hex, and percent-encoded with lower-case hex. It applies wherever a tool redacts a secret it resolved (script steps, steps with `Secrets`, credentials) and to the query values an HTTP error hides. Text that equals the
 secret in another case is shown as `[redacted]` too, so a short secret takes a word of the same letters with it.
 
+**Fixed:** when a command's output reaches the 1 MiB limit in the middle of a secret, the longest start of any of the tool's secrets at the cut is taken out; before, the start of the first secret in the list that matched was, and a longer start of another could stay.
+
 ## v0.18.0
 
 From v0.17.0.

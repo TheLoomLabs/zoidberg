@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"unicode/utf16"
+	"unicode/utf8"
 )
 
 // Forms returns each secret as a program or server may echo it back: as is, and
@@ -106,11 +107,18 @@ func escapeJSON(js string, upperHex bool, mode int) string {
 // Output that holds no form, nearly all of it, costs one pass over the text; only output that
 // holds one pays for finding where each form is.
 func Text(s string, forms []string) string {
-	s = StripControl(s)
-	if len(forms) == 0 || replacerFor(forms).Replace(s) == s {
+	return hide(StripControl(s), forms, 0)
+}
+
+// hide is Text for s without control characters, with the last tail bytes covered too.
+func hide(s string, forms []string, tail int) string {
+	if tail == 0 && (len(forms) == 0 || replacerFor(forms).Replace(s) == s) {
 		return s
 	}
 	covered := make([]bool, len(s))
+	for k := len(s) - tail; k < len(s); k++ {
+		covered[k] = true
+	}
 	for _, f := range forms {
 		for from := 0; ; {
 			i := strings.Index(s[from:], f)
@@ -178,21 +186,42 @@ func replacerFor(forms []string) *strings.Replacer {
 
 // TextCut is Text for text that was cut off at the end, such as output
 // kept only up to a limit: a secret the cut went through is no longer whole,
-// so when cut is true, the start of a form at the very end is replaced by
-// [redacted] too.
+// so when cut is true, the longest start of any form at the very end is hidden
+// too, together with what the forms cover. The cut may be inside a character; its
+// bytes are matched as they are, not as the U+FFFD that StripControl makes of them.
 func TextCut(s string, forms []string, cut bool) string {
-	s = Text(s, forms)
 	if !cut {
-		return s
+		return Text(s, forms)
 	}
-	for _, f := range forms { // longest first, so the longest start is taken
-		for n := len(f) - 1; n > 0; n-- {
+	k := 0 // the bytes of a character the cut went through
+	for i := 1; i <= min(3, len(s)); i++ {
+		if utf8.RuneStart(s[len(s)-i]) {
+			if !utf8.FullRune([]byte(s[len(s)-i:])) {
+				k = i
+			}
+			break
+		}
+	}
+	head, partial := StripControl(s[:len(s)-k]), s[len(s)-k:]
+	if tail := startAtEnd(head+partial, forms); tail >= max(k, 1) {
+		return hide(head+partial, forms, tail)
+	}
+	s = head + StripControl(partial)
+	return hide(s, forms, startAtEnd(s, forms))
+}
+
+// startAtEnd is the length of the longest start of any form (not the whole form) that s ends with.
+func startAtEnd(s string, forms []string) int {
+	best := 0
+	for _, f := range forms {
+		for n := min(len(f)-1, len(s)); n > best; n-- {
 			if strings.HasSuffix(s, f[:n]) {
-				return s[:len(s)-n] + "[redacted]"
+				best = n
+				break
 			}
 		}
 	}
-	return s
+	return best
 }
 
 // Output is what may be shown of a command's output that was kept up to max bytes: redacted,
