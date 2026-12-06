@@ -16,6 +16,14 @@ Runs that a tool started before an upgrade can be continued with `--resume` afte
 release so far reads the state and audit files the earlier ones wrote. The exceptions are
 listed below.
 
+## Unreleased
+
+From v0.18.0.
+
+**Changed:** a secret a server or a command echoes back is taken out of the output and the errors in more forms than before: in lower or upper case, as ASCII-only JSON (each non-ASCII character as a `\uXXXX` escape), as Go writes JSON (`&`, `<` and `>` as `\u0026`, `\u003c`, `\u003e`), in either
+case of hex, and percent-encoded with lower-case hex. It applies wherever a tool redacts a secret it resolved (script steps, steps with `Secrets`, credentials) and to the query values an HTTP error hides. Text that equals the
+secret in another case is shown as `[redacted]` too, so a short secret takes a word of the same letters with it.
+
 ## v0.18.0
 
 From v0.17.0.
