@@ -86,9 +86,11 @@ Error: ~/typo.json: target prod: notise is not a parameter of any action (did yo
 exit status 2
 ```
 
-The checks on settings also refuse one that looks like it holds a password, such as a URL
-with `user:password@` or a connection string with `password=`. That check is a guard, not a
-proof: the rule is that a secret goes in `secrets`, as a reference.
+The checks on settings also refuse one that looks like it holds a credential, such as a URL
+with `user:password@`, a connection string with `password=`, `passphrase=`, `pass=`, `token=`,
+`secret=`, `api_key=` (also `api-key` and `apikey`) or `authorization=`, or a header written
+`Authorization: Bearer ...` or `X-Api-Key: ...`. That check is a guard, not a proof: the rule is that a secret goes in
+`secrets`, as a reference.
 
 ## Reasons and webhooks
 

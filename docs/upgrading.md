@@ -26,6 +26,10 @@ secret in another case is shown as `[redacted]` too, so a short secret takes a w
 
 **Fixed:** when a command's output reaches the 1 MiB limit in the middle of a secret, the longest start of any of the tool's secrets at the cut is taken out; before, the start of the first secret in the list that matched was, and a longer start of another could stay.
 
+**Changed:** a step name in a target's `rules.confirm` that matches no step is refused, before any step, for an action that takes parameters as well as for one with fixed steps; before, an action built from parameters was never judged, so a typo dropped the two-person rule without a word. A name counts as a step of an action when the run has it, or when the action builds it with the values `lint` uses, with each yes/no parameter on, or with each of a parameter's other `Choices`. A step that only a free-text value makes (named from a `--host`, say) can no longer be named in a rule: give the parameter `Choices`, or name a step the action has with its default values. `check` and `rules explain` say the same, with the nearest name. Where an action can't be built for those values, the run goes on with a warning. ([A step another person confirms](guides/second-person.md))
+
+**Changed:** the check that refuses a password in a target's `settings` also refuses `passphrase=`, `api-key=` (`api_key=`, `apikey=` too), `authorization=`, and a header written `Authorization: Bearer ...` or `X-Api-Key: ...`. A setting that held one now fails with the error on the file; move the value to `secrets`, as a reference.
+
 ## v0.18.0
 
 From v0.17.0.

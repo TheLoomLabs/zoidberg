@@ -241,6 +241,15 @@ func explainOne(g *globals, tgt *target, it checkItem, me access, at time.Time, 
 		if serr != nil {
 			add("confirm", "note", fmt.Sprintf("what rules.confirm hands off can't be told: the steps of %s depend on values that aren't known (%v)", action, serr), 0)
 		} else {
+			miss, warn := g.confirmMisses(tgt, action, steps)
+			for _, m := range miss {
+				add("confirm", "stops", m, ExitUsage)
+				blockers = append(blockers, m)
+				known = true
+			}
+			for _, w := range warn {
+				add("confirm", "note", w, 0)
+			}
 			handed := handoffsFor(g.tool, tgt, action, steps, me, "")
 			for _, s := range steps {
 				switch s.(type) {
@@ -312,6 +321,9 @@ func explainOne(g *globals, tgt *target, it checkItem, me access, at time.Time, 
 		a.Exit = ExitCouldntCheck
 	case len(stops) > 0:
 		a.Exit = stops[0].Code
+	}
+	if a.Exit == 0 && slices.ContainsFunc(a.Checks, func(c explainCheck) bool { return c.Rule == "confirm" && c.Status == "stops" }) {
+		a.Exit = ExitUsage // a run is refused for a rule that names a step the action doesn't have
 	}
 	return a
 }

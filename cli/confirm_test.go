@@ -918,13 +918,14 @@ func TestARuleThatNamesAStepNoActionOfItHasRefusesTheRun(t *testing.T) {
 
 func TestARuleIsNotRefusedForAStepThatDependsOnTheValues(t *testing.T) {
 	// "drain" is a step only with --drain yes: with --drain no the run has no
-	// such step, and the rule is right all the same.
+	// such step, and the rule is right all the same. The action builds it for
+	// one of the choices of --drain, which is how the rule can tell it from a typo.
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	people(t, teamPeople)
 	post := &fakeStep{name: "post"}
 	systems := []System{{Name: "s", Resources: []Resource{{Name: "r", Actions: []Action{{
 		Name:   "up",
-		Params: []Param{{Name: "drain"}},
+		Params: []Param{{Name: "drain", Choices: []string{"no", "yes"}}},
 		Build: func(v Values) ([]engine.Step, error) {
 			steps := []engine.Step{}
 			if v["drain"] == "yes" {
@@ -951,20 +952,20 @@ func TestARuleIsNotRefusedForAStepThatDependsOnTheValues(t *testing.T) {
 	}
 }
 
-func TestARuleIsNotJudgedWhileAnActionOfItBuildsFromParameters(t *testing.T) {
+func TestARuleIsNotCalledATypoForAStepAnotherActionBuildsForAChoice(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	people(t, teamPeople)
 	fixed := &fakeStep{name: "fixed"}
 	systems := []System{{Name: "s", Resources: []Resource{{Name: "r", Actions: []Action{
 		{Name: "a", Steps: []engine.Step{fixed}},
-		{Name: "b", Params: []Param{{Name: "mode"}}, Build: func(v Values) ([]engine.Step, error) {
+		{Name: "b", Params: []Param{{Name: "mode", Choices: []string{"slow", "fast"}}}, Build: func(v Values) ([]engine.Step, error) {
 			return []engine.Step{&engine.Manual{StepName: "pick-" + v["mode"], Instruction: "x"}}, nil
 		}},
 	}}}}}
 	cfg := writeConfig(t, `{"targets": {"prod": {"settings": {},
 	  "rules": {"confirm": [{"actions": ["s r"], "steps": ["pick-fast"], "groups": ["dba"], "other": true}]}}}}`)
 	asBoth(t, "carol")
-	// s r b may come with pick-fast, so the rule is not called a typo while running s r a.
+	// s r b comes with pick-fast for --mode fast, so the rule is not called a typo while running s r a.
 	if _, _, err := execute(t.Context(), t.TempDir(), systems, strings.NewReader(""), "--config", cfg, "--target", "prod", "s", "r", "a"); err != nil {
 		t.Errorf("exit %d, %v", ExitCode(err), err)
 	}
@@ -1045,13 +1046,145 @@ func TestADeclineAfterTheStopIsReportedByTheFirstResumeAndThenItAsksAgain(t *tes
 	}
 }
 
-func TestARuleByAPrefixIsNotJudgedWhenAnActionUnderItBuildsFromParameters(t *testing.T) {
-	// s r go and s r promote take --host, so their step names may be values:
-	// the rule's "go" is not called a typo.
+func TestARuleByAPrefixIsRefusedWhenNoActionUnderItBuildsTheStepWithAnyOfItsValues(t *testing.T) {
+	// s r go and s r promote take --host, and their step names are made of it:
+	// "gone" is none of the names they build with the placeholder or a choice, so it is
+	// refused, with the nearest name; the way out is a name they do build.
 	w := newConfirmWorld(t, `{"targets": {"prod": {"settings": {},
 	  "rules": {"confirm": [{"actions": ["s r"], "steps": ["gone"], "groups": ["dba"], "other": true}]}}}}`)
 	w.as("carol")
-	if _, _, err := w.exec("", "--target", "prod", "s", "r", "promote", "--confirm-wait", "0"); ExitCode(err) == ExitUsage {
-		t.Errorf("an action whose steps depend on its parameters was judged: %v", err)
+	_, _, err := w.exec("", "--target", "prod", "s", "r", "promote", "--confirm-wait", "0")
+	if ExitCode(err) != ExitUsage || !strings.Contains(err.Error(), `did you mean "go"?`) {
+		t.Errorf("exit %d: %v", ExitCode(err), err)
+	}
+}
+
+// A failover with a parameter whose steps are the same for every value, and a rule that names a
+// step with a typo: the two-person rule would be dropped without a word.
+func failoverWithAParameter(t *testing.T, rule string) (systems []System, cfg string, post *fakeStep) {
+	t.Helper()
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	people(t, teamPeople)
+	post = &fakeStep{name: "post"}
+	systems = []System{{Name: "s", Resources: []Resource{{Name: "r", Actions: []Action{{
+		Name:   "failover",
+		Params: []Param{{Name: "host", Default: "db1"}},
+		Build: func(v Values) ([]engine.Step, error) {
+			return []engine.Step{&engine.Manual{StepName: "fence-old-primary", Instruction: "Fence it."}, post}, nil
+		},
+	}}}}}}
+	cfg = writeConfig(t, `{"targets": {"prod": {"settings": {},
+	  "rules": {"confirm": [{"actions": ["s r failover"], "steps": ["`+rule+`"], "groups": ["dba"], "other": true}]}}}}`)
+	asBoth(t, "carol")
+	return systems, cfg, post
+}
+
+func TestATypoInARuleIsRefusedForAnActionThatTakesParameters(t *testing.T) {
+	systems, cfg, post := failoverWithAParameter(t, "fence-old-primry")
+	args := []string{"--config", cfg, "--target", "prod"}
+	_, _, err := execute(t.Context(), t.TempDir(), systems, strings.NewReader(""), append(args, "s", "r", "failover", "--host", "db2", "--yes", "--confirm-wait", "0")...)
+	if ExitCode(err) != ExitUsage || !strings.Contains(err.Error(), `did you mean "fence-old-primary"?`) || !strings.Contains(err.Error(), "fix the step name in the rule") {
+		t.Errorf("run: exit %d, %v", ExitCode(err), err)
+	}
+	if post.applies != 0 {
+		t.Errorf("a step ran (%d) although the run was refused", post.applies)
+	}
+	out, _, _ := execute(t.Context(), t.TempDir(), systems, strings.NewReader(""), append(args, "check", "--action", "s r failover")...)
+	if !strings.Contains(out, "could not check") || !strings.Contains(out, "fence-old-primry") {
+		t.Errorf("check:\n%s", out)
+	}
+	out, _, err = execute(t.Context(), t.TempDir(), systems, strings.NewReader(""), append(args, "rules", "explain", "s", "r", "failover", "--output", "json")...)
+	answers := explainAnswers(t, out)
+	if len(answers) != 1 || answers[0].Verdict != verdictMayNot || answers[0].Exit != ExitUsage || !strings.Contains(answers[0].Text, "fence-old-primry") {
+		t.Errorf("rules explain: %v\n%s", err, out)
+	}
+	// The right name hands the step off, as before.
+	systems, cfg, _ = failoverWithAParameter(t, "fence-old-primary")
+	_, _, err = execute(t.Context(), t.TempDir(), systems, strings.NewReader(""), "--config", cfg, "--target", "prod", "s", "r", "failover", "--host", "db2", "--confirm-wait", "0")
+	if !engine.Awaited(err) {
+		t.Errorf("the real name: exit %d, %v", ExitCode(err), err)
+	}
+}
+
+func TestAStepAYesNoParameterAddsIsAStepOfTheRule(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	people(t, teamPeople)
+	post := &fakeStep{name: "post"}
+	systems := []System{{Name: "s", Resources: []Resource{{Name: "r", Actions: []Action{{
+		Name:   "up",
+		Params: []Param{{Name: "drain", Type: Bool}},
+		Build: func(v Values) ([]engine.Step, error) {
+			var steps []engine.Step
+			if v["drain"] == "true" {
+				steps = append(steps, &engine.Manual{StepName: "drain", Instruction: "Drain the node."})
+			}
+			return append(steps, post), nil
+		},
+	}}}}}}
+	cfg := writeConfig(t, `{"targets": {"prod": {"settings": {},
+	  "rules": {"confirm": [{"actions": ["s r up"], "steps": ["drain"], "groups": ["dba"], "other": true}]}}}}`)
+	asBoth(t, "carol")
+	out, errOut, err := execute(t.Context(), t.TempDir(), systems, strings.NewReader(""), "--config", cfg, "--target", "prod", "s", "r", "up", "--confirm-wait", "0")
+	if err != nil || strings.Contains(out+errOut, "warning") {
+		t.Errorf("the flag off: exit %d, %v\n%s%s", ExitCode(err), err, out, errOut)
+	}
+	if post.applies != 1 {
+		t.Errorf("post applied %d times", post.applies)
+	}
+}
+
+func TestARuleNamingAStepNotInThisRunWarnsWhenTheActionCantBeBuiltToTell(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	people(t, teamPeople)
+	post := &fakeStep{name: "post"}
+	systems := []System{{Name: "s", Resources: []Resource{{Name: "r", Actions: []Action{{
+		Name:   "up",
+		Params: []Param{{Name: "host"}},
+		Build: func(v Values) ([]engine.Step, error) {
+			if arePlaceholders(v) {
+				return nil, errors.New("host must be a real host")
+			}
+			return []engine.Step{post}, nil
+		},
+	}}}}}}
+	cfg := writeConfig(t, `{"targets": {"prod": {"settings": {},
+	  "rules": {"confirm": [{"actions": ["s r up"], "steps": ["drian"], "groups": ["dba"], "other": true}]}}}}`)
+	asBoth(t, "carol")
+	out, errOut, err := execute(t.Context(), t.TempDir(), systems, strings.NewReader(""), "--config", cfg, "--target", "prod", "s", "r", "up", "--host", "db2", "--yes", "--confirm-wait", "0")
+	if err != nil {
+		t.Fatalf("exit %d, %v", ExitCode(err), err)
+	}
+	if !strings.Contains(out+errOut, `warning: rules.confirm[1] of target prod names step "drian"`) {
+		t.Errorf("no warning:\n%s%s", out, errOut)
+	}
+	if post.applies != 1 {
+		t.Errorf("post applied %d times: a warning doesn't stop the run", post.applies)
+	}
+}
+
+// A rule for every action makes a run look at the other actions' steps; a Build of another
+// action that panics must not stop this run, and the name that can't be told is a warning.
+func TestAPanicInAnotherActionsBuildDoesNotStopTheRun(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	people(t, teamPeople)
+	post := &fakeStep{name: "post"}
+	systems := []System{{Name: "s", Resources: []Resource{{Name: "r", Actions: []Action{
+		{Name: "deploy", Steps: []engine.Step{post}},
+		{Name: "other", Params: []Param{{Name: "host"}}, Build: func(Values) ([]engine.Step, error) {
+			panic("other's Build has a bug")
+		}},
+	}}}}}
+	cfg := writeConfig(t, `{"targets": {"prod": {"settings": {},
+	  "rules": {"confirm": [{"steps": ["no-such-step"], "groups": ["dba"], "other": true}]}}}}`)
+	asBoth(t, "carol")
+	out, errOut, err := execute(t.Context(), t.TempDir(), systems, strings.NewReader(""), "--config", cfg, "--target", "prod", "s", "r", "deploy", "--yes")
+	if err != nil {
+		t.Fatalf("exit %d, %v", ExitCode(err), err)
+	}
+	if !strings.Contains(out+errOut, "Build panicked: other's Build has a bug") {
+		t.Errorf("no warning that says why:\n%s%s", out, errOut)
+	}
+	if post.applies != 1 {
+		t.Errorf("post applied %d times", post.applies)
 	}
 }
