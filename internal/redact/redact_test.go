@@ -289,19 +289,19 @@ func TestTextCutHidesEveryByteOfAnyFormOrStartOfOne(t *testing.T) {
 // The output limit cuts bytes, so it can cut inside a character: what is left of it must still be
 // matched with the start of a secret that has the character.
 func TestTextCutInsideACharacter(t *testing.T) {
-	forms := Forms([]string{"Tok\u00e9n-9"})
-	whole := "log Tok\u00e9n-9"
-	for cut := 1; cut < len(whole); cut++ { // every cut but the whole secret
-		got := TextCut(whole[:cut], forms, true)
-		if cut < len("log T") {
-			continue
+	// The character has 2, 3 and 4 bytes.
+	for _, c := range []string{"\u00e9", "\u20ac", "\U0001F600"} {
+		secret := "Tok" + c + "n-9"
+		forms := Forms([]string{secret})
+		whole := "log " + secret
+		for cut := len("log T"); cut < len(whole); cut++ { // every cut inside the secret
+			if got := TextCut(whole[:cut], forms, true); got != "log [redacted]" {
+				t.Errorf("secret %q cut at %d (%q): %q", secret, cut, whole[:cut], got)
+			}
 		}
-		if got != "log [redacted]" {
-			t.Errorf("cut at %d (%q): %q", cut, whole[:cut], got)
+		// A cut inside a character that no secret has is shown as what StripControl makes of it.
+		if got := TextCut("log "+c[:1], forms, true); got != "log \ufffd" {
+			t.Errorf("%q: got %q", c, got)
 		}
-	}
-	// A cut inside a character that no secret has is shown as what StripControl makes of it.
-	if got := TextCut("log \xc3", forms, true); got != "log \ufffd" {
-		t.Errorf("got %q", got)
 	}
 }
