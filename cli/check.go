@@ -104,6 +104,9 @@ type checkResult struct {
 	// person, or couldn't be checked. The ones in place are left out.
 	Steps []checkStep `json:"steps,omitempty"`
 	Error string      `json:"error,omitempty"`
+	// Notes are what the check found that doesn't stop it, such as a rule
+	// that names a step this action may not have.
+	Notes []string `json:"notes,omitempty"`
 }
 
 var (
@@ -263,6 +266,11 @@ func writeCheckText(out io.Writer, tgt *target, results []checkResult, counts [4
 		fmt.Fprintf(w, "%s\t%s\n", printable.Line(r.Action), printable.Line(line))
 	}
 	w.Flush()
+	for _, r := range results {
+		for _, n := range r.Notes {
+			fmt.Fprintf(out, "note: %s: %s\n", printable.Line(r.Action), printable.Line(n))
+		}
+	}
 	fmt.Fprintf(out, "%s: %d in place, %d would change, %d couldn't be checked, %d not checked\n",
 		plural(len(results), "action"), counts[0], counts[1], counts[2], counts[3])
 }
@@ -298,10 +306,12 @@ func checkOne(ctx context.Context, g *globals, st store.Store, tgt *target, it c
 			return res
 		}
 	}
-	if miss := g.confirmMisses(tgt, name, steps); len(miss) > 0 {
+	miss, warn := g.confirmMisses(tgt, name, steps)
+	if len(miss) > 0 {
 		res.Status, res.Error = checkCouldNot, printable.Line(miss[0])
 		return res
 	}
+	res.Notes = append(res.Notes, warn...)
 	if len(values) == 0 {
 		values = nil
 	}

@@ -20,11 +20,18 @@ doesn't have to know. In the [targets file](../reference/targets-file.md#a-confi
 - `actions` and `steps` say which manual steps and gates. A rule that leaves them out covers every manual step and
   gate. The first rule that covers a step decides.
 - `users` and `groups` say who may confirm. `other: true` says the person running the process may not.
-- A step name that none of the rule's actions has, such as `"steps": ["promot"]`, refuses the run (exit 2) and `check`
-  reports it: a rule that handed nothing off would let the person running the process answer. It is judged per rule:
-  the actions are those it names, with the actions under a system or resource it names, or all of them when it names
-  none. A step of any of them is no typo. An action whose steps depend on its parameters is not judged, since the
-  step may come with other values; so a typo is found only when every action of the rule has fixed steps.
+- A step name that none of the rule's actions has, such as `"steps": ["promot"]`, refuses the run (exit 2) before any
+  step, and `check` and `rules explain` say so, with the nearest name (`did you mean "promote"?`): a rule that handed
+  nothing off would let the person running the process answer. It is judged per rule: the actions are those it names,
+  with the actions under a system or resource it names, or all of them when it names none. A name is a step of an
+  action when the run has it, or when the action builds it with the values `lint` builds it with, with each yes/no
+  parameter turned on, or with each of a parameter's other `Choices`, one parameter at a time. So a step that only
+  some runs have is fine when a yes/no parameter or a choice adds it. A step that only a free-text value makes
+  (`"deploy-" + host`) can't be named: give the parameter `Choices`, or name a step the action has for its default
+  values. Where an action can't be built for those values at all (its `Build` refuses a placeholder, or panics), the run
+  goes on and says in a warning that the name isn't a step of this run; `check` and `rules explain` show it as a
+  note. A rule that names no actions looks at every action, so one such action turns a typo in it into that
+  warning for every run, not a refusal: give the action `Choices` or defaults its `Build` accepts.
 - A step of an action that another [uses](composing-processes.md) is held to the rules of the action it is of, and
   to the rules of the action that is run: a rule on `db replica promote` also holds when `db cluster failover`,
   made of it, is run. In a rule for the action that is run, the step is named as that run names it (`standby/promote`).

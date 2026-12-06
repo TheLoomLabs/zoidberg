@@ -261,19 +261,26 @@ func checkValues(name string, t *target, params map[string]bool) error {
 
 // credentialKey matches key=value pairs that carry a credential, as in a
 // libpq connection string's password=. The words match inside a longer
-// key too, such as sslpassword=, PGPASSWORD= or mytoken=, except pass and
-// passwd, which must start the value or follow a character that isn't a
-// letter or digit: user=u;pass=x matches, bypass= and compass= don't.
-var credentialKey = regexp.MustCompile(`(?i)((password|pwd|token|secret|api_?key)|(^|[^a-z0-9])(passwd|pass))\s*=`)
+// key too, such as sslpassword=, PGPASSWORD=, mytoken=, ssl_passphrase= or
+// proxy-authorization=, except pass and passwd, which must start the value or
+// follow a character that isn't a letter or digit: user=u;pass=x matches, bypass=
+// and compass= don't. api_key, api-key and apikey are all keys.
+var credentialKey = regexp.MustCompile(`(?i)((password|passphrase|pwd|token|secret|api[-_]?key|authorization)|(^|[^a-z0-9])(passwd|pass))\s*=`)
+
+// credentialHeader matches an HTTP header that carries a credential, written as
+// a header is: Authorization: Bearer abc, or Basic, Digest, Negotiate or Token, or
+// an API key as X-Api-Key: abc. A line that only says "authorization: required" holds none.
+var credentialHeader = regexp.MustCompile(`(?i)(^|[^a-z0-9])(authorization\s*:\s*(bearer|basic|digest|negotiate|token)\s+\S|(x-)?api[-_]?key\s*:\s*\S)`)
 
 // holdsPassword reports whether a setting looks like it carries a
 // credential: user:password@host, with or without a scheme, or a pair such
-// as password=, passwd=, pass=, pwd=, token=, secret= or apikey=. It is a
+// as password=, passphrase=, passwd=, pass=, pwd=, token=, secret=, apikey=,
+// api-key= or authorization=, or a header such as Authorization: Bearer x. It is a
 // best-effort guard
 // against a pasted connection string, not a proof that a value is safe:
 // the rule is that secrets go in secrets, as references.
 func holdsPassword(v string) bool {
-	if credentialKey.MatchString(v) {
+	if credentialKey.MatchString(v) || credentialHeader.MatchString(v) {
 		return true
 	}
 	if _, rest, ok := strings.Cut(v, "://"); ok {

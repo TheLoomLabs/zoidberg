@@ -770,8 +770,14 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 		if !g.sharedState() {
 			note = localStateNote
 		}
-		if miss := g.confirmMisses(tgt, strings.Join(path, " "), steps); len(miss) > 0 {
+		miss, warn := g.confirmMisses(tgt, strings.Join(path, " "), steps)
+		if len(miss) > 0 {
 			return withCode(ExitUsage, errors.New(printable.Line(miss[0])))
+		}
+		for _, w := range warn {
+			fmt.Fprintf(env.Prompt, "warning: %s\n", printable.Line(w))
+			runNote = strings.TrimSpace(runNote + "; " + printable.Line(w))
+			runNote = strings.TrimPrefix(runNote, "; ")
 		}
 		handoffs = handoffsFor(g.tool, tgt, strings.Join(path, " "), steps, whoAmI(), note)
 	}
