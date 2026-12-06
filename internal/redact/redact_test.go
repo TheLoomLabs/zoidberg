@@ -2,10 +2,12 @@ package redact
 
 import (
 	stdjson "encoding/json"
+	"math/rand"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestText(t *testing.T) {
@@ -195,5 +197,111 @@ func TestReplacersKeepAtMostMaxCachedForms(t *testing.T) {
 	defer replacers.Unlock()
 	if _, ok := replacers.byForms[strings.Join(big, "\x00")]; ok {
 		t.Error("a list over the bound was kept")
+	}
+}
+
+// The cut takes the longest start of any form at the end of the text, not the first form's.
+func TestTextCutTakesTheLongestStartOfAnyForm(t *testing.T) {
+	// "abc" ends the text: it starts abc-SECRET-1 (3 bytes), but another, longer form starts with c.
+	forms := Forms([]string{"abc-SECRET-1", "cdefghijklmnopqrstu"})
+	if got := TextCut("log line abc", forms, true); got != "log line [redacted]" {
+		t.Errorf("got %q", got)
+	}
+	// The other way round: the longer form starts with b, the cut is after "ab".
+	forms = Forms([]string{"ab-SECRET-1", "bcdefghijklmnopqrstu"})
+	if got := TextCut("log line ab", forms, true); got != "log line [redacted]" {
+		t.Errorf("got %q", got)
+	}
+	// A start that begins inside what a whole form covers is one run with it.
+	forms = Forms([]string{"xyz", "yzw-SECRET"})
+	if got := TextCut("a xyz yz", forms, true); got != "a [redacted] [redacted]" {
+		t.Errorf("got %q", got)
+	}
+	if got := TextCut("a xyzw-SEC", Forms([]string{"xyz", "zw-SECRET"}), true); got != "a [redacted]" {
+		t.Errorf("a start that overlaps a whole form: %q", got)
+	}
+}
+
+// Cut a text at every offset: what the output shows, without the markers, is the text without every
+// byte that lies in a whole form (overlaps allowed) or in a start of one at the very end.
+func TestTextCutHidesEveryByteOfAnyFormOrStartOfOne(t *testing.T) {
+	rng := rand.New(rand.NewSource(7))
+	alpha := []string{"b", "B", "-", "x", "X", "\u00e9", "&", "/"}
+	rs := func(lo, hi int) string {
+		var b strings.Builder
+		for n := lo + rng.Intn(hi-lo+1); n > 0; n-- {
+			b.WriteString(alpha[rng.Intn(len(alpha))])
+		}
+		return b.String()
+	}
+	for round := 0; round < 3000; round++ {
+		var secrets []string
+		for i := 0; i < 2+rng.Intn(2); i++ {
+			secrets = append(secrets, rs(1, 6))
+		}
+		forms := Forms(secrets)
+		var b strings.Builder
+		for i := 0; i < 2+rng.Intn(4); i++ {
+			f := forms[rng.Intn(len(forms))]
+			if rng.Intn(2) == 0 {
+				f = f[rng.Intn(len(f)):]
+			}
+			b.WriteString(f)
+			b.WriteString(rs(0, 2))
+		}
+		full := b.String()
+		for cut := 0; cut <= len(full); cut++ {
+			text := full[:cut]
+			if !utf8.ValidString(text) {
+				continue // a cut inside a character: TestTextCutInsideACharacter
+			}
+			covered := make([]bool, len(text))
+			for _, f := range forms {
+				for i := 0; i+len(f) <= len(text); i++ {
+					if text[i:i+len(f)] == f {
+						for j := i; j < i+len(f); j++ {
+							covered[j] = true
+						}
+					}
+				}
+				for n := 1; n < len(f) && n <= len(text); n++ { // a start of f at the end
+					if strings.HasSuffix(text, f[:n]) {
+						for j := len(text) - n; j < len(text); j++ {
+							covered[j] = true
+						}
+					}
+				}
+			}
+			var want strings.Builder
+			for i := 0; i < len(text); i++ {
+				if !covered[i] {
+					want.WriteByte(text[i])
+				}
+			}
+			got := strings.ReplaceAll(TextCut(text, forms, true), "[redacted]", "")
+			if got != want.String() {
+				t.Fatalf("secrets %q, text %q (cut at %d): shows %q, want %q", secrets, text, cut, got, want.String())
+			}
+		}
+	}
+}
+
+// The output limit cuts bytes, so it can cut inside a character: what is left of it must still be
+// matched with the start of a secret that has the character.
+func TestTextCutInsideACharacter(t *testing.T) {
+	forms := Forms([]string{"Tok\u00e9n-9"})
+	whole := "log Tok\u00e9n-9"
+	for cut := 1; cut < len(whole); cut++ { // every cut but the whole secret
+		got := TextCut(whole[:cut], forms, true)
+		if cut < len("log T") {
+			continue
+		}
+		if got != "log [redacted]" {
+			t.Errorf("cut at %d (%q): %q", cut, whole[:cut], got)
+		}
+	}
+	// A cut inside a character that no secret has is shown as what StripControl makes of it.
+	if got := TextCut("log \xc3", forms, true); got != "log \ufffd" {
+		t.Errorf("got %q", got)
 	}
 }
