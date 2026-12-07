@@ -16,6 +16,13 @@ Runs that a tool started before an upgrade can be continued with `--resume` afte
 release so far reads the state and audit files the earlier ones wrote. The exceptions are
 listed below.
 
+## Unreleased
+
+From v0.19.0.
+
+**Changed:** `mysqlexec` uses version 1.11.0 of the MySQL driver, which needs MySQL 8.0 or later, or MariaDB 10.11 or later: a tool
+whose SQL steps talk to MySQL 5.7 or an older MariaDB can no longer connect to it. Keep the tool on v0.19.0 until the server is upgraded.
+
 ## v0.19.0
 
 From v0.18.0.
