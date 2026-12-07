@@ -92,6 +92,7 @@ func databaseStep(db sqlstep.Executor, name string) *sqlstep.Step {
 - The tests run against MySQL 8.4, from the official tarball, which they download once. They are behind
   the `integration` build tag: `go test -tags integration ./mysqlexec/...`.
   MariaDB has the same statements but isn't tested.
+- The driver needs MySQL 8.0 or later, or MariaDB 10.11 or later.
 
 ### SQL Server
 
