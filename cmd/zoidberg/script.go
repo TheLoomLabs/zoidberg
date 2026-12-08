@@ -175,10 +175,20 @@ func shebangShell(shebang string) string {
 		}
 	}
 	switch name {
-	case "sh", "bash", "dash", "zsh", "ksh":
+	case "sh", "bash", "dash", "zsh", "ksh", "ksh93", "mksh", "pdksh":
 		return name
 	}
 	return ""
+}
+
+// shellFamily is the shell whose manual lists what the interpreter sets: ksh93, mksh and pdksh are ksh's family,
+// and a step runs in the one the script names.
+func shellFamily(interp string) string {
+	switch interp {
+	case "ksh93", "mksh", "pdksh":
+		return "ksh"
+	}
+	return interp
 }
 
 // The words that open and close a compound command.
@@ -201,6 +211,7 @@ type scanner struct {
 	word      []byte
 	quoted    bool // the word has a quote in it
 	heredocs  []heredoc
+	fn        int      // 1 after the word function at a command position, 2 after its name
 	firstWord string   // the first word of the command
 	list      []string // every word at the top level of the command, quotes and all
 	words     int
@@ -240,6 +251,13 @@ func (s *scanner) endWord() {
 	}
 	s.words++
 	s.list = append(s.list, w)
+	if s.fn == 1 && !q {
+		// function name { ...; } or function name () { ...; }: the name is followed by the body's
+		// brace, which opens at a command position as it does after name().
+		s.fn, s.cmdPos = 2, true
+		return
+	}
+	s.fn = 0
 	if !s.cmdPos || q {
 		s.cmdPos = false
 		return
@@ -259,6 +277,8 @@ func (s *scanner) endWord() {
 		s.cmdPos = false
 	case w == "then" || w == "do" || w == "else" || w == "elif" || w == "!" || w == "time":
 		s.cmdPos = true
+	case w == "function":
+		s.fn, s.cmdPos = 1, false
 	case w == "{":
 		s.brace++
 		s.cmdPos = true
@@ -438,6 +458,9 @@ func (s *scanner) line(l string) {
 	}
 	if len(s.stack) == 0 {
 		s.endWord()
+		if s.fn == 2 {
+			s.cont = true // function name, and its { on the next line
+		}
 		trimmed := strings.TrimSpace(l)
 		if strings.HasSuffix(trimmed, "&&") || strings.HasSuffix(trimmed, "||") || (strings.HasSuffix(trimmed, "|") && lastOp != "") {
 			s.cont = true
@@ -446,8 +469,8 @@ func (s *scanner) line(l string) {
 }
 
 var (
-	funcRE   = regexp.MustCompile(`^(?:function\s+)?[A-Za-z_][\w.:-]*\s*\(\s*\)|^function\s+[A-Za-z_][\w.:-]*\s*(?:\{|$)`)
-	assignRE = regexp.MustCompile(`^[A-Za-z_]\w*\+?=`)
+	funcRE   = regexp.MustCompile(`^(?:function\s+)?[A-Za-z_][\w.:-]*\s*\(\s*\)|^function\s+[A-Za-z_][\w.:-]*\s*(?:\{|#|$)`)
+	assignRE = regexp.MustCompile(`^[A-Za-z_]\w*(?:\[[^\]]*\])?\+?=`)
 	// stateWords are the commands that set state for the ones after them.
 	stateWords = []string{"set", "shopt", "umask", "export", "unset", "cd", "source", ".", "readonly", "alias", "ulimit", "declare", "typeset", "local", "pushd", "popd"}
 	// pureCommands are commands that can run again in every step without
@@ -505,6 +528,11 @@ func classify(text string, words []string, line int) (prelude bool, err error) {
 	if name, _, _, ok := selfDefault(t); ok && w == ":" && name != "" {
 		return true, nil // : "${X:=default}", on its own, sets a default and does nothing else
 	}
+	if !funcRE.MatchString(t) && definesFunction(t) {
+		// A definition kept as state is given to every step after it. One inside another command (after &&,
+		// in an if or a loop) exists only while that command runs, so a later call of it would fail.
+		return false, fmt.Errorf("line %d: a function defined inside another command (after && or ||, in an if, for or while) exists only while that command runs, and the steps after it can't call it. Put the definition on a line of its own, and the condition around the call", line)
+	}
 	isState := slices.Contains(stateWords, w) || funcRE.MatchString(t) || assignOnly(words)
 	if !isState {
 		return false, nil
@@ -542,6 +570,15 @@ func classify(text string, words []string, line int) (prelude bool, err error) {
 	return true, nil
 }
 
+// nestedFuncRE finds a function definition after something else in a command: after a ; & | ( or {, or the
+// word then, do or else. function name { and name() { are both definitions.
+var nestedFuncRE = regexp.MustCompile(`(?:[;&|({]|\b(?:then|do|else)\b)\s*(?:function\s+[A-Za-z_][\w.:-]*\s*(?:\(\s*\))?|[A-Za-z_][\w.:-]*\s*\(\s*\))\s*\{`)
+
+// definesFunction says a command that is not itself a definition has one inside it.
+func definesFunction(text string) bool {
+	return nestedFuncRE.MatchString(blankQuoted(text))
+}
+
 // assignOnly says every word of the command is an assignment, as in A=1 B=2.
 func assignOnly(words []string) bool {
 	if len(words) == 0 {
@@ -564,9 +601,16 @@ var (
 	// variable used in one of them is required, never empty.
 	destructiveRE = regexp.MustCompile(`(?:^|[\s;&|({])(?:rm|mv|cp|rsync|chmod|chown|chgrp|ln|dd|mkfs|truncate|shred|unlink|rmdir|tee|kill|pkill|systemctl|service|docker|kubectl|git|sudo)\b`)
 	// argsRE is all of the script's arguments at once.
-	argsRE     = regexp.MustCompile(`\$(?:[@*#]|\{[@*#]\})`)
-	assignedRE = regexp.MustCompile(`(?:^|[\s;&|({])(?:(?:export|local|declare|typeset|readonly)\s+(?:-\w+\s+)*)?([A-Za-z_]\w*)\+?=`)
-	loopVarRE  = regexp.MustCompile(`\b(?:for|select)\s+([A-Za-z_]\w*)\b|\bread\s+(?:-\w+\s+)*([A-Za-z_]\w*)|\bgetopts\s+\S+\s+([A-Za-z_]\w*)`)
+	argsRE = regexp.MustCompile(`\$(?:[@*#]|\{[@*#]\})`)
+	// An element is set by name[i]=value, which sets the array name.
+	assignedRE = regexp.MustCompile(`(?:^|[\s;&|({])(?:(?:export|local|declare|typeset|readonly)\s+(?:-\w+\s+)*)?([A-Za-z_]\w*)(?:\[[^\]]*\])?\+?=`)
+	// arrayDeclRE declares arrays: typeset -A m, declare -a list other. What it names is set, as an array is, even
+	// before it has an element.
+	arrayDeclRE = regexp.MustCompile(`(?:^|[\s;&|({])(?:local|declare|typeset|readonly)\s+(?:-\w+\s+)*-\w*[aA]\w*((?:\s+[A-Za-z_]\w*)+)`)
+	// arrayReadRE is a read of an element or of the whole array: ${m[a]}, ${#m[@]}, ${!m[@]}. zshElementRE is zsh's $m[a].
+	arrayReadRE  = regexp.MustCompile(`\$\{[#!]?([A-Za-z_]\w*)\[`)
+	zshElementRE = regexp.MustCompile(`\$([A-Za-z_]\w*)\[`)
+	loopVarRE    = regexp.MustCompile(`\b(?:for|select)\s+([A-Za-z_]\w*)\b|\bread\s+(?:-\w+\s+)*([A-Za-z_]\w*)|\bgetopts\s+\S+\s+([A-Za-z_]\w*)`)
 	// shellVars are variables the shell or the environment normally has.
 	shellVars = map[string]bool{
 		"HOME": true, "PATH": true, "USER": true, "LOGNAME": true, "PWD": true, "OLDPWD": true, "SHELL": true, "TERM": true,
@@ -574,6 +618,12 @@ var (
 		"PPID": true, "SECONDS": true, "LINENO": true, "BASH_SOURCE": true, "BASH_VERSION": true, "FUNCNAME": true, "OPTIND": true,
 		"OPTARG": true, "REPLY": true, "PIPESTATUS": true, "HOSTTYPE": true, "OSTYPE": true, "MACHTYPE": true, "EDITOR": true,
 		"DISPLAY": true, "TZ": true, "PS1": true, "CI": true, "SSH_AUTH_SOCK": true, "BASH_REMATCH": true, "BASH": true,
+		// Names that only one shell sets and that no runbook means for a variable of its own: bash's own prefix,
+		// zsh's and ksh's version. The plain names each shell sets are in shellOwn, keyed by the shell the script names.
+		"BASH_VERSINFO": true, "BASH_ARGV": true, "BASH_ARGC": true, "BASH_LINENO": true, "BASH_COMMAND": true, "BASH_ENV": true,
+		"BASH_SUBSHELL": true, "BASHPID": true, "BASHOPTS": true, "KSH_VERSION": true,
+		"ZSH_VERSION": true, "ZSH_NAME": true, "ZSH_ARGZERO": true, "ZSH_EVAL_CONTEXT": true, "ZSH_SUBSHELL": true, "ZSH_PATCHLEVEL": true,
+		"ZSH_EXECUTION_STRING": true, "ZSH_SCRIPT": true,
 		// What a machine, a login or a terminal commonly exports: a parameter takes the environment's variable of its
 		// name when its flag is left out, so one of these would always be filled in silently.
 		"NAME": true, "USERNAME": true, "COMPUTERNAME": true, "LANGUAGE": true, "LC_CTYPE": true, "LC_MESSAGES": true,
@@ -586,15 +636,47 @@ var (
 	}
 )
 
+// shellOwn are the names a shell sets that another shell's script may use for a variable of its own
+// (VENDOR, TTY, GID, HOST, path, GROUPS...): they are the shell's in a script that names that shell, by its
+// manual, and a parameter in another's, or in one that names none (sh, dash).
+var shellOwn = func() map[string]map[string]bool {
+	set := func(lists ...[]string) map[string]bool {
+		m := map[string]bool{}
+		for _, l := range lists {
+			for _, n := range l {
+				m[n] = true
+			}
+		}
+		return m
+	}
+	// bash, ksh and zsh all set these.
+	common := []string{"CDPATH", "HISTCMD", "MAILCHECK", "MAILPATH", "PS2", "PS3", "PS4", "TMOUT"}
+	// zsh and ksh set these.
+	zshKsh := []string{"ERRNO", "FPATH"}
+	bash := []string{"GROUPS", "DIRSTACK", "EPOCHSECONDS", "EPOCHREALTIME", "SRANDOM", "SHELLOPTS", "COMP_WORDS", "COMP_CWORD", "COMP_LINE", "COMP_POINT"}
+	zsh := []string{
+		"ARGC", "CPUTYPE", "EGID", "GID", "HOST", "TRY_BLOCK_ERROR", "TRY_BLOCK_INTERRUPT", "TTY", "TTYIDLE", "VENDOR", "WORDCHARS", "ZDOTDIR",
+		"argv", "path", "fpath", "cdpath", "manpath", "mailpath", "module_path", "fignore", "psvar", "status", "pipestatus", "signals",
+		"options", "parameters", "commands", "aliases", "galiases", "saliases", "functions", "builtins", "dirstack", "history",
+		"historywords", "jobdirs", "jobstates", "jobtexts", "nameddirs", "reswords", "userdirs", "widgets", "funcstack", "funcfiletrace",
+		"funcsourcetrace", "functrace", "zsh_eval_context",
+	}
+	return map[string]map[string]bool{
+		"bash": set(common, bash),
+		"ksh":  set(common, zshKsh),
+		"zsh":  set(common, zshKsh, zsh),
+	}
+}()
+
 // machineVarPrefixes start the names of what a machine, a login or a terminal exports
 // (XDG_RUNTIME_DIR, LC_TIME, SUDO_USER...): a name with one is the machine's, not the script's
 // setting, so it never becomes a parameter. SSH_ is not one: a runbook's own SSH_HOST and SSH_USER
 // are settings, and only the names ssh and its agent set are in shellVars.
 var machineVarPrefixes = []string{"XDG_", "LC_", "SUDO_"}
 
-// isShellVar says the name is one the shell or the environment normally has.
-func isShellVar(name string) bool {
-	if shellVars[name] {
+// isShellVar says the name is one the shell the script names, or the environment, normally has.
+func isShellVar(name, interp string) bool {
+	if shellVars[name] || shellOwn[shellFamily(interp)][name] {
 		return true
 	}
 	for _, p := range machineVarPrefixes {
@@ -820,7 +902,7 @@ func (d *scriptDraft) findParams(reads, code []string) {
 		switch {
 		case name == "":
 			continue
-		case ok && isShellVar(name):
+		case ok && isShellVar(name, d.Interp):
 			kept(name, "the shell has it, so it is left to the script")
 		case ok && credentialName.MatchString(name):
 			// stays in the environment, as any credential does, and the import says so
@@ -847,6 +929,21 @@ func (d *scriptDraft) findParams(reads, code []string) {
 	assigned := map[string]bool{}
 	for _, m := range assignedRE.FindAllStringSubmatch(setting, -1) {
 		assigned[m[1]] = true
+	}
+	for _, m := range arrayDeclRE.FindAllStringSubmatch(setting, -1) {
+		for n := range strings.FieldsSeq(m[1]) {
+			assigned[n] = true
+		}
+	}
+	// An array is not a parameter, set or only read: the environment can't carry one, and a name
+	// that is read by subscript is an array. In zsh $m[a] is an element too; in other shells it is $m and text.
+	for _, m := range arrayReadRE.FindAllStringSubmatch(all, -1) {
+		assigned[m[1]] = true
+	}
+	if d.Interp == "zsh" {
+		for _, m := range zshElementRE.FindAllStringSubmatch(all, -1) {
+			assigned[m[1]] = true
+		}
 	}
 	for _, m := range loopVarRE.FindAllStringSubmatch(setting, -1) {
 		for _, n := range m[1:] {
@@ -902,7 +999,7 @@ func (d *scriptDraft) findParams(reads, code []string) {
 			continue
 		}
 		positional := name[0] >= '0' && name[0] <= '9'
-		if !positional && (assigned[name] || isShellVar(name)) {
+		if !positional && (assigned[name] || isShellVar(name, d.Interp)) {
 			continue
 		}
 		u := uses[name]
@@ -1174,7 +1271,7 @@ func parseScript(source string, data []byte) (*scriptDraft, error) {
 			case sc.compound > 0:
 				what = "an if, for, while or case that is never closed"
 			case sc.brace > 0:
-				what = "a { that is never closed"
+				what = "a { that is never closed (a group or function body on one line is written { command; }, with the ; before the })"
 			case sc.cont:
 				what = "a command that ends in a continuation"
 			}
