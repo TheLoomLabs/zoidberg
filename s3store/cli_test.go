@@ -170,6 +170,22 @@ func (m *machine) mustRun(args ...string) string {
 	return out + errOut
 }
 
+// mustRunWhenFree is mustRun for a command that needs the lock of a run that has just ended: its
+// owner releases the lock in a bounded time (failedTimeout), and one that a busy store made
+// late is held until its lease runs out, so the command is tried again, until the lock is free.
+func (m *machine) mustRunWhenFree(args ...string) string {
+	m.sh.t.Helper()
+	for end := time.Now().Add(30 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+		out, errOut, err := m.run(args...)
+		if err == nil {
+			return out + errOut
+		}
+		if exitCode(err) != cli.ExitLocked || time.Now().After(end) {
+			m.sh.t.Fatalf("%s: %v: %v\n%s\n%s", m.user, args, err, out, errOut)
+		}
+	}
+}
+
 func exitCode(err error) int { return cli.ExitCode(err) }
 
 // noLocalState says the machine kept nothing of its own.
@@ -212,7 +228,7 @@ func TestRunsSeenAndResumedByAnotherMachine(t *testing.T) {
 	// Bob resumes it.
 	sh.tool.b.failMsg = ""
 	aBefore := sh.tool.a.count()
-	out := bob.mustRun("--target", "prod", "s", "r", "ship", "--resume", "--reason", "CHG-1 ship")
+	out := bob.mustRunWhenFree("--target", "prod", "s", "r", "ship", "--resume", "--reason", "CHG-1 ship")
 	if !strings.Contains(out, "resumed") || sh.tool.a.count() != aBefore || sh.tool.c.count() != 1 {
 		t.Errorf("the resume:\n%s\n(a applied %d times, c %d)", out, sh.tool.a.count(), sh.tool.c.count())
 	}
