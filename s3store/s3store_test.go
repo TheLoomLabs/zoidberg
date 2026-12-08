@@ -1041,7 +1041,12 @@ func TestFrozenStoreEndsQuickly(t *testing.T) {
 	st = open()
 	frozen.Store(false)
 	st.(*s3Store).failing.Store(true)
-	if err := appendTo(st, t.Context()); err != nil {
+	// A store that answers is not cut short by a failedTimeout that the test made as small as a
+	// busy machine can pass: this line waits for the store to answer, as long as it takes.
+	failedTimeout = time.Minute
+	err = appendTo(st, t.Context())
+	failedTimeout = 100 * time.Millisecond
+	if err != nil {
 		t.Fatal(err)
 	}
 	if st.(*s3Store).failing.Load() {
