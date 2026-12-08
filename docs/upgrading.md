@@ -23,6 +23,8 @@ From v0.19.0.
 **Changed:** `mysqlexec` uses version 1.11.0 of the MySQL driver, which needs MySQL 8.0 or later, or MariaDB 10.11 or later: a tool
 whose SQL steps talk to MySQL 5.7 or an older MariaDB can no longer connect to it. Keep the tool on v0.19.0 until the server is upgraded.
 
+**Changed:** every `--output json` writes a character that prints as nothing or reorders the text around it (the zero-width and bidirectional controls such as `\u200b` and `\u202e`, the other Unicode format characters, the line and paragraph separators, DEL and the C1 controls) as a `\uXXXX` escape, as the text output shows them; before, they were written as they are, so a CI job or a chat bot that printed the line could show a step name or an error that read differently from what it was. A reader that decodes the line gets the same text; one that compares the raw line to a string with such a character in it sees the escape. The zero-width joiner and non-joiner stay. A decoded field is still the exact text: escape it before showing it to a person. ([JSON events](reference/json-events.md))
+
 ## v0.19.0
 
 From v0.18.0.

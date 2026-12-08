@@ -159,3 +159,93 @@ func TestInvisibleCharactersInRunHeaderAndConfig(t *testing.T) {
 		t.Errorf("--target with hidden characters: err = %v", err)
 	}
 }
+
+// jsonStrings collects every string in a decoded JSON value, keys included.
+func jsonStrings(v any, into *[]string) {
+	switch x := v.(type) {
+	case string:
+		*into = append(*into, x)
+	case []any:
+		for _, e := range x {
+			jsonStrings(e, into)
+		}
+	case map[string]any:
+		for k, e := range x {
+			*into = append(*into, k)
+			jsonStrings(e, into)
+		}
+	}
+}
+
+// noHiddenJSON says a JSON output has its invisible characters as escapes, not as they are, and that
+// decoding it gives the exact text back.
+func noHiddenJSON(t *testing.T, what, out string) {
+	t.Helper()
+	for _, r := range "\u200b\u202e\u2060" {
+		if strings.ContainsRune(out, r) {
+			t.Errorf("%s writes %U as it is", what, r)
+		}
+	}
+	if !strings.Contains(out, shown) {
+		t.Errorf("%s lacks the escaped text %s:\n%.600s", what, shown, out)
+	}
+	var found bool
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		var v any
+		if err := json.Unmarshal([]byte(line), &v); err != nil {
+			t.Errorf("%s: a line that isn't JSON: %v\n%.300s", what, err, line)
+			continue
+		}
+		var all []string
+		jsonStrings(v, &all)
+		for _, s := range all {
+			found = found || strings.Contains(s, hidden)
+		}
+	}
+	if !found {
+		t.Errorf("%s: no decoded string holds the exact text %q:\n%.600s", what, hidden, out)
+	}
+}
+
+// Every --output json writes text from a runbook, a file or a server with its invisible characters as
+// \uXXXX escapes, so a CI job that prints a field doesn't show a name or an error that reads differently
+// from what it is, and the text decodes exactly.
+func TestInvisibleCharactersInJSONOutputs(t *testing.T) {
+	systems := []System{{Name: "s", Resources: []Resource{{Name: "r", Actions: []Action{{
+		Name: "ship",
+		Steps: []engine.Step{
+			&engine.Manual{StepName: "tell-" + hidden, Instruction: "Tell " + hidden + " now."},
+			&engine.Gate{StepName: "go-" + hidden, Summary: "Going " + hidden},
+		},
+	}}}}}}
+	dir := t.TempDir()
+	run := func(dir string, args ...string) string {
+		t.Helper()
+		out, _, _ := execute(t.Context(), dir, systems, strings.NewReader(""), args...)
+		return out // the JSON is on stdout
+	}
+	// The events of a dry run, and of a run that stops where it needs a person.
+	noHiddenJSON(t, "--dry-run --output json", run(dir, "s", "r", "ship", "--dry-run", "--output", "json"))
+	noHiddenJSON(t, "a run's events", run(dir, "s", "r", "ship", "--output", "json", "--non-interactive"))
+	// lint and check say what they found about the steps.
+	noHiddenJSON(t, "check --output json", run(dir, "check", "--output", "json"))
+	noHiddenJSON(t, "lint --output json", run(dir, "lint", "--output", "json"))
+
+	// The history: a start line, a step and an end, with the text in the user, the reason and the step.
+	esc := strings.NewReplacer("\u200b", `\u200b`, "\u202e", `\u202e`, "\u2060", `\u2060`).Replace(hidden)
+	line := func(rest string) string {
+		return `{"time":"2026-03-01T10:00:00Z","run_id":"abcdef12-0000","` + rest + `}`
+	}
+	audit := t.TempDir()
+	writeLog(t, audit, "s/r/ship", reportT,
+		line(`run":"start","user":"`+esc+`","reason":"`+esc+`"`),
+		line(`step":"step-`+esc+`","result":"confirmed","user":"`+esc+`","kind":"manual"`),
+		line(`run":"end","result":"ok"`))
+	for _, args := range [][]string{
+		{"runs", "--output", "json"},
+		{"runs", "show", "abcdef12", "--output", "json"},
+		{"runs", "report", "--since", "all", "--output", "json"},
+	} {
+		noHiddenJSON(t, strings.Join(args, " "), run(audit, args...))
+	}
+}

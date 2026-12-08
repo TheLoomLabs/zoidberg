@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 	"unicode"
+	"unicode/utf16"
 	"unicode/utf8"
 )
 
@@ -64,6 +65,49 @@ func invisible(r rune) bool {
 		return false
 	}
 	return r >= 0xad && (unicode.Is(unicode.Cf, r) || r == '\u2028' || r == '\u2029')
+}
+
+// JSON makes encoded JSON safe to print: every character that Line and Text show as an escape, which is
+// every one that prints as nothing or reorders the text around it, and DEL and the C1 controls, is written
+// as \uXXXX (two of them, a surrogate pair, above U+FFFF). A consumer that decodes the JSON gets the same
+// string; one that prints it as it is sees the escape. The joiners stay, as in Line. JSON can hold such a
+// character only inside a string, so nothing of the syntax changes. b must be valid JSON as an encoder writes it.
+func JSON(b []byte) []byte {
+	if !jsonNeedsEscape(b) {
+		return b
+	}
+	out := make([]byte, 0, len(b)+32)
+	for i := 0; i < len(b); {
+		r, n := utf8.DecodeRune(b[i:])
+		switch {
+		case jsonEscaped(r): // not UTF-8 is RuneError, which isn't one: left as the encoder wrote it
+			if r > 0xffff {
+				hi, lo := utf16.EncodeRune(r)
+				out = fmt.Appendf(out, `\u%04x\u%04x`, hi, lo)
+			} else {
+				out = fmt.Appendf(out, `\u%04x`, r)
+			}
+		default:
+			out = append(out, b[i:i+n]...)
+		}
+		i += n
+	}
+	return out
+}
+
+// jsonEscaped is a character that JSON gets written as an escape: the ones Line escapes, but for the
+// controls below U+0020, which JSON strings never hold raw.
+func jsonEscaped(r rune) bool { return r == 0x7f || r >= 0x80 && r < 0xa0 || invisible(r) }
+
+func jsonNeedsEscape(b []byte) bool {
+	for i := 0; i < len(b); {
+		r, n := utf8.DecodeRune(b[i:])
+		if jsonEscaped(r) {
+			return true
+		}
+		i += n
+	}
+	return false
 }
 
 func needsCleaning(s string, multiline bool) bool {

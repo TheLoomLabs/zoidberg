@@ -163,13 +163,16 @@ func newEndEvent(err error) endEvent {
 
 // writeJSON writes v as one line of JSON. Text that isn't valid UTF-8, such
 // as a command's error output, has its invalid bytes replaced rather than
-// losing the line.
+// losing the line. A character that prints as nothing or reorders the text
+// around it (a right-to-left override, a zero-width space) is written as a
+// \uXXXX escape, as are the controls that text output shows as escapes: the line decodes to
+// the same strings, and one that a CI job prints doesn't read differently from what it holds.
 func writeJSON(w io.Writer, v any) {
 	line, err := json.Marshal(v, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
 	if err != nil {
 		return // events hold only strings, bools, ints and string maps
 	}
-	w.Write(append(line, '\n'))
+	w.Write(append(printable.JSON(line), '\n'))
 }
 
 // errWouldChange ends a dry run with --exit-code that found steps that would
