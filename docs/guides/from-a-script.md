@@ -5,7 +5,7 @@ twice. `zoidberg new` with `--from` makes an action from it, with one step for e
 command. The tool then gives the script what it never had: a dry run, a resume after a failure, an audit
 record, gates, and the rules of a target. [Starting from a runbook](from-a-runbook.md) does the same for a
 Markdown runbook; `--from` reads a file as a script when it is named `.sh` or `.bash`, or starts with a `#!` line
-that names a shell (sh, bash, dash, zsh or ksh), and as a runbook otherwise. A `#!` line that names another language is
+that names a shell (sh, bash, dash, zsh, ksh, ksh93, mksh or pdksh), and as a runbook otherwise. A `#!` line that names another language is
 refused: wrap that script with the [script package](script-steps.md) instead.
 
 No script yet? [Record a session](recording-a-session.md) instead: do the work in a shell and the commands become the action. A list of commands you saved (a history excerpt, one command to a line, with no line numbers, in a file named `.sh`) is a script to `--from`; one you made by hand is not cleaned of secrets as a recording is.
@@ -150,7 +150,14 @@ echoed message (`echo "hint: set HOST=web1"`) or the text of a here-document is 
 **required** when the script would stop without it (`${HOST:?}`, or `set -u` and no default) and when it is used in a command that changes or
 removes something (`rm`, `mv`, `cp`, `chmod`, `systemctl`, `docker`, `git`...) with no default, so that `rm -rf "$1/data"` can't run as
 `rm -rf /data`. Otherwise it is optional. Variables the shell has (`HOME`, `PATH`, `USER`,
-`PWD`, `TMPDIR`, and what a machine or a terminal commonly exports: `LOGNAME`, `HOSTNAME`, `NAME`, `USERNAME`, `LANGUAGE`, `SHLVL`, `XDG_*`, `LC_*`, `SUDO_*`, and the names ssh and its agent set: `SSH_AUTH_SOCK`, `SSH_CONNECTION`...; a runbook's own `SSH_HOST` is a parameter) and variables the script sets are not parameters.
+`PWD`, `TMPDIR`, and what a machine or a terminal commonly exports: `LOGNAME`, `HOSTNAME`, `NAME`, `USERNAME`, `LANGUAGE`, `SHLVL`, `XDG_*`, `LC_*`, `SUDO_*`, and the names ssh and its agent set: `SSH_AUTH_SOCK`, `SSH_CONNECTION`...; a runbook's own `SSH_HOST` is a parameter) and variables the script sets are not parameters. So are the variables its own shell sets: the ones with a shell's prefix in any script (`BASH_VERSION`, `BASHPID`, `KSH_VERSION`, `ZSH_VERSION`...), and the plain ones
+only in a script of the shell that sets them, as that shell's manual lists them: for bash `GROUPS`, `DIRSTACK`, `EPOCHSECONDS`, `SRANDOM`...; for ksh `ERRNO`, `FPATH`; for zsh `ERRNO`,
+`HOST`, `GID`, `TTY`, `VENDOR`, `ARGC` and the lower-case `path`, `status`, `argv`, `pipestatus`...; for all three `CDPATH`, `HISTCMD`, `TMOUT`, `PS2`... In a script
+of another shell, or with no `#!` line or an `sh` one, they are the script's own settings and become parameters (`VENDOR=${VENDOR:-acme}` in a bash script is the parameter `--vendor`). An array is not a parameter either, whatever the shell: a name the script
+reads by subscript (`${m[a]}`, `${#list[@]}`, and in zsh `$m[a]`) or sets by subscript (`m[a]=1`) or declares as an array (`typeset -A m`,
+`declare -a list`) is the script's, and an element assignment is state, as a variable assignment is. The shells handled are sh, bash, dash, ksh, ksh93, mksh, pdksh and zsh (the three ksh ones with ksh's own variable names):
+a step runs in the one the script names, and `function name { ...; }` is a function as `name() { ...; }` is. A function is defined on a line of its own: each step gets the definitions above it, so one defined inside another command (`true && f() { ...; }`, in an `if` or a loop) is refused, since the steps after it could not call it. In a function or group written on one line,
+the `}` follows a `;`, as sh, bash and ksh need it (zsh also allows `{ echo hi }`, which the import asks you to write with the `;`).
 A parameter falls back to the machine's environment variable of the same name when its flag is left out, so a setting of your own should have a name the machine doesn't (not `NAME`). A variable that has the name of a flag every action takes (`$TARGET`,
 `$REASON`, `$OUTPUT`, `$PLAN`, `$YES`... [the list](../reference/commands.md#names-a-tool-cant-use)) gets the parameter `--target-name`, `--reason-name`, and so on:
 the import says so, and the script still sees `$TARGET`. The values reach the shell as arguments, never pasted into the command's text.

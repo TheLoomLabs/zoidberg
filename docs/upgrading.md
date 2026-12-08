@@ -37,6 +37,8 @@ secret in another case is shown as `[redacted]` too, so a short secret takes a w
 
 **Changed:** the check that refuses a password in a target's `settings` also refuses `passphrase=`, `api-key=` (`api_key=`, `apikey=` too), `authorization=`, and a header written `Authorization: Bearer ...` or `X-Api-Key: ...`. A setting that held one now fails with the error on the file; move the value to `secrets`, as a reference.
 
+**Fixed:** `new --from` a zsh or ksh script no longer makes parameters of the variables its shell sets (`ZSH_VERSION`, `KSH_VERSION`, `BASHPID`; and, in a script of the shell that sets them, `ERRNO`, `HISTCMD`, and in a zsh script `HOST`, `GID`, `path`, `status`...) or of an array (`${m[a]}`, `m[a]=1`, `typeset -A m`): a step used to get `KSH_VERSION=""` and the script took another branch. An element assignment is state for the steps after it. A `#!` line naming `ksh93`, `mksh` or `pdksh` is accepted as a shell, and the steps run in it; it was refused as "not a shell". `function name { ...; }` is accepted wherever a command may start (one line or several, after `;`, `then` or `&&`, inside another function, with a comment after the name); before it was refused with "a closing fi, done, esac or } with nothing open". A function defined inside another command (`true && function f { ...; }`, in an `if` or a loop) is refused with its line and "put the definition on a line of its own", since the steps after it could not call it; before, the same message was a confusing one about a closing `}`. A one-line group written without the `;` before its `}` is refused with the line and how to write it. ([Starting from a shell script](guides/from-a-script.md))
+
 ## v0.18.0
 
 From v0.17.0.

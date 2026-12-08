@@ -361,6 +361,7 @@ func TestScriptInterpreter(t *testing.T) {
 	for first, want := range map[string]string{
 		"#!/bin/bash": "bash", "#!/usr/bin/env bash": "bash", "#!/bin/sh": "sh", "#!/bin/dash": "dash",
 		"#!/usr/bin/env -S zsh -f": "zsh", "#!/bin/ksh": "ksh", "#!/bin/bash -e": "bash",
+		"#!/usr/bin/env ksh93": "ksh93", "#!/bin/mksh": "mksh", "#!/usr/bin/pdksh": "pdksh", "#!/usr/bin/env -S mksh -l": "mksh",
 	} {
 		if got := mustParse(t, first+"\necho a\n").Interp; got != want {
 			t.Errorf("%s: %q, want %q", first, got, want)
@@ -395,6 +396,9 @@ func TestFromKind(t *testing.T) {
 		{"deploy", "#!/bin/sh\necho a\n", true, ""},
 		{"deploy", "#!/usr/bin/env bash\n", true, ""},
 		{"restore.md", "#!/bin/sh\necho a\n", true, ""},
+		{"deploy", "#!/usr/bin/env ksh93\necho a\n", true, ""},
+		{"deploy", "#!/bin/mksh\necho a\n", true, ""},
+		{"deploy", "#!/usr/bin/pdksh\necho a\n", true, ""},
 		{"job.py", "#!/usr/bin/env python3\nprint(1)\n", false, "which is not a shell"},
 		{"job", "#!/usr/bin/node\n", false, "(node)"},
 	} {
@@ -1452,4 +1456,177 @@ func TestSecretFlagNeedsAScript(t *testing.T) {
 			t.Errorf("%v: %v", args, err)
 		}
 	}
+}
+
+func paramVars(d *scriptDraft) []string {
+	var out []string
+	for _, p := range d.Params {
+		out = append(out, p.Var)
+	}
+	return out
+}
+
+// A shell's own variables are the shell's, not parameters: one a script reads and never sets would
+// otherwise be passed as an empty value (KSH_VERSION="") and the script would take another branch.
+func TestOtherShellsOwnVariablesAreNotParameters(t *testing.T) {
+	for name, text := range map[string]string{
+		"zsh":      "#!/bin/zsh\necho \"zsh $ZSH_VERSION $ZSH_NAME $ZSH_ARGZERO $ZSH_EVAL_CONTEXT $ZSH_SUBSHELL\"\necho $HOST $path $status $argv $pipestatus\n",
+		"env zsh":  "#!/usr/bin/env zsh\necho $ZSH_VERSION\n",
+		"ksh":      "#!/bin/ksh\necho \"ksh $KSH_VERSION $ERRNO $HISTCMD $SECONDS $RANDOM\"\n",
+		"bash":     "#!/bin/bash\necho $BASH_VERSINFO ${BASH_ARGV[0]} $BASHPID $EPOCHSECONDS $SRANDOM $BASH_COMMAND\n",
+		"no shell": "echo $KSH_VERSION $ZSH_VERSION $BASHPID\n",
+	} {
+		if d := mustParse(t, text); len(d.Params) != 0 {
+			t.Errorf("%s: parameters %v for:\n%s", name, paramVars(d), text)
+		}
+	}
+	// The plain names are the shell's in the script of that shell only: a bash runbook's VENDOR, TTY or GID
+	// is a setting of its own, and one with a default stays a parameter with it.
+	runbook := "VENDOR=${VENDOR:-acme}\necho \"for $VENDOR on $TTY\"\nchown \"$UID:$GID\" /srv/$VENDOR\necho $ERRNO $HOST $WORDCHARS\n"
+	for interp, want := range map[string][]string{
+		"#!/bin/bash\n": {"VENDOR", "TTY", "GID", "ERRNO", "HOST", "WORDCHARS"},
+		"#!/bin/ksh\n":  {"VENDOR", "TTY", "GID", "HOST", "WORDCHARS"},
+		"#!/bin/sh\n":   {"VENDOR", "TTY", "GID", "ERRNO", "HOST", "WORDCHARS"},
+		"#!/bin/zsh\n":  nil,
+		"":              {"VENDOR", "TTY", "GID", "ERRNO", "HOST", "WORDCHARS"},
+	} {
+		d := mustParse(t, interp+runbook)
+		if got := paramVars(d); !slices.Equal(got, want) {
+			t.Errorf("%q: parameters %v, want %v", interp, got, want)
+		}
+		if interp == "#!/bin/bash\n" && (len(d.Params) == 0 || d.Params[0].Default != "acme" || len(d.Kept) != 0) {
+			t.Errorf("bash: VENDOR should be a parameter with the default acme: %+v, kept %v", d.Params, d.Kept)
+		}
+		if interp == "#!/bin/zsh\n" && (len(d.Kept) != 1 || d.Kept[0].Var != "VENDOR") {
+			t.Errorf("zsh: VENDOR gives itself a default and is the shell's: kept %v", d.Kept)
+		}
+	}
+	// ksh93, mksh and pdksh are ksh's family: its names are theirs, and a step runs in the one the script names.
+	for _, sh := range []string{"ksh93", "mksh", "pdksh"} {
+		d := mustParse(t, "#!/usr/bin/env "+sh+"\necho $KSH_VERSION $ERRNO $FPATH $VENDOR\n")
+		if got := paramVars(d); !slices.Equal(got, []string{"VENDOR"}) || d.Interp != sh {
+			t.Errorf("%s: parameters %v, interpreter %q", sh, got, d.Interp)
+		}
+	}
+	// sh has none of bash's: a #!/bin/sh script (or one with no #! line) that reads them has parameters.
+	if got := paramVars(mustParse(t, "#!/bin/sh\necho $GROUPS $DIRSTACK $EPOCHSECONDS $HISTCMD\n")); !slices.Equal(got, []string{"GROUPS", "DIRSTACK", "EPOCHSECONDS", "HISTCMD"}) {
+		t.Errorf("sh: parameters %v", got)
+	}
+	// bash's own, which a bash script reads and never sets.
+	if d := mustParse(t, "#!/bin/bash\necho $GROUPS $DIRSTACK $CDPATH $TMOUT $HISTCMD $EPOCHSECONDS\n"); len(d.Params) != 0 {
+		t.Errorf("bash's own: parameters %v", paramVars(d))
+	}
+	// The lower-case names are zsh's only: another shell's script that reads them gets a parameter,
+	// and so does a zsh variable of the script's own.
+	for text, want := range map[string][]string{
+		"#!/bin/bash\necho $path $status\n":    {"path", "status"},
+		"#!/bin/ksh\necho $HOST\n":             {"HOST"},
+		"#!/bin/zsh\necho $HOSTNAME2 $mine\n":  {"HOSTNAME2", "mine"},
+		"#!/bin/zsh\necho ${paths} $statusx\n": {"paths", "statusx"},
+	} {
+		if got := paramVars(mustParse(t, text)); !slices.Equal(got, want) {
+			t.Errorf("parameters %v, want %v for:\n%s", got, want, text)
+		}
+	}
+}
+
+// An array is not a parameter: its elements are set and read by subscript, and the environment
+// can't carry an array.
+func TestAnArrayElementIsNotAParameter(t *testing.T) {
+	for name, text := range map[string]string{
+		"zsh assoc":            "#!/bin/zsh\ntypeset -A m\nm[a]=1\nm[b]=2\necho \"${m[a]} $m[b]\"\n",
+		"zsh element":          "#!/bin/zsh\nm[a]=1\necho $m[a]\n",
+		"bash assoc":           "#!/bin/bash\ndeclare -A m\nm[a]=1\necho ${m[a]} ${m[@]} ${#m[@]} ${!m[@]}\n",
+		"ksh array":            "#!/bin/ksh\ntypeset -a list\nlist[0]=a\necho ${list[0]} ${list[@]}\n",
+		"zsh read, never set":  "#!/bin/zsh\necho $items[2]\n",
+		"declared, read whole": "#!/bin/ksh\ntypeset -a list\necho $list\n",
+		"declared several":     "#!/bin/bash\nlocal -A one two\necho $one $two\n",
+		"declared only":        "#!/bin/bash\ndeclare -a items\necho ${items[1]}\n",
+		"read, never set":      "#!/bin/bash\necho ${items[1]} ${#items[@]}\n",
+		"appended":             "#!/bin/bash\nlist+=(a)\nlist[2]=b\necho ${list[2]}\n",
+	} {
+		if d := mustParse(t, text); len(d.Params) != 0 {
+			t.Errorf("%s: parameters %v for:\n%s", name, paramVars(d), text)
+		}
+	}
+	// Setting an element is state for the steps after it, as setting a variable is.
+	d := mustParse(t, "#!/bin/zsh\ntypeset -A m\nm[a]=1\nm[b]=2\necho ${m[a]} $m[b]\n")
+	if len(d.Prelude) != 3 || len(d.Steps) != 1 {
+		t.Errorf("prelude %v, steps %v: want the declaration and both elements as state, and the echo as the step", d.Prelude, scriptNames(d))
+	}
+	// A scalar followed by text in brackets is still a parameter, in a shell where $x[b] is $x and "[b]".
+	if got := paramVars(mustParse(t, "#!/bin/bash\necho $host[b]\n")); !slices.Equal(got, []string{"host"}) {
+		t.Errorf("bash $host[b]: parameters %v", got)
+	}
+}
+
+// function name { ...; } is a function whether it is on one line or several, as name() { ...; } is.
+func TestAFunctionWrittenWithTheKeywordIsAccepted(t *testing.T) {
+	// steps is how many steps the script has: the call; the definition is state for the steps after it.
+	for name, tc := range map[string]struct {
+		text  string
+		steps int
+	}{
+		"one line":           {"function hello { echo hi; }\nhello\n", 1},
+		"several lines":      {"function hello {\n  echo hi\n}\nhello\n", 1},
+		"brace on next line": {"function hello\n{\n  echo hi\n}\nhello\n", 1},
+		"with parens":        {"function hello() { echo hi; }\nhello\n", 1},
+		"with parens, lines": {"function hello() {\n  echo hi\n}\nhello\n", 1},
+		"ksh style":          {"#!/bin/ksh\nfunction hello { print hi; }\nhello\n", 1},
+		"nested":             {"function a { if true; then echo a; fi; }\nfunction b { a; }\nb\n", 1},
+		"in a body":          {"function a { function b { echo b; }; b; }\na\n", 1},
+		"a note after":       {"function hello # says hi\n{\n  echo hi\n}\nhello\n", 1},
+		"a note after, line": {"function hello { # says hi\n  echo hi\n}\nhello\n", 1},
+		"redirect after":     {"function hello { echo hi; } >/dev/null\nhello\n", 1},
+		"redirect, a space":  {"function hello { echo hi; } > /dev/null\nhello\n", 1},
+		"redirect, append":   {"f() { echo r; } >> res.txt\nf\nf\n", 2},
+		"redirect, 2>&1":     {"function hello { echo hi; } 2>&1\nhello\n", 1},
+		"redirect, two":      {"function hello { echo hi; } > /tmp/x 2>> /tmp/y\nhello\n", 1},
+		// What the review ran: the call on the definition's line goes with the definition (backlog), and
+		// a later call has the definition above it.
+		"defined, called, called again": {"#!/bin/bash\nf() { echo hi; }; f\nf\necho end\n", 2},
+		"redirect, space, called":       {"f() { echo hi; } > /tmp/x\nf\n", 1},
+	} {
+		d, err := parseScript("deploy.sh", []byte(tc.text))
+		if err != nil {
+			t.Errorf("%s: %v for:\n%s", name, err, tc.text)
+			continue
+		}
+		if len(d.Steps) != tc.steps {
+			t.Errorf("%s: steps %v, want %d for:\n%s", name, scriptNames(d), tc.steps, tc.text)
+		}
+		if len(d.Steps) > 0 && len(d.Prelude) > 0 && d.Steps[0].Prelude == 0 {
+			t.Errorf("%s: the first step has no definition above it (prelude %v)", name, d.Prelude)
+		}
+	}
+	// Text in quotes that looks like a definition is a message, not a definition (dev-review).
+	for name, text := range map[string]string{
+		"double quotes": "#!/bin/bash\necho \"usage: run; f() { stuff }\"\nf() { echo hi; }\nf\n",
+		"single quotes": "#!/bin/bash\necho 'usage: run; function f { stuff; }'\nf() { echo hi; }\nf\n",
+	} {
+		d, err := parseScript("deploy.sh", []byte(text))
+		if err != nil {
+			t.Errorf("%s: %v for:\n%s", name, err, text)
+		} else if len(d.Steps) != 2 {
+			t.Errorf("%s: steps %v, want 2 for:\n%s", name, scriptNames(d), text)
+		}
+	}
+	// A definition inside another command exists only while that command runs: later steps can't call it, so the
+	// script is refused, with the line and what to do.
+	for _, text := range map[string]string{
+		"after &&":           "true && function f { echo f; }\nf\n",
+		"after ||":           "false || f() { echo f; }\nf\n",
+		"after then":         "if true; then function f { echo f; }; f; fi\necho end\n",
+		"in a loop":          "for i in 1 2; do function f { echo $i; }; f; done\n",
+		"after a command":    "echo a; function f { echo f; }\nf\n",
+		"keyword, in a body": "echo a && { function f { echo f; }; f; }\n",
+	} {
+		refused(t, text, "a function defined inside another command")
+	}
+	// The same refusal as before for a } with nothing open.
+	refused(t, "function hello { echo hi; }\n}\n", "line 2: a closing fi, done, esac or } with nothing open")
+}
+
+func TestAnUnclosedBraceSaysHowToWriteOneOnOneLine(t *testing.T) {
+	refused(t, "#!/bin/zsh\nfunction hello { echo hi }\nhello\n", "line 2: a { that is never closed (a group or function body on one line is written { command; }, with the ; before the })")
 }
