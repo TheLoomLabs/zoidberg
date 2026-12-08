@@ -15,6 +15,13 @@ Each object has `v`, the schema version, and `event`, its kind. Fields with no v
 New fields and events don't change it. Errors are the same text as in the text output, with secrets
 redacted the same way.
 
+A string that holds a character that prints as nothing or reorders the text around it (the zero-width and
+bidirectional controls such as `\u200b` and `\u202e`, the other Unicode format characters, the line and paragraph separators), or a
+control character such as `\u009b`, is written with a `\uXXXX` escape, in every `--output json` of every command. A reader that
+decodes the line gets the exact text, so a program that compares or stores a field is not affected. A
+field that a person will read, in a CI log or a chat message, still holds the text as it is once it is
+decoded (`jq -r .step` prints the raw U+202E): escape it before showing it, as the text output does.
+
 ## The events
 
 | Event | When |

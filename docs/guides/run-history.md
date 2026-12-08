@@ -71,7 +71,7 @@ how the text around them reads: the zero-width and bidirectional controls such a
 `\u202e`, the other Unicode format characters, and the line and paragraph separators. A manual
 step's instruction, a gate's plan and the text of `docs` are printed the same way, so text
 copied from a runbook can't hide anything. The zero-width joiner and non-joiner (`\u200d`,
-`\u200c`) stay, since emoji sequences and Persian and Indic scripts need them. `--output json` keeps the text exact.
+`\u200c`) stay, since emoji sequences and Persian and Indic scripts need them. `--output json` keeps the text exact, and writes those characters as `\uXXXX` escapes, so a line that is printed as it is shows them too ([JSON events](../reference/json-events.md)).
 
 ## A change record
 
