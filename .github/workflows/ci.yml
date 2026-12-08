@@ -8,10 +8,12 @@ on:
 permissions:
   contents: read
 
-# A newer push to the same branch or pull request cancels the older run.
+# A newer push to a pull request cancels the older run of it. A push to main never cancels
+# anything, and has a group of its own (the commit), so that every commit on main ends with
+# a finished run of its own.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
