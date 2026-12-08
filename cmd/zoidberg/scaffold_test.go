@@ -575,3 +575,42 @@ type fakeStepForReserved struct{}
 func (*fakeStepForReserved) Name() string                                     { return "x" }
 func (*fakeStepForReserved) Check(context.Context, *engine.Env) (bool, error) { return true, nil }
 func (*fakeStepForReserved) Apply(context.Context, *engine.Env) error         { return nil }
+
+// A module path without a dot can't be imported by another module or fetched by go install, so init says so;
+// a path with a dot has nothing to say.
+func TestInitNotesAModulePathWithNoDot(t *testing.T) {
+	initOut := func(args ...string) string {
+		t.Helper()
+		var out strings.Builder
+		cmd := command()
+		cmd.SetOut(&out)
+		cmd.SetErr(&out)
+		cmd.SetArgs(args)
+		if err := cmd.Execute(); err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, out.String())
+		}
+		return out.String()
+	}
+	t.Chdir(t.TempDir())
+	// The dot Go wants is in the first element of the path: acme/ops.v2 has none, so it gets the note too.
+	for _, tc := range []struct{ tool, module string }{
+		{"ops", ""}, {"ops2", "ops2"}, {"ops3", "acme/ops3"}, {"ops4", "acme/ops4.v2"}, {"ops5", "localhost/ops5"},
+	} {
+		args := []string{"init", tc.tool}
+		path := tc.tool
+		if tc.module != "" {
+			args, path = append(args, "--module", tc.module), tc.module
+		}
+		out := initOut(args...)
+		for _, want := range []string{`the module path "` + path + `" has no dot`, "cd " + tc.tool + " && go mod edit -module github.com/you/" + tc.tool} {
+			if !strings.Contains(out, want) {
+				t.Errorf("%v: no %q in:\n%s", args, want, out)
+			}
+		}
+	}
+	for _, args := range [][]string{{"init", "dotted", "--module", "example.com/dotted"}, {"init", "hub", "--module", "github.com/you/hub"}, {"init", "bare", "--module", "example.com"}} {
+		if out := initOut(args...); strings.Contains(out, "has no dot") {
+			t.Errorf("%v: a note for a path with a dot:\n%s", args, out)
+		}
+	}
+}

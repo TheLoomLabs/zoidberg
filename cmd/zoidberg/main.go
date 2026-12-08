@@ -62,6 +62,10 @@ func command() *cobra.Command {
 			if len(repos) > 0 {
 				privateNext(cmd.OutOrStdout(), repos)
 			}
+			// Go wants the dot in the first element of the path: acme/ops.v2 has none, as ops has none.
+			if first, _, _ := strings.Cut(module, "/"); !strings.Contains(first, ".") {
+				fmt.Fprintf(cmd.OutOrStdout(), "note: the module path %q has no dot, so another module can't import it and go install can't fetch it; if the tool will be shared that way, set one now: cd %s && go mod edit -module github.com/you/%s\n", module, tool, tool)
+			}
 			return nil
 		},
 	}

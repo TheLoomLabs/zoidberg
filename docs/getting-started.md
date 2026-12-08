@@ -30,7 +30,8 @@ $ go mod tidy
 ```
 
 The module path is `ops` unless you give one with `--module`, such as
-`--module github.com/acme-consulting/ops` for a tool you will share.
+`--module github.com/acme-consulting/ops` for a tool you will share: a path with no dot can't be imported by another
+module or installed with `go install`, and init says so; `go mod edit -module github.com/you/ops` in the tool's folder sets one later.
 
 An action is one process, such as taking a backup. It has a three-word name: a system (what you
 operate: `app`), a resource (a kind of thing in it: `backup`) and the action itself (what you do:
