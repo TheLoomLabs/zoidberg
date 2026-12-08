@@ -56,6 +56,16 @@ release:
 
 changelog:
   sort: asc
+  # What a person reading the release notes doesn't need: documentation, tests, CI and dependency
+  # bumps, and merge commits. Subjects here are written "area: what changed", often with no type in
+  # front, so these are the areas that are only those things (docs, docs index, godoc, upgrading,
+  # README, tests, ci, build(deps)), with an optional (scope) after the word.
+  filters:
+    exclude:
+      - '^(docs|godoc|upgrading|README|tests?|ci)(\([^)]*\))?( index)?:'
+      - '^[a-z0-9]+ tests?:'
+      - '^build\(deps\)'
+      - '^Merge '
   groups:
     - title: Features
       regexp: '^feat'
