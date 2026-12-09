@@ -68,6 +68,14 @@ type target struct {
 	// RequireReason makes every run against the target, but a dry run,
 	// need --reason.
 	RequireReason bool `json:"require_reason"`
+	// RequireChange makes every run against the target, but a dry run, need
+	// --change, the ID of the change ticket the run is made under.
+	RequireChange bool `json:"require_change"`
+	// ChangePattern is a regular expression the whole of a --change ID must match,
+	// such as CHG[0-9]{7}. It applies to every ID given, whether or not one is
+	// required.
+	ChangePattern string `json:"change_pattern"`
+	changeRE      *regexp.Regexp
 	// Webhook is a secret reference to a URL that gets a JSON message when
 	// a run against the target starts and when it ends. The URL is a secret:
 	// for most chat services, whoever has it can post.
@@ -207,6 +215,14 @@ func checkTarget(name string, t *target, params map[string]bool, actions map[str
 	if t.Webhook != "" && !secret.IsRef(t.Webhook) {
 		// Don't show it: the URL is the secret.
 		return fmt.Errorf("target %s: webhook is not a reference such as env:NAME, keychain:item, op://vault/item/field or vault:mount/path#field; the URL is a secret, so put it there, not in this file", name)
+	}
+	if t.ChangePattern != "" {
+		// The tool anchors it: the whole ID must match, so CHG[0-9]+ doesn't take "n/a CHG1".
+		re, err := regexp.Compile("^(?:" + t.ChangePattern + ")$")
+		if err != nil {
+			return fmt.Errorf("target %s: change_pattern %q is not a regular expression: %v", name, t.ChangePattern, err)
+		}
+		t.changeRE = re
 	}
 	if t.PlanExpiresAfter != "" {
 		d, err := parseSpan(t.PlanExpiresAfter)

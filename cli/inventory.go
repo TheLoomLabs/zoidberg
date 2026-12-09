@@ -254,7 +254,7 @@ func stderrTail(b []byte) string {
 
 // fileOnly are the fields of a target that only the targets file sets, for the
 // targets of an inventory as defaults: what a run is allowed, and when.
-var fileOnly = []string{"confirm", "require_reason", "require_plan", "plan_expires_after", "windows", "rules", "webhook"}
+var fileOnly = []string{"confirm", "require_reason", "require_change", "change_pattern", "require_plan", "plan_expires_after", "windows", "rules", "webhook"}
 
 // parseInventory checks what the inventory printed and returns its targets,
 // each the inventory's defaults with the target's settings over them. No message

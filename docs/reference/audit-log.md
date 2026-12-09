@@ -28,6 +28,7 @@ of the same shape: see [JSON events](json-events.md).
 | `run` | `start` or `end`, on the line each invocation of a run writes first and last. |
 | `resume` | `true` on the `start` line of a resumed run. |
 | `reason` | Why the run was started (`--reason`), on a `start` line. |
+| `change` | The change ticket the invocation was made under (`--change`), on a `start` line, and on the line of a `--unlock` or `--abandon` given one. |
 | `outside_window` | `true` on a `start` line of a run that began outside its target's maintenance window, by an override. |
 | `plan` | On a `start` line, the approved plan the run carries out: its `id`, `planned_by`, `planned_at`, `approved_by` and `approved_at`. |
 | `reverts` | The run this run undoes, on a `start` line. |

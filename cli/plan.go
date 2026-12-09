@@ -64,7 +64,10 @@ type planFile struct {
 	PlannedBy string    `json:"planned_by"`
 	PlannedAt time.Time `json:"planned_at"`
 	Reason    string    `json:"reason,omitempty"`
-	Expires   time.Time `json:"expires"`
+	// Change is the change ticket the plan was made under, and is approved under: an
+	// apply is made under it and under no other. It is part of the digest.
+	Change  string    `json:"change,omitempty"`
+	Expires time.Time `json:"expires"`
 	// Digest is a SHA-256 of everything above.
 	Digest   string        `json:"digest"`
 	Approved *planApproval `json:"approved,omitempty"`
@@ -236,8 +239,8 @@ func (p *planFile) status(at time.Time) (word, text string) {
 }
 
 // planFromEvents makes the plan of a dry run from the events it gave.
-func planFromEvents(name, reverts string, tgt *target, values Values, reason string, events []engine.Event, at time.Time) *planFile {
-	p := &planFile{V: 1, Nonce: planNonce(), Action: name, Reverts: reverts, Values: maps.Clone(values), PlannedBy: operator(), PlannedAt: at, Reason: reason}
+func planFromEvents(name, reverts string, tgt *target, values Values, reason, change string, events []engine.Event, at time.Time) *planFile {
+	p := &planFile{V: 1, Nonce: planNonce(), Action: name, Reverts: reverts, Values: maps.Clone(values), PlannedBy: operator(), PlannedAt: at, Reason: reason, Change: change}
 	if tgt != nil {
 		p.Target = tgt.name
 	}
@@ -289,6 +292,9 @@ func (p *planFile) show(w io.Writer, at time.Time) {
 		by += ": " + p.Reason
 	}
 	line("%s", printable.Line(by))
+	if p.Change != "" {
+		line("change %s", printable.Line(p.Change))
+	}
 	_, status := p.status(at)
 	line("%s; the plan is good until %s", printable.Line(status), utc(p.Expires))
 	line("process %s", printable.Line(p.Process))
@@ -410,6 +416,7 @@ checks: it is the plan's own run, and the plan is approved, unedited and not exp
 	f.StringVar(&o.output, "output", "text", "text, or json for one JSON event per line on stdout")
 	f.BoolVar(&o.outsideWindow, "outside-window", false, "run although the target's maintenance window is closed; needs --reason")
 	f.StringVar(&o.reason, "reason", "", "why you apply it; the plan's own reason is used when this is left out")
+	f.StringVar(&o.change, "change", "", "the change ticket; the plan's own is used, and a different one is refused")
 	spanVar(f, &o.confirmWait, "confirm-wait", 15*time.Minute, "how long to wait for a step that the target's rules hand to another person (rules.confirm); the plan's approver is not that person; when none confirms in time the apply stops, exit code 3, and --resume goes on; 0 stops at once")
 	return cmd
 }
@@ -458,7 +465,7 @@ func preflight(cmd *cobra.Command, p *planFile, steps []engine.Step, opts engine
 	if err := (&engine.Runner{Steps: steps, Options: opts}).Run(cmd.Context(), env); err != nil {
 		return withCode(ExitFailed, fmt.Errorf("check the steps against the plan: %w", err))
 	}
-	now := planFromEvents("", "", nil, nil, "", events, time.Time{})
+	now := planFromEvents("", "", nil, nil, "", "", events, time.Time{})
 	if now.Process != p.Process {
 		return refused("the steps of %s changed since the plan was made (fingerprint %s, now %s); make the plan again", p.Action, p.Process, now.Process)
 	}
@@ -511,7 +518,7 @@ func approvalRefusal(cmd *cobra.Command, g *globals, p *planFile) error {
 	}
 	if st, err := g.openStore(cmd.Context()); err == nil {
 		recordRefusal(cmd.Context(), st.Dir(actionKey(strings.Fields(p.Action), tgt, nil)), auditLine{
-			User: operator(), Target: tgt.name, Reason: p.Reason,
+			User: operator(), Target: tgt.name, Reason: p.Reason, Change: p.Change,
 			Error: fmt.Sprintf("%s tried to approve plan %s of %s: %s", operator(), p.id(), p.Action, why),
 		}, cmd.ErrOrStderr())
 	}

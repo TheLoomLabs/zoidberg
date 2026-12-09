@@ -18,7 +18,7 @@ const EventVersion = 1
 // cli writes them as JSON lines with --output json. Event says which kind:
 //
 //	start       the run began: RunID, Process, DryRun, Resume, Params, Target,
-//	            Reason, OutsideWindow, Plan
+//	            Reason, Change, OutsideWindow, Plan
 //	credential  a credential was made for the run, or ended: Result is
 //	            credential-made, credential-revoked, credential-not-revoked
 //	            (with Error) or credential-expired, with Lease, Path and
@@ -55,6 +55,8 @@ type Event struct {
 	Target string `json:"target,omitempty"`
 	// Reason is why the run was started, on a start event.
 	Reason string `json:"reason,omitempty"`
+	// Change is the change ticket the run was made under, on a start event.
+	Change string `json:"change,omitempty"`
 	// OutsideWindow is set on a start event of a run that began outside its
 	// target's maintenance window, by an override.
 	OutsideWindow bool `json:"outside_window,omitzero"`

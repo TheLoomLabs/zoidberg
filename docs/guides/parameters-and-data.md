@@ -67,6 +67,7 @@ Flags:
       --abandon                 end the parked run of this action and target: it can't be resumed, and a new run may start; starts no run, needs --reason, and the history records who ended it
       --allow-changed           with --resume: continue even though the action's steps changed since the run started
       --canary string           with --targets: run these targets first, and the rest only if all of them succeeded: a number (the first N in name order) or names and patterns from the selection, such as web-1,web-2
+      --change string           the ID of the change ticket the run is made under, such as CHG-1234: one line; the audit log, runs, the change record and the target's webhook record it apart from the reason, and a target with require_change needs it
       --concurrency int         with --targets: how many targets run at once (1: one after another, and a person can be asked) (default 1)
       --confirm-wait duration   how long to wait for a step that the target's rules hand to another person (rules.confirm): they confirm it with runs confirm; when none does in time the run stops, exit code 3, and --resume goes on; 0 stops at once (default 15m0s)
       --dry-run                 run each step's Check only and print the plan; change nothing

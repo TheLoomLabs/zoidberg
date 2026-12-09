@@ -111,6 +111,14 @@ it on the start line of each run and each resume, and so do the JSON start event
 - **`"require_reason": true`** refuses a run against the target without `--reason`, with exit
   code 2, before anything is checked. A dry run doesn't need one, since it changes nothing; a
   `--resume` does, and records its own.
+- **`"require_change": true`** does the same for `--change`, the ID of the change ticket, which is
+  recorded apart from the reason so that an auditor can go from a ticket to its runs. A dry run
+  that makes a plan needs one, so a plan is never approved without it; `--unlock` and `--abandon`
+  record one when given and are never refused for lacking it, since they recover a stuck run.
+  `"change_pattern"` is a regular expression the whole ID must match, such as `CHG[0-9]{7}`
+  (the tool anchors it, so `CHG[0-9]+` doesn't accept `n/a CHG1`); it checks every ID given.
+  An `apply` uses the plan's ticket and refuses a different `--change`; a resume gives its own.
+  Whether the ticket is approved is not checked: the webhook only tells, and can't stop a run.
 - **`"webhook"`** is a [reference](secrets.md#secrets) to a URL that gets a JSON message when a run
   against the target starts and when it ends. The URL is a secret, since whoever has a chat
   service's webhook URL can post to it, so it must be a reference.
@@ -142,7 +150,7 @@ The webhook got these two messages (your login appears where these show `you`):
 ```
 
 - **The fields:** `v` (1), `event` (`start` or `end`), `text` (all of it in one line, for a
-  person), `tool`, `action`, `target`, `values`, `reason`, `user`, `resume` on a resume's
+  person), `tool`, `action`, `target`, `values`, `reason`, `change` when a ticket was given, `user`, `resume` on a resume's
   messages, and on `end` the `result`, as the [JSON output's](ci-cron-and-bots.md#running-from-ci-cron-and-bots)
   end event says it (`ok`, `failed`, `needs-person`, `interrupted`, ...), with
   `failed_step` when a step stopped the run. `time` is UTC.

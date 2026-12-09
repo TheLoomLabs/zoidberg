@@ -39,6 +39,8 @@ type auditLine struct {
 	Run    string            `json:"run,omitempty"`
 	Resume bool              `json:"resume,omitzero"`
 	Reason string            `json:"reason,omitempty"`
+	// Change is the change ticket the invocation was made under, on a start line.
+	Change string `json:"change,omitempty"`
 	// OutsideWindow is on the start line of an invocation that began
 	// outside its target's maintenance window, with --outside-window.
 	OutsideWindow bool   `json:"outside_window,omitzero"`
@@ -107,6 +109,12 @@ type runInfo struct {
 	// Reason is why the run was started, as its first --reason said; each
 	// resume's is on its start line.
 	Reason string `json:"reason,omitempty"`
+	// Change is the change ticket the run was started under: the first of its
+	// invocations that gave one. Changes is every ticket its invocations were made
+	// under, in order, when a resume gave another; runs --change finds a run by any.
+	Change    string   `json:"change,omitempty"`
+	Changes   []string `json:"changes,omitempty"`
+	changeIDs []string
 	// OutsideWindow is set when any invocation of the run began outside its
 	// target's maintenance window, with --outside-window.
 	OutsideWindow bool `json:"outside_window,omitzero"`
@@ -392,6 +400,9 @@ func (r *runInfo) finish() {
 		if l.Params != nil {
 			r.Params = l.Params
 		}
+		if l.Change != "" && !slices.Contains(r.changeIDs, l.Change) {
+			r.changeIDs = append(r.changeIDs, l.Change)
+		}
 		switch {
 		case l.Run == "start":
 			r.OutsideWindow = r.OutsideWindow || l.OutsideWindow
@@ -446,16 +457,26 @@ func (r *runInfo) finish() {
 	if r.Result == "ok" {
 		r.FailedStep, r.Error = "", ""
 	}
+	if len(r.changeIDs) > 0 {
+		r.Change = r.changeIDs[0]
+	}
+	if len(r.changeIDs) > 1 {
+		r.Changes = r.changeIDs // runs --output json has changes only for a run under more than one
+	}
 	r.Resumable = r.Resumable && r.Result != "ok" && r.Result != ""
 }
 
 // reasonText is the run's first reason, marked when it began outside the
 // maintenance window.
 func (r *runInfo) reasonText() string {
+	text := r.Reason
 	if r.OutsideWindow {
-		return "[outside the window] " + r.Reason
+		text = "[outside the window] " + text
 	}
-	return r.Reason
+	if r.Change != "" {
+		text = "[" + r.Change + "] " + text
+	}
+	return text
 }
 
 // resultText is how the run ended, with the step it failed at.
@@ -478,7 +499,7 @@ func (r *runInfo) resultText() string {
 }
 
 func runsCmd(g *globals) *cobra.Command {
-	var action, target, result, output, fleet string
+	var action, target, result, output, fleet, change string
 	var limit int
 	cmd := &cobra.Command{
 		Use:   "runs",
@@ -489,9 +510,14 @@ func runsCmd(g *globals) *cobra.Command {
 			if cmd.Flags().Changed("fleet") && strings.TrimSpace(fleet) == "" {
 				return withCode(ExitUsage, errors.New("--fleet needs the ID of a fleet run, from the summary of a --targets run"))
 			}
-			if result != "" || fleet != "" {
+			if cmd.Flags().Changed("change") && strings.TrimSpace(change) == "" {
+				return withCode(ExitUsage, errors.New("--change needs the ID of a change ticket, such as CHG-1234"))
+			}
+			change = strings.TrimSpace(change)
+			if result != "" || fleet != "" || change != "" {
 				q.keep = func(r *runInfo) bool {
-					return (result == "" || r.Result == result) && (fleet == "" || r.Fleet != "" && strings.HasPrefix(r.Fleet, fleet))
+					return (result == "" || r.Result == result) && (fleet == "" || r.Fleet != "" && strings.HasPrefix(r.Fleet, fleet)) &&
+						(change == "" || slices.Contains(r.changeIDs, change))
 				}
 			}
 			shown, err := loadRuns(cmd.Context(), g, output, q, cmd.ErrOrStderr())
@@ -537,6 +563,7 @@ func runsCmd(g *globals) *cobra.Command {
 	f.StringVar(&target, "target", "", "only runs against this target")
 	f.StringVar(&result, "result", "", "only runs with this result: ok, failed, parked or unfinished")
 	f.StringVar(&fleet, "fleet", "", "only the runs of this fleet run (--targets), by ID or the start of one; reads every log unless --action, --target or --limit narrow it")
+	f.StringVar(&change, "change", "", "only the runs made under this change ticket, exactly as it was given: a run counts if any of its invocations (a resume has its own) was made under it; reads every log unless --action, --target or --limit narrow it")
 	f.IntVar(&limit, "limit", 20, "show at most this many runs; 0 shows all")
 	f.StringVar(&output, "output", "text", "text, or json for one JSON object per run")
 	cmd.AddCommand(runShowCmd(g), runsReportCmd(g), runsCleanCmd(g), runsConfirmCmd(g), runsDeclineCmd(g), runsDueCmd(g), runsResumeDueCmd(g))
@@ -621,6 +648,9 @@ func runShowCmd(g *globals) *cobra.Command {
 			if r.Reason != "" {
 				fmt.Fprintf(w, "reason\t%s\n", printable.Line(r.Reason))
 			}
+			if len(r.changeIDs) > 0 {
+				fmt.Fprintf(w, "change\t%s\n", printable.Line(strings.Join(r.changeIDs, ", ")))
+			}
 			if r.OutsideWindow {
 				fmt.Fprintf(w, "window\tstarted outside the maintenance window, with --outside-window\n")
 			}
@@ -665,6 +695,9 @@ func runShowCmd(g *globals) *cobra.Command {
 					if l.OutsideWindow {
 						line += " outside the window"
 					}
+					if l.Change != "" {
+						line += " (change " + l.Change + ")"
+					}
 					if l.Reason != "" {
 						line += ": " + l.Reason
 					}
@@ -677,6 +710,9 @@ func runShowCmd(g *globals) *cobra.Command {
 						by := ""
 						if l.Note != "" {
 							by = " (by " + l.Note + ")"
+						}
+						if l.Change != "" {
+							by += " (change " + l.Change + ")"
 						}
 						fmt.Fprintf(out, "  %s  %-11s abandoned by %s%s: %s\n", at, "ended", printable.Line(dash(l.User)), by, printable.Line(l.Reason))
 						continue

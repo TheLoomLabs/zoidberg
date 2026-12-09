@@ -253,7 +253,7 @@ func (s resumeSummary) text() string {
 }
 
 func runsResumeDueCmd(g *globals) *cobra.Command {
-	var output, reason string
+	var output, reason, change string
 	cmd := &cobra.Command{
 		Use:   "resume-due",
 		Short: "Go on with every parked run that is due: one cron line for all of them",
@@ -275,7 +275,7 @@ person; being resumed elsewhere (another process holds the run's lock); no longe
 was finished or ended since it was listed); failed; or not resumed (its target or action is
 gone, its values can't be rebuilt or changed in the target, or it is the apply of a plan or a rehearsal,
 which 'apply FILE --resume' and 'rehearse' own). --reason is given to every resume, for targets that
-require one; there is no default.
+require one; there is no default. --change does the same for a change ticket.
 
 The exit code is 0 when nothing needs a person: nothing due, runs resumed or parked again,
 waiting for the window, or resumed elsewhere. Otherwise it is the code of the problem, and 10
@@ -333,7 +333,7 @@ summary line.`,
 					res = resumeResult{Type: "resume", RunID: r.ID, Action: r.Action, Target: r.Target, Due: r.ParkedUntil.UTC(),
 						Outcome: dueNotResumable, ExitCode: ExitUsage, Error: "could not read: " + r.unreadable}
 				} else {
-					res = resumeDueRun(cmd, g, cfg, r, strings.TrimSpace(reason))
+					res = resumeDueRun(cmd, g, cfg, r, strings.TrimSpace(reason), strings.TrimSpace(change))
 				}
 				results = append(results, res)
 				sum.add(res)
@@ -363,6 +363,7 @@ summary line.`,
 	}
 	f := cmd.Flags()
 	f.StringVar(&reason, "reason", "", "why these runs are resumed, such as \"CHG-1234 scheduled cut-over\": given to each resume, for targets that require a reason; there is no default")
+	f.StringVar(&change, "change", "", "the change ticket the resumes are made under, such as CHG-1234: given to each resume, for targets that require one; there is no default")
 	f.StringVar(&output, "output", "text", "text, or json for one JSON object per run and a summary")
 	return cmd
 }
@@ -413,7 +414,7 @@ func dueExit(results []resumeResult) error {
 
 // resumeDueRun goes on with one parked run that is due, as its action's --resume
 // does, with the values the run recorded.
-func resumeDueRun(cmd *cobra.Command, g *globals, cfg *config, r *runInfo, reason string) resumeResult {
+func resumeDueRun(cmd *cobra.Command, g *globals, cfg *config, r *runInfo, reason, change string) resumeResult {
 	res := resumeResult{Type: "resume", RunID: r.ID, Action: r.Action, Target: r.Target, Due: r.ParkedUntil.UTC()}
 	notResumed := func(format string, a ...any) resumeResult {
 		res.Outcome, res.ExitCode, res.Error = dueNotResumable, ExitUsage, fmt.Sprintf(format, a...)
@@ -472,7 +473,7 @@ func resumeDueRun(cmd *cobra.Command, g *globals, cfg *config, r *runInfo, reaso
 	gt := *g
 	gt.target = &name
 	err := runAction(sub, &gt, it.path, it.act, &runOpts{
-		resume: true, resumeParked: true, nonInteractive: true, output: "text", reason: reason, flagValues: flags, cfg: cfg,
+		resume: true, resumeParked: true, nonInteractive: true, output: "text", reason: reason, change: change, flagValues: flags, cfg: cfg,
 	})
 	res.ExitCode = ExitCode(err)
 	switch parked, isParked := errors.AsType[*engine.ParkedError](err); {

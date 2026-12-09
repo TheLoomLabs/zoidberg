@@ -62,7 +62,7 @@ func (r *Runner) trackCredentials(ctx context.Context, env *Env, scrub *scrubber
 				return fmt.Errorf("open audit log: %w", err)
 			}
 			dry = a
-			if err := appendTo(dry, auditRecord{Run: "start", User: Operator(), DryRun: true, Reason: r.Reason}); err != nil {
+			if err := appendTo(dry, auditRecord{Run: "start", User: Operator(), DryRun: true, Reason: r.Reason, Change: r.Change}); err != nil {
 				return err
 			}
 		}

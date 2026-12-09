@@ -74,6 +74,7 @@ Every action takes these, besides its own parameters. A parameter can't have one
 | `--outside-window` | Run although the target's maintenance window is closed. Needs `--reason`, and is recorded. |
 | `--plan` | Do a dry run and save what would happen to this file, as a plan for someone else to approve and apply. |
 | `--reason` | Why you run it, such as a change ticket. One line of at most 500 bytes. The audit log, `runs` and the target's webhook record it. |
+| `--change` | The ID of the change ticket the run is made under, such as `CHG-1234`. One line of at most 500 bytes. Recorded apart from the reason, in the audit log, `runs`, the change record and the webhook. A target with `require_change` needs it. |
 | `--resume` | Continue the last run of this action, skipping the steps it completed. |
 | `--revert` | Undo what this run changed, in reverse order. The argument is an ID from `runs`, or the start of one; give the target and the values the run had. With `--dry-run` it shows what would be undone. |
 | `--targets` | Run the action on each of these targets, one run apiece: names and patterns separated by commas, such as `web-1,web-2` or `'web-*'`. A summary says how each ended. |
@@ -90,6 +91,7 @@ Every action takes these, besides its own parameters. A parameter can't have one
 | `apply --non-interactive` | As for an action. |
 | `apply --output` | As for an action. |
 | `apply --outside-window` | As for an action; needs `--reason`. |
+| `apply --change` | The plan's own change ticket is used; a different one is refused. |
 | `apply --reason` | Why you apply it. The plan's own reason is used when this is left out. |
 | `apply --resume` | Continue the plan's own apply, which stopped part-way, while the plan is still good. |
 | `apply --undo-on-failure` | When a step fails, undo the steps this apply changed. The plan can't be resumed after that, since its run was undone. |
@@ -113,6 +115,7 @@ Every action takes these, besides its own parameters. A parameter can't have one
 | `rules explain --targets` | Explain for these targets: names and patterns separated by commas, such as `'prod-*,staging'`, or `'*'` for all. |
 | `rules explain --user` | Ask about this user instead of yourself, with the groups the machine finds for them. |
 | `runs --action` | Only runs of this action, or of the actions under a system or resource. |
+| `runs --change` | Only runs made under this change ticket, as it was given: a run counts if any of its invocations (a resume has its own) was made under it. |
 | `runs --fleet` | Only the runs of this fleet run, by ID or the start of one. |
 | `runs --limit` | Show at most this many runs. 20 when left out; 0 shows all. |
 | `runs --output` | `text`, or `json` for one JSON object per run. |
@@ -127,6 +130,7 @@ Every action takes these, besides its own parameters. A parameter can't have one
 | `runs report --action` | Only steps of this action, or of the actions under a system or resource. |
 | `runs due --output` | `text`, or `json` for one JSON object per run. |
 | `runs resume-due --output` | `text`, or `json` for one JSON object per run and a summary. |
+| `runs resume-due --change` | The change ticket the resumes are made under: given to each resume, for the targets that require one. There is no default. |
 | `runs resume-due --reason` | Why these runs are resumed, such as `CHG-1234 scheduled cut-over`: given to each resume, for the targets that require a reason. There is no default. |
 | `runs confirm --reason` | A note for the history, such as a ticket: one line. |
 | `runs confirm --yes` | Don't ask for the yes. The checks still apply: who you are, that the run waits for the step, and that this tool's action is the one that waits. |

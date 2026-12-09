@@ -44,6 +44,13 @@ func writeRecord(w io.Writer, r *runInfo, resume string) {
 	if r.Reason != "" {
 		row("Reason", mdText(r.Reason))
 	}
+	if len(r.changeIDs) > 0 {
+		var ids []string
+		for _, id := range r.changeIDs {
+			ids = append(ids, mdCode(id))
+		}
+		row("Change", strings.Join(ids, ", "))
+	}
 	if pl := r.Plan; pl != nil {
 		row("Plan", mdCode(pl.ID)+", planned by "+mdCode(pl.PlannedBy)+" at "+utc(pl.PlannedAt)+", approved by "+mdCode(pl.ApprovedBy)+" at "+utc(pl.ApprovedAt))
 	}
@@ -107,6 +114,9 @@ func writeRecord(w io.Writer, r *runInfo, resume string) {
 			}
 			if first.OutsideWindow {
 				line += ", outside the maintenance window"
+			}
+			if first.Change != "" {
+				line += ", change " + mdCode(first.Change)
 			}
 			if first.Reason != "" {
 				line += ": " + mdText(first.Reason)
