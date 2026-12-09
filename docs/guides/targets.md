@@ -146,6 +146,11 @@ The webhook got these two messages (your login appears where these show `you`):
   messages, and on `end` the `result`, as the [JSON output's](ci-cron-and-bots.md#running-from-ci-cron-and-bots)
   end event says it (`ok`, `failed`, `needs-person`, `interrupted`, ...), with
   `failed_step` when a step stopped the run. `time` is UTC.
+- **Invisible characters are escapes.** A chat service decodes the JSON and shows the text, so a step
+  name or a value with a zero-width space or a right-to-left override in it would read differently there
+  than it is. In `text`, `reason`, `user`, `failed_step`, `step`, `who` and `command` such a character, and a
+  control character, is written as an escape, `\u202e` and so on, as the text output of a run shows it. The
+  fields a program matches on, `values` among them, are exact.
 - **No secrets:** `values` are the action's parameters, with a target's secrets as their
   references. The run's error is left out, since it can quote what a step printed;
   `failed_step` says where to look, and `runs show` has the rest.

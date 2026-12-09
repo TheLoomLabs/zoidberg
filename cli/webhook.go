@@ -16,6 +16,7 @@ import (
 
 	"github.com/TheLoomLabs/zoidberg/engine"
 	"github.com/TheLoomLabs/zoidberg/httpexec"
+	"github.com/TheLoomLabs/zoidberg/internal/printable"
 	"github.com/TheLoomLabs/zoidberg/internal/redact"
 	"github.com/TheLoomLabs/zoidberg/secret"
 )
@@ -55,6 +56,21 @@ type runMessage struct {
 	Who     string `json:"who,omitempty"`
 	Command string `json:"command,omitempty"`
 	Time    string `json:"time"`
+}
+
+// forPeople is the message with the fields a person reads in a chat shown the way the text output shows
+// them: a character that prints as nothing or reorders the text around it (a zero-width space, a
+// right-to-left override), or a control character, is written as an escape such as \u202e, so what the
+// chat shows is what is there. The chat service decodes the JSON, so escaping it there would not help.
+// The text, the reason, the user, the step a run failed at or waits at, and who may confirm it and what
+// they type are for people; the tool, the action, the target, the values (which a receiver may match
+// on, and which the text already shows in the form above), the run it reverts, the result and the time
+// are for programs, and stay exact.
+func (m runMessage) forPeople() runMessage {
+	m.Text, m.Reason, m.User = printable.Line(m.Text), printable.Line(m.Reason), printable.Line(m.User)
+	m.FailedStep, m.Step = printable.Line(m.FailedStep), printable.Line(m.Step)
+	m.Who, m.Command = printable.Line(m.Who), printable.Line(m.Command)
+	return m
 }
 
 // webhook posts a run's start and end to a target's webhook. Nothing it
@@ -154,7 +170,7 @@ func (w *webhook) send(ctx context.Context, event, what string) {
 	if w.msg.Reason != "" {
 		w.msg.Text += ": " + w.msg.Reason
 	}
-	body, err := json.Marshal(w.msg, json.Deterministic(true))
+	body, err := json.Marshal(w.msg.forPeople(), json.Deterministic(true))
 	if err != nil {
 		w.warnf("%v", err)
 		return
