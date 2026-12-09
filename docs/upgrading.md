@@ -25,6 +25,8 @@ whose SQL steps talk to MySQL 5.7 or an older MariaDB can no longer connect to i
 
 **Changed:** every `--output json` writes a character that prints as nothing or reorders the text around it (the zero-width and bidirectional controls such as `\u200b` and `\u202e`, the other Unicode format characters, the line and paragraph separators, DEL and the C1 controls) as a `\uXXXX` escape, as the text output shows them; before, they were written as they are, so a CI job or a chat bot that printed the line could show a step name or an error that read differently from what it was. A reader that decodes the line gets the same text; one that compares the raw line to a string with such a character in it sees the escape. The zero-width joiner and non-joiner stay. A decoded field is still the exact text: escape it before showing it to a person. ([JSON events](reference/json-events.md))
 
+**Changed:** a target's webhook message shows a character that prints as nothing or reorders the text around it (a zero-width space, a right-to-left override), and a control character, as an escape such as `\u202e` in the fields a person reads in a chat: `text`, `reason`, `user`, `failed_step`, `step`, `who` and `command`. The chat decodes the JSON, so before, a step name or a value with such a character read differently there than it was. `values` and the other fields stay exact. ([A target's webhook](guides/targets.md#reasons-and-webhooks))
+
 ## v0.19.0
 
 From v0.18.0.

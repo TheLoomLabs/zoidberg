@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json/v2"
+	"errors"
 	"strings"
 	"testing"
 
@@ -247,5 +248,68 @@ func TestInvisibleCharactersInJSONOutputs(t *testing.T) {
 		{"runs", "report", "--since", "all", "--output", "json"},
 	} {
 		noHiddenJSON(t, strings.Join(args, " "), run(audit, args...))
+	}
+}
+
+// The webhook's receiver decodes the JSON and shows the text, so escaping in the JSON can't help: the
+// fields a person reads in a chat hold the escapes themselves, and the fields a program matches on are exact.
+func TestWebhookShowsInvisibleCharactersAsEscapes(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	hook := newHookServer(t)
+	t.Setenv("TEST_RUN_WEBHOOK", hook.URL+"/hooks/T01/x")
+	cfg := writeConfig(t, reasonTargets)
+	rt := newReasonTool()
+	rt.second.name = "second-" + hidden
+	rt.second.applyErr = errors.New("disk full")
+	_, _, err := execute(t.Context(), t.TempDir(), rt.systems(), strings.NewReader(""),
+		"--config", cfg, "--target", "prod", "s", "r", "deploy", "--name", "app-"+hidden, "--yes", "--reason", "CHG-1 deploy")
+	if ExitCode(err) != ExitFailed {
+		t.Fatalf("exit %d: %v", ExitCode(err), err)
+	}
+	got := hook.got()
+	if len(got) != 2 {
+		t.Fatalf("%d messages: %+v", len(got), got)
+	}
+	for _, m := range got {
+		// The text the chat shows has the values and the step as escapes, and none as it is.
+		noHidden(t, m.Event+" text", m.Text)
+		// The values are exact, as a receiver may match on them.
+		if m.Values["name"] != "app-"+hidden {
+			t.Errorf("%s: the value is %q, want it exact", m.Event, m.Values["name"])
+		}
+	}
+	end := got[1]
+	if end.FailedStep != "second-"+shown {
+		t.Errorf("failed_step = %q, want the step as an escaped name %q", end.FailedStep, "second-"+shown)
+	}
+	for _, raw := range hook.raw {
+		for _, r := range "\u200b\u202e\u2060" {
+			if strings.Contains(strings.ReplaceAll(raw, "app-"+hidden, ""), string(r)) {
+				// Only the exact values may hold them (as the JSON of a value holds them: raw, since
+				// the receiver decodes it).
+				t.Errorf("a message holds %U outside the values: %s", r, raw)
+			}
+		}
+	}
+}
+
+// Every field of a webhook message a person reads is shown as an escape, and the others are not changed.
+func TestWebhookMessageForPeople(t *testing.T) {
+	m := runMessage{V: 1, Event: "awaiting", Text: "t" + hidden, Tool: "tool", Action: "s r a", Target: "prod",
+		Values: map[string]string{"k": hidden}, Reason: "r" + hidden, User: "u" + hidden, Reverts: "run1",
+		Result: "failed", FailedStep: "f" + hidden, Step: "s" + hidden, Who: "w" + hidden, Command: "c" + hidden, Time: "2026-01-01T00:00:00Z"}
+	got := m.forPeople()
+	for name, v := range map[string]string{"text": got.Text, "reason": got.Reason, "user": got.User,
+		"failed_step": got.FailedStep, "step": got.Step, "who": got.Who, "command": got.Command} {
+		if !strings.HasSuffix(v, shown) {
+			t.Errorf("%s = %q, want it to end with the escapes %q", name, v, shown)
+		}
+		noHidden(t, name, v)
+	}
+	if got.Values["k"] != hidden || got.Tool != "tool" || got.Action != "s r a" || got.Target != "prod" || got.Reverts != "run1" || got.Result != "failed" {
+		t.Errorf("a field for programs was changed: %+v", got)
+	}
+	if m.Text != "t"+hidden || m.Values["k"] != hidden {
+		t.Error("the message itself was changed")
 	}
 }
