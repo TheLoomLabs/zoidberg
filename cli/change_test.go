@@ -405,3 +405,33 @@ func TestChangeReserved(t *testing.T) {
 		Name: "a", Params: []Param{{Name: "change"}}, Build: func(Values) ([]engine.Step, error) { return nil, nil },
 	}}}}})
 }
+
+// A run the target's rules refuse is recorded with its ticket, and runs --change
+// lists it.
+func TestChangeOnARefusedRun(t *testing.T) {
+	people(t, teamPeople)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	rt, state := newRuleTool(), t.TempDir()
+	cfg := writeConfig(t, `{"targets": {"prod": {"rules": {"run": [{"users": ["alice"]}]}}}}`)
+	if _, _, err := rulesRun(t, rt, state, cfg, "carol", "s", "r", "ship", "--change", "CHG-3"); ExitCode(err) == 0 {
+		t.Fatal("carol ran it")
+	}
+	out, _, err := rulesRun(t, rt, state, cfg, "alice", "runs", "--change", "CHG-3", "--output", "json")
+	if err != nil || !strings.Contains(out, `"change":"CHG-3"`) {
+		t.Errorf("runs --change CHG-3: %v\n%s", err, out)
+	}
+}
+
+// A pattern can't close the group the tool wraps it in; a run with no reason
+// shows its ticket without a trailing space.
+func TestChangePatternWrapAndColumn(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	bad := writeConfig(t, `{"targets": {"prod": {"change_pattern": "a)|(b"}}}`)
+	_, _, err := execute(t.Context(), t.TempDir(), newReasonTool().systems(), strings.NewReader(""), "--config", bad, "--target", "prod", "s", "r", "deploy")
+	if ExitCode(err) != ExitUsage || err == nil || !strings.Contains(err.Error(), "is not a regular expression") {
+		t.Errorf("a pattern that closes the group: %v", err)
+	}
+	if got := (&runInfo{Change: "CHG-1"}).reasonText(); got != "[CHG-1]" {
+		t.Errorf("reasonText = %q", got)
+	}
+}
