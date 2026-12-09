@@ -150,7 +150,7 @@ The webhook got these two messages (your login appears where these show `you`):
 ```
 
 - **The fields:** `v` (1), `event` (`start` or `end`), `text` (all of it in one line, for a
-  person), `tool`, `action`, `target`, `values`, `reason`, `change` when a ticket was given, `user`, `resume` on a resume's
+  person), `tool`, `action`, `target`, `values`, `reason`, `change` when a ticket was given, `standard` for a [standard change](safe-production-changes.md#standard-changes), `user`, `resume` on a resume's
   messages, and on `end` the `result`, as the [JSON output's](ci-cron-and-bots.md#running-from-ci-cron-and-bots)
   end event says it (`ok`, `failed`, `needs-person`, `interrupted`, ...), with
   `failed_step` when a step stopped the run. `time` is UTC.

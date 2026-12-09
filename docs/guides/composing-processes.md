@@ -75,7 +75,7 @@ action it is of. See the [audit log](../reference/audit-log.md) and [JSON events
 - **Its rules.** A target's `rules.run` lets someone run an action by its command path. Running an action
   that uses another needs the right to run each of them: the stricter of the rules is the one that applies,
   and the refusal says which action it was. The window, `require_reason`, `require_plan` and `confirm` of
-  the target are the target's, so they apply once to the whole run.
+  the target are the target's, so they apply once to the whole run; the target's `standard` list must name the using action and each action it uses before the run needs no plan.
 - **Its lock.** A run of the using action holds the lock of the action, and a lock on each action it uses, for the
   same target and values a run of that action alone would lock. Starting `db replica rebuild` for the same
   host and target while the failover runs it exits 4, as does starting the failover while the rebuild

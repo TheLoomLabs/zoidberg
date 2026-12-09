@@ -51,6 +51,7 @@ targets interleave, and every one carries `target`.
 | `target` | The target, on `start`, and on every event of a run that is one target of a fleet. |
 | `reason` | Why the run was started (`--reason`), on `start`. |
 | `change` | The change ticket the run was made under (`--change`), on `start`. |
+| `standard` | `true` on `start` of a run made as a [standard change](../guides/safe-production-changes.md#standard-changes): its target lists the action, so it needed no plan. |
 | `outside_window` | `true` on `start` of a run that began outside its target's maintenance window, by an override. |
 | `plan` | On `start` of a run that carries out an approved plan: see [the plan](#the-plan). |
 | `reverts` | The run an undo run reverts, on `start`. |

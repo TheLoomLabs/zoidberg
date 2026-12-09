@@ -47,7 +47,7 @@ the last 2 KiB of what it wrote to standard error; a command that prints a secre
 and only the settings the inventory's **`output_settings`** lists (the list is required: `["host", "region"]` for example, or `[]` for an inventory that gives only names), so a CMDB entry or an
 instance tag can't set a parameter such as `force` or `skip_backup` for its host; any other key in the output is refused by
 name (the file's `defaults.settings` can set anything). Each one names a parameter of some action. The file's `defaults` for the inventory give every one of its targets the rest:
-`confirm`, `require_reason`, `require_plan`, `plan_expires_after`, `windows`, `rules` and `webhook`, as for a hand-written target,
+`confirm`, `require_reason`, `require_plan`, `standard`, `plan_expires_after`, `windows`, `rules` and `webhook`, as for a hand-written target,
 checked when the file is read. Output that tries to set one of those, or `secrets`, is refused, naming the target and
 the field. Why: the list of hosts often comes from a place that more people can write than the targets file (instance tags,
 a CMDB), and it must not be able to loosen who may run what, or when. Output can't tighten either: one source for policy

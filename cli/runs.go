@@ -41,6 +41,8 @@ type auditLine struct {
 	Reason string            `json:"reason,omitempty"`
 	// Change is the change ticket the invocation was made under, on a start line.
 	Change string `json:"change,omitempty"`
+	// Standard is on the start line of an invocation made as a standard change, without a plan.
+	Standard bool `json:"standard,omitzero"`
 	// OutsideWindow is on the start line of an invocation that began
 	// outside its target's maintenance window, with --outside-window.
 	OutsideWindow bool   `json:"outside_window,omitzero"`
@@ -115,6 +117,9 @@ type runInfo struct {
 	Change    string   `json:"change,omitempty"`
 	Changes   []string `json:"changes,omitempty"`
 	changeIDs []string
+	// Standard is set when the run was made as a standard change of its target:
+	// the target lists the action as one that needs no plan, and none was used.
+	Standard bool `json:"standard,omitzero"`
 	// OutsideWindow is set when any invocation of the run began outside its
 	// target's maintenance window, with --outside-window.
 	OutsideWindow bool `json:"outside_window,omitzero"`
@@ -405,6 +410,7 @@ func (r *runInfo) finish() {
 		}
 		switch {
 		case l.Run == "start":
+			r.Standard = r.Standard || l.Standard
 			r.OutsideWindow = r.OutsideWindow || l.OutsideWindow
 			if l.Plan != nil && r.Plan == nil {
 				r.Plan = l.Plan
@@ -651,6 +657,9 @@ func runShowCmd(g *globals) *cobra.Command {
 			if len(r.changeIDs) > 0 {
 				fmt.Fprintf(w, "change\t%s\n", printable.Line(strings.Join(r.changeIDs, ", ")))
 			}
+			if r.Standard {
+				fmt.Fprintf(w, "standard\tstandard change, no plan\n")
+			}
 			if r.OutsideWindow {
 				fmt.Fprintf(w, "window\tstarted outside the maintenance window, with --outside-window\n")
 			}
@@ -697,6 +706,9 @@ func runShowCmd(g *globals) *cobra.Command {
 					}
 					if l.Change != "" {
 						line += " (change " + l.Change + ")"
+					}
+					if l.Standard {
+						line += " (standard change)"
 					}
 					if l.Reason != "" {
 						line += ": " + l.Reason
