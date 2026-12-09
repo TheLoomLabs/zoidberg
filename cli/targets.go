@@ -218,7 +218,12 @@ func checkTarget(name string, t *target, params map[string]bool, actions map[str
 	}
 	if t.ChangePattern != "" {
 		// The tool anchors it: the whole ID must match, so CHG[0-9]+ doesn't take "n/a CHG1".
-		re, err := regexp.Compile("^(?:" + t.ChangePattern + ")$")
+		// Alone first: a pattern such as a)|(b must not close the group the tool opens.
+		_, err := regexp.Compile(t.ChangePattern)
+		var re *regexp.Regexp
+		if err == nil {
+			re, err = regexp.Compile("^(?:" + t.ChangePattern + ")$")
+		}
 		if err != nil {
 			return fmt.Errorf("target %s: change_pattern %q is not a regular expression: %v", name, t.ChangePattern, err)
 		}

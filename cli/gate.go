@@ -117,7 +117,11 @@ func runStops(in gateIn) (stops []stop, outside bool, err error) {
 	if t != nil && (!in.dryRun || in.planning) {
 		switch {
 		case in.change == "" && t.RequireChange:
-			stops = append(stops, stop{ExitUsage, "change", changeRequiredMessage(t), false})
+			msg := changeRequiredMessage(t)
+			if in.apply != nil {
+				msg += "; this plan was made without one: make a new plan with --change"
+			}
+			stops = append(stops, stop{ExitUsage, "change", msg, false})
 		case in.change != "" && t.changeRE != nil && !t.changeRE.MatchString(in.change):
 			stops = append(stops, stop{ExitUsage, "change_format", changeFormatMessage(t, in.change), false})
 		}

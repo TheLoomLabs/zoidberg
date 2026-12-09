@@ -474,7 +474,7 @@ func (r *runInfo) reasonText() string {
 		text = "[outside the window] " + text
 	}
 	if r.Change != "" {
-		text = "[" + r.Change + "] " + text
+		text = strings.TrimSpace("[" + r.Change + "] " + text)
 	}
 	return text
 }
