@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/TheLoomLabs/zoidberg/internal/printable"
 )
 
 // Type is the kind of value a Param takes. The cli checks a value's type
@@ -68,7 +70,7 @@ func (f *paramValue) Set(s string) error {
 // Type is the word --help shows after the flag: its type, or its choices.
 func (f *paramValue) Type() string {
 	if len(f.p.Choices) > 0 {
-		return strings.Join(f.p.Choices, "|")
+		return printable.Line(strings.Join(f.p.Choices, "|")) // an invisible character in a choice shows as an escape
 	}
 	return f.p.Type.String()
 }

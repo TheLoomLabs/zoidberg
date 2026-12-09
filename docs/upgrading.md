@@ -27,6 +27,8 @@ whose SQL steps talk to MySQL 5.7 or an older MariaDB can no longer connect to i
 
 **Changed:** a target's webhook message shows a character that prints as nothing or reorders the text around it (a zero-width space, a right-to-left override), and a control character, as an escape such as `\u202e` in the fields a person reads in a chat: `text`, `reason`, `user`, `failed_step`, `step`, `who` and `command`. The chat decodes the JSON, so before, a step name or a value with such a character read differently there than it was. `values` and the other fields stay exact. ([A target's webhook](guides/targets.md#reasons-and-webhooks))
 
+**Changed:** a parameter's `Usage`, `Default` and `Choices`, and an example's `Text`, show an invisible or bidirectional character (and a control character) as an escape such as `\u202e` in the action's `--help` and in `docs`, as the descriptions and the steps' text already did; before, they reached the terminal or the rendered page as they are. A `DOCS.md` whose parameters held such a character needs regenerating: `go run . docs > DOCS.md`.
+
 ## v0.19.0
 
 From v0.18.0.
