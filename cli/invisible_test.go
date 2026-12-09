@@ -313,3 +313,66 @@ func TestWebhookMessageForPeople(t *testing.T) {
 		t.Error("the message itself was changed")
 	}
 }
+
+// Every text an action's author writes is shown as the rest of the output shows it: a parameter's usage, default
+// and choices, and an example's text, in --help and in docs, as the descriptions and the steps' text already were.
+func TestInvisibleCharactersInAuthorText(t *testing.T) {
+	hostile := func(tag string) string { return tag + "\u202e\u200b" }
+	shownAs := func(tag string) string { return tag + `\u202e\u200b` }
+	systems := []System{{Name: "s", Short: "System " + hostile("SYSSHORT"), Config: map[string]string{"k" + hostile("CFGK"): "v" + hostile("CFGV")},
+		Resources: []Resource{{Name: "r", Short: "Resource " + hostile("RESSHORT"), Actions: []Action{{
+			Name: "a", Short: "Action " + hostile("ACTSHORT"),
+			Params: []Param{
+				{Name: "alpha", Usage: "usage " + hostile("USAGE")},
+				{Name: "beta", Usage: "u", Default: "def" + hostile("DEFAULT")},
+				{Name: "gamma", Usage: "u", Choices: []string{"c1" + hostile("CHOICE"), "c2"}},
+				{Name: "delta", Usage: "u", Choices: []string{"d1" + hostile("CHDEF"), "d2"}, Default: "d1" + hostile("CHDEF")},
+			},
+			Examples: []Example{{Args: "--alpha x", Text: "example " + hostile("EXTEXT")}},
+			Build: func(Values) ([]engine.Step, error) {
+				return []engine.Step{
+					&engine.Manual{StepName: "man" + hostile("MANNAME"), Instruction: "do " + hostile("MANINSTR")},
+					&engine.Gate{StepName: "gate" + hostile("GATENAME"), Summary: "sum " + hostile("GATESUM")},
+					&fakeStep{name: "fake" + hostile("FAKENAME")},
+				}, nil
+			},
+		}}}}}}
+	dir := t.TempDir()
+	// What each place shows of the author's text, as an escape.
+	for _, tc := range []struct {
+		args []string
+		tags []string
+	}{
+		{[]string{"--help"}, []string{"SYSSHORT"}},
+		{[]string{"s", "--help"}, []string{"RESSHORT"}},
+		{[]string{"s", "r", "--help"}, []string{"ACTSHORT"}},
+		{[]string{"s", "r", "a", "--help"}, []string{"USAGE", "CHOICE", "EXTEXT", "(default d1" + "CHDEF"}},
+		{[]string{"docs"}, []string{"USAGE", "DEFAULT", "CHOICE", "EXTEXT", "MANNAME", "MANINSTR", "GATENAME", "GATESUM", "FAKENAME"}},
+		{[]string{"s", "config", "show"}, []string{"CFGK", "CFGV"}},
+	} {
+		out, errOut, err := execute(t.Context(), dir, systems, strings.NewReader(""), tc.args...)
+		if err != nil {
+			t.Fatalf("%v: %v", tc.args, err)
+		}
+		all := out + errOut
+		for _, r := range "\u200b\u202e" {
+			if strings.ContainsRune(all, r) {
+				t.Errorf("%v prints %U as it is", tc.args, r)
+			}
+		}
+		for _, tag := range tc.tags {
+			if !strings.Contains(all, shownAs(tag)) {
+				t.Errorf("%v lacks %s as an escape %q", tc.args, tag, shownAs(tag))
+			}
+		}
+	}
+	// Nothing else a run or a check prints holds one as it is.
+	for _, args := range [][]string{{"lint"}, {"check"}, {"s", "r", "a", "--dry-run"}, {"s", "r", "a", "--yes"}, {"s", "r", "a", "--gamma", "bad", "--dry-run"}} {
+		out, errOut, _ := execute(t.Context(), dir, systems, strings.NewReader(""), args...)
+		for _, r := range "\u200b\u202e" {
+			if strings.ContainsRune(out+errOut, r) {
+				t.Errorf("%v prints %U as it is", args, r)
+			}
+		}
+	}
+}

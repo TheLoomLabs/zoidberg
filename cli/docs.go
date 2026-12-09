@@ -232,7 +232,7 @@ func action(b *strings.Builder, path string, act Action) (drawn bool) {
 				required = "yes"
 			}
 			if prm.Default != "" {
-				def = code(prm.Default)
+				def = code(printable.Text(prm.Default))
 			}
 			if prm.Env != "" {
 				// The value of the variable when the flag is left out, then the default.
@@ -241,11 +241,11 @@ func action(b *strings.Builder, path string, act Action) (drawn bool) {
 			if len(prm.Choices) > 0 {
 				choices := make([]string, len(prm.Choices))
 				for i, c := range prm.Choices {
-					choices[i] = code(c)
+					choices[i] = code(printable.Text(c))
 				}
 				typ = "one of " + strings.Join(choices, ", ")
 			}
-			p("| `--%s` | %s | %s | %s | %s |\n", prm.Name, cell(typ), required, def, cell(prm.Usage))
+			p("| `--%s` | %s | %s | %s | %s |\n", prm.Name, cell(typ), required, def, cell(printable.Text(prm.Usage)))
 		}
 		p("\n")
 	}

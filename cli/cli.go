@@ -931,7 +931,7 @@ func actionCmd(g *globals, path []string, act Action) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     act.Name,
 		Short:   printable.Line(act.Short),
-		Example: examples(g.tool+" "+strings.Join(path, " "), act.Examples, "  "),
+		Example: printable.Text(examples(g.tool+" "+strings.Join(path, " "), act.Examples, "  ")),
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if cmd.Flags().Changed("revert") && strings.TrimSpace(revertRun) == "" {
@@ -1002,7 +1002,13 @@ func actionCmd(g *globals, path []string, act Action) *cobra.Command {
 			usage += ")"
 		}
 		flagValues[p.Name] = &paramValue{p: p, value: p.Default}
-		f.Var(flagValues[p.Name], p.Name, usage)
+		// The author's text, with the choices and the default in it: an invisible character shows as an escape.
+		f.Var(flagValues[p.Name], p.Name, printable.Text(usage))
+		if len(p.Choices) > 0 {
+			// pflag writes "(default ...)" from DefValue, quoted only when the type is "string": with choices
+			// the type is the choices, so the default would print as it is. It is for display only.
+			f.Lookup(p.Name).DefValue = printable.Line(p.Default)
+		}
 		if p.Type == Bool {
 			f.Lookup(p.Name).NoOptDefVal = "true" // --name alone turns it on
 		}

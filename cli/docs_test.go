@@ -352,7 +352,7 @@ func TestExamples(t *testing.T) {
 	}
 	want = "Examples:\n" +
 		"  # Create ada on prod\n  tool db users create --name ada --target prod\n\n" +
-		"  # See what creating bob would change \x1b[2J\n  tool db users create --name=bob --shell /bin/zsh --dry-run\n\n" +
+		"  # See what creating bob would change \\x1b[2J\n  tool db users create --name=bob --shell /bin/zsh --dry-run\n\n" + // the escape is shown, as in docs, not sent to the terminal
 		"  tool db users create --name carol\n"
 	if !strings.Contains(out, want) {
 		t.Errorf("--help:\n%s\nwant it to contain:\n%s", out, want)
