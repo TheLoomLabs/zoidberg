@@ -55,6 +55,10 @@ func TestStandardChangeRunsWithoutAPlan(t *testing.T) {
 	if _, _, err := standardRun(t, rt, state, cfg, "alice", "--target", "gated", "s", "r", "drop", "--dry-run"); err != nil {
 		t.Errorf("dry run: %v", err)
 	}
+	// A dry run of a listed action is not a standard change: it changes nothing, and says so as before.
+	if out, _, err := standardRun(t, rt, state, cfg, "alice", "--target", "gated", "s", "r", "ship", "--dry-run", "--output", "json"); err != nil || !strings.Contains(out, `"event":"start"`) || strings.Contains(out, "standard") {
+		t.Errorf("dry run of a listed action: %v\n%s", err, out)
+	}
 
 	// The audit log, runs, runs show and the change record say so.
 	matches, _ := filepath.Glob(filepath.Join(state, "s", "r", "ship", "target-gated", "audit.jsonl"))
