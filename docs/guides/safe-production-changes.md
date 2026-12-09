@@ -148,6 +148,36 @@ and 90 days (`"36h"`, `"30d"`; see [lengths of time](../reference/commands.md#le
 start event has it too, `runs show` has a `plan` line and the [change record](run-history.md#run-history) a
 `Plan` row; who applied it is the run's user.
 
+### Standard changes
+
+A routine action that is the same every time, such as a nightly backup, needn't wait for someone to
+approve a plan each night. A target can list it:
+
+```json
+{"targets": {"prod": {"require_plan": true, "standard": ["db backup run"]}}}
+```
+
+On that target `db backup run` runs without a plan; every other action still needs one. The list is
+exact: `"db backup run"` is that one action, and `"db backup"` is refused when the file is read,
+since a part of a path would also cover an action added next month, and a new action must be listed
+on purpose. A path that names no action is refused too, so a typo can't leave an action needing a
+plan with no word said. An action made of others is standard only when it and each action it uses
+are listed. A resume or a revert of a listed action needs no plan, as the run didn't; a fleet judges
+each target by its own list.
+
+Only the plan is skipped. Who may run it (`rules.run`), the maintenance window, `require_reason`,
+`require_change`, `confirm`, `rules.confirm` and the webhook all apply. The run is recorded as a
+standard change: `"standard": true` on the audit log's start line and the JSON start event, `standard`
+in `runs --output json`, a `standard` line in `runs show`, a `Standard` row in the change record
+and the webhook message's `standard` field, so an auditor can list the standard runs and compare them
+with the target's list.
+
+**Standard and `require_plan` protect as much as the targets file is shared and reviewed.** Where
+the file is committed and reviewed by the people who keep the list of standard changes, a listed
+action is one that someone besides its author decided needs no approval. Where each operator keeps
+their own file, listing an action is approving it yourself, which is no weaker than deleting
+`require_plan` from that file, but it is not another person's approval.
+
 **What this is, and isn't.** It is a process control and an evidence trail on machines the
 team trusts. User names come from the operating system: nothing proves a person is who the
 file says, and a second user account on the same machine is a second pair of eyes only if

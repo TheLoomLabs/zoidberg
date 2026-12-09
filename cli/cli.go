@@ -798,6 +798,8 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 		}
 		handoffs = handoffsFor(g.tool, tgt, strings.Join(path, " "), steps, whoAmI(), note)
 	}
+	// A run of an action the target lists, with no plan to carry out, is a standard change.
+	standard := !dryRun && o.apply == nil && standardChange(tgt, path, act)
 	r := &engine.Runner{Steps: steps, Options: engine.Options{
 		Note: runNote,
 		ParkEnded: func(done engine.Abandoned) {
@@ -822,6 +824,7 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 		AllowChanged:     allowChanged,
 		Reason:           reason,
 		Change:           change,
+		Standard:         standard,
 		OutsideWindow:    outside,
 		Reverts:          revertID,
 		Fleet:            o.fleet,
@@ -845,7 +848,7 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 		defer held.Close()
 		ctx = usesCtx
 	}
-	wh := newWebhook(g.tool, strings.Join(path, " "), tgt, values, reason, change, revertID, resume, outside, env.Prompt)
+	wh := newWebhook(g.tool, strings.Join(path, " "), tgt, values, reason, change, revertID, resume, outside, standard, env.Prompt)
 	if wh != nil && !dryRun {
 		// Only a run that starts, holding its lock, is told of: a
 		// run that finds another one running sends nothing. A
@@ -869,7 +872,7 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 			wh.end(cmd.Context(), withCode(runCode(ctx, err), err))
 			wh = nil
 			err = undoFailedRun(ctx, env, steps, forwardID, r.Options, err, func() *webhook {
-				return newWebhook(g.tool, strings.Join(path, " "), tgt, values, reason, change, forwardID, false, outside, env.Prompt)
+				return newWebhook(g.tool, strings.Join(path, " "), tgt, values, reason, change, forwardID, false, outside, standard, env.Prompt)
 			})
 		}
 	}

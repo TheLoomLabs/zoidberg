@@ -88,6 +88,10 @@ type target struct {
 	// approved plan, refuse: the change is planned, approved by someone else
 	// and applied.
 	RequirePlan bool `json:"require_plan"`
+	// Standard lists the actions, by their whole command path, that run without an
+	// approved plan on a target that has require_plan: its standard changes. An
+	// action that uses others is standard only when each of them is listed too.
+	Standard []string `json:"standard"`
 	// PlanExpiresAfter is how long a plan of the target can be approved and
 	// applied, as a duration such as "8h"; a day when it is left out.
 	PlanExpiresAfter string `json:"plan_expires_after"`
@@ -228,6 +232,14 @@ func checkTarget(name string, t *target, params map[string]bool, actions map[str
 			return fmt.Errorf("target %s: change_pattern %q is not a regular expression: %v", name, t.ChangePattern, err)
 		}
 		t.changeRE = re
+	}
+	for _, a := range t.Standard {
+		if a == "" || a != strings.Join(strings.Fields(a), " ") {
+			return fmt.Errorf("target %s: standard: action %q: write a command path with single spaces, such as \"db backup run\"", name, a)
+		}
+		if _, ok := actions[a]; !ok {
+			return fmt.Errorf("target %s: standard: no action is called %q, so it would never apply; list the whole command path of an action, such as \"db backup run\": a part of one doesn't cover the actions under it", name, a)
+		}
 	}
 	if t.PlanExpiresAfter != "" {
 		d, err := parseSpan(t.PlanExpiresAfter)

@@ -232,6 +232,10 @@ func explainOne(g *globals, tgt *target, it checkItem, me access, at time.Time, 
 			add("approve", "note", why+refusalNotes(tgt, "approve"), 0)
 		}
 	}
+	// An action the target lists runs without the plan that require_plan asks for.
+	if standardChange(tgt, it.path, it.act) {
+		add("plan", "note", fmt.Sprintf("%s is a standard change of target %s: it runs without an approved plan", action, tgt.name), 0)
+	}
 	// The steps another person confirms, as a run would hand them off.
 	if tgt != nil && tgt.Confirm {
 		add("confirm", "note", fmt.Sprintf("target %s asks before each run (confirm: true)", tgt.name), 0)

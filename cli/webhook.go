@@ -41,8 +41,10 @@ type runMessage struct {
 	Reason string            `json:"reason,omitempty"`
 	// Change is the change ticket the run is made under, apart from the reason.
 	Change string `json:"change,omitempty"`
-	User   string `json:"user"`
-	Resume bool   `json:"resume,omitzero"`
+	// Standard is set when the run is a standard change of the target, made without a plan.
+	Standard bool   `json:"standard,omitzero"`
+	User     string `json:"user"`
+	Resume   bool   `json:"resume,omitzero"`
 	// OutsideWindow is set when the run was started outside the target's
 	// maintenance window, with --outside-window.
 	OutsideWindow bool `json:"outside_window,omitzero"`
@@ -84,13 +86,13 @@ type webhook struct {
 	url  string // resolved at the start; empty when it couldn't be
 }
 
-func newWebhook(tool, action string, tgt *target, values Values, reason, change, reverts string, resume, outsideWindow bool, warn io.Writer) *webhook {
+func newWebhook(tool, action string, tgt *target, values Values, reason, change, reverts string, resume, outsideWindow, standard bool, warn io.Writer) *webhook {
 	if tgt == nil || tgt.Webhook == "" {
 		return nil
 	}
 	return &webhook{ref: tgt.Webhook, warn: warn, msg: runMessage{
 		V: 1, Tool: tool, Action: action, Target: tgt.name, Values: values,
-		Reason: reason, Change: change, Reverts: reverts, User: engine.Operator(), Resume: resume, OutsideWindow: outsideWindow,
+		Reason: reason, Change: change, Standard: standard, Reverts: reverts, User: engine.Operator(), Resume: resume, OutsideWindow: outsideWindow,
 	}}
 }
 
@@ -171,6 +173,9 @@ func (w *webhook) send(ctx context.Context, event, what string) {
 	w.msg.Text += ": " + what
 	if w.msg.Change != "" {
 		w.msg.Text += " (change " + w.msg.Change + ")"
+	}
+	if w.msg.Standard {
+		w.msg.Text += " (standard change)"
 	}
 	if w.msg.Reason != "" {
 		w.msg.Text += ": " + w.msg.Reason

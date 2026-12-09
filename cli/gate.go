@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -94,7 +95,7 @@ func runStops(in gateIn) (stops []stop, outside bool, err error) {
 			}
 		}
 	}
-	if t != nil && t.RequirePlan && !in.dryRun && in.apply == nil {
+	if t != nil && t.RequirePlan && !in.dryRun && in.apply == nil && !standardChange(t, in.path, in.act) {
 		stops = append(stops, stop{ExitPlanRefused, "plan", planRequiredMessage(in.tool, t), false})
 	}
 	if in.outsideWindow && in.given == "" && !in.dryRun {
@@ -138,6 +139,28 @@ func firstStop(stops []stop, byRules bool) *stop {
 		}
 	}
 	return nil
+}
+
+// standardChange says the target lists the action, and each action it uses, as a
+// standard change: a run of it, on a target that requires a plan, needs none.
+// The whole command path is matched, never a part of one.
+func standardChange(t *target, path []string, act Action) bool {
+	if t == nil || !t.RequirePlan || len(t.Standard) == 0 {
+		return false
+	}
+	used, err := usedActions(strings.Join(path, " "), act)
+	if err != nil {
+		return false
+	}
+	if !slices.Contains(t.Standard, strings.Join(path, " ")) {
+		return false
+	}
+	for _, u := range used {
+		if !slices.Contains(t.Standard, u.path) {
+			return false
+		}
+	}
+	return true
 }
 
 // planRequiredMessage is why a target that needs a plan refuses a run.

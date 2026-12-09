@@ -51,6 +51,9 @@ func writeRecord(w io.Writer, r *runInfo, resume string) {
 		}
 		row("Change", strings.Join(ids, ", "))
 	}
+	if r.Standard {
+		row("Standard", "standard change, no plan")
+	}
 	if pl := r.Plan; pl != nil {
 		row("Plan", mdCode(pl.ID)+", planned by "+mdCode(pl.PlannedBy)+" at "+utc(pl.PlannedAt)+", approved by "+mdCode(pl.ApprovedBy)+" at "+utc(pl.ApprovedAt))
 	}
