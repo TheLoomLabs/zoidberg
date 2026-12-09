@@ -82,6 +82,7 @@ func markdown(tool string, systems []System) string {
 		{"`--target NAME`", fmt.Sprintf("Run against a target from `$XDG_CONFIG_HOME/%s/targets.json`: its settings and secret references give the parameters of the same name their values. Runs against different targets keep separate state.", tool)},
 		{"`--config FILE`", "The targets file to use instead."},
 		{"`--reason TEXT`", "Why you run it, such as a change ticket. The audit log, `runs` and the target's webhook record it; a target with `require_reason` needs it."},
+		{"`--change ID`", "The change ticket the run is made under, such as `CHG-1234`, recorded apart from the reason. A target with `require_change` needs it, and one with `change_pattern` checks its shape."},
 		{"`--state-dir DIR`", fmt.Sprintf("Where run state and audit logs go (default `$XDG_STATE_HOME/%s`, or `~/.local/state/%[1]s` when that is unset).", tool)},
 	} {
 		p("| %s | %s |\n", f[0], f[1])

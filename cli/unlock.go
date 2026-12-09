@@ -20,7 +20,7 @@ import (
 // run that crashed in a store whose locks outlive their holders, or a holder
 // that is known to be gone and whose lease hasn't run out. The break is
 // recorded in the history, with who did it, whose lock it was and why.
-func unlockAction(cmd *cobra.Command, dir store.Dir, path []string, tgt *target, values Values, reason string) error {
+func unlockAction(cmd *cobra.Command, dir store.Dir, path []string, tgt *target, values Values, reason, change string) error {
 	ctx := cmd.Context()
 	u, ok := dir.(store.Unlocker)
 	if !ok {
@@ -40,7 +40,7 @@ func unlockAction(cmd *cobra.Command, dir store.Dir, path []string, tgt *target,
 		return nil
 	}
 	line := auditLine{
-		User: operator(), Params: values, Reason: reason,
+		User: operator(), Params: values, Reason: reason, Change: change,
 		Error: fmt.Sprintf("%s broke the lock held by %s", operator(), held),
 	}
 	if tgt != nil {

@@ -50,6 +50,7 @@ targets interleave, and every one carries `target`.
 | `params` | The action's parameter values, on `start`. A target's secrets show as their references. |
 | `target` | The target, on `start`, and on every event of a run that is one target of a fleet. |
 | `reason` | Why the run was started (`--reason`), on `start`. |
+| `change` | The change ticket the run was made under (`--change`), on `start`. |
 | `outside_window` | `true` on `start` of a run that began outside its target's maintenance window, by an override. |
 | `plan` | On `start` of a run that carries out an approved plan: see [the plan](#the-plan). |
 | `reverts` | The run an undo run reverts, on `start`. |

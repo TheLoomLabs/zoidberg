@@ -16,6 +16,16 @@ Runs that a tool started before an upgrade can be continued with `--resume` afte
 release so far reads the state and audit files the earlier ones wrote. The exceptions are
 listed below.
 
+## Unreleased
+
+From v0.20.0.
+
+**New:** `--change ID` records the change ticket a run is made under, apart from `--reason`, on the start line of the audit log, in the JSON start event, in `runs --output json` (`change`, and `changes` for a run resumed under another ticket), in `runs show` and its Markdown change record, and in the target's webhook message (a `change` field, and "(change ID)" in its text). `runs --change ID` lists the runs made under a ticket, by any of their invocations. Two target fields use it: `require_change` refuses a run without it, and `change_pattern` is a regular expression the whole ID must match. `apply` uses the plan's ticket and refuses a different `--change`; `runs resume-due` takes `--change` as it takes `--reason`. Nothing changes until a target uses the fields or a run is given the flag.
+
+**Changed:** `change` is now a flag every action takes, so a parameter can't be called `change`: `New` panics for one, and `new --from` names the parameter of a `$CHANGE` variable `--change-name`. Rename the parameter before you upgrade.
+
+**Changed:** a targets file that holds `require_change` or `change_pattern`, and a plan file that holds `change`, is refused by a tool built with an earlier version ("unknown field"). Update the tool first.
+
 ## v0.20.0
 
 From v0.19.0.

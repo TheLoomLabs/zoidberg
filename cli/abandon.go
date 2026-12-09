@@ -18,13 +18,13 @@ import (
 // abandonAction ends the parked run of an action's directory, for --abandon:
 // nobody wants it any more. The run can't be resumed, a new one may start,
 // and the history says who ended it and why, on the run's own lines.
-func abandonAction(cmd *cobra.Command, dir store.Dir, path []string, tgt *target, values Values, reason string) error {
+func abandonAction(cmd *cobra.Command, dir store.Dir, path []string, tgt *target, values Values, reason, change string) error {
 	ctx := cmd.Context()
 	name := strings.Join(path, " ")
 	if tgt != nil {
 		name += " on " + tgt.name
 	}
-	done, err := endPark(ctx, dir, tgt, values, reason, "")
+	done, err := endPark(ctx, dir, tgt, values, reason, change, "")
 	switch {
 	case errors.Is(err, engine.ErrLocked):
 		return withCode(ExitLocked, fmt.Errorf("a process holds the lock of %s: it is not parked, and --abandon waits for it to end", name))
@@ -40,22 +40,22 @@ func abandonAction(cmd *cobra.Command, dir store.Dir, path []string, tgt *target
 // endPark ends the parked run of dir and records it on the run's own lines:
 // who, why, and how (by is "" for --abandon, "--revert" for the revert that
 // undoes the run).
-func endPark(ctx context.Context, dir store.Dir, tgt *target, values Values, reason, by string) (*engine.Abandoned, error) {
+func endPark(ctx context.Context, dir store.Dir, tgt *target, values Values, reason, change, by string) (*engine.Abandoned, error) {
 	done, err := engine.Abandon(ctx, dir)
 	if err != nil {
 		return nil, err
 	}
-	return done, recordParkEnd(ctx, dir, tgt, values, reason, by, *done)
+	return done, recordParkEnd(ctx, dir, tgt, values, reason, change, by, *done)
 }
 
 // recordParkEnd writes the end of a parked run on its own lines.
-func recordParkEnd(ctx context.Context, dir store.Dir, tgt *target, values Values, reason, by string, done engine.Abandoned) error {
+func recordParkEnd(ctx context.Context, dir store.Dir, tgt *target, values Values, reason, change, by string, done engine.Abandoned) error {
 	what := "abandoned the run"
 	if by != "" {
 		what = "ended the park of the run by " + by
 	}
 	line := auditLine{
-		User: operator(), Params: values, Reason: reason, RunID: done.RunID, Note: by,
+		User: operator(), Params: values, Reason: reason, Change: change, RunID: done.RunID, Note: by,
 		Error: fmt.Sprintf("%s %s, parked at step %q until %s", operator(), what, done.Step, utc(done.Due)),
 	}
 	if tgt != nil {

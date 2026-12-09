@@ -271,7 +271,7 @@ func explainOne(g *globals, tgt *target, it checkItem, me access, at time.Time, 
 	}
 
 	// In the order a run meets them.
-	rank := map[string]int{"run": 0, "plan": 1, "window": 2, "override_window": 3, "outside_window_reason": 4, "reason": 5, "approve": 6, "confirm": 7}
+	rank := map[string]int{"run": 0, "plan": 1, "window": 2, "override_window": 3, "outside_window_reason": 4, "reason": 5, "change": 5, "change_format": 5, "approve": 6, "confirm": 7}
 	slices.SortStableFunc(a.Checks, func(x, y explainCheck) int { return rank[x.Rule] - rank[y.Rule] })
 	// What a run needs to be given is read off the stops: a closed window wants
 	// --outside-window, which wants a reason, and so does require_reason. The
@@ -284,6 +284,8 @@ func explainOne(g *globals, tgt *target, it checkItem, me access, at time.Time, 
 			with.outsideWindow = true
 		case "reason", "outside_window_reason":
 			with.given, with.reason = "x", "x"
+		case "change", "change_format":
+			with.change = "x"
 		}
 	}
 	if with.outsideWindow {
@@ -296,6 +298,9 @@ func explainOne(g *globals, tgt *target, it checkItem, me access, at time.Time, 
 	}
 	if with.given != "" {
 		flags = append(flags, "--reason")
+	}
+	if with.change != "" {
+		flags = append(flags, "--change")
 	}
 	if !known && !anyUnknown && len(withStops) > 0 {
 		for _, s := range withStops {

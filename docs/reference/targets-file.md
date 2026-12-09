@@ -38,6 +38,8 @@ page is an error, not something ignored, so a misspelled key can't quietly do no
 | `secrets` | The same, as references only (`env:`, `keychain:`, `op://`, `vault:`: see [Secret references](secret-references.md)). A value that isn't a reference is refused. |
 | `confirm` | `true` makes every run against the target ask first, showing the target's values and the plan. |
 | `require_reason` | `true` refuses a run without `--reason`; a dry run needs none. |
+| `require_change` | `true` refuses a run without `--change`, the ID of the change ticket; a dry run needs none, but a dry run that makes a plan (`--plan`) does. `--unlock` and `--abandon` are never refused for lacking one. |
+| `change_pattern` | A [regular expression](https://pkg.go.dev/regexp/syntax) the whole of a `--change` ID must match, such as `CHG[0-9]{7}`. The tool anchors it, so `CHG[0-9]+` doesn't accept `n/a CHG1`. It checks every ID given, whether or not the target requires one. |
 | `webhook` | A reference to a URL that gets a JSON message when a run against the target starts and when it ends. The URL is a secret, so it must be a reference. |
 | `windows` | When runs that change things are allowed: a list of [windows](#a-window). None means always. A dry run, `check` and the commands that only read are allowed at any time. |
 | `production` | `true` says the target is where it matters. `rot` uses it to report a process that has never succeeded on one; nothing else reads it, and a target without it isn't guessed to be staging from its name. |
@@ -100,7 +102,7 @@ what the command prints.
 | `shell` | The command as a string run by `sh -c`, for a pipeline. |
 | `output_settings` | The settings the output may set, such as `["host", "region"]`. Required; `[]` for an inventory that gives only names. Any other key in the output is refused. |
 | `timeout` | How long the command may take, as a [length of time](commands.md#lengths-of-time) such as `30s`. 30 seconds when left out, at most 10 minutes. |
-| `defaults` | The fields every target of the inventory starts from, as in [a target](#a-target): `confirm`, `require_reason`, `require_plan`, `plan_expires_after`, `windows`, `rules`, `webhook`, `settings` and `secrets`. In `secrets`, `{target}` stands for the target's name, and `{TARGET}` for the name in capitals with `-` as `_`. |
+| `defaults` | The fields every target of the inventory starts from, as in [a target](#a-target): `confirm`, `require_reason`, `require_change`, `change_pattern`, `require_plan`, `plan_expires_after`, `windows`, `rules`, `webhook`, `settings` and `secrets`. In `secrets`, `{target}` stands for the target's name, and `{TARGET}` for the name in capitals with `-` as `_`. |
 
 ## The s3 state
 

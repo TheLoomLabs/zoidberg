@@ -27,6 +27,8 @@
 //	--exit-code        with --dry-run: exit 5 when a step would change something
 //	--reason TEXT      why the run is made, such as a change ticket: one line,
 //	                   recorded in the audit log, runs and the start event
+//	--change ID        the change ticket the run is made under, recorded apart
+//	                   from the reason; a target can require it
 //
 // Manual steps and gates ([engine.Manual], [engine.Gate]) read the
 // operator's answer from stdin. When stdin is not a terminal, or with
@@ -425,7 +427,7 @@ type globals struct {
 // command, or an applied plan's.
 type runOpts struct {
 	dryRun, resume, yes, allowChanged, nonInteractive, exitCode, outsideWindow bool
-	output, reason                                                             string
+	output, reason, change                                                     string
 	flagValues                                                                 map[string]*paramValue
 	// plan is a file to save the dry run to, as a plan; apply is the
 	// approved plan to carry out, from planPath.
@@ -466,7 +468,7 @@ type runOpts struct {
 // behind an action's command and behind apply.
 func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *runOpts) (err error) {
 	dryRun, resume, yes, allowChanged, nonInteractive, exitCode, outsideWindow := o.dryRun, o.resume, o.yes, o.allowChanged, o.nonInteractive, o.exitCode, o.outsideWindow
-	output, reason, flagValues := o.output, o.reason, o.flagValues
+	output, reason, change, flagValues := o.output, o.reason, strings.TrimSpace(o.change), o.flagValues
 	if o.plan != "" {
 		dryRun = true // a plan is what a dry run found
 	}
@@ -561,6 +563,20 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 	if !oneLine(reason) || len(reason) > maxReason {
 		return withCode(ExitUsage, fmt.Errorf("--reason must be one line of text, at most %d bytes", maxReason))
 	}
+	if o.apply != nil {
+		// A plan was approved under its change ticket: an apply is made under that one, and not under another that
+		// the approver never saw.
+		if change != "" && change != o.apply.Change {
+			if o.apply.Change == "" {
+				return withCode(ExitUsage, fmt.Errorf("--change %s: plan %s was made without a change ticket, so it is applied without one", change, o.apply.id()))
+			}
+			return withCode(ExitUsage, fmt.Errorf("--change %s: plan %s was approved under change %s, and is applied under it; make a new plan for another", change, o.apply.id(), o.apply.Change))
+		}
+		change = o.apply.Change
+	}
+	if !oneLine(change) || len(change) > maxReason {
+		return withCode(ExitUsage, fmt.Errorf("--change must be one line of text, at most %d bytes", maxReason))
+	}
 	cfg := o.cfg
 	if cfg == nil {
 		var err error
@@ -607,22 +623,22 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 	// What the target's rules and settings say about starting: the rules' stops
 	// come first, before anything else that could start or change something.
 	stops, outside, err := runStops(gateIn{me: whoAmI(), tool: g.tool, tgt: tgt, path: path, act: act, apply: o.apply, dryRun: dryRun,
-		outsideWindow: outsideWindow, given: given, reason: reason, at: now(), zone: userZone()})
+		outsideWindow: outsideWindow, given: given, reason: reason, change: change, planning: o.plan != "", at: now(), zone: userZone()})
 	if err != nil {
 		return withCode(ExitUsage, err)
 	}
 	if s := firstStop(stops, true); s != nil {
 		recordRefusal(cmd.Context(), dir, auditLine{
-			User: operator(), Target: tgt.name, Params: values, Reason: reason, Resume: resume, Reverts: o.revert, Fleet: o.fleet, FleetTargets: o.fleetTargets,
+			User: operator(), Target: tgt.name, Params: values, Reason: reason, Change: change, Resume: resume, Reverts: o.revert, Fleet: o.fleet, FleetTargets: o.fleetTargets,
 			Error: fmt.Sprintf("%s tried to %s %s: %s", operator(), runVerb(o, resume), strings.Join(path, " "), s.Text),
 		}, env.Prompt)
 		return withCode(s.Code, errors.New(s.message(tgt)))
 	}
 	if o.unlock {
-		return unlockAction(cmd, dir, path, tgt, values, reason)
+		return unlockAction(cmd, dir, path, tgt, values, reason, change)
 	}
 	if o.abandon {
-		return abandonAction(cmd, dir, path, tgt, values, reason)
+		return abandonAction(cmd, dir, path, tgt, values, reason, change)
 	}
 	// The state of an applied plan, and whether its values still hold: said
 	// only to someone the rules let run it.
@@ -787,7 +803,7 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 		ParkEnded: func(done engine.Abandoned) {
 			// The revert of a parked run has begun to replace it: the run's own
 			// lines say who ended the park, and that it was by the revert.
-			if err := recordParkEnd(cmd.Context(), dir, tgt, values, reason, "--revert", done); err != nil {
+			if err := recordParkEnd(cmd.Context(), dir, tgt, values, reason, change, "--revert", done); err != nil {
 				fmt.Fprintf(env.Prompt, "warning: %v\n", err)
 			}
 			fmt.Fprintf(env.Prompt, "note: run %s was parked, and this revert has ended the park\n", short(done.RunID))
@@ -805,6 +821,7 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 		Version:          act.Version,
 		AllowChanged:     allowChanged,
 		Reason:           reason,
+		Change:           change,
 		OutsideWindow:    outside,
 		Reverts:          revertID,
 		Fleet:            o.fleet,
@@ -828,7 +845,7 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 		defer held.Close()
 		ctx = usesCtx
 	}
-	wh := newWebhook(g.tool, strings.Join(path, " "), tgt, values, reason, revertID, resume, outside, env.Prompt)
+	wh := newWebhook(g.tool, strings.Join(path, " "), tgt, values, reason, change, revertID, resume, outside, env.Prompt)
 	if wh != nil && !dryRun {
 		// Only a run that starts, holding its lock, is told of: a
 		// run that finds another one running sends nothing. A
@@ -852,7 +869,7 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 			wh.end(cmd.Context(), withCode(runCode(ctx, err), err))
 			wh = nil
 			err = undoFailedRun(ctx, env, steps, forwardID, r.Options, err, func() *webhook {
-				return newWebhook(g.tool, strings.Join(path, " "), tgt, values, reason, forwardID, false, outside, env.Prompt)
+				return newWebhook(g.tool, strings.Join(path, " "), tgt, values, reason, change, forwardID, false, outside, env.Prompt)
 			})
 		}
 	}
@@ -869,7 +886,7 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 		}
 	}
 	if err == nil && o.plan != "" {
-		saved := planFromEvents(strings.Join(path, " "), revertID, tgt, values, reason, planEvents, now().UTC().Truncate(time.Second))
+		saved := planFromEvents(strings.Join(path, " "), revertID, tgt, values, reason, change, planEvents, now().UTC().Truncate(time.Second))
 		if err := saved.write(o.plan, false); err != nil {
 			return err
 		}
@@ -923,7 +940,7 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 
 func actionCmd(g *globals, path []string, act Action) *cobra.Command {
 	var dryRun, resume, yes, allowChanged, nonInteractive, exitCode, outsideWindow bool
-	var output, reason, planFile, revertRun string
+	var output, reason, change, planFile, revertRun string
 	var undoOnFailure, unlock, abandon bool
 	var confirmWait time.Duration
 	var fleet fleetOpts
@@ -939,7 +956,7 @@ func actionCmd(g *globals, path []string, act Action) *cobra.Command {
 			}
 			o := &runOpts{
 				dryRun: dryRun, resume: resume, yes: yes, allowChanged: allowChanged, nonInteractive: nonInteractive,
-				exitCode: exitCode, outsideWindow: outsideWindow, output: output, reason: reason, flagValues: flagValues, plan: planFile, revert: revertRun, undoOnFailure: undoOnFailure, unlock: unlock, abandon: abandon,
+				exitCode: exitCode, outsideWindow: outsideWindow, output: output, reason: reason, change: change, flagValues: flagValues, plan: planFile, revert: revertRun, undoOnFailure: undoOnFailure, unlock: unlock, abandon: abandon,
 				confirmWait: confirmWait,
 			}
 			fleet.concurrencyGiven = cmd.Flags().Changed("concurrency")
@@ -986,6 +1003,7 @@ func actionCmd(g *globals, path []string, act Action) *cobra.Command {
 	f.IntVar(&fleet.concurrency, "concurrency", 1, "with --targets: how many targets run at once (1: one after another, and a person can be asked)")
 	spanVar(f, &confirmWait, "confirm-wait", 15*time.Minute, "how long to wait for a step that the target's rules hand to another person (rules.confirm): they confirm it with runs confirm; when none does in time the run stops, exit code 3, and --resume goes on; 0 stops at once")
 	f.StringVar(&reason, "reason", "", `why you run it, such as "CHG-1234 rotate the keys"; the audit log, runs and the target's webhook record it`)
+	f.StringVar(&change, "change", "", `the ID of the change ticket the run is made under, such as CHG-1234: one line; the audit log, runs, the change record and the target's webhook record it apart from the reason, and a target with require_change needs it`)
 	for _, p := range act.Params {
 		usage := p.Usage
 		if len(p.Choices) > 0 {
@@ -1061,7 +1079,7 @@ func examples(command string, exs []Example, indent string) string {
 
 // sharedFlags are the flags every action takes, which a parameter can't be
 // named.
-var sharedFlags = []string{"dry-run", "explain", "resume", "yes", "allow-changed", "non-interactive", "output", "exit-code", "reason", "outside-window", "confirm-wait", "plan", "revert", "undo-on-failure", "unlock", "abandon", "targets", "concurrency", "canary", "max-failures", "fleet", "state-dir", "config", "target", "help"}
+var sharedFlags = []string{"dry-run", "explain", "resume", "yes", "allow-changed", "non-interactive", "output", "exit-code", "reason", "change", "outside-window", "confirm-wait", "plan", "revert", "undo-on-failure", "unlock", "abandon", "targets", "concurrency", "canary", "max-failures", "fleet", "state-dir", "config", "target", "help"}
 
 // ReservedFlagNames are the names an action's parameter can't have, since they are the flags
 // every action takes: a tool that makes parameters from something else, such as the variables
@@ -1153,6 +1171,9 @@ func configCmd(g *globals, sys System) *cobra.Command {
 				}
 				if t.RequireReason {
 					notes = append(notes, "needs --reason")
+				}
+				if t.RequireChange {
+					notes = append(notes, "needs --change")
 				}
 				if t.Webhook != "" {
 					notes = append(notes, "webhook from "+t.Webhook)

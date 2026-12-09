@@ -260,6 +260,10 @@ type Options struct {
 	// a change ticket. The start event and the audit log's start line for
 	// this invocation record it.
 	Reason string
+	// Change is the ID of the change ticket this run, or this resume of one, is
+	// made under, such as CHG-1234. The start event and the audit log's start line
+	// for this invocation record it, apart from the reason.
+	Change string
 	// Note says something about how this invocation was allowed to start that
 	// isn't a reason, such as that it resumed a parked run past the expiry of
 	// the plan it carries out. The audit log's start line for this invocation
@@ -383,6 +387,8 @@ type auditRecord struct {
 	Resume bool `json:"resume,omitzero"`
 	// Reason is on a start line: why this invocation was started.
 	Reason string `json:"reason,omitempty"`
+	// Change is on a start line: the change ticket this invocation was made under.
+	Change string `json:"change,omitempty"`
 	// Note is on a start line: how this invocation was allowed to start, when
 	// that isn't a reason (see Options.Note).
 	Note string `json:"note,omitempty"`
@@ -698,11 +704,11 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 	if r.Started != nil {
 		r.Started()
 	}
-	emit(Event{Event: "start", RunID: st.RunID, Process: process, DryRun: env.DryRun, Resume: r.Resume, Params: r.Params, Target: r.Target, Reason: r.Reason, OutsideWindow: r.OutsideWindow, Plan: r.Plan, Reverts: r.Reverts, Fleet: r.Fleet})
+	emit(Event{Event: "start", RunID: st.RunID, Process: process, DryRun: env.DryRun, Resume: r.Resume, Params: r.Params, Target: r.Target, Reason: r.Reason, Change: r.Change, OutsideWindow: r.OutsideWindow, Plan: r.Plan, Reverts: r.Reverts, Fleet: r.Fleet})
 	if audit != nil {
 		// The start and end lines let a reader of the log tell who ran
 		// it and how each invocation ended.
-		if err := appendAudit(auditRecord{Run: "start", User: Operator(), Resume: r.Resume, Reason: r.Reason, Note: r.Note, OutsideWindow: r.OutsideWindow, Plan: r.Plan, Reverts: r.Reverts, Fleet: r.Fleet, FleetTargets: r.FleetTargets}); err != nil {
+		if err := appendAudit(auditRecord{Run: "start", User: Operator(), Resume: r.Resume, Reason: r.Reason, Change: r.Change, Note: r.Note, OutsideWindow: r.OutsideWindow, Plan: r.Plan, Reverts: r.Reverts, Fleet: r.Fleet, FleetTargets: r.FleetTargets}); err != nil {
 			return err
 		}
 		defer func() {

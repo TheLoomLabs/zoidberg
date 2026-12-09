@@ -46,8 +46,14 @@ type gateIn struct {
 	// given is the --reason the person gave; reason is what the run has, which
 	// is the plan's when apply gives none.
 	given, reason string
-	at            time.Time
-	zone          *time.Location
+	// change is the --change the person gave, or the plan's. planning is a run that makes a plan: a dry run,
+	// held to the change like a run, so that a plan is never made without the ticket it is approved under.
+	// (--unlock and --abandon meet only the stops of the rules, so a missing or ill-shaped ticket never
+	// stops them: they record one when it is given.)
+	change   string
+	planning bool
+	at       time.Time
+	zone     *time.Location
 }
 
 // runStops lists what keeps the run from starting, in the order the run meets
@@ -108,6 +114,14 @@ func runStops(in gateIn) (stops []stop, outside bool, err error) {
 	if t != nil && t.RequireReason && in.reason == "" && !in.dryRun {
 		stops = append(stops, stop{ExitUsage, "reason", reasonRequiredMessage(t), false})
 	}
+	if t != nil && (!in.dryRun || in.planning) {
+		switch {
+		case in.change == "" && t.RequireChange:
+			stops = append(stops, stop{ExitUsage, "change", changeRequiredMessage(t), false})
+		case in.change != "" && t.changeRE != nil && !t.changeRE.MatchString(in.change):
+			stops = append(stops, stop{ExitUsage, "change_format", changeFormatMessage(t, in.change), false})
+		}
+	}
 	return stops, outside, nil
 }
 
@@ -140,6 +154,27 @@ func windowRefusal(t *target, at time.Time, zone *time.Location, me access) stri
 		return fmt.Sprintf("%s; to run now anyway, someone whom rules.override_window of target %s allows (%s) gives --outside-window and --reason", t.closedMessage(at, zone), t.name, t.Rules.OverrideWindow)
 	}
 	return t.closedMessage(at, zone) + "; to run now anyway, give --outside-window and --reason"
+}
+
+// changeRequiredMessage is why a target that needs a change ticket refuses a
+// run without one.
+func changeRequiredMessage(t *target) string {
+	return fmt.Sprintf("target %s needs --change, the ID of the change ticket this run is made under%s", t.name, changeExample(t))
+}
+
+// changeFormatMessage is why a --change that the target's change_pattern doesn't
+// accept is refused. The ID is shown as written: it is one line, with none of
+// the characters that hide text.
+func changeFormatMessage(t *target, change string) string {
+	return fmt.Sprintf("target %s: --change %q is not a change ID it accepts: it must match %s", t.name, change, t.ChangePattern)
+}
+
+// changeExample says what an ID looks like, when the target's pattern says.
+func changeExample(t *target) string {
+	if t.ChangePattern == "" {
+		return ", such as --change CHG-1234"
+	}
+	return ", which must match " + t.ChangePattern
 }
 
 // reasonRequiredMessage is why a target that needs a reason refuses a run
