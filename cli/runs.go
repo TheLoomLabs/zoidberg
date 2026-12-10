@@ -330,14 +330,31 @@ func stateRunID(ctx context.Context, dir store.Dir) string {
 func readAudit(ctx context.Context, st store.Store, l auditLog, q runQuery, current string, warn io.Writer) ([]*runInfo, error) {
 	var (
 		found    []*runInfo
+		pending  []*runInfo // finished, but older lines of theirs may still be further up the log
 		byID     = map[string]*runInfo{}
 		finished = map[*runInfo]bool{}
-		kept     = map[*runInfo]bool{} // the runs in found
-		merged   = map[*runInfo]bool{} // the kept runs that lines further up the log were added to
+		complete = map[*runInfo]bool{} // the line that begins the run has been read: nothing older is its
 		cur      *runInfo              // the run whose lines are being read
 		old      bool                  // a line from before q.since has been read
 	)
-	// done finishes cur, whose first line has been read, and reports
+	// accept keeps r when q wants it, and reports whether more runs are wanted. It is
+	// called with every line of r read: keep must judge the whole run, and not the part
+	// of it that another person's line split off.
+	accept := func(r *runInfo) bool {
+		if q.keep != nil && !q.keep(r) {
+			r.Lines = nil
+			return true
+		}
+		found = append(found, r)
+		return q.limit <= 0 || len(found) < q.limit || len(pending) > 0
+	}
+	// resolve makes r again from all of its lines, and accepts it.
+	resolve := func(r *runInfo) bool {
+		*r = runInfo{ID: r.ID, Action: r.Action, path: r.path, log: r.log, Resumable: r.ID == current, Lines: r.Lines}
+		r.finish()
+		return accept(r)
+	}
+	// done finishes cur, whose last line has been read, and reports
 	// whether more runs are wanted.
 	done := func() bool {
 		if cur == nil {
@@ -347,12 +364,11 @@ func readAudit(ctx context.Context, st store.Store, l auditLog, q runQuery, curr
 		cur, finished[r] = nil, true
 		slices.Reverse(r.Lines) // read last first
 		r.finish()
-		if q.keep != nil && !q.keep(r) {
-			r.Lines = nil
+		if !complete[r] {
+			pending = append(pending, r)
 			return true
 		}
-		found, kept[r] = append(found, r), true
-		return q.limit <= 0 || len(found) < q.limit
+		return accept(r)
 	}
 	err := st.Dir(l.key).Audit().ReadBackward(ctx, func(sl store.Line) bool {
 		var line auditLine
@@ -365,6 +381,8 @@ func readAudit(ctx context.Context, st store.Store, l auditLog, q runQuery, curr
 			run = &runInfo{ID: line.RunID, Action: strings.Join(l.action, " "), path: l.action, log: l.key, Resumable: line.RunID == current}
 			byID[line.RunID] = run
 		}
+		// The line that begins a run, or that is a whole record of its own.
+		begins := line.Run == "start" && !line.Resume || line.Run == "refused" || line.Run == "unlocked"
 		if run != cur {
 			if !done() {
 				return false
@@ -377,8 +395,14 @@ func readAudit(ctx context.Context, st store.Store, l auditLog, q runQuery, curr
 				// came between its lines (a confirmation by someone else, a
 				// refusal of someone who tried), so the lines of the run
 				// aren't together. They belong to it: older than what was read.
-				if kept[run] {
-					run.Lines, merged[run] = slices.Insert(run.Lines, 0, line), true
+				if i := slices.Index(pending, run); i >= 0 {
+					run.Lines = slices.Insert(run.Lines, 0, line)
+					if begins {
+						// Whole now: judged with every line, and no longer waited for.
+						pending = slices.Delete(pending, i, i+1)
+						complete[run] = true
+						return resolve(run)
+					}
 				}
 				return true
 			}
@@ -386,16 +410,17 @@ func readAudit(ctx context.Context, st store.Store, l auditLog, q runQuery, curr
 		}
 		old = old || line.Time.Before(q.since)
 		run.Lines = append(run.Lines, line)
+		complete[run] = complete[run] || begins
 		return true
 	})
 	if err == nil {
 		done()
 	}
+	// What began before the log's start, or before q.since, is judged with the lines it has.
+	for _, r := range pending {
+		resolve(r)
+	}
 	for _, r := range found {
-		if merged[r] {
-			*r = runInfo{ID: r.ID, Action: r.Action, path: r.path, log: r.log, Resumable: r.ID == current, Lines: r.Lines}
-			r.finish()
-		}
 		if !q.lines {
 			r.Lines = nil
 		}
