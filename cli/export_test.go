@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -285,4 +286,72 @@ func TestExportReadsOneLogAtATime(t *testing.T) {
 		t.Errorf("an error from emit: %v", err)
 	}
 	_ = engine.Operator
+}
+
+// A run begun before the period, with a refusal written inside it, is exported whole: the person, the
+// reason and the ticket of its first line are not lost to the stop at --since.
+func TestExportRunThatSpansTheStartOfThePeriod(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	clock := newRecClock(t)
+	cfg := writeConfig(t, exportTargets)
+	dir, rt := t.TempDir(), newReasonTool()
+	deploy := func(args ...string) {
+		t.Helper()
+		if _, _, err := execute(t.Context(), dir, rt.systems(), strings.NewReader(""), append([]string{"--config", cfg, "--target", "prod", "s", "r", "deploy"}, args...)...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// An earlier run of the same log, wholly in September.
+	clock.at = time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
+	deploy("--change", "CHG-1")
+	matches, _ := filepath.Glob(filepath.Join(dir, "s", "r", "deploy", "target-prod", "*", "audit.jsonl"))
+	first, _ := os.ReadFile(matches[0])
+	n := len(strings.SplitAfter(strings.TrimRight(string(first), "\n"), "\n"))
+	// The run that spans the start of October.
+	clock.at = time.Date(2026, 9, 30, 22, 0, 0, 0, time.UTC)
+	rt.first.done, rt.second.done = false, false
+	rt.first.onApply = func() { clock.at = time.Date(2026, 10, 2, 10, 0, 0, 0, time.UTC) } // the change is made in October
+	deploy("--change", "CHG-7", "--reason", "spans the boundary")
+	raw, _ := os.ReadFile(matches[0])
+	lines := strings.SplitAfter(strings.TrimRight(string(raw), "\n"), "\n")
+	// Someone was refused while it went on (a refusal takes no lock), on 30 September.
+	refusal := `{"time":"2026-09-30T23:00:00Z","run_id":"refused-1","run":"refused","result":"refused","user":"mallory","error":"x"}` + "\n"
+	refusal2 := strings.NewReplacer("refused-1", "refused-2", "23:00:00", "23:30:00").Replace(refusal)
+	split := strings.Join(lines[:n+1], "") + refusal + refusal2 + strings.Join(lines[n+1:], "") + "\n"
+	if err := os.WriteFile(matches[0], []byte(split), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"--change", "CHG-7"}, {}} {
+		rows, _, _ := exportRows(t, dir, cfg, rt, append([]string{"--since", "2026-10-01T00:00:00Z", "--until", "2027-01-01T00:00:00Z"}, args...)...)
+		if len(rows) != 2 { // neither the refusal nor the run of 1 September is in October's file
+			t.Fatalf("%v: %v", args, rows)
+		}
+		r, h := rows[1], rows[0]
+		if col(t, h, r, "started") != "2026-09-30T22:00:00Z" || col(t, h, r, "change") != "CHG-7" || col(t, h, r, "reason") != "spans the boundary" || col(t, h, r, "run_by") == "" || col(t, h, r, "result") != "ok" {
+			t.Errorf("%v: %v", args, r)
+		}
+	}
+	rows, _, _ := exportRows(t, dir, cfg, rt, "--since", "all")
+	if len(rows) != 5 { // the header, the two refusals and the two runs
+		t.Errorf("all: %v", rows)
+	}
+	// What the reader gives for a start time: the run that spans it, whole, and the run that began before
+	// it that it had reached (a refusal), but not those it only passed on the way to the first line of the run.
+	st := store.Local(dir)
+	logs, _ := windowLogs(t.Context(), st, runQuery{since: time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)}, os.Stderr)
+	var got []*runInfo
+	for _, l := range logs {
+		runs, err := readAudit(t.Context(), st, l, runQuery{since: time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)}, "", os.Stderr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, runs...)
+	}
+	var ids []string
+	for _, r := range got {
+		ids = append(ids, r.Result+" "+r.Change)
+	}
+	if len(got) != 2 || !slices.Contains(ids, "ok CHG-7") || !slices.Contains(ids, "refused ") {
+		t.Errorf("from 1 October the reader gives %v", ids)
+	}
 }

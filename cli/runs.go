@@ -414,7 +414,7 @@ func readAudit(ctx context.Context, st store.Store, l auditLog, q runQuery, curr
 			if !done() {
 				return false
 			}
-			if old {
+			if old && len(pending) == 0 {
 				return false // the run that started before since is done
 			}
 			if finished[run] {
@@ -432,6 +432,9 @@ func readAudit(ctx context.Context, st store.Store, l auditLog, q runQuery, curr
 					}
 				}
 				return true
+			}
+			if old {
+				return true // past since, only the lines of a run that is waited for are wanted
 			}
 			cur = run
 		}
