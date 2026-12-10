@@ -271,7 +271,9 @@ type Options struct {
 	// RecoveryTime is the time this run is meant to take, as a length of time such as
 	// "30m": the objective the target set for the action when the run started. The
 	// audit log's start line for this invocation records it, so that a later change
-	// of the objective can't judge an earlier run again.
+	// of the objective can't judge an earlier run again. A run that undoes another
+	// (Reverts), by --revert, --undo-on-failure or a rehearsal's undo, has none: an
+	// undo is not a recovery.
 	RecoveryTime string
 	// Note says something about how this invocation was allowed to start that
 	// isn't a reason, such as that it resumed a parked run past the expiry of
@@ -721,7 +723,7 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 	if audit != nil {
 		// The start and end lines let a reader of the log tell who ran
 		// it and how each invocation ended.
-		if err := appendAudit(auditRecord{Run: "start", User: Operator(), Resume: r.Resume, Reason: r.Reason, Change: r.Change, Standard: r.Standard, RecoveryTime: r.RecoveryTime, Note: r.Note, OutsideWindow: r.OutsideWindow, Plan: r.Plan, Reverts: r.Reverts, Fleet: r.Fleet, FleetTargets: r.FleetTargets}); err != nil {
+		if err := appendAudit(auditRecord{Run: "start", User: Operator(), Resume: r.Resume, Reason: r.Reason, Change: r.Change, Standard: r.Standard, RecoveryTime: r.recoveryTime(), Note: r.Note, OutsideWindow: r.OutsideWindow, Plan: r.Plan, Reverts: r.Reverts, Fleet: r.Fleet, FleetTargets: r.FleetTargets}); err != nil {
 			return err
 		}
 		defer func() {
@@ -1203,4 +1205,12 @@ func describe(ctx context.Context, env *Env, s Step) string {
 		lines = append(lines, fmt.Sprintf("[%d more lines not shown]", cut))
 	}
 	return strings.Join(lines, "\n")
+}
+
+// recoveryTime is the objective the start line records: none for a run that undoes another.
+func (r *Runner) recoveryTime() string {
+	if r.Reverts != "" {
+		return ""
+	}
+	return r.RecoveryTime
 }

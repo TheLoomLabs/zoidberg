@@ -255,3 +255,85 @@ func TestRecoveryOfARevertIsNone(t *testing.T) {
 		t.Errorf("runs:\n%s", list)
 	}
 }
+
+// The undo that --undo-on-failure makes is no more a recovery than --revert is: it has no
+// recovery time, and the run that failed is not judged.
+func TestRecoveryOfAnUndoOnFailureIsNone(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	cfg := writeConfig(t, recoveryTargets)
+	clock, dir := newRecClock(t), t.TempDir()
+	systems := []System{{Name: "s", Resources: []Resource{{Name: "r", Actions: []Action{{
+		Name:   "deploy",
+		Params: []Param{{Name: "host"}, {Name: "dsn"}, {Name: "name"}},
+		Build: func(Values) ([]engine.Step, error) {
+			return []engine.Step{
+				engine.Undo(&fakeStep{name: "first", onApply: clock.take(5 * time.Minute)}, &fakeStep{name: "unfirst", onApply: clock.take(time.Minute)}),
+				&fakeStep{name: "second", applyErr: errors.New("boom")},
+			}, nil
+		},
+	}}}}}}
+	if _, _, err := execute(t.Context(), dir, systems, strings.NewReader(""), "--config", cfg, "--target", "t", "s", "r", "deploy", "--undo-on-failure"); ExitCode(err) != ExitFailed {
+		t.Fatalf("exit %d: %v", ExitCode(err), err)
+	}
+	out, _, err := execute(t.Context(), dir, systems, strings.NewReader(""), "--config", cfg, "runs", "--output", "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var undone, failed int
+	for line := range strings.Lines(out) {
+		var r runInfo
+		if err := json.Unmarshal([]byte(line), &r); err != nil {
+			t.Fatal(err)
+		}
+		switch {
+		case r.Reverts != "":
+			undone++
+			if r.RecoveryTime != "" || r.Recovery != "" || r.ElapsedSeconds != 0 {
+				t.Errorf("the undo: %+v", r)
+			}
+		default:
+			failed++
+			if r.Result != "failed" || r.RecoveryTime != "30m" || r.Recovery != "" {
+				t.Errorf("the failed run: %+v", r)
+			}
+		}
+	}
+	if undone != 1 || failed != 1 {
+		t.Errorf("%d undos, %d failed runs:\n%s", undone, failed, out)
+	}
+}
+
+// The undo a rehearsal makes after its run is no recovery either: the rehearsal's forward run
+// is judged (it is the cheapest drill), its undo has no recovery time.
+func TestRecoveryOfARehearsalsUndoIsNone(t *testing.T) {
+	c := newRehCtx(t)
+	c.cfg = writeConfig(t, `{"targets": {"prod": {"production": true, "settings": {"host": "db.prod"}}, "stg": {"settings": {"host": "db.stg"}, "recovery_time": {"s r undoable": "30m"}}}}`)
+	if o := c.rehearse("stg", "--action", "s r undoable"); o.status("undoable") != rehearsedOK || !o.rows["s r undoable"].Reverted {
+		t.Fatalf("%+v err %v stderr %s", o.rows, o.err, o.stderr)
+	}
+	out, _, err := c.run("--target", "stg", "runs", "--output", "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var forward, undone int
+	for line := range strings.Lines(out) {
+		var r runInfo
+		if err := json.Unmarshal([]byte(line), &r); err != nil {
+			t.Fatal(err)
+		}
+		if r.Reverts != "" {
+			undone++
+			if r.RecoveryTime != "" || r.Recovery != "" {
+				t.Errorf("the undo: %+v", r)
+			}
+		} else {
+			forward++
+			if r.RecoveryTime != "30m" || r.Recovery != "within" {
+				t.Errorf("the rehearsal's run: %+v", r)
+			}
+		}
+	}
+	if forward != 1 || undone != 1 {
+		t.Errorf("%d runs, %d undos", forward, undone)
+	}
+}
