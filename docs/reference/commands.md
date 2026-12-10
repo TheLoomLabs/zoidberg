@@ -31,6 +31,7 @@ the name of one of the tool's systems.
 | `runs decline` | Decline such a step with a reason, which stops the run as failed. Arguments as for `runs confirm`. |
 | `runs report` | Rank the manual steps by the time people spent on them. |
 | `runs show` | Show one run's steps; the argument is its ID or the start of it. |
+| `runs export` | Write every run of a period as CSV or JSON, for an audit: see [exporting runs](../guides/run-history.md#exporting-runs-for-an-audit). |
 | `<system> config` | Inspect the system's configuration. |
 | `<system> config show` | Print the non-secret configuration and the targets. |
 
@@ -121,6 +122,13 @@ Every action takes these, besides its own parameters. A parameter can't have one
 | `runs --output` | `text`, or `json` for one JSON object per run. |
 | `runs --result` | Only runs with this result: `ok`, `failed` or `unfinished`. |
 | `runs --target` | Only runs against this target. |
+| `runs export --action` | Only runs of this action, or of the actions under a system or resource. |
+| `runs export --change` | Only runs made under this change ticket, as it was given: any invocation of a run counts. |
+| `runs export --output` | `csv` (the default), or `json` for one JSON object per run. |
+| `runs export --result` | Only runs with this result: `ok`, `failed`, `parked`, `unfinished`, `refused` or `unlocked`. |
+| `runs export --since` | The start of the period. Needed: a date (midnight in your time zone), an RFC 3339 time, how long before `--until` (`90d`, `2w`), or `all`. |
+| `runs export --target` | Only runs against this target. |
+| `runs export --until` | The end of the period, not included: a date, an RFC 3339 time, how long ago, or `now` (the default). |
 | `runs clean --action` | Only runs of this action, or of the actions under a system or resource. |
 | `runs clean --dry-run` | Show the runs that would be removed; change nothing. |
 | `runs clean --include-resumable` | Also remove runs that `--resume` could continue. |

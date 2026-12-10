@@ -119,6 +119,11 @@ type runInfo struct {
 	Change    string   `json:"change,omitempty"`
 	Changes   []string `json:"changes,omitempty"`
 	changeIDs []string
+	// ConfirmedBy are the people who confirmed a step of the run for the person running it
+	// (runs confirm), in order, once each. A decline isn't a confirmation.
+	ConfirmedBy []string `json:"confirmed_by,omitempty"`
+	// users are the people who started, resumed or recorded an invocation, in order, once each.
+	users []string
 	// RecoveryTime is the objective the run began under, as the target wrote it, from
 	// its first start line: a resume doesn't move it. ElapsedSeconds is the time from the
 	// first start to the final end (or to the last line, for a run that hasn't ended ok), and
@@ -191,17 +196,9 @@ type runQuery struct {
 // run. That rests on the clock: runs written after it was set back are
 // listed by where they are in their log, not by when they started.
 func readRuns(ctx context.Context, st store.Store, q runQuery, warn io.Writer) ([]*runInfo, error) {
-	logs, err := auditLogs(ctx, st, q, warn)
+	logs, err := windowLogs(ctx, st, q, warn)
 	if err != nil {
 		return nil, err
-	}
-	slices.SortFunc(logs, func(a, b auditLog) int { return b.last.Compare(a.last) })
-	if !q.since.IsZero() {
-		// Sorted newest first: from the first log that ends before since on,
-		// no log holds a record in the window.
-		if i := slices.IndexFunc(logs, func(l auditLog) bool { return l.last.Before(q.since) }); i >= 0 {
-			logs = logs[:i]
-		}
 	}
 	var runs []*runInfo
 	newest := func() {
@@ -226,6 +223,36 @@ func readRuns(ctx context.Context, st store.Store, q runQuery, warn io.Writer) (
 	}
 	newest()
 	return runs, nil
+}
+
+// windowLogs finds the audit logs that can hold runs q wants, the one with the newest record
+// first, without those that end before q.since.
+func windowLogs(ctx context.Context, st store.Store, q runQuery, warn io.Writer) ([]auditLog, error) {
+	logs, err := auditLogs(ctx, st, q, warn)
+	if err != nil {
+		return nil, err
+	}
+	slices.SortFunc(logs, func(a, b auditLog) int { return b.last.Compare(a.last) })
+	if !q.since.IsZero() {
+		// Sorted newest first: from the first log that ends before since on,
+		// no log holds a record in the window.
+		if i := slices.IndexFunc(logs, func(l auditLog) bool { return l.last.Before(q.since) }); i >= 0 {
+			logs = logs[:i]
+		}
+	}
+	return logs, nil
+}
+
+// runFilter keeps the runs with this result, in this fleet run (by ID or the start of one) and made under
+// this change ticket (by any invocation); an empty one keeps all. nil keeps every run.
+func runFilter(result, fleet, change string) func(*runInfo) bool {
+	if result == "" && fleet == "" && change == "" {
+		return nil
+	}
+	return func(r *runInfo) bool {
+		return (result == "" || r.Result == result) && (fleet == "" || r.Fleet != "" && strings.HasPrefix(r.Fleet, fleet)) &&
+			(change == "" || slices.Contains(r.changeIDs, change))
+	}
 }
 
 // auditLog is one action directory's audit log.
@@ -442,6 +469,12 @@ func (r *runInfo) finish() {
 		if l.Change != "" && !slices.Contains(r.changeIDs, l.Change) {
 			r.changeIDs = append(r.changeIDs, l.Change)
 		}
+		if (l.Run == "start" || l.Run == "refused" || l.Run == "unlocked") && l.User != "" && !slices.Contains(r.users, l.User) {
+			r.users = append(r.users, l.User)
+		}
+		if l.Result == "confirmed" && l.ConfirmedBy != "" && !slices.Contains(r.ConfirmedBy, l.ConfirmedBy) {
+			r.ConfirmedBy = append(r.ConfirmedBy, l.ConfirmedBy)
+		}
 		switch {
 		case l.Run == "start":
 			r.Standard = r.Standard || l.Standard
@@ -592,12 +625,7 @@ func runsCmd(g *globals) *cobra.Command {
 				return withCode(ExitUsage, errors.New("--change needs the ID of a change ticket, such as CHG-1234"))
 			}
 			change = strings.TrimSpace(change)
-			if result != "" || fleet != "" || change != "" {
-				q.keep = func(r *runInfo) bool {
-					return (result == "" || r.Result == result) && (fleet == "" || r.Fleet != "" && strings.HasPrefix(r.Fleet, fleet)) &&
-						(change == "" || slices.Contains(r.changeIDs, change))
-				}
-			}
+			q.keep = runFilter(result, fleet, change)
 			shown, err := loadRuns(cmd.Context(), g, output, q, cmd.ErrOrStderr())
 			if err != nil {
 				return err
@@ -644,7 +672,7 @@ func runsCmd(g *globals) *cobra.Command {
 	f.StringVar(&change, "change", "", "only the runs made under this change ticket, exactly as it was given: a run counts if any of its invocations (a resume has its own) was made under it; reads every log unless --action, --target or --limit narrow it")
 	f.IntVar(&limit, "limit", 20, "show at most this many runs; 0 shows all")
 	f.StringVar(&output, "output", "text", "text, or json for one JSON object per run")
-	cmd.AddCommand(runShowCmd(g), runsReportCmd(g), runsCleanCmd(g), runsConfirmCmd(g), runsDeclineCmd(g), runsDueCmd(g), runsResumeDueCmd(g))
+	cmd.AddCommand(runShowCmd(g), runsReportCmd(g), runsCleanCmd(g), runsExportCmd(g), runsConfirmCmd(g), runsDeclineCmd(g), runsDueCmd(g), runsResumeDueCmd(g))
 	return cmd
 }
 
