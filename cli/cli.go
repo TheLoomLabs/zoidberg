@@ -825,7 +825,7 @@ func runAction(cmd *cobra.Command, g *globals, path []string, act Action, o *run
 		Reason:           reason,
 		Change:           change,
 		Standard:         standard,
-		RecoveryTime:     recoveryTime(tgt, path, dryRun),
+		RecoveryTime:     recoveryTime(tgt, path, dryRun || revertID != ""),
 		OutsideWindow:    outside,
 		Reverts:          revertID,
 		Fleet:            o.fleet,

@@ -200,3 +200,58 @@ func TestRecoveryFleetAndFile(t *testing.T) {
 		}
 	}
 }
+
+// A revert of a listed action is not a recovery: it is recorded with no recovery time and
+// not judged, while the run it undoes is.
+func TestRecoveryOfARevertIsNone(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	cfg := writeConfig(t, recoveryTargets)
+	clock, dir := newRecClock(t), t.TempDir()
+	systems := []System{{Name: "s", Resources: []Resource{{Name: "r", Actions: []Action{{
+		Name:   "deploy",
+		Params: []Param{{Name: "host"}, {Name: "dsn"}, {Name: "name"}},
+		Build: func(Values) ([]engine.Step, error) {
+			return []engine.Step{engine.Undo(&fakeStep{name: "first", onApply: clock.take(5 * time.Minute)}, &fakeStep{name: "unfirst", onApply: clock.take(time.Minute)})}, nil
+		},
+	}}}}}}
+	run := func(args ...string) string {
+		t.Helper()
+		out, errOut, err := execute(t.Context(), dir, systems, strings.NewReader(""), append([]string{"--config", cfg, "--target", "t"}, args...)...)
+		if err != nil {
+			t.Fatalf("%v: %v\n%s%s", args, err, out, errOut)
+		}
+		return out
+	}
+	run("s", "r", "deploy")
+	var id string
+	for line := range strings.Lines(run("runs", "--output", "json")) {
+		var r runInfo
+		if err := json.Unmarshal([]byte(line), &r); err != nil {
+			t.Fatal(err)
+		}
+		id = r.ID
+	}
+	clock.take(time.Minute)()
+	run("s", "r", "deploy", "--revert", id)
+	var judged, undone int
+	for line := range strings.Lines(run("runs", "--output", "json")) {
+		var r runInfo
+		if err := json.Unmarshal([]byte(line), &r); err != nil {
+			t.Fatal(err)
+		}
+		if r.Reverts != "" {
+			undone++
+			if r.RecoveryTime != "" || r.Recovery != "" || r.ElapsedSeconds != 0 || r.Result != "ok" {
+				t.Errorf("a revert: %+v", r)
+			}
+		} else if r.Recovery == "within" {
+			judged++
+		}
+	}
+	if undone != 1 || judged != 1 {
+		t.Errorf("%d reverts, %d judged runs", undone, judged)
+	}
+	if list := run("runs"); strings.Count(list, "(target 30m)") != 1 {
+		t.Errorf("runs:\n%s", list)
+	}
+}
