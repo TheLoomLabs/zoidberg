@@ -391,7 +391,7 @@ func TestExportSaysWhatItCouldNotRead(t *testing.T) {
 		if rerr != nil || len(rows) != 2 || col(t, rows[0], rows[1], "target") != "dev" {
 			t.Errorf("--since %s: the rows of the log that could be read: %v %v", since, rows, rerr)
 		}
-		if !strings.Contains(errOut, "this file is not complete: 1 audit log couldn't be read, so its runs are not in it: s r deploy on prod") {
+		if !strings.Contains(errOut, "this file is not complete: 1 audit log couldn't be read in full, so runs of it are not in this file: s r deploy on prod") {
 			t.Errorf("--since %s: stderr:\n%s", since, errOut)
 		}
 	}
@@ -488,5 +488,44 @@ func TestExportHasNoValues(t *testing.T) {
 		if !allowed[k] {
 			t.Errorf("the JSON export has a field %q that the CSV has no column for", k)
 		}
+	}
+}
+
+// A line of a log that isn't a record (damaged, or half written by a crash) is left out of the
+// reader's runs, so the export says so, as it does for a log it can't read.
+func TestExportSaysWhenALineIsDamaged(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	cfg := writeConfig(t, exportTargets)
+	dir, rt := t.TempDir(), newReasonTool()
+	if _, _, err := execute(t.Context(), dir, rt.systems(), strings.NewReader(""), "--config", cfg, "--target", "prod", "s", "r", "deploy", "--change", "CHG-9"); err != nil {
+		t.Fatal(err)
+	}
+	other := t.TempDir()
+	if _, _, err := execute(t.Context(), other, rt.systems(), strings.NewReader(""), "--config", cfg, "--target", "dev", "s", "r", "deploy"); err != nil {
+		t.Fatal(err)
+	}
+	matches, _ := filepath.Glob(filepath.Join(dir, "s", "r", "deploy", "target-prod", "*", "audit.jsonl"))
+	raw, _ := os.ReadFile(matches[0])
+	lines := strings.SplitAfter(strings.TrimRight(string(raw), "\n"), "\n")
+	// The run's start line is cut to its first 40 bytes.
+	if err := os.WriteFile(matches[0], []byte(lines[0][:40]+"\n"+strings.Join(lines[1:], "")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, errOut, err := execute(t.Context(), dir, rt.systems(), strings.NewReader(""), "--config", cfg, "runs", "export", "--since", "all", "--change", "CHG-9")
+	if ExitCode(err) != ExitFailed {
+		t.Errorf("exit %d, %v", ExitCode(err), err)
+	}
+	if !strings.Contains(errOut, "this file is not complete: 1 audit log couldn't be read in full, so runs of it are not in this file: s r deploy on prod (1 line that isn't a record)") {
+		t.Errorf("stderr:\n%s", errOut)
+	}
+	if rows, rerr := csv.NewReader(strings.NewReader(out)).ReadAll(); rerr != nil || len(rows) < 1 {
+		t.Errorf("the header is still written: %v %v", rows, rerr)
+	}
+	// A log whole again gives exit 0.
+	if err := os.WriteFile(matches[0], raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, errOut, err := execute(t.Context(), dir, rt.systems(), strings.NewReader(""), "--config", cfg, "runs", "export", "--since", "all"); err != nil || strings.Contains(errOut, "not complete") {
+		t.Errorf("a whole log: %v\n%s", err, errOut)
 	}
 }

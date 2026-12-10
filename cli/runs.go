@@ -185,6 +185,8 @@ type runQuery struct {
 	// unread keeps the logs whose last record couldn't be read, with a since, so that reading
 	// them can say what is wrong; the export must not leave one out without a word.
 	unread bool
+	// skipped, when set, is called for each line of an audit log that isn't an audit record, which is left out.
+	skipped func()
 }
 
 // readRuns returns the runs in the audit logs in the store, newest first. A
@@ -408,6 +410,9 @@ func readAudit(ctx context.Context, st store.Store, l auditLog, q runQuery, curr
 		var line auditLine
 		if jerr := json.Unmarshal(sl.Data, &line); jerr != nil || line.RunID == "" || line.Time.IsZero() {
 			fmt.Fprintf(warn, "warning: %s: skipped a line that isn't an audit record\n", homeRelative(sl.Where()))
+			if q.skipped != nil {
+				q.skipped()
+			}
 			return true
 		}
 		run := byID[line.RunID]

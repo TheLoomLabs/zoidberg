@@ -223,9 +223,9 @@ history keeps attempts.`,
 			}
 			if err == nil && len(skipped) > 0 {
 				// What could be read is written; the file must not look whole when it isn't.
-				fmt.Fprintf(errOut, "error: this file is not complete: %s couldn't be read, so its runs are not in it: %s\n",
+				fmt.Fprintf(errOut, "error: this file is not complete: %s couldn't be read in full, so runs of it are not in this file: %s\n",
 					plural(len(skipped), "audit log"), strings.Join(skipped, ", "))
-				return withCode(ExitFailed, fmt.Errorf("%s couldn't be read", plural(len(skipped), "audit log")))
+				return withCode(ExitFailed, fmt.Errorf("%s couldn't be read in full", plural(len(skipped), "audit log")))
 			}
 			return err
 		},
@@ -249,10 +249,16 @@ func eachLog(ctx context.Context, st store.Store, logs []auditLog, q runQuery, w
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		runs, err := readAudit(ctx, st, l, q, stateRunID(ctx, st.Dir(l.key)), warn)
-		if err != nil && !errors.Is(err, fs.ErrNotExist) { // a log removed since it was found has no runs
+		damaged, name := 0, strings.Join(l.action, " ")+" on "+cmp.Or(logTarget(l.key), "no target")
+		lq := q
+		lq.skipped = func() { damaged++ }
+		runs, err := readAudit(ctx, st, l, lq, stateRunID(ctx, st.Dir(l.key)), warn)
+		switch {
+		case err != nil && !errors.Is(err, fs.ErrNotExist): // a log removed since it was found has no runs
 			warnUnreadable(warn, err) // one unreadable file hides only its own runs
-			*skipped = append(*skipped, strings.Join(l.action, " ")+" on "+cmp.Or(logTarget(l.key), "no target"))
+			*skipped = append(*skipped, name)
+		case damaged > 0:
+			*skipped = append(*skipped, fmt.Sprintf("%s (%s)", name, plural(damaged, "line that isn't a record")))
 		}
 		slices.SortStableFunc(runs, func(a, b *runInfo) int { return b.Started.Compare(a.Started) })
 		if err := emit(runs); err != nil {
