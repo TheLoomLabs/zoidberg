@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"encoding/csv"
 	"errors"
@@ -106,6 +107,16 @@ func csvCell(s string) string {
 	return s
 }
 
+// exportResults are the results a run can have: how its last invocation ended, or one of the
+// records that stand for themselves (refused, unlocked) or have no end (unfinished).
+var exportResults = []string{"ok", "failed", "parked", "abandoned", "unfinished", "refused", "unlocked"}
+
+// logTarget is the target of the audit log whose key in the store this is, or "".
+func logTarget(key string) string {
+	_, target, _ := keyParts(key)
+	return target
+}
+
 func runsExportCmd(g *globals) *cobra.Command {
 	var since, until, action, target, result, change, output string
 	cmd := &cobra.Command{
@@ -139,6 +150,9 @@ history keeps attempts.`,
 			if strings.TrimSpace(since) == "" {
 				return withCode(ExitUsage, errors.New(`--since is needed: the start of the period, such as --since 2026-10-01 (with --until 2027-01-01 to end it), or "all"`))
 			}
+			if result != "" && !slices.Contains(exportResults, result) {
+				return withCode(ExitUsage, fmt.Errorf("--result must be one of %s, not %q", strings.Join(exportResults, ", "), result))
+			}
 			if cmd.Flags().Changed("change") && strings.TrimSpace(change) == "" {
 				return withCode(ExitUsage, errors.New("--change needs the ID of a change ticket, such as CHG-1234"))
 			}
@@ -160,7 +174,7 @@ history keeps attempts.`,
 				fmt.Fprintf(errOut, "runs with a record from %s up to %s (not included)\n", utc(from), utc(to))
 			}
 			filter := runFilter(result, "", strings.TrimSpace(change))
-			q := runQuery{action: action, target: target, since: from}
+			q := runQuery{action: action, target: target, since: from, unread: true}
 			q.keep = func(r *runInfo) bool {
 				// Any record of the run in the period: the lines are still here, since keep judges the run whole.
 				if !slices.ContainsFunc(r.Lines, func(l auditLine) bool { return !l.Time.Before(from) && l.Time.Before(to) }) {
@@ -185,7 +199,8 @@ history keeps attempts.`,
 					return err
 				}
 			}
-			err = eachLog(cmd.Context(), st, logs, q, errOut, func(runs []*runInfo) error {
+			var skipped []string
+			err = eachLog(cmd.Context(), st, logs, q, errOut, &skipped, func(runs []*runInfo) error {
 				for _, r := range runs {
 					row := exportOf(r)
 					if w == nil {
@@ -206,6 +221,12 @@ history keeps attempts.`,
 				w.Flush()
 				err = errors.Join(err, w.Error())
 			}
+			if err == nil && len(skipped) > 0 {
+				// What could be read is written; the file must not look whole when it isn't.
+				fmt.Fprintf(errOut, "error: this file is not complete: %s couldn't be read, so its runs are not in it: %s\n",
+					plural(len(skipped), "audit log"), strings.Join(skipped, ", "))
+				return withCode(ExitFailed, fmt.Errorf("%s couldn't be read", plural(len(skipped), "audit log")))
+			}
 			return err
 		},
 	}
@@ -214,7 +235,7 @@ history keeps attempts.`,
 	f.StringVar(&until, "until", "now", "the end of the period, not included: a date, an RFC 3339 time, how long ago, or now")
 	f.StringVar(&action, "action", "", `only runs of this action, such as "site release deploy", or of all actions under "site release"`)
 	f.StringVar(&target, "target", "", "only runs against this target")
-	f.StringVar(&result, "result", "", "only runs with this result: ok, failed, parked, unfinished, refused or unlocked")
+	f.StringVar(&result, "result", "", "only runs with this result: ok, failed, parked, abandoned, unfinished, refused or unlocked")
 	f.StringVar(&change, "change", "", "only the runs made under this change ticket, exactly as it was given: any invocation of a run counts")
 	f.StringVar(&output, "output", "csv", "csv, or json for one JSON object per run")
 	return cmd
@@ -222,7 +243,8 @@ history keeps attempts.`,
 
 // eachLog reads the audit logs one at a time, and gives emit each log's runs, newest first, before it reads
 // the next: the runs of every log are never held at once.
-func eachLog(ctx context.Context, st store.Store, logs []auditLog, q runQuery, warn io.Writer, emit func([]*runInfo) error) error {
+// A log that can't be read is named in skipped, and the others are still read.
+func eachLog(ctx context.Context, st store.Store, logs []auditLog, q runQuery, warn io.Writer, skipped *[]string, emit func([]*runInfo) error) error {
 	for _, l := range logs {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -230,6 +252,7 @@ func eachLog(ctx context.Context, st store.Store, logs []auditLog, q runQuery, w
 		runs, err := readAudit(ctx, st, l, q, stateRunID(ctx, st.Dir(l.key)), warn)
 		if err != nil && !errors.Is(err, fs.ErrNotExist) { // a log removed since it was found has no runs
 			warnUnreadable(warn, err) // one unreadable file hides only its own runs
+			*skipped = append(*skipped, strings.Join(l.action, " ")+" on "+cmp.Or(logTarget(l.key), "no target"))
 		}
 		slices.SortStableFunc(runs, func(a, b *runInfo) int { return b.Started.Compare(a.Started) })
 		if err := emit(runs); err != nil {

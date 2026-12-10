@@ -186,6 +186,10 @@ mytool runs export --since all --change CHG-1234 --output json
 - **Order and memory.** It reads one audit log at a time and writes its rows before reading the next, so
   the file is never held whole, and the most it holds is the runs of the busiest one log in the period. The
   rows go log by log, the newest run first within one: sort by `started` in the spreadsheet.
+- **A file that isn't whole says so.** A log that can't be read (a permission, a damaged file) is named on
+  stderr, the command exits with code 1, and the rows of the logs it could read are still written: check the
+  exit code before an audit file is handed over. `--result` takes one of `ok`, `failed`, `parked`,
+  `abandoned`, `unfinished`, `refused` or `unlocked`; another word is refused, so a typo isn't an empty file.
 - **Not covered:** each step (`runs show`), the values, a PDF, and a signature or checksum of the file
   (`sha256sum` it, and keep the sum with it).
 

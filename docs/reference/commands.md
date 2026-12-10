@@ -125,7 +125,7 @@ Every action takes these, besides its own parameters. A parameter can't have one
 | `runs export --action` | Only runs of this action, or of the actions under a system or resource. |
 | `runs export --change` | Only runs made under this change ticket, as it was given: any invocation of a run counts. |
 | `runs export --output` | `csv` (the default), or `json` for one JSON object per run. |
-| `runs export --result` | Only runs with this result: `ok`, `failed`, `parked`, `unfinished`, `refused` or `unlocked`. |
+| `runs export --result` | Only runs with this result: `ok`, `failed`, `parked`, `abandoned`, `unfinished`, `refused` or `unlocked`; another value is refused. |
 | `runs export --since` | The start of the period. Needed: a date (midnight in your time zone), an RFC 3339 time, how long before `--until` (`90d`, `2w`), or `all`. |
 | `runs export --target` | Only runs against this target. |
 | `runs export --until` | The end of the period, not included: a date, an RFC 3339 time, how long ago, or `now` (the default). |
