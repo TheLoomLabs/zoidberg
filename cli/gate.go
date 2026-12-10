@@ -211,10 +211,10 @@ func reasonRequiredMessage(t *target) string {
 }
 
 // recoveryTime is the objective the target sets for the action, as it wrote it, or
-// "" when it sets none. A dry run is never measured, nor is a revert: an undo is not a
-// recovery, and recorded as one it would count as a recovery that never happened.
-func recoveryTime(t *target, path []string, notMeasured bool) string {
-	if t == nil || notMeasured {
+// "" when it sets none. A dry run is never measured. (An undo isn't either: the engine
+// leaves the objective off the start line of any run that reverts another.)
+func recoveryTime(t *target, path []string, dryRun bool) string {
+	if t == nil || dryRun {
 		return ""
 	}
 	return t.RecoveryTime[strings.Join(path, " ")]

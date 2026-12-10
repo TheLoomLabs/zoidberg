@@ -151,7 +151,7 @@ To measure a recovery, resume a stopped run rather than starting it again: a new
 own time. Any `ok` run of a listed action is judged, a real recovery as much as a drill, and so is a
 `rehearse` run on a target that lists it (the cheapest drill). A fleet judges each target's run by
 that target's own entry, and an `apply` is measured from the apply's start, not from when the plan was
-made. Recovery point objectives (how much data may be lost) and a schedule for drills are not measured or kept.
+made. An undo is no recovery: a `--revert`, the undo of `--undo-on-failure` and a rehearsal's undo are recorded with no recovery time and are never judged. Recovery point objectives (how much data may be lost) and a schedule for drills are not measured or kept.
 
 ## Which manual step to automate next
 
