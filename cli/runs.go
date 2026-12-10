@@ -182,6 +182,9 @@ type runQuery struct {
 	limit int
 	// lines keeps each run's audit lines, which runs show prints.
 	lines bool
+	// unread keeps the logs whose last record couldn't be read, with a since, so that reading
+	// them can say what is wrong; the export must not leave one out without a word.
+	unread bool
 }
 
 // readRuns returns the runs in the audit logs in the store, newest first. A
@@ -237,7 +240,11 @@ func windowLogs(ctx context.Context, st store.Store, q runQuery, warn io.Writer)
 		// Sorted newest first: from the first log that ends before since on,
 		// no log holds a record in the window.
 		if i := slices.IndexFunc(logs, func(l auditLog) bool { return l.last.Before(q.since) }); i >= 0 {
-			logs = logs[:i]
+			var unread []auditLog
+			if q.unread {
+				unread = slices.DeleteFunc(slices.Clone(logs[i:]), func(l auditLog) bool { return !l.last.IsZero() })
+			}
+			logs = append(logs[:i], unread...)
 		}
 	}
 	return logs, nil

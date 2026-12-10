@@ -2,9 +2,11 @@ package cli
 
 import (
 	"encoding/csv"
+	"encoding/json/v2"
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -275,14 +277,15 @@ func TestExportReadsOneLogAtATime(t *testing.T) {
 		t.Fatalf("%d logs: %v", len(logs), err)
 	}
 	var sizes []int
-	err = eachLog(t.Context(), d, logs, runQuery{}, os.Stderr, func(runs []*runInfo) error {
+	var skipped []string
+	err = eachLog(t.Context(), d, logs, runQuery{}, os.Stderr, &skipped, func(runs []*runInfo) error {
 		sizes = append(sizes, len(runs))
 		return nil
 	})
 	if err != nil || len(sizes) != 2 || sizes[0]+sizes[1] != 3 {
 		t.Errorf("emitted %v, %v", sizes, err)
 	}
-	if err := eachLog(t.Context(), d, logs, runQuery{}, os.Stderr, func([]*runInfo) error { return errors.New("stop") }); err == nil || err.Error() != "stop" {
+	if err := eachLog(t.Context(), d, logs, runQuery{}, os.Stderr, &skipped, func([]*runInfo) error { return errors.New("stop") }); err == nil || err.Error() != "stop" {
 		t.Errorf("an error from emit: %v", err)
 	}
 	_ = engine.Operator
@@ -353,5 +356,137 @@ func TestExportRunThatSpansTheStartOfThePeriod(t *testing.T) {
 	}
 	if len(got) != 2 || !slices.Contains(ids, "ok CHG-7") || !slices.Contains(ids, "refused ") {
 		t.Errorf("from 1 October the reader gives %v", ids)
+	}
+}
+
+// An export must not look complete when it isn't: a log that can't be read is named on stderr, the
+// command exits non-zero, and the rows of the logs that could be read are still written.
+func TestExportSaysWhatItCouldNotRead(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("a file can't be made unreadable here")
+	}
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	cfg := writeConfig(t, exportTargets)
+	dir, rt := t.TempDir(), newReasonTool()
+	for _, target := range []string{"dev", "prod"} {
+		rt.first.done, rt.second.done = false, false
+		if _, _, err := execute(t.Context(), dir, rt.systems(), strings.NewReader(""), "--config", cfg, "--target", target, "s", "r", "deploy"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	prod, _ := filepath.Glob(filepath.Join(dir, "s", "r", "deploy", "target-prod", "*", "audit.jsonl"))
+	if len(prod) != 1 {
+		t.Fatalf("logs: %v", prod)
+	}
+	if err := os.Chmod(prod[0], 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(prod[0], 0o600) })
+	for _, since := range []string{"all", "2020-01-01T00:00:00Z"} { // a start time must not drop the log without a word
+		out, errOut, err := execute(t.Context(), dir, rt.systems(), strings.NewReader(""), "--config", cfg, "runs", "export", "--since", since)
+		if ExitCode(err) != ExitFailed {
+			t.Errorf("--since %s: exit %d, %v", since, ExitCode(err), err)
+		}
+		rows, rerr := csv.NewReader(strings.NewReader(out)).ReadAll()
+		if rerr != nil || len(rows) != 2 || col(t, rows[0], rows[1], "target") != "dev" {
+			t.Errorf("--since %s: the rows of the log that could be read: %v %v", since, rows, rerr)
+		}
+		if !strings.Contains(errOut, "this file is not complete: 1 audit log couldn't be read, so its runs are not in it: s r deploy on prod") {
+			t.Errorf("--since %s: stderr:\n%s", since, errOut)
+		}
+	}
+}
+
+// --result is one of the results a run has: a typo isn't an empty file.
+func TestExportRefusesAnUnknownResult(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	cfg := writeConfig(t, exportTargets)
+	for _, result := range []string{"bogus", "OK", "needs-person"} {
+		_, _, err := execute(t.Context(), t.TempDir(), newReasonTool().systems(), strings.NewReader(""), "--config", cfg, "runs", "export", "--since", "all", "--result", result)
+		if ExitCode(err) != ExitUsage || err == nil || !strings.Contains(err.Error(), "--result must be one of ok, failed, parked, abandoned, unfinished, refused, unlocked") {
+			t.Errorf("%s: exit %d, %v", result, ExitCode(err), err)
+		}
+	}
+	for _, result := range exportResults {
+		if _, _, err := execute(t.Context(), t.TempDir(), newReasonTool().systems(), strings.NewReader(""), "--config", cfg, "runs", "export", "--since", "all", "--result", result); err != nil {
+			t.Errorf("%s: %v", result, err)
+		}
+	}
+}
+
+// A resume is not the beginning of a run: a run whose first invocation is before --since, with another
+// person's line between its invocations, is exported with its first start (the person, the ticket, the
+// time), and not from the resume alone.
+func TestExportResumeIsNotTheBeginningOfARun(t *testing.T) {
+	people(t, teamPeople)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	clock := newRecClock(t)
+	cfg := writeConfig(t, exportTargets)
+	dir, rt := t.TempDir(), newReasonTool()
+	run := func(who string, args ...string) error {
+		as(t, who)
+		asUser(t, who)
+		_, _, err := execute(t.Context(), dir, rt.systems(), strings.NewReader(""), append([]string{"--config", cfg, "--target", "prod", "s", "r", "deploy"}, args...)...)
+		return err
+	}
+	clock.at = time.Date(2026, 10, 22, 9, 0, 0, 0, time.UTC)
+	rt.second.applyErr = errors.New("boom")
+	if err := run("alice", "--change", "CHG-1"); ExitCode(err) != ExitFailed {
+		t.Fatal(err)
+	}
+	// Someone is refused on 25 October, between the two invocations (a refusal takes no lock).
+	matches, _ := filepath.Glob(filepath.Join(dir, "s", "r", "deploy", "target-prod", "*", "audit.jsonl"))
+	f, err := os.OpenFile(matches[0], os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.WriteString(`{"time":"2026-10-25T10:00:00Z","run_id":"refused-1","run":"refused","result":"refused","user":"mallory","error":"x"}` + "\n")
+	f.Close()
+	clock.at = time.Date(2026, 11, 21, 9, 0, 0, 0, time.UTC)
+	rt.second.applyErr = nil
+	if err := run("bob", "--resume", "--change", "CHG-2"); err != nil {
+		t.Fatal(err)
+	}
+	rows, _, _ := exportRows(t, dir, cfg, rt, "--since", "2026-10-27T00:00:00Z", "--until", "2026-12-01T00:00:00Z")
+	if len(rows) != 2 {
+		t.Fatalf("%v", rows)
+	}
+	r, h := rows[1], rows[0]
+	if col(t, h, r, "started") != "2026-10-22T09:00:00Z" || col(t, h, r, "run_by") != "alice; bob" || col(t, h, r, "change") != "CHG-1; CHG-2" {
+		t.Errorf("the run is exported from its resume alone: %v", r)
+	}
+}
+
+// The values of a run are not in the export, in either format.
+func TestExportHasNoValues(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	cfg := writeConfig(t, exportTargets)
+	dir, rt := t.TempDir(), newReasonTool()
+	if _, _, err := execute(t.Context(), dir, rt.systems(), strings.NewReader(""), "--config", cfg, "--target", "dev", "s", "r", "deploy", "--name", "app-7f3a"); err != nil {
+		t.Fatal(err)
+	}
+	for _, format := range []string{"json", "csv"} {
+		out, _, err := execute(t.Context(), dir, rt.systems(), strings.NewReader(""), "--config", cfg, "runs", "export", "--since", "all", "--output", format)
+		if err != nil || !strings.Contains(out, "s r deploy") {
+			t.Fatalf("%s: %v\n%s", format, err, out)
+		}
+		if strings.Contains(out, "app-7f3a") || strings.Contains(out, "db.dev") || strings.Contains(out, "params") || strings.Contains(out, "values") {
+			t.Errorf("%s holds a value:\n%s", format, out)
+		}
+	}
+	// And nothing but the fields of exportRow: the JSON keys are those of the CSV's columns.
+	out, _, _ := execute(t.Context(), dir, rt.systems(), strings.NewReader(""), "--config", cfg, "runs", "export", "--since", "all", "--output", "json")
+	var obj map[string]any
+	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &obj); err != nil {
+		t.Fatal(err)
+	}
+	allowed := map[string]bool{"change": true, "changes": true}
+	for _, c := range exportColumns {
+		allowed[c] = true
+	}
+	for k := range obj {
+		if !allowed[k] {
+			t.Errorf("the JSON export has a field %q that the CSV has no column for", k)
+		}
 	}
 }
