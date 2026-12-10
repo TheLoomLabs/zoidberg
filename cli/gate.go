@@ -209,3 +209,12 @@ func changeExample(t *target) string {
 func reasonRequiredMessage(t *target) string {
 	return fmt.Sprintf("target %s needs --reason, saying why this run is made, such as --reason \"CHG-1234 rotate the keys\"", t.name)
 }
+
+// recoveryTime is the objective the target sets for the action, as it wrote it, or
+// "" when it sets none. A dry run is never measured.
+func recoveryTime(t *target, path []string, dryRun bool) string {
+	if t == nil || dryRun {
+		return ""
+	}
+	return t.RecoveryTime[strings.Join(path, " ")]
+}

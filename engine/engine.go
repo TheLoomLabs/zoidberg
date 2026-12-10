@@ -268,6 +268,11 @@ type Options struct {
 	// target lists its action as one that needs no approved plan. The start event
 	// and the audit log's start line for this invocation record it.
 	Standard bool
+	// RecoveryTime is the time this run is meant to take, as a length of time such as
+	// "30m": the objective the target set for the action when the run started. The
+	// audit log's start line for this invocation records it, so that a later change
+	// of the objective can't judge an earlier run again.
+	RecoveryTime string
 	// Note says something about how this invocation was allowed to start that
 	// isn't a reason, such as that it resumed a parked run past the expiry of
 	// the plan it carries out. The audit log's start line for this invocation
@@ -395,6 +400,8 @@ type auditRecord struct {
 	Change string `json:"change,omitempty"`
 	// Standard is on a start line: this invocation ran as a standard change, without a plan.
 	Standard bool `json:"standard,omitzero"`
+	// RecoveryTime is on a start line: the objective the target set when this invocation started.
+	RecoveryTime string `json:"recovery_time,omitempty"`
 	// Note is on a start line: how this invocation was allowed to start, when
 	// that isn't a reason (see Options.Note).
 	Note string `json:"note,omitempty"`
@@ -714,7 +721,7 @@ func (r *Runner) Run(ctx context.Context, env *Env) (runErr error) {
 	if audit != nil {
 		// The start and end lines let a reader of the log tell who ran
 		// it and how each invocation ended.
-		if err := appendAudit(auditRecord{Run: "start", User: Operator(), Resume: r.Resume, Reason: r.Reason, Change: r.Change, Standard: r.Standard, Note: r.Note, OutsideWindow: r.OutsideWindow, Plan: r.Plan, Reverts: r.Reverts, Fleet: r.Fleet, FleetTargets: r.FleetTargets}); err != nil {
+		if err := appendAudit(auditRecord{Run: "start", User: Operator(), Resume: r.Resume, Reason: r.Reason, Change: r.Change, Standard: r.Standard, RecoveryTime: r.RecoveryTime, Note: r.Note, OutsideWindow: r.OutsideWindow, Plan: r.Plan, Reverts: r.Reverts, Fleet: r.Fleet, FleetTargets: r.FleetTargets}); err != nil {
 			return err
 		}
 		defer func() {

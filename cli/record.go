@@ -44,6 +44,9 @@ func writeRecord(w io.Writer, r *runInfo, resume string) {
 	if r.Reason != "" {
 		row("Reason", mdText(r.Reason))
 	}
+	if r.RecoveryTime != "" {
+		row("Recovery", mdText(r.recoveryRow()))
+	}
 	if len(r.changeIDs) > 0 {
 		var ids []string
 		for _, id := range r.changeIDs {

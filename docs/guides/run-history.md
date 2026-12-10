@@ -121,6 +121,38 @@ Here is the record of a publish that failed and was resumed:
 
 ```
 
+## Measuring a recovery
+
+A recovery drill (restore from a backup, fail over) is judged against a recovery time objective. A
+target can say how long an action should take, in the targets file, which is where the owner of the
+objective sets it:
+
+```json
+{"targets": {"prod": {"recovery_time": {"db restore run": "30m"}}}}
+```
+
+A run of `db restore run` on `prod` is then recorded with that `recovery_time` on its start line, so
+a drill keeps the objective it was made under even if the file is edited later. The time is
+measured from the run's first start to its final end, as `runs` shows them: it includes manual steps,
+gates, waits, and the gap between a stop and the `--resume` that continued it, as a real recovery
+would have. A run that ended `ok` is judged `within` the time (or exactly on it) or `over` it; one
+that failed, parked or hasn't ended shows its time so far and is not judged. A resumed run is judged
+by the objective its first start had.
+
+- **`runs`** says it in the RESULT column: `ok in 22m0s (target 30m)`, or `ok in 41m0s (over target 30m)`.
+  The result stays `ok`, so `runs --result ok` finds it. A run with no recovery time shows `ok` as before.
+- **`runs show`** has a `recovery` line, and `--output markdown` a Recovery row in the change record.
+- **`runs --output json`** has `recovery_time`, `elapsed_seconds` and, for a run that ended ok,
+  `recovery` (`"within"` or `"over"`).
+- **When it was last drilled** is the newest `ok` run of the action on the target: `runs --action "db restore run" --target prod`,
+  or `last_ok` in `rot --output json`.
+
+To measure a recovery, resume a stopped run rather than starting it again: a new run counts only its
+own time. Any `ok` run of a listed action is judged, a real recovery as much as a drill, and so is a
+`rehearse` run on a target that lists it (the cheapest drill). A fleet judges each target's run by
+that target's own entry, and an `apply` is measured from the apply's start, not from when the plan was
+made. Recovery point objectives (how much data may be lost) and a schedule for drills are not measured or kept.
+
 ## Which manual step to automate next
 
 Once a runbook is a process, the audit log knows which steps still wait for a person, how

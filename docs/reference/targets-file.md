@@ -44,6 +44,7 @@ page is an error, not something ignored, so a misspelled key can't quietly do no
 | `windows` | When runs that change things are allowed: a list of [windows](#a-window). None means always. A dry run, `check` and the commands that only read are allowed at any time. |
 | `production` | `true` says the target is where it matters. `rot` uses it to report a process that has never succeeded on one; nothing else reads it, and a target without it isn't guessed to be staging from its name. |
 | `require_plan` | `true` refuses a run that changes things unless it carries out an approved plan. |
+| `recovery_time` | How long a run of an action should take, by the action's whole command path: `{"db restore run": "30m"}`, each a [length of time](commands.md#lengths-of-time) between a second and 90 days. A run of a listed action is recorded with it, measured from its first start to its final end, and judged `within` or `over` when it ends ok; see [measuring a recovery](../guides/run-history.md#measuring-a-recovery). A path that names no action is refused when the file is read. Only this file sets it: an inventory's command can't, though its `defaults` can. |
 | `standard` | The actions that need no plan on a target with `require_plan`: a list of whole command paths, such as `["db backup run"]`. A path covers that action only, never the actions under it; one that names no action is refused when the file is read. An action that uses others is standard only when it and each of them is listed. Everything else a run is held to still applies. See [standard changes](../guides/safe-production-changes.md#standard-changes). |
 | `plan_expires_after` | How long a plan of the target can be approved and applied, as a [length of time](commands.md#lengths-of-time) of a minute to 90 days, such as `8h`, `36h` or `30d`. A day when left out. |
 | `rules` | Who may run, approve and override a window: [rules](#rules). Without them anyone may. |
@@ -103,7 +104,7 @@ what the command prints.
 | `shell` | The command as a string run by `sh -c`, for a pipeline. |
 | `output_settings` | The settings the output may set, such as `["host", "region"]`. Required; `[]` for an inventory that gives only names. Any other key in the output is refused. |
 | `timeout` | How long the command may take, as a [length of time](commands.md#lengths-of-time) such as `30s`. 30 seconds when left out, at most 10 minutes. |
-| `defaults` | The fields every target of the inventory starts from, as in [a target](#a-target): `confirm`, `require_reason`, `require_change`, `change_pattern`, `require_plan`, `standard`, `plan_expires_after`, `windows`, `rules`, `webhook`, `settings` and `secrets`. In `secrets`, `{target}` stands for the target's name, and `{TARGET}` for the name in capitals with `-` as `_`. |
+| `defaults` | The fields every target of the inventory starts from, as in [a target](#a-target): `confirm`, `require_reason`, `require_change`, `change_pattern`, `require_plan`, `standard`, `recovery_time`, `plan_expires_after`, `windows`, `rules`, `webhook`, `settings` and `secrets`. In `secrets`, `{target}` stands for the target's name, and `{TARGET}` for the name in capitals with `-` as `_`. |
 
 ## The s3 state
 
