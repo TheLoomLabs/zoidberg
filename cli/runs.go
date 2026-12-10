@@ -43,6 +43,8 @@ type auditLine struct {
 	Change string `json:"change,omitempty"`
 	// Standard is on the start line of an invocation made as a standard change, without a plan.
 	Standard bool `json:"standard,omitzero"`
+	// RecoveryTime is on a start line: the objective the target set for the action then.
+	RecoveryTime string `json:"recovery_time,omitempty"`
 	// OutsideWindow is on the start line of an invocation that began
 	// outside its target's maintenance window, with --outside-window.
 	OutsideWindow bool   `json:"outside_window,omitzero"`
@@ -117,6 +119,13 @@ type runInfo struct {
 	Change    string   `json:"change,omitempty"`
 	Changes   []string `json:"changes,omitempty"`
 	changeIDs []string
+	// RecoveryTime is the objective the run began under, as the target wrote it, from
+	// its first start line: a resume doesn't move it. ElapsedSeconds is the time from the
+	// first start to the final end (or to the last line, for a run that hasn't ended ok), and
+	// Recovery says "within" or "over" for a run that ended ok; the others are not judged.
+	RecoveryTime   string  `json:"recovery_time,omitempty"`
+	ElapsedSeconds float64 `json:"elapsed_seconds,omitzero"`
+	Recovery       string  `json:"recovery,omitempty"`
 	// Standard is set when the run was made as a standard change of its target:
 	// the target lists the action as one that needs no plan, and none was used.
 	Standard bool `json:"standard,omitzero"`
@@ -470,6 +479,44 @@ func (r *runInfo) finish() {
 		r.Changes = r.changeIDs // runs --output json has changes only for a run under more than one
 	}
 	r.Resumable = r.Resumable && r.Result != "ok" && r.Result != ""
+	r.judge()
+}
+
+// judge sets what the run's first start line says it was to take, how long it took
+// from its first start to its final end, and whether that was within it. Only a run
+// that ended ok is judged: another shows its time so far.
+func (r *runInfo) judge() {
+	for _, l := range r.Lines {
+		if l.Run != "start" {
+			continue
+		}
+		r.RecoveryTime = l.RecoveryTime
+		break
+	}
+	d, err := parseSpan(r.RecoveryTime)
+	if r.RecoveryTime == "" || err != nil {
+		r.RecoveryTime = ""
+		return
+	}
+	elapsed := r.Ended.Sub(r.Started)
+	r.ElapsedSeconds = elapsed.Seconds()
+	if r.Result == "ok" {
+		r.Recovery = "within"
+		if elapsed > d {
+			r.Recovery = "over"
+		}
+	}
+}
+
+// recoveryText is, for the list of runs, how long a run that had a recovery time took.
+func (r *runInfo) recoveryText() string {
+	if r.RecoveryTime == "" || r.Result != "ok" {
+		return ""
+	}
+	if r.Recovery == "over" {
+		return " in " + timeText(r.ElapsedSeconds) + " (over target " + r.RecoveryTime + ")"
+	}
+	return " in " + timeText(r.ElapsedSeconds) + " (target " + r.RecoveryTime + ")"
 }
 
 // reasonText is the run's first reason, marked when it began outside the
@@ -558,7 +605,7 @@ func runsCmd(g *globals) *cobra.Command {
 				// Everything here comes from the audit log, whose values
 				// and errors can hold escape sequences.
 				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", r.Started.Local().Format(time.DateTime), printable.Line(r.Action),
-					printable.Line(dash(r.Target)), printable.Line(r.resultText()+r.revertText()), printable.Line(dash(r.User)),
+					printable.Line(dash(r.Target)), printable.Line(r.resultText()+r.recoveryText()+r.revertText()), printable.Line(dash(r.User)),
 					printable.Line(r.ID[:min(8, len(r.ID))]), printable.Line(Values(r.Params).String()), printable.Line(r.reasonText()))
 			}
 			return w.Flush()
@@ -653,6 +700,9 @@ func runShowCmd(g *globals) *cobra.Command {
 			fmt.Fprintf(w, "started\t%s\n", printable.Line(started))
 			if r.Reason != "" {
 				fmt.Fprintf(w, "reason\t%s\n", printable.Line(r.Reason))
+			}
+			if r.RecoveryTime != "" {
+				fmt.Fprintf(w, "recovery\t%s\n", printable.Line(r.recoveryRow()))
 			}
 			if len(r.changeIDs) > 0 {
 				fmt.Fprintf(w, "change\t%s\n", printable.Line(strings.Join(r.changeIDs, ", ")))
@@ -865,4 +915,17 @@ func dash(s string) string {
 		return "-"
 	}
 	return s
+}
+
+// recoveryRow says, for runs show and the change record, what the run was to take and
+// what it took: judged when it ended ok, and the time so far otherwise.
+func (r *runInfo) recoveryRow() string {
+	took := timeText(r.ElapsedSeconds)
+	switch r.Recovery {
+	case "within":
+		return took + ", within the recovery time of " + r.RecoveryTime
+	case "over":
+		return took + ", over the recovery time of " + r.RecoveryTime
+	}
+	return took + " so far, not judged against the recovery time of " + r.RecoveryTime + " (the run didn't end ok)"
 }

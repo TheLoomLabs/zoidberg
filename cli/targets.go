@@ -92,6 +92,11 @@ type target struct {
 	// approved plan on a target that has require_plan: its standard changes. An
 	// action that uses others is standard only when each of them is listed too.
 	Standard []string `json:"standard"`
+	// RecoveryTime is how long a run of an action should take, by the action's whole
+	// command path, as a length of time such as "30m": the objective a recovery is
+	// measured against. It is the owner's, set in the file and by no inventory
+	// command; a run of a listed action is recorded with it and judged against it.
+	RecoveryTime map[string]string `json:"recovery_time"`
 	// PlanExpiresAfter is how long a plan of the target can be approved and
 	// applied, as a duration such as "8h"; a day when it is left out.
 	PlanExpiresAfter string `json:"plan_expires_after"`
@@ -239,6 +244,14 @@ func checkTarget(name string, t *target, params map[string]bool, actions map[str
 		}
 		if _, ok := actions[a]; !ok {
 			return fmt.Errorf("target %s: standard: no action is called %q, so it would never apply; list the whole command path of an action, such as \"db backup run\": a part of one doesn't cover the actions under it", name, a)
+		}
+	}
+	for _, a := range slices.Sorted(maps.Keys(t.RecoveryTime)) {
+		if _, ok := actions[a]; !ok {
+			return fmt.Errorf("target %s: recovery_time: no action is called %q; give the whole command path of an action, such as \"db restore run\"", name, a)
+		}
+		if d, err := parseSpan(t.RecoveryTime[a]); err != nil || d < time.Second || d > 90*24*time.Hour {
+			return fmt.Errorf("target %s: recovery_time for %q is %q, not a length of time between a second and 90 days, such as \"30m\" or \"4h\"", name, a, t.RecoveryTime[a])
 		}
 	}
 	if t.PlanExpiresAfter != "" {
