@@ -153,6 +153,42 @@ own time. Any `ok` run of a listed action is judged, a real recovery as much as 
 that target's own entry, and an `apply` is measured from the apply's start, not from when the plan was
 made. An undo is no recovery: a `--revert`, the undo of `--undo-on-failure` and a rehearsal's undo are recorded with no recovery time and are never judged. Recovery point objectives (how much data may be lost) and a schedule for drills are not measured or kept.
 
+## Exporting runs for an audit
+
+An audit asks for the evidence of a period: every change made in the quarter, who ran it, under which
+ticket, who confirmed it, how it ended. `runs export` writes one row for each run:
+
+```sh
+mytool runs export --since 2026-10-01 --until 2027-01-01 > q4.csv
+mytool runs export --since all --change CHG-1234 --output json
+```
+
+- **The period.** `--since` is needed, so that a file is never quietly a partial one. A date is
+  midnight in your time zone, and `--until` is not included, so `--until 2027-01-01` ends with
+  31 December. The window is printed on stderr in UTC, and every time in the file is UTC (RFC 3339).
+  A run is in the period when **any record of it** is: a run begun on 30 September, stopped, and resumed
+  on 2 October, when the change was made, is in both quarters' files. Its `started` is still its first
+  start.
+- **The columns** (`--output csv` has a header row and RFC 4180 rows): `run_id`, `action`, `target`,
+  `run_by` (everyone who started or resumed it, in order), `started`, `ended` (empty for a run that
+  hasn't ended), `result`, `reason`, `change` (every ticket), `standard`, `plan_id`, `planned_by`,
+  `approved_by`, `approved_at`, `confirmed_by` (those who confirmed a step, not those who declined one),
+  `outside_window`, `recovery_time`, `elapsed_seconds`, `recovery`, `fleet` and `reverts`. Several people
+  or tickets in one cell are joined by `; `. A run from before a column was recorded leaves it empty. The
+  runs' values are not written: `runs show` has them. `--output json` writes the same fields, one object a
+  line, with the lists as lists.
+- **A refusal is a row** (`result` `refused`), as is a broken lock (`unlocked`): the history keeps attempts,
+  and an auditor may want them.
+- **Text in a spreadsheet.** A cell that begins with `=`, `+`, `-` or `@` gets a `'` in front, so that a
+  spreadsheet shows a reason or a ticket that looks like a formula as text, and doesn't run it: the ticket
+  `-5` reads `'-5` in the file. Invisible and bidirectional characters are written as escapes, as in every
+  other output.
+- **Order and memory.** It reads one audit log at a time and writes its rows before reading the next, so
+  the file is never held whole, and the most it holds is the runs of the busiest one log in the period. The
+  rows go log by log, the newest run first within one: sort by `started` in the spreadsheet.
+- **Not covered:** each step (`runs show`), the values, a PDF, and a signature or checksum of the file
+  (`sha256sum` it, and keep the sum with it).
+
 ## Which manual step to automate next
 
 Once a runbook is a process, the audit log knows which steps still wait for a person, how
