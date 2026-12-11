@@ -16,6 +16,16 @@ Runs that a tool started before an upgrade can be continued with `--resume` afte
 release so far reads the state and audit files the earlier ones wrote. The exceptions are
 listed below.
 
+## Unreleased
+
+**Fixed:** a log that a crash left in the middle of a line no longer loses the next record. The first record a run wrote after the crash was glued
+onto the half line, so the run lost its start line (its user, ticket and reason) and the log held a damaged line from then on; it now starts on a line of its own. Logs already glued stay
+damaged: `runs export` exits 1 for them, as for any damaged line, until the line is repaired or removed.
+
+**Fixed:** `runs export` exits 1 for a damaged line, since v0.21.0, and that included the half-written line a crash leaves, so every export that read the log failed until someone edited it. A
+half-written line (the front of a record, cut short) is now skipped with a warning that names the file and the line, in `runs export` and in the
+commands that list runs, and the export exits 0 when nothing else is wrong. Any other line that isn't a record still makes the export exit 1.
+
 ## v0.21.0
 
 From v0.20.0.

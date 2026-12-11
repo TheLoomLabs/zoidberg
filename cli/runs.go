@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -320,6 +321,18 @@ func auditLogs(ctx context.Context, st store.Store, q runQuery, warn io.Writer) 
 	return logs, nil
 }
 
+// recordStart is how every audit line begins.
+const recordStart = `{"time":`
+
+// tornLine reports whether a line that didn't read as a record (err is why) is the front of one that was cut
+// short: it begins as a record does, and its JSON ends too soon. That is what a crash, a full disk or a killed process
+// leaves of the line it was writing, wherever in the log it is. A line that is closed and wrong, has a character
+// that isn't JSON, isn't valid UTF-8, or begins as nothing of ours does is damage, and is not this.
+func tornLine(data []byte, err error) bool {
+	d := string(bytes.TrimSpace(data))
+	return d != "" && errors.Is(err, io.ErrUnexpectedEOF) && (strings.HasPrefix(d, recordStart) || strings.HasPrefix(recordStart, d))
+}
+
 // lastTime is the time of the last audit record in the log, or zero when it
 // has none or can't be read.
 func lastTime(ctx context.Context, a store.Audit) time.Time {
@@ -409,6 +422,11 @@ func readAudit(ctx context.Context, st store.Store, l auditLog, q runQuery, curr
 	err := st.Dir(l.key).Audit().ReadBackward(ctx, func(sl store.Line) bool {
 		var line auditLine
 		if jerr := json.Unmarshal(sl.Data, &line); jerr != nil || line.RunID == "" || line.Time.IsZero() {
+			if tornLine(sl.Data, jerr) {
+				// What a crash leaves of the line it was writing: nothing is wrong with the rest of the log.
+				fmt.Fprintf(warn, "warning: %s: skipped a half-written line, cut short as a crash leaves it\n", homeRelative(sl.Where()))
+				return true
+			}
 			fmt.Fprintf(warn, "warning: %s: skipped a line that isn't an audit record\n", homeRelative(sl.Where()))
 			if q.skipped != nil {
 				q.skipped()

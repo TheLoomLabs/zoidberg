@@ -63,7 +63,8 @@ continue it with: guide site release deploy --notice=5 --version=1.4.0 --resume
   shows one.
 - **Both take `--output json`**: `runs` writes one object per run, `runs show` the run with its
   audit lines. A line in an audit log that isn't an audit record, or a log that can't be read,
-  is skipped with a warning on stderr, and the rest still list.
+  is skipped with a warning on stderr, and the rest still list. A half-written line, which is what a crash leaves
+  (see [the audit log](../reference/audit-log.md)), is skipped with a warning of its own.
 
 They read the audit logs and state files and nothing else, so they show only what the audit
 log holds: parameter values and secret references. An error or value there can hold a remote server's text;
@@ -187,10 +188,11 @@ mytool runs export --since all --change CHG-1234 --output json
   the file is never held whole, and the most it holds is the runs of the busiest one log in the period. The
   rows go log by log, the newest run first within one: sort by `started` in the spreadsheet.
 - **A file that isn't whole says so.** A log that can't be read (a permission), or that has a line that isn't
-  a record (a damaged or half-written one: the run on it could be missing, with its ticket), is named on stderr
+  a record (damage: text that isn't JSON, a record with a wrong field, bytes that aren't valid UTF-8; the run on it could be missing, with its ticket), is named on stderr
   with how many lines were left out, the command exits with code 1, and the rows it could read are still
-  written: check the exit code before an audit file is handed over. A log whose last line a crash half
-  wrote therefore fails every export of its period until that line is repaired or removed. `--result` takes one of `ok`, `failed`, `parked`,
+  written: check the exit code before an audit file is handed over. A half-written line, the front of a record cut short, which is what a crash or
+  a full disk leaves, is not damage: the export warns on stderr, naming the file and the line, skips it and exits 0 when
+  nothing else is wrong. The run it belonged to may read as unfinished, so look at the warning when a run you expect is not there. `--result` takes one of `ok`, `failed`, `parked`,
   `abandoned`, `unfinished`, `refused` or `unlocked`; another word is refused, so a typo isn't an empty file.
 - **Not covered:** each step (`runs show`), the values, a PDF, and a signature or checksum of the file
   (`sha256sum` it, and keep the sum with it).
