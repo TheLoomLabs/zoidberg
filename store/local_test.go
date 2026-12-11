@@ -313,3 +313,19 @@ func TestLocalAppenderStartsALineOfItsOwn(t *testing.T) {
 		})
 	}
 }
+
+// A write that failed may have left part of a line: the next record, if there is one, starts a line of its own.
+func TestLocalAppenderAfterAFailedWrite(t *testing.T) {
+	f, err := os.Create(filepath.Join(t.TempDir(), "audit.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ap := &localAppender{f: f}
+	f.Close()
+	if err := ap.Append([]byte("one")); err == nil {
+		t.Fatal("a write to a closed file worked")
+	}
+	if !ap.cut {
+		t.Error("after a failed write the next record doesn't start a line of its own")
+	}
+}
