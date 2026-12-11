@@ -1,0 +1,195 @@
+# Running from a schedule or an alert
+
+"Can it run every night?" and "Can it run when an alert fires?" have the same answer: yes, when
+something starts it. A tool built with zoidberg has no scheduler and no listener, and no server
+to keep running. A cron line, a CI job or a small receiver of your own starts it, and then the run
+is the run a person would make: the same target, windows, rules, lock, history and exit code. This page
+is what to pass, what to expect, and how to hand an alert's fields to a command safely.
+[Running from CI, cron and bots](ci-cron-and-bots.md) has the exit codes and the checks to schedule.
+
+## What a run nobody watches needs
+
+Take a target that is made for it: it says why the run is made, under which ticket, and whom to tell.
+
+```json
+{
+  "default": "staging",
+  "targets": {
+    "staging": {},
+    "prod": {"require_reason": true, "require_change": true, "change_pattern": "CHG-[0-9]{4}", "webhook": "env:OPS_WEBHOOK"}
+  }
+}
+```
+
+Without them the run is refused, with exit code 2, before anything changes:
+
+```console
+$ ./demo --target prod notes site publish </dev/null; echo "exit $?"
+Error: target prod needs --reason, saying why this run is made, such as --reason "CHG-1234 rotate the keys"
+exit 2
+```
+
+With them, it runs with no terminal and says how it went. This is the text of the run; with
+`--output json` the same run writes its events to stdout, as the [CI guide](ci-cron-and-bots.md) shows:
+
+```console
+$ DEMO_PUBLISH_OK=1 ./demo --target prod notes site publish --reason "nightly publish" --change CHG-1234 </dev/null; echo "exit $?"
+on target prod
+applied     create-dir
+applied     write-page
+applied     publish
+exit 0
+```
+
+What to pass, and what it does when nobody is there:
+
+- **`--target`**, as for a person: the target decides the values, the secrets, the window and the rules.
+  Don't leave it to the target a job's environment happens to default to.
+- **`--reason`, and `--change` when the target requires one** (`require_change`): a schedule has no ticket of its
+  own, so give it the standing ticket for the work, or make the action a [standard change](safe-production-changes.md#standard-changes)
+  of a target that needs a plan. The audit log records them with the user the job runs as.
+- **No terminal.** Stdin that isn't a terminal already means nobody can answer, and `--non-interactive` says so
+  for a job that has one. A manual step, or a gate that wasn't passed with `--yes`, stops the run with exit
+  code 3. A gate is a question for a person, so pass `--yes` only from a job that is meant to go past it. A manual step
+  can't be answered by `--yes`: give it a `Done` that checks the work, or leave the action to a person.
+- **The maintenance window is the blackout calendar.** A job may fire every night; the target's
+  `windows` decide whether it may change anything then. Outside the window the run is refused with exit code 7
+  (`Error: target prod is outside its maintenance window (sat,sun 02:00-04:00 UTC); the next one opens …`),
+  and nothing ran. Don't add `--outside-window` to a schedule: it would remove the calendar, and it needs
+  `--reason` and is recorded each time. Treat 7 as "not now" in the job, and the other non-zero codes as a failure.
+  A dry run and `check` are allowed at any time.
+- **The user the job runs as** is who the history names, and the target's `rules` apply to them (exit code 9 when they
+  may not run it). Give the job a user of its own, and let `rules.run` name it.
+- **A run that is still going** holds the action's lock, so the next firing exits 4 instead of starting a second
+  run. Treat 4 as "try later"; don't pile up retries.
+- **A run that parked**, waiting for a time, exits 12, which is fine, and `runs resume-due` continues it: see
+  [one cron line for every parked run](timeouts-and-retries.md#one-cron-line-for-every-parked-run).
+
+### Where the lock and the history live
+
+By default each machine keeps its own state, lock and history. That is wrong for a job that runs on
+a CI runner, a container or a Kubernetes pod, where the next run starts with nothing: it can't `--resume`
+what an earlier firing left, `runs` shows only this firing, and two firings on two runners don't see each other's lock.
+Give the job the team's shared store, or a state directory that survives:
+see [sharing state between machines](teams.md#sharing-state-between-machines).
+
+## From a schedule
+
+A cron line runs the tool the way the person would, with a reason and a ticket. Cron's environment is nearly
+empty: give the line the variables the target's `env:` secret references read, or use a reference that doesn't need one.
+
+```sh
+# m h dom mon dow
+0 3 * * *  OPS_WEBHOOK=https://chat.example.com/hooks/ops /usr/local/bin/ops --target prod notes site publish --reason "nightly publish" --change CHG-1234
+```
+
+A systemd timer is the same command in a service, started by a timer. `Type=oneshot` makes the service wait for the run, so the
+exit code is the unit's result:
+
+```ini
+# ops-nightly.service
+[Service]
+Type=oneshot
+User=ops
+EnvironmentFile=/etc/ops/env
+ExecStart=/usr/local/bin/ops --target prod notes site publish --reason "nightly publish" --change CHG-1234
+
+# ops-nightly.timer
+[Timer]
+OnCalendar=*-*-* 03:00:00
+Persistent=true
+[Install]
+WantedBy=timers.target
+```
+
+- **Kubernetes:** a `CronJob` whose container's `command` is the same argv, one string per argument, and
+  `concurrencyPolicy: Forbid` so a second pod doesn't start while one runs (the lock would refuse it with 4 anyway). A pod has no
+  local state that outlives it: use the shared store.
+- **GitHub Actions:** `on: schedule: - cron: "0 3 * * *"` runs the workflow's steps on the default branch, in UTC, with a runner
+  that starts empty: the shared store again. Pass the secrets as `env:` of the step.
+
+What to schedule, besides a change: `check --target prod` for [drift](ci-cron-and-bots.md#checking-for-drift), `rehearse` on staging,
+and `runs resume-due` for parked runs. Each exits with the code that says what to do.
+
+## From an alert
+
+zoidberg has no listener, so an alert can't call it directly. Something has to start the command: a pipeline
+that the alert triggers, or a small receiver the team runs. Alertmanager and PagerDuty each send their own JSON, so
+between them and a CI service (GitHub's `repository_dispatch` API, a GitLab or Jenkins trigger) there is a step that turns one into the
+other, with the CI service's token. That step and its authentication are the team's: zoidberg ships none, and
+anyone who can reach the receiver can start what it starts.
+
+What matters is the last step, the command, and how the alert's fields get into it. **An alert's fields are not yours.** A label
+or an annotation can be set by whoever can write a metric or a rule, so treat each as input from a stranger:
+
+1. **One argument, one field.** Pass each as the value of a flag, in argv: `--name "$SERVICE"`. Never build the
+   command line as a string, and never `sh -c "… $SERVICE"`: the field would be parsed as shell.
+2. **Let the parameter refuse.** The action's parameter decides what it accepts, with `Choices` (the only values allowed) or
+   `Validate`; see [parameters](parameters-and-data.md). A refusal is exit code 2 and starts no run:
+
+   ```console
+   $ ./guide site release deploy --version '1.5.0; rm -rf /' --yes </dev/null; echo "exit $?"
+   Error: --version: "1.5.0; rm -rf /": use digits and dots, such as 1.4.0
+   exit 2
+   ```
+3. **The alert never picks the action, the target or a flag.** Write them in the job; take only values from the alert,
+   and only for parameters that can't hurt.
+4. **The reason names the alert.** `--reason "alert $ALERT_ID"` puts it in the audit log, the webhook and
+   `runs`, so the change record says who and what started the run. A target that requires a plan, or a second person to
+   confirm, still does, so an alert can start the work a person must approve.
+
+A GitHub Actions workflow started by `repository_dispatch` does this. (`service restart` is an action of your tool, with a `name` parameter that has `Choices`; the transcript above is the example tool's `deploy`.) The payload comes in through `env:` and not into the `run:` text,
+since `${{ … }}` is pasted into the script before the shell reads it, and a field with a quote in it would be code:
+
+```yaml
+name: respond-to-alert
+on:
+  repository_dispatch:
+    types: [alert]
+jobs:
+  respond:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go build -o ops ./cmd/ops
+      - name: Run the action
+        env:
+          SERVICE: ${{ github.event.client_payload.service }}
+          ALERT_ID: ${{ github.event.client_payload.alert_id }}
+          OPS_WEBHOOK: ${{ secrets.OPS_WEBHOOK }}
+        run: ./ops --target prod service restart --name "$SERVICE" --reason "alert $ALERT_ID" --change CHG-1234 --output json
+```
+
+A receiver of your own does the same with its language's argv call (`exec.Command("ops", "--target", "prod", …)` in Go, a list and
+never `shell=True` in Python), starts the tool in the background, and answers the alert tool at once, since a run takes as long as it takes.
+
+### What a person sees
+
+The target's webhook hears of every run it starts and ends, with the reason and the ticket, so the channel that people watch says what
+the alert started and how it ended:
+
+```json
+{"v":1,"event":"start","text":"demo: notes site publish on prod: started by you (change CHG-1234): alert 4711","tool":"demo","action":"notes site publish","target":"prod","reason":"alert 4711","change":"CHG-1234","user":"you","time":"2026-12-11T17:28:32Z"}
+{"v":1,"event":"end","text":"demo: notes site publish on prod: ok (change CHG-1234): alert 4711","tool":"demo","action":"notes site publish","target":"prod","reason":"alert 4711","change":"CHG-1234","user":"you","result":"ok","time":"2026-12-11T17:28:32Z"}
+```
+
+A job that wants the events itself uses `--output json`: one event a line on stdout, the last one an `end` with the exit code (see
+[JSON events](../reference/json-events.md)). A run that failed is continued with `--resume` by the same job or a person, with the same
+values, and `runs show` has its steps.
+
+### What isn't covered
+
+- A listener: there is none. A receiver and its authentication, TLS and rate limit are the team's.
+- Deciding whether an alert is real, or mapping one to the right action: that is the receiver's job. An alert that fires twice
+  starts a second run, which the lock refuses while the first is going, and which finds each step done once it has finished.
+- Alertmanager's or PagerDuty's own configuration.
+
+## A chat bot
+
+A bot is the same pattern with a person's command as the alert: it receives `/ops deploy 1.5.0`, checks who sent it
+against its own list, and runs the tool with the version as one argument and the sender in the reason. It
+reads the result from `--output json`, the `end` event's `result` and `exit_code`, and answers in the channel. A bot's user is the one the history names, so
+give it a user of its own and `rules` that name only what it may do, and let a target's `confirm` rules hand the dangerous steps to a person.

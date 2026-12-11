@@ -1,7 +1,7 @@
 # Running from CI, cron and bots
 
 A tool runs the same without a person at the terminal, and its exit code says how the run
-ended. To see the codes, build the tool rather than using `go run`:
+ended. To start one from a schedule or an alert, see [Running from a schedule or an alert](schedules-and-alerts.md). To see the codes, build the tool rather than using `go run`:
 
 | Code | Meaning | What to do |
 |---|---|---|

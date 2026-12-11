@@ -49,6 +49,7 @@ Running it:
 - [Working in a team](guides/teams.md): who may change what, and sharing state between machines.
 - [Fleets and inventories](guides/fleets-and-inventories.md): one action on many targets, and targets from a command.
 - [Running from CI, cron and bots](guides/ci-cron-and-bots.md): the exit code of a run nobody watches, and what to do for each.
+- [Running from a schedule or an alert](guides/schedules-and-alerts.md): what a cron line, a timer or an alert-started job passes, and how an alert's fields get into a command safely.
 - [Run history](guides/run-history.md): every run is in the audit log, and `runs` lists them.
 - [Automation](guides/automation.md): exit codes, JSON events, drift checks, change records, rollback and plans, in short.
 - [Example: PostgreSQL](guides/example-postgresql.md): a small tool that manages roles, users and extensions.
