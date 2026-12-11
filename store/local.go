@@ -235,16 +235,49 @@ func (a localAudit) Appender(context.Context, string) (Appender, error) {
 	if err != nil {
 		return nil, err
 	}
-	return localAppender{f}, nil
+	return &localAppender{f: f, cut: endsMidLine(a.path)}, nil
 }
 
-type localAppender struct{ f *os.File }
+// endsMidLine reports whether the file at path ends in the middle of a line: it isn't empty and its
+// last byte isn't a newline, as a crash or a full disk leaves a line it was writing. A file that can't be read
+// is taken to be whole.
+func endsMidLine(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || info.Size() == 0 {
+		return false
+	}
+	var last [1]byte
+	if _, err := f.ReadAt(last[:], info.Size()-1); err != nil {
+		return false
+	}
+	return last[0] != '\n'
+}
 
-func (a localAppender) Append(line []byte) error {
-	_, err := a.f.Write(append(line[:len(line):len(line)], '\n'))
+type localAppender struct {
+	f *os.File
+	// cut is set when the log ended in the middle of a line when it was opened: the first record
+	// starts a line of its own, so it isn't glued to what the crash left, and lost with it.
+	cut bool
+}
+
+func (a *localAppender) Append(line []byte) error {
+	buf := make([]byte, 0, len(line)+2)
+	if a.cut {
+		buf = append(buf, '\n')
+	}
+	// One write, so a record is never apart from the newline before it.
+	_, err := a.f.Write(append(append(buf, line...), '\n'))
+	if err == nil {
+		a.cut = false
+	}
 	return err
 }
-func (a localAppender) Close() error { return a.f.Close() }
+func (a *localAppender) Close() error { return a.f.Close() }
 
 func (a localAudit) Read(ctx context.Context, fn func(Line) bool) error {
 	f, err := os.Open(a.path)
