@@ -56,12 +56,13 @@ What to pass, and what it does when nobody is there:
   `windows` decide whether it may change anything then. Outside the window the run is refused with exit code 7
   (`Error: target prod is outside its maintenance window (sat,sun 02:00-04:00 UTC); the next one opens …`),
   and nothing ran. Don't add `--outside-window` to a schedule: it would remove the calendar, and it needs
-  `--reason` and is recorded each time. Treat 7 as "not now" in the job, and the other non-zero codes as a failure.
+  `--reason` and is recorded each time.
+  Treat 7 as "not now" in the job; the other codes are as the list below says.
   A dry run and `check` are allowed at any time.
 - **The user the job runs as** is who the history names, and the target's `rules` apply to them (exit code 9 when they
   may not run it). Give the job a user of its own, and let `rules.run` name it.
-- **A run that is still going** holds the action's lock, so the next firing exits 4 instead of starting a second
-  run. Treat 4 as "try later"; don't pile up retries.
+- **A run that is still going** holds the lock of its action and values, so a firing with the same values exits 4 instead of
+  starting a second run (one with other values runs beside it). Treat 4 as "try later"; don't pile up retries.
 - **A run that parked**, waiting for a time, exits 12, which is fine, and `runs resume-due` continues it: see
   [one cron line for every parked run](timeouts-and-retries.md#one-cron-line-for-every-parked-run).
 
@@ -103,10 +104,11 @@ WantedBy=timers.target
 ```
 
 - **Kubernetes:** a `CronJob` whose container's `command` is the same argv, one string per argument, and
-  `concurrencyPolicy: Forbid` so a second pod doesn't start while one runs (the lock would refuse it with 4 anyway). A pod has no
+  `concurrencyPolicy: Forbid` so a second pod doesn't start while one runs (with the shared store the lock would refuse it with 4 anyway). A pod has no
   local state that outlives it: use the shared store.
 - **GitHub Actions:** `on: schedule: - cron: "0 3 * * *"` runs the workflow's steps on the default branch, in UTC, with a runner
-  that starts empty: the shared store again. Pass the secrets as `env:` of the step.
+  that starts empty: the shared store again. GitHub can start a scheduled run late when it is busy, and turns `schedule:` off after 60 days without
+  activity in a public repository. Pass the secrets as `env:` of the step.
 
 What to schedule, besides a change: `check --target prod` for [drift](ci-cron-and-bots.md#checking-for-drift), `rehearse` on staging,
 and `runs resume-due` for parked runs. Each exits with the code that says what to do.
@@ -138,7 +140,7 @@ or an annotation can be set by whoever can write a metric or a rule, so treat ea
    `runs`, so the change record says who and what started the run. A target that requires a plan, or a second person to
    confirm, still does, so an alert can start the work a person must approve.
 
-A GitHub Actions workflow started by `repository_dispatch` does this. (`service restart` is an action of your tool, with a `name` parameter that has `Choices`; the transcript above is the example tool's `deploy`.) The payload comes in through `env:` and not into the `run:` text,
+A GitHub Actions workflow started by `repository_dispatch` does this. (`service restart` is an action of your tool, with a `name` parameter that has `Choices`; the transcript above is the example tool's `deploy`.) The `concurrency` line makes GitHub run one dispatch at a time; without the shared store, two runners would not see each other's lock. The payload comes in through `env:` and not into the `run:` text,
 since `${{ … }}` is pasted into the script before the shell reads it, and a field with a quote in it would be code:
 
 ```yaml
@@ -149,6 +151,7 @@ on:
 jobs:
   respond:
     runs-on: ubuntu-latest
+    concurrency: {group: ops-prod}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -168,7 +171,8 @@ never `shell=True` in Python), starts the tool in the background, and answers th
 
 ### What a person sees
 
-The target's webhook hears of every run it starts and ends, with the reason and the ticket, so the channel that people watch says what
+The target's webhook hears of every run it starts and ends (a webhook that can't be reached, or whose `env:` variable the job doesn't have, only warns
+on stderr and the run goes on, so the job's log is where a missing message shows), with the reason and the ticket, so the channel that people watch says what
 the alert started and how it ended:
 
 ```json
@@ -183,8 +187,11 @@ values, and `runs show` has its steps.
 ### What isn't covered
 
 - A listener: there is none. A receiver and its authentication, TLS and rate limit are the team's.
-- Deciding whether an alert is real, or mapping one to the right action: that is the receiver's job. An alert that fires twice
-  starts a second run, which the lock refuses while the first is going, and which finds each step done once it has finished.
+- Deciding whether an alert is real, or mapping one to the right action: that is the receiver's job.
+- **Repeats.** An alert tool sends a firing alert again: Alertmanager every `repeat_interval` (4 hours unless set), PagerDuty on each
+  update of an incident. The lock refuses a repeat while the first run is going, but one that comes after it has finished is a new
+  run: a step with a `Done` is skipped once it is done, and a step without one runs again, so a `service restart` restarts the service
+  again. Have the receiver or the pipeline drop repeats by the alert's ID or fingerprint, or give the steps a check of what they would change.
 - Alertmanager's or PagerDuty's own configuration.
 
 ## A chat bot
