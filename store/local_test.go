@@ -273,3 +273,43 @@ func TestLocalAppendersTogether(t *testing.T) {
 		}
 	}
 }
+
+// A log that a crash left in the middle of a line gets the next record on a line of its own: the half line
+// stays one line, and the record isn't glued to it and lost with it.
+func TestLocalAppenderStartsALineOfItsOwn(t *testing.T) {
+	read := func(path string) string {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	for _, c := range []struct{ name, before, want string }{
+		{"no log yet", "", "one\ntwo\n"},
+		{"a whole log", "old\n", "old\none\ntwo\n"},
+		{"a log that ends in half a line", `{"time":"2026-12-11T19:5`, "{\"time\":\"2026-12-11T19:5\none\ntwo\n"},
+		{"a log that ends in a blank line", "old\n\n", "old\n\none\ntwo\n"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "audit.jsonl")
+			if c.before != "" {
+				if err := os.WriteFile(path, []byte(c.before), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ap, err := localAudit{path}.Appender(t.Context(), "run")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, line := range []string{"one", "two"} {
+				if err := ap.Append([]byte(line)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ap.Close()
+			if got := read(path); got != c.want {
+				t.Errorf("the log is %q, want %q", got, c.want)
+			}
+		})
+	}
+}
