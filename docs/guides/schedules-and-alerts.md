@@ -59,7 +59,8 @@ What to pass, and what it does when nobody is there:
   (`Error: target prod is outside its maintenance window (sat,sun 02:00-04:00 UTC); the next one opens …`),
   and nothing ran. Don't add `--outside-window` to a schedule: it would remove the calendar, and it needs
   `--reason` and is recorded each time.
-  Treat 7 as "not now" in the job; the other codes are as the list below says.
+  Treat 7 as "not now" in the job, 4 and 12 as the next two points say, and any other non-zero code (1, 2, 3, 9) as a failure to look at:
+  [Exit codes](../reference/exit-codes.md) lists them all.
   A dry run and `check` are allowed at any time.
 - **The user the job runs as** is who the history names, and the target's `rules` apply to them (exit code 9 when they
   may not run it). Give the job a user of its own, and let `rules.run` name it.
@@ -87,20 +88,24 @@ and name the targets file with `--config`.
 0 3 * * *  /usr/local/bin/ops --config /etc/ops/targets.json --target prod notes site publish --reason "nightly publish" --change CHG-1234
 ```
 
-A systemd timer is the same command in a service, started by a timer. `Type=oneshot` makes the service wait for the run, so the
-exit code is the unit's result, so a window that is closed (7), a run still going (4) or a parked one (12) would show as a failure unless the
-unit says they are fine (`SuccessExitStatus`). `/etc/ops/env` holds `KEY=value` lines, one a line, with no `export`; `systemctl enable --now ops-nightly.timer` starts the timer:
+A systemd timer is the same command in a service, started by a timer. Save the two units below as `/etc/systemd/system/ops-nightly.service`
+and `/etc/systemd/system/ops-nightly.timer`, and start the timer with `systemctl enable --now ops-nightly.timer`. `Type=oneshot` makes the
+service wait for the run, so the exit code is the unit's result. A window that is closed (7), a run still going (4) or a parked one (12)
+would then show as a failure, unless the unit says they are fine, as `SuccessExitStatus` does. `/etc/ops/env` holds `KEY=value` lines, one a line,
+with no `export`.
 
 ```ini
-# ops-nightly.service
+# /etc/systemd/system/ops-nightly.service
 [Service]
 Type=oneshot
 User=ops
 EnvironmentFile=/etc/ops/env
 SuccessExitStatus=4 7 12
 ExecStart=/usr/local/bin/ops --config /etc/ops/targets.json --target prod notes site publish --reason "nightly publish" --change CHG-1234
+```
 
-# ops-nightly.timer
+```ini
+# /etc/systemd/system/ops-nightly.timer
 [Timer]
 OnCalendar=*-*-* 03:00:00
 Persistent=true
@@ -145,7 +150,7 @@ or an annotation can be set by whoever can write a metric or a rule, so treat ea
    `runs`, so the change record says who and what started the run. A target that requires a plan, or a second person to
    confirm, still does, so an alert can start the work a person must approve.
 
-A GitHub Actions workflow started by `repository_dispatch` does this. (`service restart` is an invented action of your tool, with a `name` parameter that has `Choices`. `go build -o ops .` builds a tool made with `zoidberg init`, and `targets.json` is its targets file, kept in the repository. The transcripts on this page are of the example tools: `go build -o demo ./examples/demo` and `go build -o guide ./examples/guide` build them.) The `concurrency` line makes GitHub run one dispatch at a time; without the shared store, two runners would not see each other's lock. The payload comes in through `env:` and not into the `run:` text,
+A GitHub Actions workflow started by `repository_dispatch` does this. (`service restart` is an invented action of your tool, with a `name` parameter that has `Choices`. `go build -o ops .` builds a tool made with `zoidberg init`, and `targets.json` is its targets file, kept in the repository. The transcripts on this page are of the example tools: `go build -o demo ./examples/demo` and `go build -o guide ./examples/guide` build them.) The `concurrency` line makes GitHub run one dispatch at a time, which the lock can't do without the shared store, as two runners don't see each other's. GitHub keeps one run going and one waiting per group, and drops an older waiting run when a newer one comes: a burst of alerts can lose a dispatch. If no alert may be lost, leave `concurrency` out and use the shared store: the lock then refuses a second run with the same values (exit 4) and its job fails where a person can see it, instead of being dropped. The payload comes in through `env:` and not into the `run:` text,
 since `${{ … }}` is pasted into the script before the shell reads it, and a field with a quote in it would be code:
 
 ```yaml
@@ -167,7 +172,6 @@ jobs:
         env:
           SERVICE: ${{ github.event.client_payload.service }}
           ALERT_ID: ${{ github.event.client_payload.alert_id }}
-          OPS_WEBHOOK: ${{ secrets.OPS_WEBHOOK }}
         run: ./ops --config targets.json --target prod service restart --name "$SERVICE" --reason "alert $ALERT_ID" --change CHG-1234 --output json
 ```
 
@@ -186,7 +190,7 @@ curl -sS -X POST -H "Authorization: Bearer $GITHUB_TOKEN" -H "Accept: applicatio
 
 ### What a person sees
 
-A target with `"webhook": "env:OPS_WEBHOOK"` (a reference, since the URL is a secret) has a webhook that hears of every run it starts and ends (a webhook that can't be reached, or whose `env:` variable the job doesn't have, only warns
+A target with `"webhook": "env:OPS_WEBHOOK"` (a reference, since the URL is a secret) has a webhook that hears of every run it starts and ends (a webhook that can't be reached, or whose `env:` variable the job doesn't have (pass it as `env:` of the step, as the workflow passes the payload), only warns
 on stderr and the run goes on, so the job's log is where a missing message shows), with the reason and the ticket, so the channel that people watch says what
 the alert started and how it ended:
 
