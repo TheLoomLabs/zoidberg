@@ -272,9 +272,8 @@ func (a *localAppender) Append(line []byte) error {
 	}
 	// One write, so a record is never apart from the newline before it.
 	_, err := a.f.Write(append(append(buf, line...), '\n'))
-	if err == nil {
-		a.cut = false
-	}
+	// A write that failed may have written part of the line: the next record starts a line of its own.
+	a.cut = err != nil
 	return err
 }
 func (a *localAppender) Close() error { return a.f.Close() }

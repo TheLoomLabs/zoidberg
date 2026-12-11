@@ -332,15 +332,20 @@ const recordStart = `{"time":`
 // has a character that isn't JSON (a NUL with more text after it too), isn't valid UTF-8, or begins as nothing of ours does
 // is damage, and is not this.
 func tornLine(data []byte) bool {
-	d := bytes.TrimRight(data, "\x00")
+	d := auditText(data)
 	if len(d) == 0 {
-		return len(data) > 0 // nothing but NULs
+		return bytes.IndexByte(data, 0) >= 0 // nothing but NULs (and blanks)
 	}
-	d = bytes.TrimSpace(d)
+	d = bytes.TrimLeft(d, " \t")
 	var l auditLine
 	err := json.Unmarshal(d, &l)
 	return len(d) > 0 && errors.Is(err, io.ErrUnexpectedEOF) && (bytes.HasPrefix(d, []byte(recordStart)) || bytes.HasPrefix([]byte(recordStart), d))
 }
+
+// auditText is a line of an audit log without what can follow it that isn't part of it: zero bytes, which a file
+// system leaves after a power loss (our writer never writes one raw, so they are no part of a line), and the spaces, tabs
+// and line ends around them. A record that is whole in front of them is a record.
+func auditText(data []byte) []byte { return bytes.TrimRight(data, "\x00 \t\r\n") }
 
 // lastTime is the time of the last audit record in the log, or zero when it
 // has none or can't be read.
@@ -348,7 +353,7 @@ func lastTime(ctx context.Context, a store.Audit) time.Time {
 	var last time.Time
 	a.ReadBackward(ctx, func(l store.Line) bool {
 		var line auditLine
-		if json.Unmarshal(l.Data, &line) != nil || line.RunID == "" || line.Time.IsZero() {
+		if json.Unmarshal(auditText(l.Data), &line) != nil || line.RunID == "" || line.Time.IsZero() {
 			return true // a half-written line, say
 		}
 		last = line.Time
@@ -430,7 +435,7 @@ func readAudit(ctx context.Context, st store.Store, l auditLog, q runQuery, curr
 	}
 	err := st.Dir(l.key).Audit().ReadBackward(ctx, func(sl store.Line) bool {
 		var line auditLine
-		if jerr := json.Unmarshal(sl.Data, &line); jerr != nil || line.RunID == "" || line.Time.IsZero() {
+		if jerr := json.Unmarshal(auditText(sl.Data), &line); jerr != nil || line.RunID == "" || line.Time.IsZero() {
 			if tornLine(sl.Data) {
 				// What a crash leaves of the line it was writing: nothing is wrong with the rest of the log.
 				fmt.Fprintf(warn, "warning: %s: skipped a half-written line, cut short as a crash leaves it\n", homeRelative(sl.Where()))

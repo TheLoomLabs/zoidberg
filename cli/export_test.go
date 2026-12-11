@@ -691,7 +691,7 @@ func TestTornLine(t *testing.T) {
 		}
 	}
 	// What a power loss leaves: the front of a record, or nothing, then zero bytes.
-	for _, data := range []string{line[:60] + strings.Repeat("\x00", 64), strings.Repeat("\x00", 64), "\x00", line[:1] + "\x00\x00", recordStart + "\x00"} {
+	for _, data := range []string{line[:60] + strings.Repeat("\x00", 64), strings.Repeat("\x00", 64), "\x00", line[:1] + "\x00\x00", recordStart + "\x00", "  " + line[:30], line[:30] + "\x00\x00 \r"} {
 		if !check(data) {
 			t.Errorf("%q isn't torn", data)
 		}
@@ -717,34 +717,79 @@ func TestTornLine(t *testing.T) {
 	}
 }
 
-// A power loss can leave the end of the log as zero bytes after the front of a line. That is a torn write: the export
-// warns and exits 0; a NUL with text after it is damage.
+// A power loss can leave the end of the log as zero bytes, after the front of a line or after a whole one whose newline
+// never landed. A torn front is skipped with a warning, a whole record is read as one, and a NUL with text after it is damage.
 func TestExportToleratesAPowerLossTail(t *testing.T) {
+	nuls := strings.Repeat("\x00", 64)
+	front := `{"time":"2026-12-11T19:55:55.7`
 	for name, c := range map[string]struct {
-		tail string
-		code int
+		change func(raw string) string // the log with its damage
+		code   int
+		warns  bool // the half-written line warning
 	}{
-		"front of a record and NULs": {`{"time":"2026-12-11T19:55:55.7` + strings.Repeat("\x00", 64), 0},
-		"only NULs":                  {strings.Repeat("\x00", 64), 0},
-		"a NUL, then text":           {`{"time":"2026-12-11T19:55:55.7` + "\x00" + "x", ExitFailed},
+		"front of a record and NULs":                 {func(raw string) string { return raw + front + nuls }, 0, true},
+		"front, NULs and spaces":                     {func(raw string) string { return raw + front + nuls + "  " }, 0, true},
+		"front, NULs and a carriage return":          {func(raw string) string { return raw + front + nuls + "\r" }, 0, true},
+		"spaces and the front of a record":           {func(raw string) string { return raw + "   " + front }, 0, true},
+		"only NULs":                                  {func(raw string) string { return raw + nuls }, 0, true},
+		"a NUL, then text":                           {func(raw string) string { return raw + front + "\x00" + "x" }, ExitFailed, false},
+		"the last record whole, NULs after it":       {func(raw string) string { return strings.TrimSuffix(raw, "\n") + nuls }, 0, false},
+		"the last record whole, NULs and a line end": {func(raw string) string { return strings.TrimSuffix(raw, "\n") + nuls + "\n" }, 0, false},
+		"a record in the middle, NULs after it": {func(raw string) string {
+			lines := strings.SplitAfter(raw, "\n")
+			lines[3] = strings.TrimSuffix(lines[3], "\n") + nuls + "\n"
+			return strings.Join(lines, "")
+		}, 0, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir, cfg, rt, log := tornFixture(t)
-			f, err := os.OpenFile(log, os.O_APPEND|os.O_WRONLY, 0)
-			if err != nil {
+			raw, _ := os.ReadFile(log)
+			if err := os.WriteFile(log, []byte(c.change(string(raw))), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := f.WriteString(c.tail); err != nil {
-				t.Fatal(err)
-			}
-			f.Close()
 			rows, errOut, code := exportAll(t, dir, cfg, rt)
 			if code != c.code {
 				t.Errorf("exit %d, want %d\n%s", code, c.code, errOut)
 			}
-			if c.code == 0 && (!strings.Contains(errOut, "skipped a half-written line") || strings.Contains(errOut, "not complete") || len(rows) != 3) {
+			if c.code != 0 {
+				return
+			}
+			if strings.Contains(errOut, "not complete") || strings.Contains(errOut, "isn't an audit record") || len(rows) != 3 {
 				t.Errorf("rows %d\n%s", len(rows), errOut)
 			}
+			if got := strings.Contains(errOut, "skipped a half-written line"); got != c.warns {
+				t.Errorf("half-written warning: %v, want %v\n%s", got, c.warns, errOut)
+			}
+			// Both runs are whole in the file, with their end lines: none reads as unfinished when no half line cut one.
+			for _, r := range rows[1:] {
+				if got := col(t, rows[0], r, "result"); got != "ok" {
+					t.Errorf("result %q, want ok:\n%s", got, errOut)
+				}
+			}
 		})
+	}
+}
+
+// A log is found for a period by the time of its last record. When that record is whole and zero bytes follow it, the log
+// is still found: a period that begins at that record's time has it.
+func TestExportFindsALogByItsLastRecordBeforeNULs(t *testing.T) {
+	dir, cfg, rt, log := tornFixture(t)
+	raw, _ := os.ReadFile(log)
+	lines := strings.Split(strings.TrimRight(string(raw), "\n"), "\n")
+	var last struct {
+		Time time.Time `json:"time"`
+	}
+	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &last); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(log, []byte(strings.Join(lines, "\n")+strings.Repeat("\x00", 32)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, errOut, err := execute(t.Context(), dir, rt.systems(), strings.NewReader(""), "--config", cfg, "runs", "export", "--since", last.Time.UTC().Format(time.RFC3339Nano), "--until", last.Time.Add(time.Hour).UTC().Format(time.RFC3339Nano))
+	if err != nil {
+		t.Fatalf("%v\n%s", err, errOut)
+	}
+	if rows, rerr := csv.NewReader(strings.NewReader(out)).ReadAll(); rerr != nil || len(rows) < 2 {
+		t.Errorf("the run of the last record is in the period: %v %v\n%s", rows, rerr, errOut)
 	}
 }
