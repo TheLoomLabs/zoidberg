@@ -23,7 +23,7 @@ onto the half line, so the run lost its start line (its user, ticket and reason)
 damaged: `runs export` exits 1 for them, as for any damaged line, until the line is repaired or removed.
 
 **Fixed:** `runs export` exits 1 for a damaged line, since v0.21.0, and that included the half-written line a crash leaves, so every export that read the log failed until someone edited it. A
-half-written line (the front of a record, cut short) is now skipped with a warning that names the file and the line, in `runs export` and in the
+half-written line (the front of a record, cut short, with or without the zero bytes a power loss leaves after it) is now skipped with a warning that names the file and the line, in `runs export` and in the
 commands that list runs, and the export exits 0 when nothing else is wrong. Any other line that isn't a record still makes the export exit 1.
 
 ## v0.21.0

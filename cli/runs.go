@@ -324,13 +324,22 @@ func auditLogs(ctx context.Context, st store.Store, q runQuery, warn io.Writer) 
 // recordStart is how every audit line begins.
 const recordStart = `{"time":`
 
-// tornLine reports whether a line that didn't read as a record (err is why) is the front of one that was cut
+// tornLine reports whether a line that didn't read as a record is the front of one that was cut
 // short: it begins as a record does, and its JSON ends too soon. That is what a crash, a full disk or a killed process
-// leaves of the line it was writing, wherever in the log it is. A line that is closed and wrong, has a character
-// that isn't JSON, isn't valid UTF-8, or begins as nothing of ours does is damage, and is not this.
-func tornLine(data []byte, err error) bool {
-	d := string(bytes.TrimSpace(data))
-	return d != "" && errors.Is(err, io.ErrUnexpectedEOF) && (strings.HasPrefix(d, recordStart) || strings.HasPrefix(recordStart, d))
+// leaves of the line it was writing, wherever in the log it is. After a power loss a file system can also leave the
+// end of the file as zero bytes: NULs at the end of the line are no part of it (our writer never writes one raw), and
+// a line of nothing else is what the loss left of a line that wasn't written yet. A line that is closed and wrong,
+// has a character that isn't JSON (a NUL with more text after it too), isn't valid UTF-8, or begins as nothing of ours does
+// is damage, and is not this.
+func tornLine(data []byte) bool {
+	d := bytes.TrimRight(data, "\x00")
+	if len(d) == 0 {
+		return len(data) > 0 // nothing but NULs
+	}
+	d = bytes.TrimSpace(d)
+	var l auditLine
+	err := json.Unmarshal(d, &l)
+	return len(d) > 0 && errors.Is(err, io.ErrUnexpectedEOF) && (bytes.HasPrefix(d, []byte(recordStart)) || bytes.HasPrefix([]byte(recordStart), d))
 }
 
 // lastTime is the time of the last audit record in the log, or zero when it
@@ -422,7 +431,7 @@ func readAudit(ctx context.Context, st store.Store, l auditLog, q runQuery, curr
 	err := st.Dir(l.key).Audit().ReadBackward(ctx, func(sl store.Line) bool {
 		var line auditLine
 		if jerr := json.Unmarshal(sl.Data, &line); jerr != nil || line.RunID == "" || line.Time.IsZero() {
-			if tornLine(sl.Data, jerr) {
+			if tornLine(sl.Data) {
 				// What a crash leaves of the line it was writing: nothing is wrong with the rest of the log.
 				fmt.Fprintf(warn, "warning: %s: skipped a half-written line, cut short as a crash leaves it\n", homeRelative(sl.Where()))
 				return true
