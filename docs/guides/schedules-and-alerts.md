@@ -9,14 +9,16 @@ is what to pass, what to expect, and how to hand an alert's fields to a command 
 
 ## What a run nobody watches needs
 
-Take a target that is made for it: it says why the run is made, under which ticket, and whom to tell.
+Take a target that is made for it: it says why the run is made and under which ticket. The file is the tool's targets file, kept in the
+repository and saved where the tool looks (`~/.config/<tool>/targets.json`); a job on a machine that doesn't have it names it with `--config`.
+The `production` field is what lets `rehearse` tell staging from production: see [rehearsing](ci-cron-and-bots.md#rehearsing-on-staging).
 
 ```json
 {
   "default": "staging",
   "targets": {
     "staging": {},
-    "prod": {"require_reason": true, "require_change": true, "change_pattern": "CHG-[0-9]{4}", "webhook": "env:OPS_WEBHOOK"}
+    "prod": {"production": true, "require_reason": true, "require_change": true, "change_pattern": "CHG-[0-9]{4}"}
   }
 }
 ```
@@ -48,7 +50,7 @@ What to pass, and what it does when nobody is there:
 - **`--reason`, and `--change` when the target requires one** (`require_change`): a schedule has no ticket of its
   own, so give it the standing ticket for the work, or make the action a [standard change](safe-production-changes.md#standard-changes)
   of a target that needs a plan. The audit log records them with the user the job runs as.
-- **No terminal.** Stdin that isn't a terminal already means nobody can answer, and `--non-interactive` says so
+- **No terminal.** Stdin that isn't a terminal already means nobody can answer, and `--non-interactive` (a flag of the action, after its name) says so
   for a job that has one. A manual step, or a gate that wasn't passed with `--yes`, stops the run with exit
   code 3. A gate is a question for a person, so pass `--yes` only from a job that is meant to go past it. A manual step
   can't be answered by `--yes`: give it a `Done` that checks the work, or leave the action to a person.
@@ -77,15 +79,17 @@ see [sharing state between machines](teams.md#sharing-state-between-machines).
 ## From a schedule
 
 A cron line runs the tool the way the person would, with a reason and a ticket. Cron's environment is nearly
-empty: give the line the variables the target's `env:` secret references read, or use a reference that doesn't need one.
+empty: give the line the variables the target's `env:` secret references read (`VAR=value` before the command), or use a reference that doesn't need one,
+and name the targets file with `--config`.
 
 ```sh
 # m h dom mon dow
-0 3 * * *  OPS_WEBHOOK=https://chat.example.com/hooks/ops /usr/local/bin/ops --target prod notes site publish --reason "nightly publish" --change CHG-1234
+0 3 * * *  /usr/local/bin/ops --config /etc/ops/targets.json --target prod notes site publish --reason "nightly publish" --change CHG-1234
 ```
 
 A systemd timer is the same command in a service, started by a timer. `Type=oneshot` makes the service wait for the run, so the
-exit code is the unit's result:
+exit code is the unit's result, so a window that is closed (7), a run still going (4) or a parked one (12) would show as a failure unless the
+unit says they are fine (`SuccessExitStatus`). `/etc/ops/env` holds `KEY=value` lines, one a line, with no `export`; `systemctl enable --now ops-nightly.timer` starts the timer:
 
 ```ini
 # ops-nightly.service
@@ -93,7 +97,8 @@ exit code is the unit's result:
 Type=oneshot
 User=ops
 EnvironmentFile=/etc/ops/env
-ExecStart=/usr/local/bin/ops --target prod notes site publish --reason "nightly publish" --change CHG-1234
+SuccessExitStatus=4 7 12
+ExecStart=/usr/local/bin/ops --config /etc/ops/targets.json --target prod notes site publish --reason "nightly publish" --change CHG-1234
 
 # ops-nightly.timer
 [Timer]
@@ -140,7 +145,7 @@ or an annotation can be set by whoever can write a metric or a rule, so treat ea
    `runs`, so the change record says who and what started the run. A target that requires a plan, or a second person to
    confirm, still does, so an alert can start the work a person must approve.
 
-A GitHub Actions workflow started by `repository_dispatch` does this. (`service restart` is an action of your tool, with a `name` parameter that has `Choices`; the transcript above is the example tool's `deploy`.) The `concurrency` line makes GitHub run one dispatch at a time; without the shared store, two runners would not see each other's lock. The payload comes in through `env:` and not into the `run:` text,
+A GitHub Actions workflow started by `repository_dispatch` does this. (`service restart` is an invented action of your tool, with a `name` parameter that has `Choices`. `go build -o ops .` builds a tool made with `zoidberg init`, and `targets.json` is its targets file, kept in the repository. The transcripts on this page are of the example tools: `go build -o demo ./examples/demo` and `go build -o guide ./examples/guide` build them.) The `concurrency` line makes GitHub run one dispatch at a time; without the shared store, two runners would not see each other's lock. The payload comes in through `env:` and not into the `run:` text,
 since `${{ … }}` is pasted into the script before the shell reads it, and a field with a quote in it would be code:
 
 ```yaml
@@ -157,21 +162,31 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - run: go build -o ops ./cmd/ops
+      - run: go build -o ops .
       - name: Run the action
         env:
           SERVICE: ${{ github.event.client_payload.service }}
           ALERT_ID: ${{ github.event.client_payload.alert_id }}
           OPS_WEBHOOK: ${{ secrets.OPS_WEBHOOK }}
-        run: ./ops --target prod service restart --name "$SERVICE" --reason "alert $ALERT_ID" --change CHG-1234 --output json
+        run: ./ops --config targets.json --target prod service restart --name "$SERVICE" --reason "alert $ALERT_ID" --change CHG-1234 --output json
 ```
 
 A receiver of your own does the same with its language's argv call (`exec.Command("ops", "--target", "prod", …)` in Go, a list and
 never `shell=True` in Python), starts the tool in the background, and answers the alert tool at once, since a run takes as long as it takes.
 
+For the workflow above, the relay sends GitHub's [repository dispatch](https://docs.github.com/en/rest/repos/repos#create-a-repository-dispatch-event) request, whose `event_type` is the
+workflow's `types` and whose `client_payload` is what the workflow reads as `github.event.client_payload` (the token is the relay's own, kept in its secrets, with
+the permission to write to the repository):
+
+```sh
+curl -sS -X POST -H "Authorization: Bearer $GITHUB_TOKEN" -H "Accept: application/vnd.github+json" \
+  https://api.github.com/repos/OWNER/REPO/dispatches \
+  -d '{"event_type": "alert", "client_payload": {"service": "web", "alert_id": "4711"}}'
+```
+
 ### What a person sees
 
-The target's webhook hears of every run it starts and ends (a webhook that can't be reached, or whose `env:` variable the job doesn't have, only warns
+A target with `"webhook": "env:OPS_WEBHOOK"` (a reference, since the URL is a secret) has a webhook that hears of every run it starts and ends (a webhook that can't be reached, or whose `env:` variable the job doesn't have, only warns
 on stderr and the run goes on, so the job's log is where a missing message shows), with the reason and the ticket, so the channel that people watch says what
 the alert started and how it ended:
 
