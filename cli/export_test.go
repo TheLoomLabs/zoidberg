@@ -4,6 +4,7 @@ import (
 	"encoding/csv"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -507,8 +508,8 @@ func TestExportSaysWhenALineIsDamaged(t *testing.T) {
 	matches, _ := filepath.Glob(filepath.Join(dir, "s", "r", "deploy", "target-prod", "*", "audit.jsonl"))
 	raw, _ := os.ReadFile(matches[0])
 	lines := strings.SplitAfter(strings.TrimRight(string(raw), "\n"), "\n")
-	// The run's start line is cut to its first 40 bytes.
-	if err := os.WriteFile(matches[0], []byte(lines[0][:40]+"\n"+strings.Join(lines[1:], "")+"\n"), 0o600); err != nil {
+	// The run's start line is replaced by something that isn't a record at all.
+	if err := os.WriteFile(matches[0], []byte("not an audit record\n"+strings.Join(lines[1:], "")+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	out, errOut, err := execute(t.Context(), dir, rt.systems(), strings.NewReader(""), "--config", cfg, "runs", "export", "--since", "all", "--change", "CHG-9")
@@ -527,5 +528,185 @@ func TestExportSaysWhenALineIsDamaged(t *testing.T) {
 	}
 	if _, errOut, err := execute(t.Context(), dir, rt.systems(), strings.NewReader(""), "--config", cfg, "runs", "export", "--since", "all"); err != nil || strings.Contains(errOut, "not complete") {
 		t.Errorf("a whole log: %v\n%s", err, errOut)
+	}
+}
+
+// tornFixture makes a tool's audit log of two runs of one action against prod and gives its path.
+func tornFixture(t *testing.T) (dir, cfg string, rt *reasonTool, log string) {
+	t.Helper()
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	cfg = writeConfig(t, exportTargets)
+	dir, rt = t.TempDir(), newReasonTool()
+	for range 2 {
+		if _, _, err := execute(t.Context(), dir, rt.systems(), strings.NewReader(""), "--config", cfg, "--target", "prod", "s", "r", "deploy", "--change", "CHG-9"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	matches, _ := filepath.Glob(filepath.Join(dir, "s", "r", "deploy", "target-prod", "*", "audit.jsonl"))
+	if len(matches) != 1 {
+		t.Fatalf("logs: %v", matches)
+	}
+	return dir, cfg, rt, matches[0]
+}
+
+// export runs `runs export --since all` over dir and gives what it wrote and said, and its exit code.
+func exportAll(t *testing.T, dir, cfg string, rt *reasonTool, args ...string) (rows [][]string, errOut string, code int) {
+	t.Helper()
+	out, errOut, err := execute(t.Context(), dir, rt.systems(), strings.NewReader(""), append([]string{"--config", cfg, "runs", "export", "--since", "all"}, args...)...)
+	rows, rerr := csv.NewReader(strings.NewReader(out)).ReadAll()
+	if rerr != nil {
+		t.Fatalf("not CSV: %v\n%s", rerr, out)
+	}
+	return rows, errOut, ExitCode(err)
+}
+
+// A crash leaves half a line at the end of the log. The export says so on stderr, names the line, and
+// still exits 0: nothing else in the log is wrong. The run whose end line was cut off reads as unfinished.
+func TestExportToleratesATornLastLine(t *testing.T) {
+	dir, cfg, rt, log := tornFixture(t)
+	raw, _ := os.ReadFile(log)
+	lines := strings.SplitAfter(string(raw), "\n")
+	last := len(lines) - 2 // the last line has its newline; the slice ends with ""
+	torn := strings.Join(lines[:last], "") + lines[last][:40]
+	if err := os.WriteFile(log, []byte(torn), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rows, errOut, code := exportAll(t, dir, cfg, rt)
+	if code != 0 {
+		t.Errorf("exit %d\n%s", code, errOut)
+	}
+	if strings.Contains(errOut, "not complete") {
+		t.Errorf("a torn write is not a damaged file:\n%s", errOut)
+	}
+	if want := fmt.Sprintf("audit.jsonl:%d: skipped a half-written line", last+1); !strings.Contains(errOut, want) {
+		t.Errorf("stderr lacks %q:\n%s", want, errOut)
+	}
+	if len(rows) != 3 {
+		t.Fatalf("rows: %v", rows)
+	}
+	results := []string{col(t, rows[0], rows[1], "result"), col(t, rows[0], rows[2], "result")}
+	slices.Sort(results)
+	if !slices.Equal(results, []string{"ok", "unfinished"}) {
+		t.Errorf("results %v: the run whose end line was cut off is unfinished, the other ok", results)
+	}
+	// runs and runs show warn in the same words, and still work.
+	_, runsErr, err := execute(t.Context(), dir, rt.systems(), strings.NewReader(""), "--config", cfg, "runs")
+	if err != nil || !strings.Contains(runsErr, "skipped a half-written line") {
+		t.Errorf("runs: %v\n%s", err, runsErr)
+	}
+}
+
+// The next run starts a line of its own, so the half line stays one line, and the run that comes after a
+// crash keeps its start line: who, which ticket, why.
+func TestAnExportKeepsTheRunThatCameAfterACrash(t *testing.T) {
+	dir, cfg, rt, log := tornFixture(t)
+	raw, _ := os.ReadFile(log)
+	lines := strings.SplitAfter(string(raw), "\n")
+	last := len(lines) - 2
+	if err := os.WriteFile(log, []byte(strings.Join(lines[:last], "")+lines[last][:40]), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := execute(t.Context(), dir, rt.systems(), strings.NewReader(""), "--config", cfg, "--target", "prod", "s", "r", "deploy", "--change", "CHG-77", "--reason", "after the crash"); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := os.ReadFile(log)
+	if n := strings.Count(string(after), "\n{\"time\""); n < 1 || strings.Contains(string(after), lines[last][:40]+`{"time"`) {
+		t.Fatalf("the half line has the next record glued on:\n%s", after)
+	}
+	rows, errOut, code := exportAll(t, dir, cfg, rt, "--change", "CHG-77")
+	if code != 0 {
+		t.Errorf("exit %d\n%s", code, errOut)
+	}
+	if want := fmt.Sprintf("audit.jsonl:%d: skipped a half-written line", last+1); !strings.Contains(errOut, want) {
+		t.Errorf("stderr lacks %q:\n%s", want, errOut)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("the run after the crash is exported: %v", rows)
+	}
+	if got := col(t, rows[0], rows[1], "reason"); got != "after the crash" {
+		t.Errorf("reason %q: its start line is intact", got)
+	}
+	if got := col(t, rows[0], rows[1], "result"); got != "ok" {
+		t.Errorf("result %q", got)
+	}
+}
+
+// What is torn is judged by the line, not by where it is: a half line in the middle, closed by the newline the next
+// record starts after, is the same.
+func TestExportToleratesATornLineInTheMiddle(t *testing.T) {
+	dir, cfg, rt, log := tornFixture(t)
+	raw, _ := os.ReadFile(log)
+	lines := strings.SplitAfter(string(raw), "\n")
+	mid := 3
+	cut := strings.Join(lines[:mid], "") + lines[mid][:30] + "\n" + strings.Join(lines[mid+1:], "")
+	if err := os.WriteFile(log, []byte(cut), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, errOut, code := exportAll(t, dir, cfg, rt)
+	if code != 0 || strings.Contains(errOut, "not complete") {
+		t.Errorf("exit %d\n%s", code, errOut)
+	}
+	if want := fmt.Sprintf("audit.jsonl:%d: skipped a half-written line", mid+1); !strings.Contains(errOut, want) {
+		t.Errorf("stderr lacks %q:\n%s", want, errOut)
+	}
+}
+
+// Everything else that isn't a record is damage, wherever it is, and the export still says the file isn't whole.
+func TestExportStillFailsOnRealDamage(t *testing.T) {
+	for name, damage := range map[string]func(line string) string{
+		"garbage":                           func(string) string { return "not an audit record" },
+		"a closed object, cut-short fields": func(line string) string { return `{"time":"not a time","run_id":"x"}` },
+		"bad UTF-8":                         func(line string) string { return `{"time":"2026-12-11T19:55:55Z","run_id":"` + "\xff" + `"}` },
+		"a cut line with more after it":     func(line string) string { return line[:40] + line },
+		"the front of something else":       func(line string) string { return `{"run_id":"x","user":"y` },
+		"the front of a string":             func(string) string { return `"abc` },
+		"the front of a list":               func(string) string { return `[1,2` },
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir, cfg, rt, log := tornFixture(t)
+			raw, _ := os.ReadFile(log)
+			lines := strings.SplitAfter(string(raw), "\n")
+			lines[3] = damage(strings.TrimRight(lines[3], "\n")) + "\n"
+			if err := os.WriteFile(log, []byte(strings.Join(lines, "")), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			_, errOut, code := exportAll(t, dir, cfg, rt)
+			if code != ExitFailed {
+				t.Errorf("exit %d, want %d\n%s", code, ExitFailed, errOut)
+			}
+			if !strings.Contains(errOut, "(1 line that isn't a record)") || strings.Contains(errOut, "half-written") {
+				t.Errorf("stderr:\n%s", errOut)
+			}
+		})
+	}
+}
+
+// tornLine is a cut-short front of a record and nothing else: every cut of a real line is, and none of these is.
+func TestTornLine(t *testing.T) {
+	line := `{"time":"2026-12-11T19:55:55.705013+01:00","run_id":"71d67301-899e-4e7f","run":"end","result":"ok","user":"é","process":"a5d3"}`
+	check := func(data string) bool {
+		var l auditLine
+		return tornLine([]byte(data), json.Unmarshal([]byte(data), &l))
+	}
+	for i := 1; i < len(line); i++ {
+		if !check(line[:i]) {
+			t.Errorf("a line cut after %d bytes (%q) isn't torn", i, line[:i])
+		}
+	}
+	for name, data := range map[string]string{
+		"a whole record":    line,
+		"blank":             "   ",
+		"garbage":           "abc",
+		"a bad field":       `{"time":"nope","run_id":"x"}`,
+		"bad UTF-8":         `{"time":"2026-12-11T19:55:55Z","run_id":"` + "\xff" + `"}`,
+		"a record and more": line + "x",
+		"glued":             line[:40] + line,
+		"another object":    `{"foo":"ba`,
+		"a string":          `"abc`,
+		"a list":            `[1,2`,
+	} {
+		if check(data) {
+			t.Errorf("%s (%q) is torn", name, data)
+		}
 	}
 }
