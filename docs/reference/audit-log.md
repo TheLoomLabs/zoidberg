@@ -10,11 +10,12 @@ bucket. A run only ever appends to it; `runs clean` removes old runs from it whi
 describes. A run that was killed has no `end` line.
 
 **A half-written line.** A crash, a full disk or a killed process can leave half a line at the end of the file. A half line is the
-front of a record cut short: it begins as every record does (`{"time":`) and its JSON ends too soon. The next run starts its first
+front of a record cut short: it begins as every record does (`{"time":`) and its JSON ends too soon, and a power loss can leave zero
+bytes after it, or in place of it, which are not part of the line. The next run starts its first
 line on a new line, so the half line stays alone and the record after it is whole. Everything that reads the log skips a half line with
 a warning on stderr that names the file and the line, wherever in the file it is; the run it belonged to may read as unfinished, or lack a
 step. With shared state each invocation's lines are written to the bucket whole, so a half line is a local log's. Any other line that isn't a
-record (text that is not JSON, a record with a field that is wrong, a character that isn't valid UTF-8) is damage, not a half line:
+record (text that is not JSON, a record with a field that is wrong, a character that isn't valid UTF-8, a zero byte with text after it) is damage, not a half line:
 see [an export that isn't whole](../guides/run-history.md#exporting-runs-for-an-audit).
 
 Three kinds of line: a `start` line when the run begins, a line for each step, and an `end` line when it

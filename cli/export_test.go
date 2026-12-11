@@ -684,29 +684,67 @@ func TestExportStillFailsOnRealDamage(t *testing.T) {
 // tornLine is a cut-short front of a record and nothing else: every cut of a real line is, and none of these is.
 func TestTornLine(t *testing.T) {
 	line := `{"time":"2026-12-11T19:55:55.705013+01:00","run_id":"71d67301-899e-4e7f","run":"end","result":"ok","user":"é","process":"a5d3"}`
-	check := func(data string) bool {
-		var l auditLine
-		return tornLine([]byte(data), json.Unmarshal([]byte(data), &l))
-	}
+	check := func(data string) bool { return tornLine([]byte(data)) }
 	for i := 1; i < len(line); i++ {
 		if !check(line[:i]) {
 			t.Errorf("a line cut after %d bytes (%q) isn't torn", i, line[:i])
 		}
 	}
+	// What a power loss leaves: the front of a record, or nothing, then zero bytes.
+	for _, data := range []string{line[:60] + strings.Repeat("\x00", 64), strings.Repeat("\x00", 64), "\x00", line[:1] + "\x00\x00", recordStart + "\x00"} {
+		if !check(data) {
+			t.Errorf("%q isn't torn", data)
+		}
+	}
 	for name, data := range map[string]string{
-		"a whole record":    line,
-		"blank":             "   ",
-		"garbage":           "abc",
-		"a bad field":       `{"time":"nope","run_id":"x"}`,
-		"bad UTF-8":         `{"time":"2026-12-11T19:55:55Z","run_id":"` + "\xff" + `"}`,
-		"a record and more": line + "x",
-		"glued":             line[:40] + line,
-		"another object":    `{"foo":"ba`,
-		"a string":          `"abc`,
-		"a list":            `[1,2`,
+		"a whole record":           line,
+		"blank":                    "   ",
+		"garbage":                  "abc",
+		"a bad field":              `{"time":"nope","run_id":"x"}`,
+		"bad UTF-8":                `{"time":"2026-12-11T19:55:55Z","run_id":"` + "\xff" + `"}`,
+		"a record and more":        line + "x",
+		"glued":                    line[:40] + line,
+		"a NUL with text after it": line[:40] + "\x00" + "abc",
+		"a whole record and NULs":  line + strings.Repeat("\x00", 8),
+		"a bad field and NULs":     `{"time":"nope","run_id":"x"}` + strings.Repeat("\x00", 8),
+		"another object":           `{"foo":"ba`,
+		"a string":                 `"abc`,
+		"a list":                   `[1,2`,
 	} {
 		if check(data) {
 			t.Errorf("%s (%q) is torn", name, data)
 		}
+	}
+}
+
+// A power loss can leave the end of the log as zero bytes after the front of a line. That is a torn write: the export
+// warns and exits 0; a NUL with text after it is damage.
+func TestExportToleratesAPowerLossTail(t *testing.T) {
+	for name, c := range map[string]struct {
+		tail string
+		code int
+	}{
+		"front of a record and NULs": {`{"time":"2026-12-11T19:55:55.7` + strings.Repeat("\x00", 64), 0},
+		"only NULs":                  {strings.Repeat("\x00", 64), 0},
+		"a NUL, then text":           {`{"time":"2026-12-11T19:55:55.7` + "\x00" + "x", ExitFailed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir, cfg, rt, log := tornFixture(t)
+			f, err := os.OpenFile(log, os.O_APPEND|os.O_WRONLY, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.WriteString(c.tail); err != nil {
+				t.Fatal(err)
+			}
+			f.Close()
+			rows, errOut, code := exportAll(t, dir, cfg, rt)
+			if code != c.code {
+				t.Errorf("exit %d, want %d\n%s", code, c.code, errOut)
+			}
+			if c.code == 0 && (!strings.Contains(errOut, "skipped a half-written line") || strings.Contains(errOut, "not complete") || len(rows) != 3) {
+				t.Errorf("rows %d\n%s", len(rows), errOut)
+			}
+		})
 	}
 }
