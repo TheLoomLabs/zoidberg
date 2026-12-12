@@ -512,11 +512,24 @@ func (s *funcStep) Check(ctx context.Context, env *engine.Env) (bool, error) {
 	return s.check(ctx, env)
 }
 
-func (s *funcStep) Apply(ctx context.Context, _ *engine.Env) error {
+// Apply does the change and then reads it back with the step's own check: a
+// provider that answers "ok" and changes nothing is a failure here, not an
+// "applied" the next step builds on.
+func (s *funcStep) Apply(ctx context.Context, env *engine.Env) error {
 	if s.apply == nil {
 		return errors.New(s.name + " only checks") // not reached: its check fails instead
 	}
-	return s.apply(ctx)
+	if err := s.apply(ctx); err != nil {
+		return err
+	}
+	done, err := s.check(ctx, env)
+	if err != nil {
+		return fmt.Errorf("%s: the change was sent, and reading it back failed: %w", s.name, err)
+	}
+	if !done {
+		return fmt.Errorf("%s: the provider accepted the change, and reading it back shows it did not happen", s.name)
+	}
+	return nil
 }
 
 // Doc says what the step checks and does, for docs.
