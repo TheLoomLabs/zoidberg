@@ -45,13 +45,15 @@ type directory struct {
 // nothing, or a check that says done too soon, shows as a world in the wrong
 // state.
 type world struct {
-	mu         sync.Mutex
-	idp        directory
-	saas       directory
-	sessions   map[string]int  // identity provider user id -> open sessions
-	members    map[string]bool // GitHub login -> member of the organization
-	invited    map[string]bool // GitHub login -> invited, not yet a member
-	githubBody string          // answer a membership read with 200 and this body, when set
+	mu                           sync.Mutex
+	idp                          directory
+	saas                         directory
+	sessions                     map[string]int  // identity provider user id -> open sessions
+	members                      map[string]bool // GitHub login -> member of the organization
+	invited                      map[string]bool // GitHub login -> invited, not yet a member
+	breakAfterDelete, listBroken bool            // the sessions list fails once the sessions are deleted
+	ignore                       string          // "idp", "sessions", "saas" or "github": that provider answers ok to a change and does nothing
+	githubBody                   string          // answer a membership read with 200 and this body, when set
 	// failPatch, failSessions and failRemove make that many attempts fail.
 	failPatch, failSessions, failRemove int
 	idpStatus                           int      // answer every identity provider request with this status, when set
@@ -132,6 +134,12 @@ func (w *world) scim(d *directory, who string, req *http.Request) *http.Response
 			w.failPatch--
 			return httpexec.Response(500, `{"detail":"try again"}`)
 		}
+		if req.Header.Get("Content-Type") != "application/scim+json" {
+			return httpexec.Response(415, `{"detail":"want application/scim+json"}`)
+		}
+		if w.ignore == who {
+			return json200(map[string]any{})
+		}
 		body, _ := io.ReadAll(req.Body)
 		var patch struct {
 			Schemas    []string `json:"schemas"`
@@ -180,6 +188,9 @@ func (w *world) http(req *http.Request) (*http.Response, error) {
 		}
 		switch req.Method {
 		case http.MethodGet:
+			if w.listBroken {
+				return httpexec.Response(500, `{"detail":"down"}`), nil
+			}
 			if w.sessionsBody != "" {
 				return httpexec.Response(200, w.sessionsBody), nil
 			}
@@ -193,7 +204,11 @@ func (w *world) http(req *http.Request) (*http.Response, error) {
 				w.failSessions--
 				return httpexec.Response(500, `{"detail":"try again"}`), nil
 			}
+			if w.ignore == "sessions" {
+				return httpexec.Response(204, ""), nil
+			}
 			w.sessions[m[1]] = 0
+			w.listBroken = w.breakAfterDelete
 			w.did("end-sessions " + m[1])
 			return httpexec.Response(204, ""), nil
 		}
@@ -229,6 +244,9 @@ func (w *world) http(req *http.Request) (*http.Response, error) {
 			if w.failRemove > 0 {
 				w.failRemove--
 				return httpexec.Response(502, `{"message":"try again"}`), nil
+			}
+			if w.ignore == "github" {
+				return httpexec.Response(200, ""), nil
 			}
 			delete(w.members, m[1])
 			delete(w.invited, m[1])
@@ -617,4 +635,34 @@ func TestOffboardCancelsAnInvitationNotYetAccepted(t *testing.T) {
 	if w.invited["josmith"] || w.count("remove-member") != 1 {
 		t.Errorf("the invitation stands: %v, changes %v", w.invited, w.log)
 	}
+}
+
+// A provider that answers "ok" and changes nothing must not be reported as
+// applied: each change is read back, and the run stops at that step, so
+// nothing later is built on it.
+func TestOffboardAChangeThatDidNothingIsAFailureNotApplied(t *testing.T) {
+	order := []string{"suspend-account", "end-sessions", "deactivate-saas-account", "remove-from-github"}
+	for ignore, step := range map[string]string{"idp": order[0], "sessions": order[1], "saas": order[2], "github": order[3]} {
+		t.Run(step, func(t *testing.T) {
+			w := newWorld()
+			w.ignore = ignore
+			res := offboarding(t, w).Run(values)
+			res.AssertFailed(step, "reading it back shows it did not happen")
+			after := false
+			for _, s := range order {
+				if after && res.Result(s) != "" {
+					t.Errorf("%s ran after %s, which did nothing", s, step)
+				}
+				after = after || s == step
+			}
+		})
+	}
+}
+
+// A read-back that can't be made is not taken for "done": the sessions were
+// deleted, and the list that would say so then fails.
+func TestOffboardAReadBackThatFailsIsAFailureNotApplied(t *testing.T) {
+	w := newWorld()
+	w.breakAfterDelete = true
+	offboarding(t, w).Run(values).AssertFailed("end-sessions", "reading it back failed")
 }
