@@ -34,8 +34,8 @@ import (
 // and the GitHub organization is GitHub's REST API (api.github.com, or an
 // enterprise server's /api/v3):
 //
-//	GET    {github-api}/orgs/{org}/members/{login}  ->  204 for a member, 404 for none
-//	DELETE {github-api}/orgs/{org}/members/{login}  ->  204
+//	GET    {github-api}/orgs/{org}/memberships/{login}  ->  {"state": "active" or "pending"}, 404 for none
+//	DELETE {github-api}/orgs/{org}/memberships/{login}  ->  204
 //
 // each with "Authorization: Bearer <token>", the token being a secret reference.
 
@@ -210,8 +210,8 @@ func employeeAccountOffboard() cli.Action {
 				// organization's private forks).
 				engine.Purpose(&funcStep{
 					name: "remove-from-github",
-					doc: "check: the employee's GitHub login" + inParens(v["github-login"]) + " is not a member of the organization " + v["github-org"] + " (always, when --github-login is left out)\n" +
-						"apply: DELETE the member from the organization",
+					doc: "check: the employee's GitHub login" + inParens(v["github-login"]) + " is neither a member of the organization " + v["github-org"] + " nor invited to it (always, when --github-login is left out)\n" +
+						"apply: DELETE the membership, which also cancels an invitation",
 					check: func(ctx context.Context, _ *engine.Env) (bool, error) {
 						if gh.login == "" {
 							return true, nil
@@ -224,7 +224,7 @@ func employeeAccountOffboard() cli.Action {
 				// Nothing can read this back, so it has no Done: it is asked every run.
 				&engine.Manual{
 					StepName:    "hand-over-equipment-and-files",
-					Instruction: fmt.Sprintf("Collect %s's laptop, phone and badge, and hand their files and shared documents to the manager shown above.", who),
+					Instruction: fmt.Sprintf("Collect %s's laptop, phone and badge, and hand their files and shared documents to the employee's manager (find-employee shows who they are).", who),
 				},
 			}, nil
 		},
@@ -428,7 +428,7 @@ func (s sessionsOf) end(ctx context.Context, id string) error {
 type githubMember struct{ api, org, login, token string }
 
 func (g githubMember) url() string {
-	return strings.TrimSuffix(g.api, "/") + "/orgs/" + url.PathEscape(g.org) + "/members/" + url.PathEscape(g.login)
+	return strings.TrimSuffix(g.api, "/") + "/orgs/" + url.PathEscape(g.org) + "/memberships/" + url.PathEscape(g.login)
 }
 
 func (g githubMember) headers() map[string]string {
@@ -439,15 +439,23 @@ func (g githubMember) auth() []httpexec.SecretHeader {
 	return []httpexec.SecretHeader{{Name: "Authorization", Prefix: "Bearer ", Ref: g.token}}
 }
 
-// isMember reads the membership: a 204 is a member, a 404 is not, and any
-// other answer is an error, never "not a member".
+// isMember reads the membership: a 200 with the state "active" is a member and
+// "pending" is an invitation not yet accepted (the person could still accept
+// it), a 404 is neither, and any other answer, or any other state, is an
+// error, never "not a member".
 func (g githubMember) isMember(ctx context.Context) (bool, error) {
-	status, _, err := read(ctx, g.url(), g.auth(), g.headers())
+	status, body, err := read(ctx, g.url(), g.auth(), g.headers())
 	if err != nil {
 		return false, err
 	}
 	switch status {
-	case http.StatusNoContent:
+	case http.StatusOK:
+		var m struct {
+			State string `json:"state"`
+		}
+		if err := json.Unmarshal(body, &m); err != nil || (m.State != "active" && m.State != "pending") {
+			return false, fmt.Errorf("GET %s: the membership has no state of active or pending", g.url())
+		}
 		return true, nil
 	case http.StatusNotFound:
 		return false, nil

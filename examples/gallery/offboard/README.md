@@ -28,8 +28,8 @@ PATCH {scim-url}/Users/{id}  <-  {"schemas": ["urn:ietf:params:scim:api:messages
 GET    {idp-api}/users/{id}/sessions  ->  {"sessions": [...]}      (the sessions)
 DELETE {idp-api}/users/{id}/sessions  ->  204
 
-GET    {github-api}/orgs/{org}/members/{login}  ->  204 for a member, 404 for none   (GitHub's REST API)
-DELETE {github-api}/orgs/{org}/members/{login}  ->  204
+GET    {github-api}/orgs/{org}/memberships/{login}  ->  {"state": "active" or "pending"}, 404 for none   (GitHub's REST API)
+DELETE {github-api}/orgs/{org}/memberships/{login}  ->  204   (removes a member, or cancels an invitation)
 ```
 
 each with `Authorization: Bearer <token>`, the token a secret reference such as `env:IDP_TOKEN`, never the
@@ -47,7 +47,7 @@ the tests follow, because their fake provider is a few lines.
 | `suspend-account` | the account's `active` is false | whether the provider also kept the account's sessions and tokens: the next step is for those |
 | `end-sessions` | the provider lists no session of the account | a token that doesn't go through the provider (a personal access token, a long-lived app password) |
 | `deactivate-saas-account` | the SaaS app has no account with the user name, or its account's `active` is false | accounts under another user name; a provider that deactivates and then provisions the account active again |
-| `remove-from-github` | the login is not a member of the organization (always, with no `--github-login`) | the person's personal access tokens and SSH keys, which stop working for the organization with the membership but stay on their account; repositories and forks they own |
+| `remove-from-github` | the login is neither a member of the organization nor invited to it (always, with no `--github-login`); any answer but 200 or 404, and any state but `active` or `pending`, fails the step | the person's personal access tokens and SSH keys, which stop working for the organization with the membership but stay on their account; repositories and forks they own |
 | `hand-over-equipment-and-files` | never: a person is asked on every run | whether you did it |
 
 A rerun of a finished offboarding changes nothing: the lookup shows the account as suspended, each step
@@ -68,6 +68,9 @@ cuts nothing else, and `--resume` finishes the rest without doing anything twice
 - **Not undone, and the revert says so** (`not-undone`, exit code 1): ending the sessions, and removing the
   GitHub member. GitHub can invite the person again, but not give back their teams or the access they had.
   The process doesn't build an undo the provider can't honour.
+- **A revert is not handed to a second person.** `--revert` doesn't hand steps off, so whoever runs it confirms
+  it alone, and can reactivate the accounts of someone who has left. To limit who can, give prod a `run` rule
+  for this action (see [a grant](../../../docs/reference/targets-file.md#a-grant)).
 - **Not part of it:** deleting accounts or data, reclaiming licences and forwarding email.
 
 ## The second person
@@ -93,7 +96,7 @@ so the person running it says who it is, and the user name in the question is wh
 ## What you need
 
 - A token for the identity provider's SCIM service and for its sessions API, a SCIM token for the SaaS app,
-  and a GitHub token that can remove members of the organization (an organization owner's), each a reference.
+  and a GitHub token that can remove members of the organization (an organization owner's: a token from anyone else is refused by the read, and the step fails), each a reference.
 - A SaaS app that has SCIM 2.0 and the same user names as the identity provider.
 - The group in the confirm rule, and its members, in the targets file's own terms (see [the targets file](../../../docs/reference/targets-file.md#a-confirm-rule)).
 
@@ -120,3 +123,4 @@ service, whose filters and `active` handling differ in small ways between provid
 answer for another user name, and a user with no `active` flag, rather than guess). The sessions call is the
 shape above and none provider's. The second person's confirmation was not run here, only the rule's shape
 is checked; `runs confirm` is exercised by zoidberg's own tests.
+A token that isn't an organization owner's was only run as a refused read (403), not against GitHub.

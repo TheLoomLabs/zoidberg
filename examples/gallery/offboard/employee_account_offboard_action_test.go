@@ -45,11 +45,13 @@ type directory struct {
 // nothing, or a check that says done too soon, shows as a world in the wrong
 // state.
 type world struct {
-	mu       sync.Mutex
-	idp      directory
-	saas     directory
-	sessions map[string]int  // identity provider user id -> open sessions
-	members  map[string]bool // GitHub login -> member of the organization
+	mu         sync.Mutex
+	idp        directory
+	saas       directory
+	sessions   map[string]int  // identity provider user id -> open sessions
+	members    map[string]bool // GitHub login -> member of the organization
+	invited    map[string]bool // GitHub login -> invited, not yet a member
+	githubBody string          // answer a membership read with 200 and this body, when set
 	// failPatch, failSessions and failRemove make that many attempts fail.
 	failPatch, failSessions, failRemove int
 	idpStatus                           int      // answer every identity provider request with this status, when set
@@ -71,6 +73,7 @@ func newWorld() *world {
 		}},
 		sessions: map[string]int{"u-1": 3, "u-2": 1},
 		members:  map[string]bool{"josmith": true, "aljones": true},
+		invited:  map[string]bool{},
 	}
 }
 
@@ -203,7 +206,7 @@ func (w *world) http(req *http.Request) (*http.Response, error) {
 		if !bearer(githubToken) || req.Header.Get("Accept") != "application/vnd.github+json" || req.Header.Get("X-GitHub-Api-Version") == "" {
 			return httpexec.Response(401, `{"message":"bad credentials"}`), nil
 		}
-		m := regexp.MustCompile(`^/api/v3/orgs/example/members/([^/]+)$`).FindStringSubmatch(req.URL.Path)
+		m := regexp.MustCompile(`^/api/v3/orgs/example/memberships/([^/]+)$`).FindStringSubmatch(req.URL.Path)
 		if m == nil {
 			return httpexec.Response(404, ""), nil
 		}
@@ -212,8 +215,14 @@ func (w *world) http(req *http.Request) (*http.Response, error) {
 			if w.githubStatus != 0 {
 				return httpexec.Response(w.githubStatus, `{"message":"unavailable"}`), nil
 			}
+			if w.githubBody != "" {
+				return httpexec.Response(200, w.githubBody), nil
+			}
 			if w.members[m[1]] {
-				return httpexec.Response(204, ""), nil
+				return httpexec.Response(200, `{"state":"active"}`), nil
+			}
+			if w.invited[m[1]] {
+				return httpexec.Response(200, `{"state":"pending"}`), nil
 			}
 			return httpexec.Response(404, `{"message":"Not Found"}`), nil
 		case http.MethodDelete:
@@ -222,6 +231,7 @@ func (w *world) http(req *http.Request) (*http.Response, error) {
 				return httpexec.Response(502, `{"message":"try again"}`), nil
 			}
 			delete(w.members, m[1])
+			delete(w.invited, m[1])
 			w.did("remove-member " + m[1])
 			return httpexec.Response(204, ""), nil
 		}
@@ -544,7 +554,7 @@ func TestOffboardRequests(t *testing.T) {
 	}
 	w = newWorld()
 	offboarding(t, w).Run(values).AssertOK()
-	want := []string{"PATCH idp.example.invalid/scim/v2/Users/u-1", "DELETE idp.example.invalid/api/v1/users/u-1/sessions", "PATCH chat.example.invalid/scim/v2/Users/s-1", "DELETE github.example.invalid/api/v3/orgs/example/members/josmith"}
+	want := []string{"PATCH idp.example.invalid/scim/v2/Users/u-1", "DELETE idp.example.invalid/api/v1/users/u-1/sessions", "PATCH chat.example.invalid/scim/v2/Users/s-1", "DELETE github.example.invalid/api/v3/orgs/example/memberships/josmith"}
 	var changes []string
 	for _, r := range w.requests {
 		if !strings.HasPrefix(r, "GET ") {
@@ -567,11 +577,14 @@ func TestOffboardAnAnswerThatIsNotWhatItShouldBeIsAnErrorNotDone(t *testing.T) {
 		step string
 		want string
 	}{
-		"a user with no active flag":     {func(w *world) { w.idp.omitActive = true }, "find-employee", "no active flag"},
-		"a page of a longer list":        {func(w *world) { w.idp.total = 5 }, "find-employee", "not a list"},
-		"sessions that are not a list":   {func(w *world) { w.sessionsBody = `{}` }, "end-sessions", "not a list of sessions"},
-		"a GitHub that can't answer":     {func(w *world) { w.githubStatus = 500 }, "remove-from-github", "500"},
-		"a GitHub that refuses the read": {func(w *world) { w.githubStatus = 403 }, "remove-from-github", "403"},
+		"a user with no active flag":       {func(w *world) { w.idp.omitActive = true }, "find-employee", "no active flag"},
+		"a page of a longer list":          {func(w *world) { w.idp.total = 5 }, "find-employee", "not a list"},
+		"sessions that are not a list":     {func(w *world) { w.sessionsBody = `{}` }, "end-sessions", "not a list of sessions"},
+		"a GitHub that can't answer":       {func(w *world) { w.githubStatus = 500 }, "remove-from-github", "500"},
+		"a GitHub that refuses the read":   {func(w *world) { w.githubStatus = 403 }, "remove-from-github", "403"},
+		"a GitHub that sends us elsewhere": {func(w *world) { w.githubStatus = 302 }, "remove-from-github", "302"},
+		"a membership with no known state": {func(w *world) { w.githubBody = `{"state":"unknown"}` }, "remove-from-github", "active or pending"},
+		"a membership that is not JSON":    {func(w *world) { w.githubBody = `ok` }, "remove-from-github", "active or pending"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newWorld()
@@ -591,4 +604,17 @@ func TestOffboardADryRunRefusesTwoSaaSAccounts(t *testing.T) {
 	w := newWorld()
 	w.saas.accounts = append(w.saas.accounts, &account{id: "s-9", userName: "jo.smith@example.invalid", active: true})
 	offboarding(t, w).DryRun(values).AssertFailed("deactivate-saas-account", "2 accounts")
+}
+
+// A person invited and not yet a member could still accept the invitation
+// after they have left, so the membership step cancels it.
+func TestOffboardCancelsAnInvitationNotYetAccepted(t *testing.T) {
+	w := newWorld()
+	w.members["josmith"] = false
+	w.invited["josmith"] = true
+	res := offboarding(t, w).Run(values)
+	res.AssertSteps("find-employee skipped", "confirm-offboarding confirmed", "suspend-account applied", "end-sessions applied", "deactivate-saas-account applied", "remove-from-github applied", "hand-over-equipment-and-files confirmed")
+	if w.invited["josmith"] || w.count("remove-member") != 1 {
+		t.Errorf("the invitation stands: %v, changes %v", w.invited, w.log)
+	}
 }
