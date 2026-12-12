@@ -169,10 +169,10 @@ Steps, as built for the command above:
 6. `remove-from-github`: GitHub doesn't sign in through the identity provider, so suspending the account doesn't reach it
 
    ```
-   check: the employee's GitHub login is not a member of the organization <github-org> (always, when --github-login is left out)
-   apply: DELETE the member from the organization
+   check: the employee's GitHub login is neither a member of the organization <github-org> nor invited to it (always, when --github-login is left out)
+   apply: DELETE the membership, which also cancels an invitation
    ```
 
 7. `hand-over-equipment-and-files`, by hand: the run waits for the operator to confirm it is done.
 
-   Collect <employee>'s laptop, phone and badge, and hand their files and shared documents to the manager shown above.
+   Collect <employee>'s laptop, phone and badge, and hand their files and shared documents to the employee's manager (find-employee shows who they are).
