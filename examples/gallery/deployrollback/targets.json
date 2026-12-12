@@ -1,0 +1,13 @@
+{
+  "targets": {
+    "staging": {
+      "settings": {"api": "https://deploy-staging.example.invalid/v1", "service": "checkout"},
+      "secrets": {"token": "env:DEPLOY_TOKEN"}
+    },
+    "prod": {
+      "confirm": true,
+      "settings": {"api": "https://deploy.example.invalid/v1", "service": "checkout", "max-error-percent": "1", "within": "10"},
+      "secrets": {"token": "env:DEPLOY_TOKEN"}
+    }
+  }
+}

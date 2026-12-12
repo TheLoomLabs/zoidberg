@@ -147,7 +147,7 @@ dry run, a failure, a resume) and reads the history.
 
 - [Getting started](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/getting-started.md)
 - [Concepts](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/concepts.md): the model in one page
-- [The gallery](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/gallery.md): eight finished processes to start from, each with its diagram
+- [The gallery](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/gallery.md): nine finished processes to start from, each with its diagram
 - [Guides](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/README.md#guides): one page per topic
 - [Reference](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/README.md#reference): commands, exit codes, limitations
 - [Organising your work](https://github.com/TheLoomLabs/zoidberg/blob/main/docs/organising-work.md): one repository or many, shared steps, a team

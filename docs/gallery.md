@@ -1,6 +1,6 @@
 # The gallery
 
-Eight finished processes you can start from, each a small tool in [`examples/gallery`](https://github.com/TheLoomLabs/zoidberg/tree/main/examples/gallery) written the way the guides ask: a check on every step, one effect per step, a confirmation before the first change, secrets as references, targets for what differs by environment, and tests that run the real steps against simulated hosts and catch a step made to do nothing.
+Nine finished processes you can start from, each a small tool in [`examples/gallery`](https://github.com/TheLoomLabs/zoidberg/tree/main/examples/gallery) written the way the guides ask: a check on every step, one effect per step, a confirmation before the first change, secrets as references, targets for what differs by environment, and tests that run the real steps against simulated hosts and catch a step made to do nothing.
 
 Pick the one closest to yours, read its diagram and its README (what each step checks, and what the check can't see), copy it into your own tool and change the names. Each README says how in four lines: copy the action file and its test, run `zoidberg new` to register it, merge the targets, and regenerate the docs. [Writing actions](guides/writing-actions.md) explains the shape they share, and [Testing a process](guides/testing.md) how their tests work.
 
@@ -51,6 +51,27 @@ flowchart TD
 ```
 
 The [README](../examples/gallery/clientonboard/README.md) says what each step reads and can't see; [DOCS.md](../examples/gallery/clientonboard/DOCS.md) has every flag and step; the code is in [`examples/gallery/clientonboard`](https://github.com/TheLoomLabs/zoidberg/tree/main/examples/gallery/clientonboard).
+
+## deployrollback: Roll a service back from a bad deploy
+
+Reads which version a service runs and how often it fails, and shows both before it asks anything. Then, after a confirmation, it puts the last good version back, waits until the error rate is under the limit (at most ten minutes by default), and a person posts the status and opens the follow-up. Going back can be undone with `--revert`, which puts the bad version on again; the status post can't be taken back. A rerun of a finished rollback changes nothing.
+
+```mermaid
+flowchart TD
+    p(["parameters: --api, --token, --service, --bad-version, --good-version, --max-err…"])
+    s1["1. diagnose"]
+    p --> s1
+    s2{"2. confirm-rollback<br/>asks a person"}
+    s1 --> s2
+    s3["3. roll-back<br/>undo: put-bad-version-back"]
+    s2 --> s3
+    s4["4. wait-for-recovery<br/>waits up to 10m for its check to say done, checking every 15s"]
+    s3 --> s4
+    s5[/"5. post-status-and-open-follow-up<br/>by hand"/]
+    s4 --> s5
+```
+
+The [README](../examples/gallery/deployrollback/README.md) says what each step reads and can't see, and why the question can't show the measured rate; [DOCS.md](../examples/gallery/deployrollback/DOCS.md) has every flag and step; the code is in [`examples/gallery/deployrollback`](https://github.com/TheLoomLabs/zoidberg/tree/main/examples/gallery/deployrollback).
 
 ## dnscutover: Cut a DNS record over to a new address
 
