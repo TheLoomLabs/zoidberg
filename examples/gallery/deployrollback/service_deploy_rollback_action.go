@@ -236,7 +236,7 @@ func which(version, bad string) string {
 }
 
 func percent(h health) string {
-	return strconv.FormatFloat(math.Round(*h.ErrorRate*1000)/10, 'f', -1, 64) + "%"
+	return strconv.FormatFloat(math.Round(*h.ErrorRate*10000)/100, 'f', -1, 64) + "%"
 }
 
 // read sends a GET and gives back the status and body, whatever the status is:

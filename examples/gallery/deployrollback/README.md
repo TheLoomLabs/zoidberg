@@ -55,7 +55,7 @@ change and the wait find their work done, and only the question and the person's
 ## What the person deciding sees
 
 The reading is printed to the person running the process, before the question: `checkout runs v42 (the bad
-version), and 8.3% of its requests fail; the limit is 1%.` The question itself is written when the steps are
+version), and 8.3% of its requests fail; the limit is 1%.` The rate is shown to two decimals (0.99% is under a limit of 1%, 1.04% is not). The question itself is written when the steps are
 built, before anything is read, so it names the service, the two versions and the limit, and **not the
 measured rate**. That is a limit of what zoidberg can do today (a confirmation shows a fixed text, not a
 value a step read): the number is on the screen of the person running it, not in the question or the
@@ -74,15 +74,18 @@ status post and follow-up are not taken back (`not-undone`, exit code 1), becaus
 
 - A token for the deploy platform that can read a service's version and health and set its version, as a reference.
 - A platform whose health gives an error rate for a recent window, and whose version change takes effect
-  without a person: if yours deploys through a pipeline, the change is the pipeline's trigger and the
-  read-back is the version it reports once it has finished.
+  without a person. If yours deploys through a pipeline, `roll-back` reads the change back straight after the
+  trigger, so make that read the version the trigger asked for (the pipeline's requested or desired
+  version), and let `wait-for-recovery` read the version that runs: its wait covers the pipeline's time, so
+  set `--within` long enough for a deploy. A read-back of the running version would fail `roll-back` while the
+  rollback is under way, and a retry would trigger the pipeline twice.
 
 ## Copy it into your tool
 
 1. Copy `service_deploy_rollback_action.go` and `service_deploy_rollback_action_test.go` into your tool's folder.
 2. In your tool's folder run `zoidberg new service deploy rollback`: it registers the action file that is
    already there in `registry.go`.
-3. Merge the targets of `targets.json` into your targets file (`$XDG_CONFIG_HOME/<tool>/targets.json`, or the file `--config` names; see [the targets file](../../../docs/reference/targets-file.md)), with your platform's address, service and
+3. Merge the targets of `targets.json` into your targets file (`~/.config/<tool>/targets.json` by default, `$XDG_CONFIG_HOME/<tool>/targets.json` if that is set, or the file `--config` names; see [the targets file](../../../docs/reference/targets-file.md)), with your platform's address, service and
    token reference, and keep `"confirm": true` on prod.
 4. `go mod tidy && go run . docs > DOCS.md && go test ./... && go run . lint`: the docs first, because
    your tool's own `TestDocs` holds `DOCS.md` to the steps. `targets_test.go` stays here: it holds this

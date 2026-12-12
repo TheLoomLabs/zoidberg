@@ -217,6 +217,20 @@ func TestRollbackFailsWhenTheErrorRateStaysHigh(t *testing.T) {
 	rollback(t, w).Run(values).AssertOK()
 }
 
+// The reading shows which side of the limit a rate is on: just under and just
+// over a limit of 1% do not both print as "1%".
+func TestRollbackShowsTheRateToTwoDecimals(t *testing.T) {
+	for rate, want := range map[float64]string{0.0099: "0.99% of its requests fail", 0.0104: "1.04% of its requests fail"} {
+		w := newWorld()
+		w.versions["checkout"] = "v41"
+		w.rates["v41"] = rate
+		res := rollback(t, w).Run(values)
+		if !strings.Contains(res.Stderr, "checkout runs v41 (the version to go back to), and "+want) {
+			t.Errorf("rate %v: the reading is not shown as %q in %q", rate, want, res.Stderr)
+		}
+	}
+}
+
 // A service that runs neither version has been changed since the alert, so
 // the run stops before any question, and nothing is changed.
 func TestRollbackRefusesAServiceOnAThirdVersion(t *testing.T) {
