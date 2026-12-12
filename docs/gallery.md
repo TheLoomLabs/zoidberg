@@ -1,6 +1,6 @@
 # The gallery
 
-Seven finished processes you can start from, each a small tool in [`examples/gallery`](https://github.com/TheLoomLabs/zoidberg/tree/main/examples/gallery) written the way the guides ask: a check on every step, one effect per step, a confirmation before the first change, secrets as references, targets for what differs by environment, and tests that run the real steps against simulated hosts and catch a step made to do nothing.
+Eight finished processes you can start from, each a small tool in [`examples/gallery`](https://github.com/TheLoomLabs/zoidberg/tree/main/examples/gallery) written the way the guides ask: a check on every step, one effect per step, a confirmation before the first change, secrets as references, targets for what differs by environment, and tests that run the real steps against simulated hosts and catch a step made to do nothing.
 
 Pick the one closest to yours, read its diagram and its README (what each step checks, and what the check can't see), copy it into your own tool and change the names. Each README says how in four lines: copy the action file and its test, run `zoidberg new` to register it, merge the targets, and regenerate the docs. [Writing actions](guides/writing-actions.md) explains the shape they share, and [Testing a process](guides/testing.md) how their tests work.
 
@@ -111,6 +111,31 @@ flowchart TD
 ```
 
 The [README](../examples/gallery/nodeupgrade/README.md) says what each step reads and can't see; [DOCS.md](../examples/gallery/nodeupgrade/DOCS.md) has every flag and step; the code is in [`examples/gallery/nodeupgrade`](https://github.com/TheLoomLabs/zoidberg/tree/main/examples/gallery/nodeupgrade).
+
+## offboard: Offboard an employee
+
+Looks an employee up at the identity provider and shows who it is, then (with a second person's confirmation on prod) suspends the account, ends its sessions, deactivates their SaaS account over SCIM and removes them from the GitHub organization; a person collects the equipment and hands over the files. Suspending and deactivating can be undone with `--revert`; ended sessions and a removed member can't. A rerun of a finished offboarding changes nothing.
+
+```mermaid
+flowchart TD
+    p(["parameters: --employee, --github-login, --scim-url, --idp-api, --idp-token, --s…"])
+    s1["1. find-employee"]
+    p --> s1
+    s2{"2. confirm-offboarding<br/>asks a person"}
+    s1 --> s2
+    s3["3. suspend-account<br/>undo: reactivate-account"]
+    s2 --> s3
+    s4["4. end-sessions"]
+    s3 --> s4
+    s5["5. deactivate-saas-account<br/>undo: reactivate-saas-account"]
+    s4 --> s5
+    s6["6. remove-from-github"]
+    s5 --> s6
+    s7[/"7. hand-over-equipment-and-files<br/>by hand"/]
+    s6 --> s7
+```
+
+The [README](../examples/gallery/offboard/README.md) says what each step reads and can't see; [DOCS.md](../examples/gallery/offboard/DOCS.md) has every flag and step; the code is in [`examples/gallery/offboard`](https://github.com/TheLoomLabs/zoidberg/tree/main/examples/gallery/offboard).
 
 ## passwordrotate: Rotate a database password with no failed connection
 

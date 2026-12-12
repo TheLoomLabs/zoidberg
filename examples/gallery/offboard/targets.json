@@ -1,0 +1,16 @@
+{
+  "targets": {
+    "staging": {
+      "settings": {"scim-url": "https://idp-staging.example.invalid/scim/v2", "idp-api": "https://idp-staging.example.invalid/api/v1", "saas-url": "https://chat-staging.example.invalid/scim/v2", "github-api": "https://github.example.invalid/api/v3", "github-org": "example-staging"},
+      "secrets": {"idp-token": "env:IDP_TOKEN", "saas-token": "env:SAAS_TOKEN", "github-token": "env:GITHUB_TOKEN"}
+    },
+    "prod": {
+      "confirm": true,
+      "rules": {"confirm": [
+        {"actions": ["employee account offboard"], "steps": ["confirm-offboarding"], "groups": ["hr"], "other": true}
+      ]},
+      "settings": {"scim-url": "https://idp.example.invalid/scim/v2", "idp-api": "https://idp.example.invalid/api/v1", "saas-url": "https://chat.example.invalid/scim/v2", "github-api": "https://github.example.invalid/api/v3", "github-org": "example"},
+      "secrets": {"idp-token": "env:IDP_TOKEN", "saas-token": "env:SAAS_TOKEN", "github-token": "env:GITHUB_TOKEN"}
+    }
+  }
+}
